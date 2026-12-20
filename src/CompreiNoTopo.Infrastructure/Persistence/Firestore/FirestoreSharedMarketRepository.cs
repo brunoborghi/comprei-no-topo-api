@@ -1,5 +1,6 @@
 using Google.Cloud.Firestore;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 
@@ -14,6 +15,9 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
 
     private CollectionReference CatalogCollection(FirestoreDb db) =>
         db.Collection("market").Document("shared").Collection("catalog");
+
+    private CollectionReference CorporateEventsCollection(FirestoreDb db) =>
+        db.Collection("market").Document("shared").Collection("corporateEvents");
 
     public async Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct)
     {
@@ -81,6 +85,122 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             MaintenanceMode: data.TryGetValue("maintenanceMode", out var m) && m is bool b && b,
             UpdatedBy: data.TryGetValue("updatedBy", out var u) ? u?.ToString() : null,
             UpdatedAt: data.TryGetValue("updatedAt", out var ts) && ts is Timestamp t ? t.ToDateTimeOffset().ToString("O") : DateTimeOffset.UtcNow.ToString("O"));
+    }
+
+    public async Task<List<ServerCorporateEvent>?> GetCachedCorporateEventsAsync(
+        string ticker,
+        TimeSpan maxAge,
+        CancellationToken ct)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return null;
+        try
+        {
+            var db = factory.GetRequiredDb();
+            var doc = await CorporateEventsCollection(db)
+                .Document(PortfolioConsolidationEngine.SanitizeDocId(ticker.Trim().ToUpperInvariant()))
+                .GetSnapshotAsync(ct);
+            if (!doc.Exists) return null;
+
+            var data = doc.ToDictionary();
+            if (data.TryGetValue("updatedAt", out var tsObj) && tsObj is Timestamp ts)
+            {
+                if (DateTimeOffset.UtcNow - ts.ToDateTimeOffset() > maxAge)
+                    return null;
+            }
+
+            if (!data.TryGetValue("events", out var rawList) || rawList is not IEnumerable<object> items)
+                return null;
+
+            var list = new List<ServerCorporateEvent>();
+            foreach (var item in items)
+            {
+                if (item is not Dictionary<string, object> m) continue;
+                var id = m.TryGetValue("id", out var idv) ? idv?.ToString() ?? string.Empty : string.Empty;
+                var tk = m.TryGetValue("ticker", out var tkv) ? tkv?.ToString() ?? ticker : ticker;
+                var kind = m.TryGetValue("kind", out var kv) ? kv?.ToString() ?? "dividend" : "dividend";
+                var exDate = m.TryGetValue("exDate", out var ev) ? ev?.ToString() ?? string.Empty : string.Empty;
+                if (string.IsNullOrWhiteSpace(exDate)) continue;
+
+                list.Add(new ServerCorporateEvent(
+                    Id: string.IsNullOrWhiteSpace(id) ? $"{tk}_{kind}_{exDate}" : id,
+                    Ticker: tk,
+                    Kind: kind,
+                    ExDate: exDate,
+                    PaymentDate: m.TryGetValue("paymentDate", out var pv) ? pv?.ToString() : null,
+                    AmountPerShare: TryConvertDouble(m, "amountPerShare"),
+                    Numerator: TryConvertDouble(m, "numerator"),
+                    Denominator: TryConvertDouble(m, "denominator"),
+                    RatioLabel: m.TryGetValue("ratioLabel", out var rv) ? rv?.ToString() : null,
+                    Currency: m.TryGetValue("currency", out var cv) ? cv?.ToString() ?? "BRL" : "BRL",
+                    Source: m.TryGetValue("source", out var sv) ? sv?.ToString() ?? "firestore_cache" : "firestore_cache",
+                    Label: m.TryGetValue("label", out var lv) ? lv?.ToString() ?? "Provento" : "Provento"));
+            }
+
+            return list;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task SaveCachedCorporateEventsAsync(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> events,
+        CancellationToken ct)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return;
+        try
+        {
+            var db = factory.GetRequiredDb();
+            var clean = ticker.Trim().ToUpperInvariant();
+            var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
+            var serialized = events.Take(250).Select(e =>
+            {
+                var d = new Dictionary<string, object>
+                {
+                    ["id"] = e.Id,
+                    ["ticker"] = e.Ticker,
+                    ["kind"] = e.Kind,
+                    ["exDate"] = e.ExDate,
+                    ["currency"] = e.Currency,
+                    ["source"] = e.Source,
+                    ["label"] = e.Label
+                };
+                if (!string.IsNullOrWhiteSpace(e.PaymentDate)) d["paymentDate"] = e.PaymentDate;
+                if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
+                if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
+                if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
+                if (!string.IsNullOrWhiteSpace(e.RatioLabel)) d["ratioLabel"] = e.RatioLabel;
+                return d;
+            }).ToList();
+
+            await docRef.SetAsync(new Dictionary<string, object>
+            {
+                ["ticker"] = clean,
+                ["eventsCount"] = serialized.Count,
+                ["events"] = serialized,
+                ["updatedAt"] = FieldValue.ServerTimestamp
+            }, SetOptions.MergeAll, ct);
+        }
+        catch
+        {
+            // Non-blocking cache write
+        }
+    }
+
+    private static double? TryConvertDouble(Dictionary<string, object> m, string key)
+    {
+        if (!m.TryGetValue(key, out var v) || v is null) return null;
+        return v switch
+        {
+            double d => d,
+            float f => f,
+            long l => l,
+            int i => i,
+            decimal dec => (double)dec,
+            _ => null
+        };
     }
 
     private static SharedMarketSnapshot MapSnapshot(DocumentSnapshot doc)
