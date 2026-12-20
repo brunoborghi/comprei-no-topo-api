@@ -28,7 +28,10 @@ public static class PortfolioConstants
         "Dividendo",
         "Rendimento",
         "JCP",
-        "Taxa/Corretagem"
+        "Taxa/Corretagem",
+        "Desdobramento",
+        "Grupamento",
+        "Bonificação"
     };
 
     public static readonly IReadOnlySet<string> ValidTransactionGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -36,8 +39,51 @@ public static class PortfolioConstants
         "Negociação",
         "Fluxo externo",
         "Renda",
-        "Custo"
+        "Custo",
+        "Evento corporativo"
     };
+
+    public static string NormalizeAssetClass(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return "Ações BR";
+
+        var trimmed = raw.Trim();
+        return trimmed.ToLowerInvariant() switch
+        {
+            "ações br" or "acoes br" or "ações" or "acoes" => "Ações BR",
+            "fiis" or "fii" or "fundos imobiliários" or "fundos imobiliarios" => "FIIs",
+            "etfs" or "etf" or "etfs internacionais" or "etf internacional" => "ETFs",
+            "bdrs" or "bdr" => "BDRs",
+            "stocks eua" or "stocks" or "ações eua" or "acoes eua" or "reits" or "reit" => "Stocks EUA",
+            "cripto" or "criptomoedas" or "crypto" => "Cripto",
+            "tesouro" or "tesouro direto" => "Tesouro",
+            "renda fixa" or "cdb" or "lci" or "lca" or "rdb" or "debêntures" or "debentures" => "Renda Fixa",
+            "previdência / outros" or "previdencia / outros" or "previdência" or "previdencia" or "previdência privada" or "previdencia privada" or "outros" => "Previdência / Outros",
+            _ => ValidAssetClasses.Contains(trimmed) ? trimmed : "Ações BR"
+        };
+    }
+
+    public static string NormalizeCurrency(string? raw, string? rawAssetClass = null)
+    {
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            var upper = raw.Trim().ToUpperInvariant();
+            if (upper is "USD" or "US$" or "DÓLAR" or "DOLAR")
+                return "USD";
+            if (upper is "BRL" or "R$" or "REAL")
+                return "BRL";
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawAssetClass))
+        {
+            var lowerClass = rawAssetClass.Trim().ToLowerInvariant();
+            if (lowerClass is "stocks eua" or "stocks" or "reits" or "reit" or "etfs internacionais" or "etf internacional")
+                return "USD";
+        }
+
+        return "BRL";
+    }
 
     public static readonly IReadOnlySet<string> ValidSnapshotKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {

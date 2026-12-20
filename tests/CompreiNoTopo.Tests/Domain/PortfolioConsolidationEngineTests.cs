@@ -70,4 +70,70 @@ public sealed class PortfolioConsolidationEngineTests
         var added = Assert.Single(newItems);
         Assert.Equal("tx-new", added.Id);
     }
+
+    [Fact]
+    public void DeduplicateTransactions_PreservesIdenticalSameDayOrdersWithDistinctExternalIds()
+    {
+        var incoming = new[]
+        {
+            new PortfolioTransaction("tx1", "uid-1", "2020-04-01", "Negociação", "Compra", "GOLL4", "Ações BR", 200, 10.01, 2002.0, 0, "Confirmado", "", ExternalId: "inv10:8"),
+            new PortfolioTransaction("tx2", "uid-1", "2020-04-01", "Negociação", "Compra", "GOLL4", "Ações BR", 200, 10.01, 2002.0, 0, "Confirmado", "", ExternalId: "inv10:11")
+        };
+
+        var (firstNew, firstSkipped) = PortfolioConsolidationEngine.DeduplicateTransactions([], incoming);
+        Assert.Equal(2, firstNew.Count);
+        Assert.Equal(0, firstSkipped);
+
+        var (reimportNew, reimportSkipped) = PortfolioConsolidationEngine.DeduplicateTransactions(firstNew, incoming);
+        Assert.Empty(reimportNew);
+        Assert.Equal(2, reimportSkipped);
+    }
+
+    [Fact]
+    public void ConsolidatePositions_AppliesSplitReverseSplitAndBonusPreservingInvestedCost()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2024-01-10", "Negociação", "Compra", "BPAC11", "Ações BR", 10, 100.0, 1000.0, 0, "Confirmado", ""),
+            new("tx2", "uid-1", "2024-03-10", "Evento corporativo", "Desdobramento", "BPAC11", "Ações BR", 20, 0, 0, 0, "Confirmado", "De 1 para 3", EventFactor: 3.0),
+            new("tx3", "uid-1", "2024-06-10", "Evento corporativo", "Bonificação", "BPAC11", "Ações BR", 10, 0, 0, 0, "Confirmado", "Bônus"),
+            new("tx4", "uid-1", "2024-09-10", "Evento corporativo", "Grupamento", "BPAC11", "Ações BR", 20, 0, 0, 0, "Confirmado", "De 2 para 1", EventFactor: 0.5)
+        };
+
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var bpac = Assert.Single(assets);
+        Assert.Equal(20, bpac.Quantity);
+        Assert.Equal(1000.0, bpac.InvestedBrl, precision: 2);
+        Assert.Equal(50.0, bpac.AvgPrice, precision: 2);
+    }
+
+    [Fact]
+    public void ConsolidatePositions_PreservesUsdCurrencyAndNormalizesAssetClassAliases()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2025-01-10", "Negociação", "Compra", "NVDA", "Stocks EUA", 2, 130.0, 260.0, 0, "Confirmado", "", Currency: "USD"),
+            new("tx2", "uid-1", "2025-01-11", "Negociação", "Compra", "TESOURO-IPCA45", "Tesouro Direto", 1, 1200.0, 1200.0, 0, "Confirmado", ""),
+            new("tx3", "uid-1", "2025-01-12", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 1500.0, 1500.0, 0, "Confirmado", "")
+        };
+
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        Assert.Equal(3, assets.Count);
+        Assert.Equal("USD", assets.Single(a => a.Ticker == "NVDA").Currency);
+        Assert.Equal("Tesouro", assets.Single(a => a.Ticker == "TESOURO-IPCA45").AssetClass);
+        Assert.Equal("Previdência / Outros", assets.Single(a => a.Ticker == "PREV-IFM-B3").AssetClass);
+    }
+
+    [Fact]
+    public void ConsolidatePositions_ClampsFixedIncomeRedemptionIncludingYieldToZero()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2025-01-10", "Negociação", "Compra", "RDB-NU-CLT", "Renda Fixa", 1000.0, 1.0, 1000.0, 0, "Confirmado", ""),
+            new("tx2", "uid-1", "2025-12-10", "Negociação", "Venda", "RDB-NU-CLT", "Renda Fixa", 1125.50, 1.0, 1125.50, 0, "Confirmado", "Resgate com rendimento")
+        };
+
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        Assert.Empty(assets);
+    }
 }

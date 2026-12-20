@@ -66,6 +66,55 @@ public sealed class PortfolioUseCasesTests
     }
 
     [Fact]
+    public async Task ImportPortfolio_AcceptsUpTo1000ItemsNormalizesAliasesAndSupportsSplits()
+    {
+        var repo = new FakePortfolioRepository();
+        var useCase = new ImportPortfolioUseCase(repo);
+
+        var items = new List<AddTransactionRequest>
+        {
+            new("2020-04-01", null, "Compra", "GOLL4", "Ações", 200, 10.01, 2002.0, ExternalId: "inv10:8"),
+            new("2020-04-01", null, "Compra", "GOLL4", "Ações", 200, 10.01, 2002.0, ExternalId: "inv10:11"),
+            new("2020-05-01", null, "Desdobramento", "GOLL4", "Ações BR", 400, 0, 0, ExternalId: "inv10:12", EventFactor: 2.0),
+            new("2025-01-10", null, "Compra", "NVDA", "Stocks EUA", 2, 130.0, 260.0, Currency: "USD", ExternalId: "inv10:99"),
+            new("2025-01-12", null, "Compra", "TESOURO-IPCA45", "Tesouro Direto", 1, 1200.0, 1200.0, ExternalId: "inv10:100")
+        };
+
+        var (ok, error, data) = await useCase.ExecuteAsync("uid-1", new ImportPortfolioRequest(items), CancellationToken.None);
+
+        Assert.True(ok, error);
+        Assert.Equal(5, data!.ImportedCount);
+        Assert.Equal(0, data.SkippedDuplicatesCount);
+        Assert.Equal(3, data.ConsolidatedAssetsCount);
+
+        var goll = repo.Assets.Single(a => a.Ticker == "GOLL4");
+        Assert.Equal(800, goll.Quantity);
+        Assert.Equal(4004.0, goll.InvestedBrl, precision: 2);
+
+        var nvda = repo.Assets.Single(a => a.Ticker == "NVDA");
+        Assert.Equal("USD", nvda.Currency);
+
+        var tesouro = repo.Assets.Single(a => a.Ticker == "TESOURO-IPCA45");
+        Assert.Equal("Tesouro", tesouro.AssetClass);
+    }
+
+    [Fact]
+    public async Task ImportPortfolio_RejectsBatchOver1000Items()
+    {
+        var repo = new FakePortfolioRepository();
+        var useCase = new ImportPortfolioUseCase(repo);
+        var tooMany = Enumerable.Range(1, 1001)
+            .Select(i => new AddTransactionRequest("2025-01-01", null, "Compra", "PETR4", "Ações BR", 1, 30, 30, ExternalId: $"id:{i}"))
+            .ToList();
+
+        var (ok, error, data) = await useCase.ExecuteAsync("uid-1", new ImportPortfolioRequest(tooMany), CancellationToken.None);
+
+        Assert.False(ok);
+        Assert.Contains("1000", error);
+        Assert.Null(data);
+    }
+
+    [Fact]
     public async Task ExportPortfolio_GeneratesCsvWithEscapedQuotes()
     {
         var repo = new FakePortfolioRepository();

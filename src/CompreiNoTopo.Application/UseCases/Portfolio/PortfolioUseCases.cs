@@ -28,9 +28,11 @@ public sealed class AddTransactionUseCase(IPortfolioRepository repository)
         if (string.IsNullOrWhiteSpace(req.Type) || !PortfolioConstants.ValidTransactionTypes.Contains(req.Type.Trim()))
             return (false, $"Tipo de transação inválido: {req.Type}.", null);
 
-        if (string.IsNullOrWhiteSpace(req.AssetClass) || !PortfolioConstants.ValidAssetClasses.Contains(req.AssetClass.Trim()))
-            return (false, $"Classe de ativo inválida: {req.AssetClass}.", null);
+        if (string.IsNullOrWhiteSpace(req.AssetClass))
+            return (false, "Classe de ativo obrigatória.", null);
 
+        var normalizedAssetClass = PortfolioConstants.NormalizeAssetClass(req.AssetClass);
+        var normalizedCurrency = PortfolioConstants.NormalizeCurrency(req.Currency, req.AssetClass);
         var now = DateTimeOffset.UtcNow.ToString("O");
         var txId = PortfolioConsolidationEngine.SanitizeDocId($"tx_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}");
         var cleanTicker = string.IsNullOrWhiteSpace(req.Ticker) ? null : req.Ticker.Trim().ToUpperInvariant();
@@ -43,7 +45,7 @@ public sealed class AddTransactionUseCase(IPortfolioRepository repository)
             Group: group,
             Type: req.Type.Trim(),
             Ticker: cleanTicker,
-            AssetClass: req.AssetClass.Trim(),
+            AssetClass: normalizedAssetClass,
             Quantity: req.Quantity,
             UnitPrice: req.UnitPrice,
             TotalBrl: Math.Round(req.TotalBrl, 2),
@@ -53,7 +55,10 @@ public sealed class AddTransactionUseCase(IPortfolioRepository repository)
             CustomProductId: req.CustomProductId,
             YieldCurve: req.YieldCurve,
             CreatedAt: now,
-            UpdatedAt: now);
+            UpdatedAt: now,
+            Currency: normalizedCurrency,
+            ExternalId: string.IsNullOrWhiteSpace(req.ExternalId) ? null : req.ExternalId.Trim(),
+            EventFactor: req.EventFactor);
 
         var snapshot = await repository.GetSnapshotAsync(uid, ct);
         var allTransactions = snapshot.Transactions.Concat([transaction]).ToList();
@@ -69,6 +74,7 @@ public sealed class AddTransactionUseCase(IPortfolioRepository repository)
         "Compra" or "Venda" => "Negociação",
         "Aporte" or "Retirada" => "Fluxo externo",
         "Dividendo" or "Rendimento" or "JCP" => "Renda",
+        "Desdobramento" or "Grupamento" or "Bonificação" => "Evento corporativo",
         _ => "Custo"
     };
 }
@@ -132,8 +138,8 @@ public sealed class ImportPortfolioUseCase(IPortfolioRepository repository)
         if (req.Transactions is null || req.Transactions.Count == 0)
             return (false, "Informe ao menos uma transação para importar.", null);
 
-        if (req.Transactions.Count > 500)
-            return (false, "Limite máximo de 500 transações por lote de importação.", null);
+        if (req.Transactions.Count > 1000)
+            return (false, "Limite máximo de 1000 transações por lote de importação.", null);
 
         var now = DateTimeOffset.UtcNow.ToString("O");
         var incoming = new List<PortfolioTransaction>(req.Transactions.Count);
@@ -145,6 +151,8 @@ public sealed class ImportPortfolioUseCase(IPortfolioRepository repository)
             if (string.IsNullOrWhiteSpace(item.Type) || !PortfolioConstants.ValidTransactionTypes.Contains(item.Type.Trim()))
                 return (false, $"Transação #{idx + 1} com tipo inválido: {item.Type}.", null);
 
+            var normalizedClass = PortfolioConstants.NormalizeAssetClass(item.AssetClass);
+            var normalizedCurrency = PortfolioConstants.NormalizeCurrency(item.Currency, item.AssetClass);
             var txId = PortfolioConsolidationEngine.SanitizeDocId($"imp_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{idx}_{Guid.NewGuid().ToString("N")[..4]}");
             incoming.Add(new PortfolioTransaction(
                 Id: txId,
@@ -153,7 +161,7 @@ public sealed class ImportPortfolioUseCase(IPortfolioRepository repository)
                 Group: string.IsNullOrWhiteSpace(item.Group) ? AddTransactionUseCase.InferGroup(item.Type.Trim()) : item.Group.Trim(),
                 Type: item.Type.Trim(),
                 Ticker: string.IsNullOrWhiteSpace(item.Ticker) ? null : item.Ticker.Trim().ToUpperInvariant(),
-                AssetClass: string.IsNullOrWhiteSpace(item.AssetClass) ? "Ações BR" : item.AssetClass.Trim(),
+                AssetClass: normalizedClass,
                 Quantity: item.Quantity,
                 UnitPrice: item.UnitPrice,
                 TotalBrl: Math.Round(item.TotalBrl, 2),
@@ -163,7 +171,10 @@ public sealed class ImportPortfolioUseCase(IPortfolioRepository repository)
                 CustomProductId: item.CustomProductId,
                 YieldCurve: item.YieldCurve,
                 CreatedAt: now,
-                UpdatedAt: now));
+                UpdatedAt: now,
+                Currency: normalizedCurrency,
+                ExternalId: string.IsNullOrWhiteSpace(item.ExternalId) ? null : item.ExternalId.Trim(),
+                EventFactor: item.EventFactor));
             idx++;
         }
 

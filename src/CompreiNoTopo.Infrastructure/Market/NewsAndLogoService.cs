@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -134,7 +134,7 @@ public sealed partial class NewsAndLogoService
     [GeneratedRegex(@"FII|IFIX|FUNDOS? IMOBILI|DIVIDENDO DE FII|CRI\b|HGLG|MXRF|KNCR|XPML", RegexOptions.Compiled)]
     private static partial Regex FiiNewsRegex();
 
-    [GeneratedRegex(@"SELIC|COPOM|IPCA|FOCUS|BANCO CENTRAL|FED\b|FOMC|JUROS|INFLAÃ‡|DÃ“LAR|CÃ‚MBIO|PIB", RegexOptions.Compiled)]
+    [GeneratedRegex(@"SELIC|COPOM|IPCA|FOCUS|BANCO CENTRAL|FED\b|FOMC|JUROS|INFLAÇ|DÓLAR|CÂMBIO|PIB", RegexOptions.Compiled)]
     private static partial Regex MacroNewsRegex();
 
     [GeneratedRegex(@"S&P|NASDAQ|WALL STREET|APPLE|NVIDIA|MICROSOFT|TESLA|EUA|FED\b|TREASURY", RegexOptions.Compiled)]

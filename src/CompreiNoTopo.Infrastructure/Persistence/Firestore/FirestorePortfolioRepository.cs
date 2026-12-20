@@ -18,8 +18,8 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         var userDocRef = UserDoc(db, uid);
 
         var userSnapTask = userDocRef.GetSnapshotAsync(ct);
-        var assetsTask = userDocRef.Collection("assets").Limit(150).GetSnapshotAsync(ct);
-        var txsTask = userDocRef.Collection("transactions").Limit(250).GetSnapshotAsync(ct);
+        var assetsTask = userDocRef.Collection("assets").Limit(500).GetSnapshotAsync(ct);
+        var txsTask = userDocRef.Collection("transactions").Limit(5000).GetSnapshotAsync(ct);
         var productsTask = userDocRef.Collection("customProducts").Limit(100).GetSnapshotAsync(ct);
         var alertsTask = userDocRef.Collection("priceAlerts").Limit(100).GetSnapshotAsync(ct);
         var overridesTask = userDocRef.Collection("corporateEventOverrides").Limit(200).GetSnapshotAsync(ct);
@@ -198,7 +198,7 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         WriteBatch batch,
         CancellationToken ct)
     {
-        var existingSnap = await userDocRef.Collection("assets").Limit(150).GetSnapshotAsync(ct);
+        var existingSnap = await userDocRef.Collection("assets").Limit(500).GetSnapshotAsync(ct);
         var keepIds = consolidatedAssets.Select(a => PortfolioConsolidationEngine.SanitizeDocId(a.Id)).ToHashSet(StringComparer.Ordinal);
 
         foreach (var doc in existingSnap.Documents)
@@ -260,6 +260,7 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             ["feesBrl"] = t.FeesBrl,
             ["status"] = t.Status,
             ["notes"] = t.Notes,
+            ["currency"] = string.IsNullOrWhiteSpace(t.Currency) ? "BRL" : t.Currency,
             ["createdAt"] = FieldValue.ServerTimestamp,
             ["updatedAt"] = FieldValue.ServerTimestamp
         };
@@ -267,6 +268,8 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         if (t.Quantity.HasValue) map["quantity"] = t.Quantity.Value;
         if (t.UnitPrice.HasValue) map["unitPrice"] = t.UnitPrice.Value;
         if (!string.IsNullOrWhiteSpace(t.CustomProductId)) map["customProductId"] = t.CustomProductId;
+        if (!string.IsNullOrWhiteSpace(t.ExternalId)) map["externalId"] = t.ExternalId;
+        if (t.EventFactor.HasValue) map["eventFactor"] = t.EventFactor.Value;
         return map;
     }
 
@@ -320,7 +323,10 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             CustomProductId: GetNullableString(data, "customProductId"),
             YieldCurve: null,
             CreatedAt: GetTimestampIso(data, "createdAt"),
-            UpdatedAt: GetTimestampIso(data, "updatedAt"));
+            UpdatedAt: GetTimestampIso(data, "updatedAt"),
+            Currency: GetString(data, "currency", "BRL"),
+            ExternalId: GetNullableString(data, "externalId"),
+            EventFactor: GetNullableDouble(data, "eventFactor"));
     }
 
     private static CustomProduct? MapCustomProduct(DocumentSnapshot doc, string uid)

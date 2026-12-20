@@ -15,7 +15,10 @@ public sealed record AddTransactionRequest(
     string? Status = "Confirmado",
     string? Notes = "",
     string? CustomProductId = null,
-    YieldCurveConfig? YieldCurve = null);
+    YieldCurveConfig? YieldCurve = null,
+    string? Currency = "BRL",
+    string? ExternalId = null,
+    double? EventFactor = null);
 
 public sealed record AddTransactionResponse(
     PortfolioTransaction Transaction,
