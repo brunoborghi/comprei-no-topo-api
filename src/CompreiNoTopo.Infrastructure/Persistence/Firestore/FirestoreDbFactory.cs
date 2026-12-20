@@ -7,8 +7,8 @@ namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
 public sealed class FirestoreDbFactory
 {
-    public const string DefaultProjectId = "manifest-camera-vlhpf";
-    public const string DefaultDatabaseId = "ai-studio-compreinotopo-d38a7977-39d6-49f9-a2bb-429b57ab36c8";
+    public const string DefaultProjectId = "comprei-no-topo-api";
+    public const string DefaultDatabaseId = "(default)";
 
     private readonly Lazy<FirestoreDb?> _lazyDb;
     private readonly ILogger<FirestoreDbFactory> _logger;
@@ -20,11 +20,11 @@ public sealed class FirestoreDbFactory
     public FirestoreDbFactory(IConfiguration config, ILogger<FirestoreDbFactory> logger)
     {
         _logger = logger;
-        ProjectId = (Environment.GetEnvironmentVariable("FIREBASE_PROJECT_ID")
-            ?? config["Firebase:ProjectId"]
+        ProjectId = (Environment.GetEnvironmentVariable("FIRESTORE_PROJECT_ID")
+            ?? config["Firestore:ProjectId"]
             ?? DefaultProjectId).Trim();
         DatabaseId = (Environment.GetEnvironmentVariable("FIRESTORE_DATABASE_ID")
-            ?? config["Firebase:FirestoreDatabaseId"]
+            ?? config["Firestore:DatabaseId"]
             ?? DefaultDatabaseId).Trim();
 
         _lazyDb = new Lazy<FirestoreDb?>(() =>

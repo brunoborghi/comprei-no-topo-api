@@ -158,12 +158,19 @@ A solução `CompreiNoTopo.sln` segue Clean Architecture estrita:
 - `src/CompreiNoTopo.Api` — Minimal APIs modularizadas sob `/api/v1/*` com aliases retrocompatíveis `/api/*`.
 - `tests/CompreiNoTopo.Tests` — Testes unitários xUnit (`dotnet test CompreiNoTopo.sln`).
 
-### Permissão Cross-Project para o Cloud Run ler/gravar o Firestore (`manifest-camera-vlhpf`)
+### Provisionar Firestore Nativo no projeto `comprei-no-topo-api` (us-west2)
 
-Execute uma única vez no PowerShell para permitir que o Cloud Run (`comprei-no-topo-api`) acesse o Firestore nomeado em `manifest-camera-vlhpf` via ADC (sem chaves JSON):
+Execute uma única vez no PowerShell (o Cloud Run acessa nativamente via ADC no mesmo projeto, sem IAM cross-project e sem chaves JSON):
 
 ```powershell
-gcloud projects add-iam-policy-binding manifest-camera-vlhpf `
+gcloud services enable firestore.googleapis.com --project=comprei-no-topo-api
+
+gcloud firestore databases create `
+  --project=comprei-no-topo-api `
+  --location=us-west2 `
+  --type=firestore-native
+
+gcloud projects add-iam-policy-binding comprei-no-topo-api `
   --member="serviceAccount:213953763714-compute@developer.gserviceaccount.com" `
   --role="roles/datastore.user"
 ```

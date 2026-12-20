@@ -58,7 +58,8 @@ jobs:
           flags: '--allow-unauthenticated'
           env_vars: |
             FIREBASE_PROJECT_ID=${{ vars.FIREBASE_PROJECT_ID || 'manifest-camera-vlhpf' }}
-            FIRESTORE_DATABASE_ID=${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-compreinotopo-d38a7977-39d6-49f9-a2bb-429b57ab36c8' }}
+            FIRESTORE_PROJECT_ID=${{ vars.FIRESTORE_PROJECT_ID || 'comprei-no-topo-api' }}
+            FIRESTORE_DATABASE_ID=${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
             ALLOWED_EMAILS=${{ secrets.ALLOWED_EMAILS }}
             ADMIN_EMAILS=${{ secrets.ADMIN_EMAILS }}
             FIREBASE_WEB_API_KEY=${{ vars.FIREBASE_WEB_API_KEY }}
