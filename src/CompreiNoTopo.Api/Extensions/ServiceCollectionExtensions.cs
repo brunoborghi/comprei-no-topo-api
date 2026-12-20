@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
         var oauthService = new OAuthPkceService(config);
         services.AddSingleton(oauthService);
         services.AddSingleton<MarketProxyService>();
+        services.AddSingleton<ILiveQuoteProvider>(sp => sp.GetRequiredService<MarketProxyService>());
         services.AddSingleton<NewsAndLogoService>();
         services.AddSingleton<GeminiAiService>();
         services.AddSingleton<DadosDeMercadoService>();

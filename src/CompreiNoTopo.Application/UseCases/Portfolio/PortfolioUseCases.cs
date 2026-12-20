@@ -319,14 +319,28 @@ public sealed class ResetPortfolioUseCase(IPortfolioRepository repository)
 
 public sealed class ReconcilePortfolioUseCase(
     IPortfolioRepository repository,
-    ITreasuryPriceProvider? treasuryProvider = null)
+    ITreasuryPriceProvider? treasuryProvider = null,
+    ILiveQuoteProvider? liveQuoteProvider = null)
 {
+    private static readonly HashSet<string> NonListedClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Renda Fixa",
+        "Tesouro",
+        "Previdência / Outros"
+    };
+
     public async Task<ReconcilePortfolioResult> ExecuteAsync(string uid, CancellationToken ct)
     {
         var snapshot = await repository.GetSnapshotAsync(uid, ct);
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
+
+        if (liveQuoteProvider is not null && consolidated.Count > 0)
+        {
+            consolidated = await EnrichWithLiveQuotesAsync(consolidated, liveQuoteProvider, ct);
+        }
+
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated);
 
         await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, ct);
@@ -337,6 +351,71 @@ public sealed class ReconcilePortfolioUseCase(
             TotalBalanceBrl: summary.TotalBalanceBrl,
             TotalInvestedBrl: summary.TotalInvestedBrl,
             ReconciledAt: summary.UpdatedAt);
+    }
+
+    private static async Task<List<PortfolioAsset>> EnrichWithLiveQuotesAsync(
+        List<PortfolioAsset> assets,
+        ILiveQuoteProvider provider,
+        CancellationToken ct)
+    {
+        var listedTickers = assets
+            .Where(a => !NonListedClasses.Contains(a.AssetClass))
+            .Select(a => a.Ticker.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (listedTickers.Count == 0) return assets;
+
+        var quotes = new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var requestList = listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var chunk in requestList.Chunk(25))
+            {
+                var batch = await provider.GetQuotesAsync(chunk, ct);
+                foreach (var kv in batch)
+                {
+                    quotes[kv.Key] = kv.Value;
+                }
+            }
+        }
+        catch
+        {
+            return assets;
+        }
+
+        var usdBrl = quotes.TryGetValue("USDBRL=X", out var fxQuote) && fxQuote.Price > 0
+            ? fxQuote.Price
+            : 5.72;
+
+        var enriched = new List<PortfolioAsset>(assets.Count);
+        foreach (var asset in assets)
+        {
+            if (NonListedClasses.Contains(asset.AssetClass) ||
+                !quotes.TryGetValue(asset.Ticker, out var q) ||
+                q.Price <= 0)
+            {
+                enriched.Add(asset);
+                continue;
+            }
+
+            var isCryptoInBrl = asset.AssetClass.Equals("Cripto", StringComparison.OrdinalIgnoreCase) &&
+                                asset.Currency.Equals("BRL", StringComparison.OrdinalIgnoreCase) &&
+                                q.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase);
+
+            var unitPrice = isCryptoInBrl ? q.Price * usdBrl : q.Price;
+            var fxRate = asset.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase) ? usdBrl : 1.0;
+            var balanceBrl = Math.Round(asset.Quantity * unitPrice * fxRate, 2);
+
+            enriched.Add(asset with
+            {
+                CurrentPrice = Math.Round(unitPrice, 4),
+                FxRate = fxRate,
+                BalanceBrl = balanceBrl
+            });
+        }
+
+        return enriched.OrderByDescending(a => a.BalanceBrl).ToList();
     }
 }
 

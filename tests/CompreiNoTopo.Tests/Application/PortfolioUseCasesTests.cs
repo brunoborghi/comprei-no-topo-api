@@ -155,6 +155,39 @@ public sealed class PortfolioUseCasesTests
         Assert.Equal(82058.66, repo.Summary!.TotalBalanceBrl, precision: 2);
     }
 
+    [Fact]
+    public async Task Reconcile_EnrichesListedAssetsAndConvertsCryptoUsdToBrl()
+    {
+        var repo = new FakePortfolioRepository();
+        repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2024-09-30", "Negociação", "Compra", "BTC", "Cripto", 0.00028692, 352397.87, 101.11, 0, "Confirmado", "", Currency: "BRL"));
+        repo.Transactions.Add(new PortfolioTransaction("tx2", "uid-1", "2024-10-01", "Negociação", "Compra", "ROXO34", "BDRs", 1, 6.10, 6.10, 0, "Confirmado", "", Currency: "BRL"));
+
+        var quoteProvider = new FakeLiveQuoteProvider(new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["BTC"] = new("BTC", 50000.0, -2.0, "USD", "yahoo", "2026-12-20T00:00:00Z"),
+            ["ROXO34"] = new("ROXO34", 12.22, 1.5, "BRL", "yahoo", "2026-12-20T00:00:00Z"),
+            ["USDBRL=X"] = new("USDBRL=X", 5.50, 0.1, "BRL", "yahoo", "2026-12-20T00:00:00Z")
+        });
+
+        var reconcile = new ReconcilePortfolioUseCase(repo, null, quoteProvider);
+        await reconcile.ExecuteAsync("uid-1", CancellationToken.None);
+
+        var btc = repo.Assets.Single(a => a.Ticker == "BTC");
+        Assert.Equal("Cripto", btc.AssetClass);
+        Assert.Equal(275000.0, btc.CurrentPrice, precision: 2);
+        Assert.Equal(78.90, btc.BalanceBrl, precision: 2);
+
+        var roxo = repo.Assets.Single(a => a.Ticker == "ROXO34");
+        Assert.Equal("BDRs", roxo.AssetClass);
+        Assert.Equal(12.22, roxo.BalanceBrl, precision: 2);
+    }
+
+    private sealed class FakeLiveQuoteProvider(Dictionary<string, LiveQuoteEntry> quotes) : ILiveQuoteProvider
+    {
+        public Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct) =>
+            Task.FromResult(quotes);
+    }
+
     private sealed class FakePortfolioRepository : IPortfolioRepository
     {
         public bool IsConfigured => true;

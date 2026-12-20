@@ -8,7 +8,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace CompreiNoTopo.Infrastructure.Market;
 
-public sealed partial class MarketProxyService
+public sealed partial class MarketProxyService : ILiveQuoteProvider
 {
     private static readonly string[] YahooHosts =
     [
