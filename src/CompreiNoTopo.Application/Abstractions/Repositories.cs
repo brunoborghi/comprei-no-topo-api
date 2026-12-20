@@ -24,7 +24,22 @@ public interface IPortfolioRepository
         IReadOnlyList<PortfolioTransaction> newTransactions,
         IReadOnlyList<PortfolioAsset> consolidatedAssets,
         CancellationToken ct);
+    Task SaveConsolidatedPortfolioAsync(
+        string uid,
+        IReadOnlyList<PortfolioAsset> consolidatedAssets,
+        PortfolioConsolidatedSummary summary,
+        CancellationToken ct);
+    Task SaveConsolidatedSummaryAsync(
+        string uid,
+        PortfolioConsolidatedSummary summary,
+        CancellationToken ct);
     Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(string uid, CancellationToken ct);
+}
+
+public interface ITreasuryPriceProvider
+{
+    Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct);
+    Task<(double CdiAnnualPct, double IpcaAnnualPct)> GetReferenceRatesAsync(CancellationToken ct);
 }
 
 public interface ISharedMarketRepository

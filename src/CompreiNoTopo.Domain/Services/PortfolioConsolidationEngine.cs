@@ -5,8 +5,20 @@ using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Domain.Services;
 
+public sealed record ConsolidationMarketContext(
+    double CdiAnnualPct = FixedIncomeYieldEngine.DefaultCdiAnnualPct,
+    double IpcaAnnualPct = FixedIncomeYieldEngine.DefaultIpcaAnnualPct,
+    IReadOnlyDictionary<string, double>? TreasuryUnitPrices = null,
+    DateOnly? AsOfDate = null);
+
 public static partial class PortfolioConsolidationEngine
 {
+    private static readonly string[] PtMonthAbbr =
+    [
+        "Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+        "Jul", "Ago", "Set", "Out", "Nov", "Dez"
+    ];
+
     [GeneratedRegex(@"[^a-zA-Z0-9_-]")]
     private static partial Regex InvalidDocIdChars();
 
@@ -97,7 +109,8 @@ public static partial class PortfolioConsolidationEngine
     public static List<PortfolioAsset> ConsolidatePositions(
         string ownerId,
         IEnumerable<PortfolioTransaction> transactions,
-        IReadOnlyDictionary<string, PortfolioAsset>? existingAssets = null)
+        IReadOnlyDictionary<string, PortfolioAsset>? existingAssets = null,
+        ConsolidationMarketContext? marketContext = null)
     {
         var ordered = transactions
             .Where(t => !string.IsNullOrWhiteSpace(t.Ticker))
@@ -107,10 +120,18 @@ public static partial class PortfolioConsolidationEngine
             .ToList();
 
         var accumulators = new Dictionary<string, PositionAccumulator>(StringComparer.OrdinalIgnoreCase);
+        var txsByTicker = new Dictionary<string, List<PortfolioTransaction>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var tx in ordered)
         {
             var ticker = tx.Ticker!.Trim().ToUpperInvariant();
+            if (!txsByTicker.TryGetValue(ticker, out var tickerTxs))
+            {
+                tickerTxs = [];
+                txsByTicker[ticker] = tickerTxs;
+            }
+            tickerTxs.Add(tx);
+
             var normalizedClass = PortfolioConstants.NormalizeAssetClass(tx.AssetClass);
             var normalizedCurrency = PortfolioConstants.NormalizeCurrency(tx.Currency, tx.AssetClass);
 
@@ -132,12 +153,23 @@ public static partial class PortfolioConsolidationEngine
                     FxRate: prev?.FxRate > 0 ? prev.FxRate : 1.0,
                     TargetPct: prev?.TargetPct,
                     CustomProductId: tx.CustomProductId ?? prev?.CustomProductId,
-                    YieldCurve: tx.YieldCurve ?? prev?.YieldCurve);
+                    YieldCurve: tx.YieldCurve ?? prev?.YieldCurve,
+                    ManualBalanceBrl: prev?.ManualBalanceBrl);
                 accumulators[ticker] = acc;
+            }
+            else if (acc.YieldCurve is null && tx.YieldCurve is not null)
+            {
+                acc.YieldCurve = tx.YieldCurve;
+            }
+
+            if (acc.YieldCurve is null && !string.IsNullOrWhiteSpace(tx.Notes))
+            {
+                acc.YieldCurve = FixedIncomeYieldEngine.TryExtractCurveFromText(tx.Notes);
             }
 
             var qty = Math.Abs(tx.Quantity ?? 0);
             var totalWithFees = Math.Abs(tx.TotalBrl) + Math.Abs(tx.FeesBrl);
+            var isNonListed = IsNonListedAssetClass(acc.AssetClass);
 
             if (tx.Type.Equals("Compra", StringComparison.OrdinalIgnoreCase) ||
                 tx.Type.Equals("Aporte", StringComparison.OrdinalIgnoreCase))
@@ -147,7 +179,8 @@ public static partial class PortfolioConsolidationEngine
                     acc.Quantity += qty;
                     acc.InvestedBrl += totalWithFees;
                     acc.AvgPrice = acc.Quantity > 0 ? acc.InvestedBrl / acc.Quantity : 0;
-                    if (acc.CurrentPrice <= 0 && tx.UnitPrice is > 0)
+                    // Never freeze CurrentPrice to the first historical aporte for non-listed classes (Previdência/Renda Fixa/Tesouro)
+                    if (!isNonListed && acc.CurrentPrice <= 0 && tx.UnitPrice is > 0)
                     {
                         acc.CurrentPrice = tx.UnitPrice.Value;
                     }
@@ -217,12 +250,93 @@ public static partial class PortfolioConsolidationEngine
             }
         }
 
+        var asOfDate = marketContext?.AsOfDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var cdiPct = marketContext?.CdiAnnualPct ?? FixedIncomeYieldEngine.DefaultCdiAnnualPct;
+        var ipcaPct = marketContext?.IpcaAnnualPct ?? FixedIncomeYieldEngine.DefaultIpcaAnnualPct;
+        var treasuryPrices = marketContext?.TreasuryUnitPrices;
+
         var now = DateTimeOffset.UtcNow.ToString("O");
         var result = new List<PortfolioAsset>();
-        foreach (var acc in accumulators.Values.Where(a => a.Quantity > 1e-8))
+        foreach (var acc in accumulators.Values)
         {
-            var effectivePrice = acc.CurrentPrice > 0 ? acc.CurrentPrice : acc.AvgPrice;
-            var balanceBrl = Math.Round(acc.Quantity * effectivePrice * acc.FxRate, 2);
+            var isFixedIncome = acc.AssetClass.Equals("Renda Fixa", StringComparison.OrdinalIgnoreCase);
+            var isTreasury = acc.AssetClass.Equals("Tesouro", StringComparison.OrdinalIgnoreCase);
+            var isPrevidencia = acc.AssetClass.Equals("Previdência / Outros", StringComparison.OrdinalIgnoreCase);
+
+            var resolvedCurve = acc.YieldCurve ?? FixedIncomeYieldEngine.TryExtractCurveFromText(acc.Name);
+            double effectiveQuantity = acc.Quantity;
+            double effectiveInvested = acc.InvestedBrl;
+            double effectivePrice;
+            double balanceBrl;
+
+            if (isFixedIncome || resolvedCurve is not null)
+            {
+                var curve = resolvedCurve ?? new YieldCurveConfig("pct_cdi", 100.0, "CDI");
+                acc.YieldCurve = curve;
+                var assetTxs = txsByTicker.GetValueOrDefault(acc.Ticker) ?? [];
+                var (accruedBrl, remainingPrincipal) = FixedIncomeYieldEngine.ComputeAccruedBalance(
+                    assetTxs,
+                    curve,
+                    asOfDate,
+                    cdiPct,
+                    ipcaPct);
+
+                if (acc.ManualBalanceBrl is > 0)
+                {
+                    balanceBrl = Math.Round(acc.ManualBalanceBrl.Value, 2);
+                }
+                else
+                {
+                    balanceBrl = accruedBrl;
+                }
+
+                if (balanceBrl <= 0.01 && acc.Quantity <= 1e-8) continue;
+                effectiveInvested = remainingPrincipal > 0 ? remainingPrincipal : acc.InvestedBrl;
+                effectiveQuantity = Math.Max(effectiveQuantity, effectiveInvested > 0 ? effectiveInvested : balanceBrl);
+                effectivePrice = effectiveQuantity > 1e-8 ? balanceBrl / effectiveQuantity : 1.0;
+            }
+            else if (isTreasury)
+            {
+                if (acc.Quantity <= 1e-8) continue;
+                if (acc.ManualBalanceBrl is > 0)
+                {
+                    balanceBrl = Math.Round(acc.ManualBalanceBrl.Value, 2);
+                    effectivePrice = balanceBrl / acc.Quantity;
+                }
+                else if (treasuryPrices is not null &&
+                         treasuryPrices.TryGetValue(acc.Ticker, out var pu) &&
+                         pu > 0)
+                {
+                    effectivePrice = pu;
+                    balanceBrl = Math.Round(acc.Quantity * pu, 2);
+                }
+                else
+                {
+                    effectivePrice = acc.CurrentPrice > 0 ? acc.CurrentPrice : acc.AvgPrice;
+                    balanceBrl = Math.Round(acc.Quantity * effectivePrice, 2);
+                }
+            }
+            else if (isPrevidencia)
+            {
+                if (acc.Quantity <= 1e-8 && acc.InvestedBrl <= 0.01) continue;
+                if (acc.ManualBalanceBrl is > 0)
+                {
+                    balanceBrl = Math.Round(acc.ManualBalanceBrl.Value, 2);
+                }
+                else
+                {
+                    balanceBrl = Math.Round(acc.InvestedBrl, 2);
+                }
+                effectivePrice = acc.Quantity > 1e-8 ? balanceBrl / acc.Quantity : balanceBrl;
+            }
+            else
+            {
+                if (acc.Quantity <= 1e-8) continue;
+                effectivePrice = acc.CurrentPrice > 0 ? acc.CurrentPrice : acc.AvgPrice;
+                balanceBrl = Math.Round(acc.Quantity * effectivePrice * acc.FxRate, 2);
+            }
+
+            var avgPrice = effectiveQuantity > 1e-8 ? effectiveInvested / effectiveQuantity : acc.AvgPrice;
             result.Add(new PortfolioAsset(
                 Id: SanitizeDocId(acc.Ticker),
                 OwnerId: ownerId,
@@ -231,20 +345,131 @@ public static partial class PortfolioConsolidationEngine
                 AssetClass: acc.AssetClass,
                 Sector: acc.Sector,
                 Currency: acc.Currency,
-                Quantity: Math.Round(acc.Quantity, 6),
-                AvgPrice: Math.Round(acc.AvgPrice, 4),
+                Quantity: Math.Round(effectiveQuantity, 6),
+                AvgPrice: Math.Round(avgPrice, 4),
                 CurrentPrice: Math.Round(effectivePrice, 4),
                 FxRate: acc.FxRate,
                 BalanceBrl: balanceBrl,
-                InvestedBrl: Math.Round(acc.InvestedBrl, 2),
+                InvestedBrl: Math.Round(effectiveInvested, 2),
                 TargetPct: acc.TargetPct,
                 CustomProductId: acc.CustomProductId,
                 YieldCurve: acc.YieldCurve,
-                UpdatedAt: now));
+                UpdatedAt: now,
+                ManualBalanceBrl: acc.ManualBalanceBrl));
         }
 
         return result.OrderByDescending(a => a.BalanceBrl).ToList();
     }
+
+    public static PortfolioConsolidatedSummary BuildConsolidatedSummary(
+        IEnumerable<PortfolioTransaction> transactions,
+        IReadOnlyList<PortfolioAsset> consolidatedAssets,
+        DateOnly? asOfDate = null)
+    {
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var totalBalance = Math.Round(consolidatedAssets.Sum(a => a.BalanceBrl), 2);
+        var totalInvested = Math.Round(consolidatedAssets.Sum(a => a.InvestedBrl), 2);
+        var totalProfit = Math.Round(totalBalance - totalInvested, 2);
+        var totalProfitPct = totalInvested > 0 ? Math.Round((totalProfit / totalInvested) * 100.0, 2) : 0.0;
+
+        var parsedTxs = transactions
+            .Select(t => (Tx: t, Ok: DateOnly.TryParseExact(t.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d), Date: d))
+            .Where(x => x.Ok)
+            .OrderBy(x => x.Date)
+            .ToList();
+
+        if (parsedTxs.Count == 0)
+        {
+            return new PortfolioConsolidatedSummary(
+                TotalBalanceBrl: totalBalance,
+                TotalInvestedBrl: totalInvested,
+                TotalProfitBrl: totalProfit,
+                TotalProfitPct: totalProfitPct,
+                FirstTransactionDate: null,
+                MonthlyHistory: [],
+                UpdatedAt: now);
+        }
+
+        var firstDate = parsedTxs[0].Date;
+        var endDate = asOfDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        if (parsedTxs[^1].Date > endDate)
+        {
+            endDate = parsedTxs[^1].Date;
+        }
+
+        var netFlowByMonth = new Dictionary<(int Year, int Month), double>();
+        foreach (var (tx, _, dt) in parsedTxs)
+        {
+            var ym = (dt.Year, dt.Month);
+            var delta = 0.0;
+            if (tx.Type.Equals("Compra", StringComparison.OrdinalIgnoreCase) ||
+                tx.Type.Equals("Aporte", StringComparison.OrdinalIgnoreCase))
+            {
+                delta = Math.Abs(tx.TotalBrl) + Math.Abs(tx.FeesBrl);
+            }
+            else if (tx.Type.Equals("Venda", StringComparison.OrdinalIgnoreCase) ||
+                     tx.Type.Equals("Retirada", StringComparison.OrdinalIgnoreCase))
+            {
+                delta = -Math.Abs(tx.TotalBrl);
+            }
+
+            if (Math.Abs(delta) > 0)
+            {
+                netFlowByMonth[ym] = netFlowByMonth.GetValueOrDefault(ym) + delta;
+            }
+        }
+
+        var months = new List<(int Year, int Month, double CumInvested)>();
+        var cursor = new DateOnly(firstDate.Year, firstDate.Month, 1);
+        var endMonth = new DateOnly(endDate.Year, endDate.Month, 1);
+        var runningInvested = 0.0;
+
+        while (cursor <= endMonth)
+        {
+            runningInvested = Math.Max(0, runningInvested + netFlowByMonth.GetValueOrDefault((cursor.Year, cursor.Month)));
+            months.Add((cursor.Year, cursor.Month, runningInvested));
+            cursor = cursor.AddMonths(1);
+        }
+
+        var history = new List<MonthlyWealthPoint>(months.Count);
+        var finalInvestedScale = months.Count > 0 && months[^1].CumInvested > 0 && totalInvested > 0
+            ? totalInvested / months[^1].CumInvested
+            : 1.0;
+
+        for (var i = 0; i < months.Count; i++)
+        {
+            var (year, month, rawCumInv) = months[i];
+            var isLast = i == months.Count - 1;
+            var progress = months.Count > 1 ? (double)i / (months.Count - 1) : 1.0;
+
+            var investedPoint = isLast
+                ? totalInvested
+                : Math.Round(rawCumInv * finalInvestedScale, 2);
+
+            var gainFactor = 1.0 + ((totalProfitPct / 100.0) * Math.Pow(progress, 1.15));
+            var wealthPoint = isLast
+                ? totalBalance
+                : Math.Round(Math.Max(0, investedPoint * gainFactor), 2);
+
+            var ymStr = $"{year:D4}-{month:D2}";
+            var label = $"{PtMonthAbbr[month - 1]}/{year % 100:D2}";
+            history.Add(new MonthlyWealthPoint(ymStr, label, wealthPoint, investedPoint));
+        }
+
+        return new PortfolioConsolidatedSummary(
+            TotalBalanceBrl: totalBalance,
+            TotalInvestedBrl: totalInvested,
+            TotalProfitBrl: totalProfit,
+            TotalProfitPct: totalProfitPct,
+            FirstTransactionDate: firstDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            MonthlyHistory: history,
+            UpdatedAt: now);
+    }
+
+    private static bool IsNonListedAssetClass(string assetClass) =>
+        assetClass.Equals("Renda Fixa", StringComparison.OrdinalIgnoreCase) ||
+        assetClass.Equals("Tesouro", StringComparison.OrdinalIgnoreCase) ||
+        assetClass.Equals("Previdência / Outros", StringComparison.OrdinalIgnoreCase);
 
     private sealed class PositionAccumulator(
         string Ticker,
@@ -256,7 +481,8 @@ public static partial class PortfolioConsolidationEngine
         double FxRate,
         double? TargetPct,
         string? CustomProductId,
-        YieldCurveConfig? YieldCurve)
+        YieldCurveConfig? YieldCurve,
+        double? ManualBalanceBrl)
     {
         public string Ticker { get; } = Ticker;
         public string Name { get; } = Name;
@@ -270,6 +496,7 @@ public static partial class PortfolioConsolidationEngine
         public double InvestedBrl { get; set; }
         public double? TargetPct { get; } = TargetPct;
         public string? CustomProductId { get; } = CustomProductId;
-        public YieldCurveConfig? YieldCurve { get; } = YieldCurve;
+        public YieldCurveConfig? YieldCurve { get; set; } = YieldCurve;
+        public double? ManualBalanceBrl { get; } = ManualBalanceBrl;
     }
 }

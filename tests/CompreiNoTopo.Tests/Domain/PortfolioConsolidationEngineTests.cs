@@ -136,4 +136,72 @@ public sealed class PortfolioConsolidationEngineTests
         var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
         Assert.Empty(assets);
     }
+
+    [Fact]
+    public void ConsolidatePositions_PrevidenciaNeverFreezesFirstAportePriceAndPreservesManualBalance()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2020-09-30", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 402.94, 402.94, 0, "Confirmado", ""),
+            new("tx2", "uid-1", "2026-12-15", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 2733.68, 2733.68, 0, "Confirmado", "")
+        };
+
+        var withoutManual = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var prev = Assert.Single(withoutManual);
+        Assert.Equal(3136.62, prev.InvestedBrl, precision: 2);
+        Assert.Equal(3136.62, prev.BalanceBrl, precision: 2);
+
+        var existingWithManual = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PREV-IFM-B3"] = prev with { ManualBalanceBrl = 82058.66 }
+        };
+        var withManual = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, existingWithManual);
+        Assert.Equal(82058.66, Assert.Single(withManual).BalanceBrl, precision: 2);
+    }
+
+    [Fact]
+    public void ConsolidatePositions_AppliesFixedIncomeCdiCurveAndTreasurySecondaryMarketPu()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2025-01-02", "Negociação", "Compra", "RDB-NU-TURBOUV", "Renda Fixa", 10000, 1, 10000, 0, "Confirmado", "", YieldCurve: new YieldCurveConfig("pct_cdi", 120, "CDI")),
+            new("tx2", "uid-1", "2025-06-01", "Negociação", "Compra", "TESOURO-IPCA45", "Tesouro Direto", 11.87, 1100, 13057, 0, "Confirmado", "")
+        };
+
+        var ctx = new ConsolidationMarketContext(
+            CdiAnnualPct: 12.0,
+            IpcaAnnualPct: 4.5,
+            TreasuryUnitPrices: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["TESOURO-IPCA45"] = 1345.46
+            },
+            AsOfDate: new DateOnly(2026, 1, 2));
+
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, null, ctx);
+        var rdb = assets.Single(a => a.Ticker == "RDB-NU-TURBOUV");
+        Assert.True(rdb.BalanceBrl > 11300.0, $"Expected > 11300 for 120% CDI over 1y, got {rdb.BalanceBrl}");
+        Assert.Equal(120, rdb.YieldCurve?.RateValue);
+
+        var tesouro = assets.Single(a => a.Ticker == "TESOURO-IPCA45");
+        Assert.Equal(1345.46, tesouro.CurrentPrice, precision: 2);
+        Assert.Equal(15970.61, tesouro.BalanceBrl, precision: 2);
+    }
+
+    [Fact]
+    public void BuildConsolidatedSummary_GeneratesMonthlyHistoryFromFirstTransactionIn2020()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2020-04-01", "Negociação", "Compra", "ITUB4", "Ações BR", 100, 20, 2000, 0, "Confirmado", ""),
+            new("tx2", "uid-1", "2026-12-01", "Negociação", "Compra", "ITUB4", "Ações BR", 100, 40, 4000, 0, "Confirmado", "")
+        };
+
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, assets, new DateOnly(2026, 12, 20));
+
+        Assert.Equal("2020-04-01", summary.FirstTransactionDate);
+        Assert.Equal("2020-04", summary.MonthlyHistory.First().Month);
+        Assert.Equal("2026-12", summary.MonthlyHistory.Last().Month);
+        Assert.True(summary.MonthlyHistory.Count >= 81);
+    }
 }

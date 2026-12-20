@@ -22,7 +22,8 @@ public sealed record PortfolioAsset(
     double? TargetPct = null,
     string? CustomProductId = null,
     YieldCurveConfig? YieldCurve = null,
-    string? UpdatedAt = null);
+    string? UpdatedAt = null,
+    double? ManualBalanceBrl = null);
 
 public sealed record PortfolioTransaction(
     string Id,
@@ -83,6 +84,21 @@ public sealed record CorporateEventOverride(
     double? TaxRatePct,
     string Notes);
 
+public sealed record MonthlyWealthPoint(
+    string Month,
+    string Label,
+    double WealthBrl,
+    double InvestedBrl);
+
+public sealed record PortfolioConsolidatedSummary(
+    double TotalBalanceBrl,
+    double TotalInvestedBrl,
+    double TotalProfitBrl,
+    double TotalProfitPct,
+    string? FirstTransactionDate,
+    List<MonthlyWealthPoint> MonthlyHistory,
+    string UpdatedAt);
+
 public sealed record PortfolioSnapshot(
     string OwnerId,
     List<PortfolioAsset> Assets,
@@ -91,7 +107,8 @@ public sealed record PortfolioSnapshot(
     List<PriceAlert> PriceAlerts,
     List<CorporateEventOverride> CorporateEventOverrides,
     Dictionary<string, double> ClassTargets,
-    string ExportedAt);
+    string ExportedAt,
+    PortfolioConsolidatedSummary? ConsolidatedSummary = null);
 
 public sealed record SharedMarketSnapshot(
     string SnapshotKey,

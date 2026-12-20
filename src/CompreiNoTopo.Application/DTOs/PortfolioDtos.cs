@@ -62,3 +62,15 @@ public sealed record UpsertCatalogEntryRequest(
     string AssetClass,
     string Sector,
     string Currency);
+
+public sealed record UpdateAssetValuationRequest(
+    double? ManualBalanceBrl = null,
+    YieldCurveConfig? YieldCurve = null,
+    string? Name = null);
+
+public sealed record ReconcilePortfolioResult(
+    int ConsolidatedAssetsCount,
+    int MonthlyHistoryPoints,
+    double TotalBalanceBrl,
+    double TotalInvestedBrl,
+    string ReconciledAt);

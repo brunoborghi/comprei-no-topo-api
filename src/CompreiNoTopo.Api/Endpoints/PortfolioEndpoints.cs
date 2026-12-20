@@ -60,6 +60,16 @@ public static class PortfolioEndpoints
                 var (ok, err, data) = await useCase.ExecuteAsync(GetUid(user), body, ct);
                 return ok ? Results.Ok(data) : Results.BadRequest(new { error = err });
             }));
+
+        group.MapPost("/reconcile", async (ClaimsPrincipal user, ReconcilePortfolioUseCase useCase, CancellationToken ct) =>
+            await ExecuteSafeAsync(async () => Results.Ok(await useCase.ExecuteAsync(GetUid(user), ct))));
+
+        group.MapPut("/assets/{ticker}/valuation", async (string ticker, ClaimsPrincipal user, UpdateAssetValuationRequest body, UpdateAssetValuationUseCase useCase, CancellationToken ct) =>
+            await ExecuteSafeAsync(async () =>
+            {
+                var (ok, err, asset) = await useCase.ExecuteAsync(GetUid(user), ticker, body, ct);
+                return ok ? Results.Ok(new { updated = true, asset }) : Results.BadRequest(new { error = err });
+            }));
     }
 
     private static string GetUid(ClaimsPrincipal user) =>

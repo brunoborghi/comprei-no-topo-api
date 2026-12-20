@@ -23,8 +23,9 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         var productsTask = userDocRef.Collection("customProducts").Limit(100).GetSnapshotAsync(ct);
         var alertsTask = userDocRef.Collection("priceAlerts").Limit(100).GetSnapshotAsync(ct);
         var overridesTask = userDocRef.Collection("corporateEventOverrides").Limit(200).GetSnapshotAsync(ct);
+        var summaryTask = userDocRef.Collection("consolidated").Document("summary").GetSnapshotAsync(ct);
 
-        await Task.WhenAll(userSnapTask, assetsTask, txsTask, productsTask, alertsTask, overridesTask);
+        await Task.WhenAll(userSnapTask, assetsTask, txsTask, productsTask, alertsTask, overridesTask, summaryTask);
 
         var classTargets = new Dictionary<string, double>(StringComparer.Ordinal);
         if (userSnapTask.Result.Exists && userSnapTask.Result.TryGetValue<Dictionary<string, object>>("classTargets", out var rawTargets) && rawTargets is not null)
@@ -65,6 +66,10 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             .Cast<CorporateEventOverride>()
             .ToList();
 
+        var consolidatedSummary = summaryTask.Result.Exists
+            ? MapConsolidatedSummary(summaryTask.Result)
+            : null;
+
         return new PortfolioSnapshot(
             OwnerId: uid,
             Assets: assets,
@@ -73,7 +78,8 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             PriceAlerts: priceAlerts,
             CorporateEventOverrides: overrides,
             ClassTargets: classTargets,
-            ExportedAt: DateTimeOffset.UtcNow.ToString("O"));
+            ExportedAt: DateTimeOffset.UtcNow.ToString("O"),
+            ConsolidatedSummary: consolidatedSummary);
     }
 
     public async Task SaveTransactionAndAssetsAsync(
@@ -156,11 +162,37 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         await assetBatch.CommitAsync(ct);
     }
 
+    public async Task SaveConsolidatedPortfolioAsync(
+        string uid,
+        IReadOnlyList<PortfolioAsset> consolidatedAssets,
+        PortfolioConsolidatedSummary summary,
+        CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var userDocRef = UserDoc(db, uid);
+        var batch = db.StartBatch();
+        await SyncAssetsInBatchAsync(userDocRef, consolidatedAssets, uid, batch, ct);
+        var summaryRef = userDocRef.Collection("consolidated").Document("summary");
+        batch.Set(summaryRef, ToFirestoreConsolidatedSummary(summary, uid), SetOptions.MergeAll);
+        await batch.CommitAsync(ct);
+    }
+
+    public async Task SaveConsolidatedSummaryAsync(
+        string uid,
+        PortfolioConsolidatedSummary summary,
+        CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var userDocRef = UserDoc(db, uid);
+        var summaryRef = userDocRef.Collection("consolidated").Document("summary");
+        await summaryRef.SetAsync(ToFirestoreConsolidatedSummary(summary, uid), SetOptions.MergeAll, ct);
+    }
+
     public async Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(string uid, CancellationToken ct)
     {
         var db = factory.GetRequiredDb();
         var userDocRef = UserDoc(db, uid);
-        var collections = new[] { "assets", "transactions", "customProducts", "corporateEventOverrides" };
+        var collections = new[] { "assets", "transactions", "customProducts", "corporateEventOverrides", "consolidated" };
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
 
         foreach (var colName in collections)
@@ -236,13 +268,17 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         };
         if (a.TargetPct.HasValue) map["targetPct"] = a.TargetPct.Value;
         if (!string.IsNullOrWhiteSpace(a.CustomProductId)) map["customProductId"] = a.CustomProductId;
+        if (a.ManualBalanceBrl.HasValue) map["manualBalanceBrl"] = a.ManualBalanceBrl.Value;
         if (a.YieldCurve is not null)
         {
-            map["yieldCurve"] = new Dictionary<string, object>
+            var curveMap = new Dictionary<string, object>
             {
                 ["curveType"] = a.YieldCurve.CurveType,
                 ["rateValue"] = a.YieldCurve.RateValue
             };
+            if (!string.IsNullOrWhiteSpace(a.YieldCurve.Benchmark))
+                curveMap["benchmark"] = a.YieldCurve.Benchmark;
+            map["yieldCurve"] = curveMap;
         }
         return map;
     }
@@ -270,6 +306,40 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         if (!string.IsNullOrWhiteSpace(t.CustomProductId)) map["customProductId"] = t.CustomProductId;
         if (!string.IsNullOrWhiteSpace(t.ExternalId)) map["externalId"] = t.ExternalId;
         if (t.EventFactor.HasValue) map["eventFactor"] = t.EventFactor.Value;
+        if (t.YieldCurve is not null)
+        {
+            var curveMap = new Dictionary<string, object>
+            {
+                ["curveType"] = t.YieldCurve.CurveType,
+                ["rateValue"] = t.YieldCurve.RateValue
+            };
+            if (!string.IsNullOrWhiteSpace(t.YieldCurve.Benchmark))
+                curveMap["benchmark"] = t.YieldCurve.Benchmark;
+            map["yieldCurve"] = curveMap;
+        }
+        return map;
+    }
+
+    private static Dictionary<string, object> ToFirestoreConsolidatedSummary(PortfolioConsolidatedSummary s, string uid)
+    {
+        var map = new Dictionary<string, object>
+        {
+            ["ownerId"] = uid,
+            ["totalBalanceBrl"] = s.TotalBalanceBrl,
+            ["totalInvestedBrl"] = s.TotalInvestedBrl,
+            ["totalProfitBrl"] = s.TotalProfitBrl,
+            ["totalProfitPct"] = s.TotalProfitPct,
+            ["monthlyHistory"] = s.MonthlyHistory.Select(p => new Dictionary<string, object>
+            {
+                ["month"] = p.Month,
+                ["label"] = p.Label,
+                ["wealthBrl"] = p.WealthBrl,
+                ["investedBrl"] = p.InvestedBrl
+            }).ToList(),
+            ["updatedAt"] = FieldValue.ServerTimestamp
+        };
+        if (!string.IsNullOrWhiteSpace(s.FirstTransactionDate))
+            map["firstTransactionDate"] = s.FirstTransactionDate;
         return map;
     }
 
@@ -295,8 +365,9 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             InvestedBrl: GetDouble(data, "investedBrl"),
             TargetPct: GetNullableDouble(data, "targetPct"),
             CustomProductId: GetNullableString(data, "customProductId"),
-            YieldCurve: null,
-            UpdatedAt: GetTimestampIso(data, "updatedAt"));
+            YieldCurve: MapYieldCurve(data),
+            UpdatedAt: GetTimestampIso(data, "updatedAt"),
+            ManualBalanceBrl: GetNullableDouble(data, "manualBalanceBrl"));
     }
 
     private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid)
@@ -321,12 +392,54 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             Status: GetString(data, "status", "Confirmado"),
             Notes: GetString(data, "notes"),
             CustomProductId: GetNullableString(data, "customProductId"),
-            YieldCurve: null,
+            YieldCurve: MapYieldCurve(data),
             CreatedAt: GetTimestampIso(data, "createdAt"),
             UpdatedAt: GetTimestampIso(data, "updatedAt"),
             Currency: GetString(data, "currency", "BRL"),
             ExternalId: GetNullableString(data, "externalId"),
             EventFactor: GetNullableDouble(data, "eventFactor"));
+    }
+
+    private static YieldCurveConfig? MapYieldCurve(Dictionary<string, object> data)
+    {
+        if (!data.TryGetValue("yieldCurve", out var raw) || raw is not Dictionary<string, object> map)
+            return null;
+        var curveType = GetString(map, "curveType");
+        var rateValue = GetDouble(map, "rateValue");
+        if (string.IsNullOrWhiteSpace(curveType) || rateValue <= 0) return null;
+        return new YieldCurveConfig(curveType, rateValue, GetNullableString(map, "benchmark"));
+    }
+
+    private static PortfolioConsolidatedSummary? MapConsolidatedSummary(DocumentSnapshot doc)
+    {
+        var data = doc.ToDictionary();
+        var history = new List<MonthlyWealthPoint>();
+        if (data.TryGetValue("monthlyHistory", out var rawList) && rawList is IEnumerable<object> items)
+        {
+            foreach (var item in items)
+            {
+                if (item is Dictionary<string, object> m)
+                {
+                    var month = GetString(m, "month");
+                    var label = GetString(m, "label");
+                    if (string.IsNullOrWhiteSpace(month)) continue;
+                    history.Add(new MonthlyWealthPoint(
+                        Month: month,
+                        Label: string.IsNullOrWhiteSpace(label) ? month : label,
+                        WealthBrl: GetDouble(m, "wealthBrl"),
+                        InvestedBrl: GetDouble(m, "investedBrl")));
+                }
+            }
+        }
+
+        return new PortfolioConsolidatedSummary(
+            TotalBalanceBrl: GetDouble(data, "totalBalanceBrl"),
+            TotalInvestedBrl: GetDouble(data, "totalInvestedBrl"),
+            TotalProfitBrl: GetDouble(data, "totalProfitBrl"),
+            TotalProfitPct: GetDouble(data, "totalProfitPct"),
+            FirstTransactionDate: GetNullableString(data, "firstTransactionDate"),
+            MonthlyHistory: history,
+            UpdatedAt: GetTimestampIso(data, "updatedAt") ?? DateTimeOffset.UtcNow.ToString("O"));
     }
 
     private static CustomProduct? MapCustomProduct(DocumentSnapshot doc, string uid)

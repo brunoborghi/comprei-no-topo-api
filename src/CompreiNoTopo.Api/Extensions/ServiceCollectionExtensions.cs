@@ -26,6 +26,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<NewsAndLogoService>();
         services.AddSingleton<GeminiAiService>();
         services.AddSingleton<DadosDeMercadoService>();
+        services.AddSingleton<ITreasuryPriceProvider, TreasuryPriceService>();
 
         // Firestore Persistence (Named Database via ADC)
         services.AddSingleton<FirestoreDbFactory>();
@@ -40,6 +41,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ImportPortfolioUseCase>();
         services.AddScoped<ExportPortfolioUseCase>();
         services.AddScoped<ResetPortfolioUseCase>();
+        services.AddScoped<ReconcilePortfolioUseCase>();
+        services.AddScoped<UpdateAssetValuationUseCase>();
 
         // Upstream HTTP Clients
         services.AddHttpClient("MarketUpstream", client =>
