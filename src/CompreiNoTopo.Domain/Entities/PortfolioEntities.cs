@@ -41,7 +41,10 @@ public sealed record PortfolioTransaction(
     string? CustomProductId = null,
     YieldCurveConfig? YieldCurve = null,
     string? CreatedAt = null,
-    string? UpdatedAt = null);
+    string? UpdatedAt = null,
+    string Currency = "BRL",
+    string? ExternalId = null,
+    double? EventFactor = null);
 
 public sealed record CustomProduct(
     string Id,

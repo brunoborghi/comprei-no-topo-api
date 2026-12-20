@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Domain.Services;
 
@@ -22,6 +23,11 @@ public static partial class PortfolioConsolidationEngine
 
     public static string BuildDeduplicationKey(PortfolioTransaction tx)
     {
+        if (!string.IsNullOrWhiteSpace(tx.ExternalId))
+        {
+            return $"ext:{tx.ExternalId.Trim().ToLowerInvariant()}";
+        }
+
         var ticker = (tx.Ticker ?? string.Empty).Trim().ToUpperInvariant();
         var qty = Math.Round(tx.Quantity ?? 0, 6).ToString("0.######", CultureInfo.InvariantCulture);
         var price = Math.Round(tx.UnitPrice ?? 0, 4).ToString("0.####", CultureInfo.InvariantCulture);
@@ -33,29 +39,60 @@ public static partial class PortfolioConsolidationEngine
         IEnumerable<PortfolioTransaction> existing,
         IEnumerable<PortfolioTransaction> incoming)
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenExternalIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var existingCompositeCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var tx in existing)
         {
-            seen.Add(BuildDeduplicationKey(tx));
+            var key = BuildDeduplicationKey(tx);
+            if (!string.IsNullOrWhiteSpace(tx.ExternalId))
+            {
+                seenExternalIds.Add(key);
+            }
+            else
+            {
+                existingCompositeCounts[key] = existingCompositeCounts.TryGetValue(key, out var count) ? count + 1 : 1;
+            }
         }
 
         var newItems = new List<PortfolioTransaction>();
         var skipped = 0;
+
         foreach (var tx in incoming)
         {
             var key = BuildDeduplicationKey(tx);
-            if (seen.Add(key))
+            if (!string.IsNullOrWhiteSpace(tx.ExternalId))
             {
-                newItems.Add(tx);
+                if (seenExternalIds.Add(key))
+                {
+                    newItems.Add(tx);
+                }
+                else
+                {
+                    skipped++;
+                }
+            }
+            else if (existingCompositeCounts.TryGetValue(key, out var remaining) && remaining > 0)
+            {
+                existingCompositeCounts[key] = remaining - 1;
+                skipped++;
             }
             else
             {
-                skipped++;
+                newItems.Add(tx);
             }
         }
 
         return (newItems, skipped);
     }
+
+    private static int GetSameDaySortRank(string type) => type.Trim().ToLowerInvariant() switch
+    {
+        "compra" or "aporte" => 0,
+        "bonificação" or "bonificacao" or "desdobramento" or "grupamento" => 1,
+        "venda" or "retirada" => 2,
+        _ => 3
+    };
 
     public static List<PortfolioAsset> ConsolidatePositions(
         string ownerId,
@@ -65,6 +102,7 @@ public static partial class PortfolioConsolidationEngine
         var ordered = transactions
             .Where(t => !string.IsNullOrWhiteSpace(t.Ticker))
             .OrderBy(t => t.Date, StringComparer.Ordinal)
+            .ThenBy(t => GetSameDaySortRank(t.Type))
             .ThenBy(t => t.CreatedAt ?? string.Empty, StringComparer.Ordinal)
             .ToList();
 
@@ -73,16 +111,23 @@ public static partial class PortfolioConsolidationEngine
         foreach (var tx in ordered)
         {
             var ticker = tx.Ticker!.Trim().ToUpperInvariant();
+            var normalizedClass = PortfolioConstants.NormalizeAssetClass(tx.AssetClass);
+            var normalizedCurrency = PortfolioConstants.NormalizeCurrency(tx.Currency, tx.AssetClass);
+
             if (!accumulators.TryGetValue(ticker, out var acc))
             {
                 PortfolioAsset? prev = null;
                 existingAssets?.TryGetValue(ticker, out prev);
+                var resolvedCurrency = !string.IsNullOrWhiteSpace(tx.Currency)
+                    ? normalizedCurrency
+                    : (prev?.Currency ?? normalizedCurrency);
+
                 acc = new PositionAccumulator(
                     Ticker: ticker,
                     Name: prev?.Name ?? ticker,
-                    AssetClass: string.IsNullOrWhiteSpace(tx.AssetClass) ? (prev?.AssetClass ?? "Ações BR") : tx.AssetClass,
+                    AssetClass: string.IsNullOrWhiteSpace(tx.AssetClass) ? (prev?.AssetClass ?? "Ações BR") : normalizedClass,
                     Sector: prev?.Sector ?? "Outros",
-                    Currency: prev?.Currency ?? (tx.AssetClass.Equals("Stocks EUA", StringComparison.OrdinalIgnoreCase) ? "USD" : "BRL"),
+                    Currency: resolvedCurrency,
                     CurrentPrice: prev?.CurrentPrice ?? 0,
                     FxRate: prev?.FxRate > 0 ? prev.FxRate : 1.0,
                     TargetPct: prev?.TargetPct,
@@ -118,6 +163,56 @@ public static partial class PortfolioConsolidationEngine
                     acc.Quantity = Math.Max(0, acc.Quantity - soldQty);
                     acc.InvestedBrl = acc.Quantity <= 1e-8 ? 0 : acc.InvestedBrl * proportionRemaining;
                     acc.AvgPrice = acc.Quantity <= 1e-8 ? 0 : acc.InvestedBrl / acc.Quantity;
+                }
+            }
+            else if (tx.Type.Equals("Desdobramento", StringComparison.OrdinalIgnoreCase))
+            {
+                if (acc.Quantity > 0)
+                {
+                    if (tx.EventFactor is > 0)
+                    {
+                        acc.Quantity *= tx.EventFactor.Value;
+                    }
+                    else if (qty > 0)
+                    {
+                        acc.Quantity += qty;
+                    }
+
+                    acc.AvgPrice = acc.Quantity > 1e-8 ? acc.InvestedBrl / acc.Quantity : 0;
+                }
+            }
+            else if (tx.Type.Equals("Grupamento", StringComparison.OrdinalIgnoreCase))
+            {
+                if (acc.Quantity > 0)
+                {
+                    if (tx.EventFactor is > 0 and < 1)
+                    {
+                        acc.Quantity *= tx.EventFactor.Value;
+                    }
+                    else if (tx.EventFactor is > 1)
+                    {
+                        acc.Quantity /= tx.EventFactor.Value;
+                    }
+                    else if (qty > 0)
+                    {
+                        acc.Quantity = Math.Max(0, acc.Quantity - qty);
+                    }
+
+                    acc.AvgPrice = acc.Quantity > 1e-8 ? acc.InvestedBrl / acc.Quantity : 0;
+                }
+            }
+            else if (tx.Type.Equals("Bonificação", StringComparison.OrdinalIgnoreCase) ||
+                     tx.Type.Equals("Bonificacao", StringComparison.OrdinalIgnoreCase))
+            {
+                if (qty > 0)
+                {
+                    acc.Quantity += qty;
+                    if (totalWithFees > 0)
+                    {
+                        acc.InvestedBrl += totalWithFees;
+                    }
+
+                    acc.AvgPrice = acc.Quantity > 1e-8 ? acc.InvestedBrl / acc.Quantity : 0;
                 }
             }
         }
