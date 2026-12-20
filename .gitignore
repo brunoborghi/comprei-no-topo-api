@@ -1,0 +1,35 @@
+# .NET / C#
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+.idea/
+*.nupkg
+*.snupkg
+
+# Test results & coverage
+TestResults/
+coverage/
+*.trx
+*.coverage
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+appsettings.Development.json
+*.pfx
+*.key
+*.pem
+*service-account*.json
+
+# OS files
+.DS_Store
+Thumbs.db

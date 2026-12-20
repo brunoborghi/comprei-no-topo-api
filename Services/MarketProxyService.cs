@@ -1,0 +1,1072 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using CompreiNoTopo.Api.Models;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace CompreiNoTopo.Api.Services;
+
+public sealed partial class MarketProxyService
+{
+    private static readonly string[] YahooHosts =
+    [
+        "https://query1.finance.yahoo.com",
+        "https://query2.finance.yahoo.com"
+    ];
+
+    private static readonly HashSet<string> FreeBrapiTickers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PETR4", "VALE3", "ITUB4", "MGLU3"
+    };
+
+    private static readonly string[] NonExchangePrefixes =
+    [
+        "TD-", "CDB-", "LCI-", "LCA-", "LFT", "NTN", "LTN", "VGBL", "PGBL", "PREV", "CRI-", "CRA-"
+    ];
+
+    private static readonly HashSet<string> CryptoBaseTickers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "LTC", "DOT", "MATIC", "POL", "TRX", "UNI"
+    };
+
+    private static readonly HashSet<string> KnownB3Etfs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BOVA11", "IVVB11", "SMAL11", "HASH11", "DIVO11", "IMAB11", "NASD11", "SPXI11", "GOLD11",
+        "B5P211", "XFIX11", "FIXA11", "LFTS11", "QBTC11", "QETH11", "WRLD11", "NDIV11", "IRFM11",
+        "TECK11", "MATB11", "FIND11", "BRAX11", "PIBB11", "SMALL11", "GOVE11", "ECOO11", "EURP11",
+        "XINA11", "ACWI11", "SVAL11", "BOVV11", "BOVB11", "BBSD11", "DEFI11", "WEB311"
+    };
+
+    public static readonly HashSet<string> AllowedRanges = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "ytd"
+    };
+
+    public static readonly HashSet<string> AllowedEventRanges = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "1y", "2y", "5y", "10y", "max"
+    };
+
+    public static readonly HashSet<string> AllowedIntervals = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "1m", "2m", "5m", "15m", "30m", "60m", "1h", "1d", "1wk", "1mo"
+    };
+
+    private static readonly HashSet<string> IntradayIntervals = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "1m", "2m", "5m", "15m", "30m", "60m", "1h"
+    };
+
+    private static readonly List<SearchResultItem> GlobalDiscoveryPresets =
+    [
+        new("AAPL", "AAPL", "Apple Inc.", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Tecnologia"),
+        new("MSFT", "MSFT", "Microsoft Corporation", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Tecnologia"),
+        new("NVDA", "NVDA", "NVIDIA Corporation", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Semicondutores"),
+        new("GOOGL", "GOOGL", "Alphabet Inc.", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Tecnologia"),
+        new("AMZN", "AMZN", "Amazon.com Inc.", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Consumo & Cloud"),
+        new("META", "META", "Meta Platforms Inc.", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Tecnologia"),
+        new("VOO", "VOO", "Vanguard S&P 500 ETF", "NYSE Arca", "ETF", "ETFs", "USD", "Índice S&P 500"),
+        new("SCHD", "SCHD", "Schwab US Dividend Equity ETF", "NYSE Arca", "ETF", "ETFs", "USD", "Dividendos EUA"),
+        new("QQQ", "QQQ", "Invesco QQQ Trust (Nasdaq-100)", "NASDAQ", "ETF", "ETFs", "USD", "Índice Nasdaq-100"),
+        new("O", "O", "Realty Income Corporation", "NYSE", "EQUITY", "Stocks EUA", "USD", "REIT Mensal"),
+        new("KO", "KO", "The Coca-Cola Company", "NYSE", "EQUITY", "Stocks EUA", "USD", "Consumo Básico"),
+        new("BTC-USD", "BTC", "Bitcoin", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
+        new("ETH-USD", "ETH", "Ethereum", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
+        new("SOL-USD", "SOL", "Solana", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
+        new("BNB-USD", "BNB", "BNB", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
+        new("XRP-USD", "XRP", "XRP", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
+        new("LINK-USD", "LINK", "Chainlink", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos")
+    ];
+
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IMemoryCache _cache;
+
+    public MarketProxyService(IHttpClientFactory httpClientFactory, IMemoryCache cache)
+    {
+        _httpClientFactory = httpClientFactory;
+        _cache = cache;
+    }
+
+    public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(GetBrapiToken());
+
+    public static string? GetBrapiToken()
+    {
+        var token = Environment.GetEnvironmentVariable("BRAPI_TOKEN")?.Trim();
+        return string.IsNullOrWhiteSpace(token) || token == "MY_BRAPI_TOKEN" ? null : token;
+    }
+
+    [GeneratedRegex(@"^[\^A-Z0-9.=_-]{1,16}$", RegexOptions.Compiled)]
+    private static partial Regex SafeSymbolRegex();
+
+    [GeneratedRegex(@"^[A-Z][A-Z0-9]{3}(3|4|5|6|7|8|11|12|13|31|32|33|34|35|39)$", RegexOptions.Compiled)]
+    private static partial Regex B3TickerRegex();
+
+    [GeneratedRegex(@"^[A-Z]{4}(32|33|34|35|39)$", RegexOptions.Compiled)]
+    private static partial Regex BdrTickerRegex();
+
+    [GeneratedRegex(@"^[A-Z]{4}11$", RegexOptions.Compiled)]
+    private static partial Regex FiiOrEtf11Regex();
+
+    [GeneratedRegex(@"^[A-Z]{4}\d{1,2}F$", RegexOptions.Compiled)]
+    private static partial Regex FractionalB3Regex();
+
+    public static bool IsSafeSymbol(string? symbol) =>
+        !string.IsNullOrWhiteSpace(symbol) &&
+        !symbol.Contains("..", StringComparison.Ordinal) &&
+        SafeSymbolRegex().IsMatch(symbol.Trim().ToUpperInvariant());
+
+    public static bool IsNonExchangeTicker(string ticker) =>
+        NonExchangePrefixes.Any(p => ticker.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsBrazilianExchangeTicker(string ticker) =>
+        B3TickerRegex().IsMatch(ticker.Trim().ToUpperInvariant());
+
+    public static (string AssetClass, string Currency) ClassifyMarketTicker(
+        string ticker,
+        string? brapiType = null,
+        string? brapiSubType = null,
+        string? quoteType = null,
+        string? exchange = null)
+    {
+        var upper = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        var baseCrypto = upper.EndsWith("-USD", StringComparison.Ordinal) || upper.EndsWith("-BRL", StringComparison.Ordinal)
+            ? upper[..^4]
+            : upper;
+
+        if (string.Equals(quoteType, "CRYPTOCURRENCY", StringComparison.OrdinalIgnoreCase) ||
+            upper.EndsWith("-USD", StringComparison.Ordinal) ||
+            upper.EndsWith("-BRL", StringComparison.Ordinal) ||
+            CryptoBaseTickers.Contains(baseCrypto))
+        {
+            return ("Cripto", upper.EndsWith("-BRL", StringComparison.Ordinal) ? "BRL" : "USD");
+        }
+
+        if (string.Equals(brapiType, "bdr", StringComparison.OrdinalIgnoreCase) || BdrTickerRegex().IsMatch(upper))
+            return ("BDRs", "BRL");
+
+        if (KnownB3Etfs.Contains(upper) || string.Equals(brapiSubType, "etf", StringComparison.OrdinalIgnoreCase))
+            return ("ETFs", "BRL");
+
+        if (string.Equals(brapiType, "fund", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(brapiSubType, "fii", StringComparison.OrdinalIgnoreCase) ||
+            (FiiOrEtf11Regex().IsMatch(upper) && !KnownB3Etfs.Contains(upper)))
+            return ("FIIs", "BRL");
+
+        if (IsBrazilianExchangeTicker(upper) ||
+            string.Equals(exchange, "B3", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exchange, "SAO", StringComparison.OrdinalIgnoreCase))
+            return ("Ações BR", "BRL");
+
+        if (string.Equals(quoteType, "ETF", StringComparison.OrdinalIgnoreCase))
+            return ("ETFs", "USD");
+
+        return ("Stocks EUA", "USD");
+    }
+
+    public static string[] ToYahooCandidates(string inputSymbol)
+    {
+        var upper = inputSymbol.Trim().ToUpperInvariant();
+        if (upper is "IFIX" or "^IFIX" or "IFIX.SA") return ["XFIX11.SA", "IFIX.SA"];
+        if (CryptoBaseTickers.Contains(upper)) return [$"{upper}-USD", upper];
+        if (upper.Contains('.') || upper.StartsWith('^') || upper.Contains('=') || upper.Contains('-')) return [upper];
+        if (IsBrazilianExchangeTicker(upper)) return [$"{upper}.SA", upper];
+        return [upper, $"{upper}.SA"];
+    }
+
+    private async Task<JsonDocument?> FetchYahooChartAsync(
+        string yahooSymbol,
+        string range,
+        string interval,
+        bool includeEvents,
+        CancellationToken ct)
+    {
+        var client = _httpClientFactory.CreateClient("MarketUpstream");
+        var encoded = Uri.EscapeDataString(yahooSymbol);
+        var eventsQs = includeEvents ? "&events=div%2Csplit" : string.Empty;
+
+        foreach (var host in YahooHosts)
+        {
+            try
+            {
+                var url =
+                    $"{host}/v8/finance/chart/{encoded}?interval={Uri.EscapeDataString(interval)}" +
+                    $"&range={Uri.EscapeDataString(range)}&includePrePost=false{eventsQs}";
+                using var resp = await client.GetAsync(url, ct);
+                if (!resp.IsSuccessStatusCode) continue;
+                await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            }
+            catch
+            {
+                // Try next Yahoo host
+            }
+        }
+        return null;
+    }
+
+    public async Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct)
+    {
+        var result = new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase);
+
+        await Parallel.ForEachAsync(tickers.Take(35), new ParallelOptions
+        {
+            MaxDegreeOfParallelism = 6,
+            CancellationToken = ct
+        }, async (rawTicker, token) =>
+        {
+            var clean = rawTicker.Trim().ToUpperInvariant();
+            if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return;
+
+            var cacheKey = $"quote:{clean}";
+            if (_cache.TryGetValue(cacheKey, out LiveQuoteEntry? cached) && cached is not null)
+            {
+                lock (result) result[clean] = cached;
+                return;
+            }
+
+            foreach (var yahooSym in ToYahooCandidates(clean))
+            {
+                using var doc = await FetchYahooChartAsync(yahooSym, "5d", "1d", includeEvents: false, token);
+                if (doc is null) continue;
+
+                if (!TryGetChartResult0(doc.RootElement, out var res0) ||
+                    !res0.TryGetProperty("meta", out var meta)) continue;
+
+                var price = GetNullableDouble(meta, "regularMarketPrice");
+                if (price is null || price <= 0) continue;
+
+                var prev = GetNullableDouble(meta, "previousClose")
+                    ?? GetNullableDouble(meta, "chartPreviousClose");
+                double? changePct = prev is > 0
+                    ? Math.Round(((price.Value - prev.Value) / prev.Value) * 100d, 2)
+                    : null;
+                var currency = string.Equals(GetString(meta, "currency"), "BRL", StringComparison.OrdinalIgnoreCase)
+                    ? "BRL"
+                    : "USD";
+
+                var entry = new LiveQuoteEntry(
+                    clean,
+                    Math.Round(price.Value, 4),
+                    changePct,
+                    currency,
+                    "yahoo",
+                    DateTimeOffset.UtcNow.ToString("O"));
+
+                _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
+                lock (result) result[clean] = entry;
+                return;
+            }
+
+            // Brapi fallback for B3 tickers
+            using var brapi = await FetchBrapiDetailedQuoteAsync(clean, token);
+            if (brapi is not null)
+            {
+                var bp = GetNullableDouble(brapi.RootElement, "regularMarketPrice");
+                if (bp is > 0)
+                {
+                    var chg = GetNullableDouble(brapi.RootElement, "regularMarketChangePercent");
+                    var entry = new LiveQuoteEntry(
+                        clean,
+                        Math.Round(bp.Value, 4),
+                        chg is not null ? Math.Round(chg.Value, 2) : null,
+                        "BRL",
+                        "brapi",
+                        DateTimeOffset.UtcNow.ToString("O"));
+                    _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
+                    lock (result) result[clean] = entry;
+                }
+            }
+        });
+
+        return result;
+    }
+
+    public async Task<CandleResponsePayload?> GetCandlesAsync(
+        string symbol,
+        string range,
+        string interval,
+        CancellationToken ct)
+    {
+        var clean = symbol.Trim().ToUpperInvariant();
+        var cacheKey = $"candles:{clean}|{range}|{interval}";
+        if (_cache.TryGetValue(cacheKey, out CandleResponsePayload? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        foreach (var yahooSym in ToYahooCandidates(clean))
+        {
+            using var doc = await FetchYahooChartAsync(yahooSym, range, interval, includeEvents: false, ct);
+            if (doc is null || !TryGetChartResult0(doc.RootElement, out var res0)) continue;
+
+            if (!res0.TryGetProperty("timestamp", out var tsEl) || tsEl.ValueKind != JsonValueKind.Array) continue;
+            if (!res0.TryGetProperty("indicators", out var indEl) ||
+                !indEl.TryGetProperty("quote", out var qArr) ||
+                qArr.ValueKind != JsonValueKind.Array || qArr.GetArrayLength() == 0) continue;
+
+            var quoteEl = qArr[0];
+            var opens = ReadDoubleArray(quoteEl, "open");
+            var highs = ReadDoubleArray(quoteEl, "high");
+            var lows = ReadDoubleArray(quoteEl, "low");
+            var closes = ReadDoubleArray(quoteEl, "close");
+            var vols = ReadDoubleArray(quoteEl, "volume");
+
+            var dedup = new SortedDictionary<long, CandleBar>();
+            var len = tsEl.GetArrayLength();
+            for (var i = 0; i < len; i++)
+            {
+                if (tsEl[i].ValueKind != JsonValueKind.Number) continue;
+                var ts = tsEl[i].GetInt64();
+                var o = i < opens.Count ? opens[i] : null;
+                var h = i < highs.Count ? highs[i] : null;
+                var l = i < lows.Count ? lows[i] : null;
+                var c = i < closes.Count ? closes[i] : null;
+                var v = i < vols.Count ? vols[i] : null;
+
+                if (o is not > 0 || h is not > 0 || l is not > 0 || c is not > 0) continue;
+
+                dedup[ts] = new CandleBar(
+                    ts,
+                    Math.Round(o.Value, 4),
+                    Math.Round(h.Value, 4),
+                    Math.Round(l.Value, 4),
+                    Math.Round(c.Value, 4),
+                    v is >= 0 ? (long)Math.Round(v.Value) : 0L);
+            }
+
+            if (dedup.Count == 0) continue;
+            var bars = dedup.Values.ToList();
+
+            res0.TryGetProperty("meta", out var meta);
+            var lastClose = bars[^1].Close;
+            var regularMarketPrice = GetNullableDouble(meta, "regularMarketPrice") is > 0 and var rmp
+                ? Math.Round(rmp, 4)
+                : lastClose;
+            var previousClose = GetNullableDouble(meta, "previousClose")
+                ?? GetNullableDouble(meta, "chartPreviousClose")
+                ?? (bars.Count >= 2 ? bars[0].Open : lastClose);
+            double? changePct = previousClose > 0
+                ? Math.Round(((regularMarketPrice - previousClose) / previousClose) * 100d, 2)
+                : null;
+
+            var payload = new CandleResponsePayload(
+                clean,
+                GetString(meta, "symbol") ?? yahooSym,
+                GetString(meta, "longName") ?? GetString(meta, "shortName") ?? clean,
+                GetString(meta, "exchangeName") ?? (yahooSym.EndsWith(".SA", StringComparison.Ordinal) ? "B3" : "Mercado"),
+                GetString(meta, "currency") ?? (yahooSym.EndsWith(".SA", StringComparison.Ordinal) ? "BRL" : "USD"),
+                regularMarketPrice,
+                previousClose,
+                changePct,
+                GetNullableDouble(meta, "regularMarketDayHigh"),
+                GetNullableDouble(meta, "regularMarketDayLow"),
+                range,
+                interval,
+                IntradayIntervals.Contains(interval),
+                bars,
+                DateTimeOffset.UtcNow.ToString("O"));
+
+            var ttl = IntradayIntervals.Contains(interval) ? TimeSpan.FromSeconds(12) : TimeSpan.FromSeconds(60);
+            _cache.Set(cacheKey, payload, ttl);
+            return payload;
+        }
+
+        return null;
+    }
+
+    public async Task<(List<SearchResultItem> Items, int TotalCount, List<string> Sectors)> FetchBrapiCatalogAsync(
+        string? search,
+        string? type,
+        string? sector,
+        int limit,
+        int page,
+        CancellationToken ct)
+    {
+        var clampedLimit = Math.Clamp(limit, 1, 60);
+        var clampedPage = Math.Clamp(page, 1, 25);
+        var cacheKey = $"brapi-cat:{search}|{type}|{sector}|{clampedLimit}|{clampedPage}";
+        if (_cache.TryGetValue(cacheKey, out (List<SearchResultItem>, int, List<string>) cached))
+        {
+            return cached;
+        }
+
+        var sortBy = type == "stock" && string.IsNullOrWhiteSpace(search) ? "market_cap_basic" : "volume";
+        var qs = new List<string>
+        {
+            $"sortBy={sortBy}",
+            "sortOrder=desc",
+            $"limit={clampedLimit}"
+        };
+        if (clampedPage > 1) qs.Add($"page={clampedPage}");
+        if (!string.IsNullOrWhiteSpace(search)) qs.Add($"search={Uri.EscapeDataString(search)}");
+        if (!string.IsNullOrWhiteSpace(type)) qs.Add($"type={Uri.EscapeDataString(type)}");
+        if (!string.IsNullOrWhiteSpace(sector)) qs.Add($"sector={Uri.EscapeDataString(sector)}");
+
+        var token = GetBrapiToken();
+        if (!string.IsNullOrWhiteSpace(token)) qs.Add($"token={Uri.EscapeDataString(token)}");
+
+        var url = $"https://brapi.dev/api/quote/list?{string.Join('&', qs)}";
+        var client = _httpClientFactory.CreateClient("MarketUpstream");
+
+        try
+        {
+            using var resp = await client.GetAsync(url, ct);
+            if (!resp.IsSuccessStatusCode) return ([], 0, []);
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            var root = doc.RootElement;
+
+            var items = new List<SearchResultItem>();
+            if (root.TryGetProperty("stocks", out var stocksEl) && stocksEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var s in stocksEl.EnumerateArray())
+                {
+                    var sym = (GetString(s, "stock") ?? string.Empty).Trim().ToUpperInvariant();
+                    if (string.IsNullOrEmpty(sym) || !IsSafeSymbol(sym) || FractionalB3Regex().IsMatch(sym)) continue;
+                    var rawName = (GetString(s, "name") ?? sym).Trim();
+                    var closePrice = GetNullableDouble(s, "close") is { } cp ? Math.Round(cp, 2) : (double?)null;
+                    if (string.IsNullOrWhiteSpace(search) &&
+                        rawName.Equals(sym, StringComparison.OrdinalIgnoreCase) &&
+                        (closePrice is null || closePrice < 2d))
+                    {
+                        continue;
+                    }
+
+                    var bType = GetString(s, "type");
+                    var bSub = GetString(s, "subType");
+                    var cls = ClassifyMarketTicker(sym, brapiType: bType, brapiSubType: bSub, exchange: "B3");
+                    var quoteType = bSub == "etf" ? "ETF" : bType == "fund" ? "FII" : bType == "bdr" ? "BDR" : "EQUITY";
+
+                    items.Add(new SearchResultItem(
+                        sym,
+                        sym,
+                        rawName,
+                        "B3",
+                        quoteType,
+                        cls.AssetClass,
+                        "BRL",
+                        GetString(s, "sector") ?? cls.AssetClass,
+                        closePrice,
+                        GetNullableDouble(s, "change") is { } chg ? Math.Round(chg, 2) : null,
+                        GetNullableDouble(s, "volume"),
+                        GetNullableDouble(s, "market_cap")));
+                }
+            }
+
+            var totalCount = root.TryGetProperty("totalCount", out var tcEl) && tcEl.ValueKind == JsonValueKind.Number
+                ? tcEl.GetInt32()
+                : items.Count;
+
+            var sectors = new List<string>();
+            if (root.TryGetProperty("availableSectors", out var secEl) && secEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var se in secEl.EnumerateArray())
+                {
+                    if (se.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(se.GetString()))
+                        sectors.Add(se.GetString()!);
+                }
+            }
+
+            var tuple = (items, totalCount, sectors);
+            _cache.Set(cacheKey, tuple, TimeSpan.FromMinutes(15));
+            return tuple;
+        }
+        catch
+        {
+            return ([], 0, []);
+        }
+    }
+
+    private async Task<List<SearchResultItem>> SearchYahooSymbolsAsync(string query, CancellationToken ct)
+    {
+        var cacheKey = $"ysearch:{query.ToLowerInvariant()}";
+        if (_cache.TryGetValue(cacheKey, out List<SearchResultItem>? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var allowedTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "EQUITY", "ETF", "INDEX", "CURRENCY", "CRYPTOCURRENCY", "MUTUALFUND"
+        };
+
+        var client = _httpClientFactory.CreateClient("MarketUpstream");
+        foreach (var host in YahooHosts)
+        {
+            try
+            {
+                var url = $"{host}/v1/finance/search?q={Uri.EscapeDataString(query)}&quotesCount=12&newsCount=0&listsCount=0";
+                using var resp = await client.GetAsync(url, ct);
+                if (!resp.IsSuccessStatusCode) continue;
+                await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+
+                var items = new List<SearchResultItem>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                if (doc.RootElement.TryGetProperty("quotes", out var quotesEl) && quotesEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var q in quotesEl.EnumerateArray())
+                    {
+                        var sym = (GetString(q, "symbol") ?? string.Empty).Trim().ToUpperInvariant();
+                        if (string.IsNullOrEmpty(sym) || !IsSafeSymbol(sym) || !seen.Add(sym)) continue;
+                        var qt = GetString(q, "quoteType");
+                        if (!string.IsNullOrEmpty(qt) && !allowedTypes.Contains(qt)) continue;
+
+                        var displayTicker = sym.EndsWith(".SA", StringComparison.Ordinal)
+                            ? sym[..^3]
+                            : string.Equals(qt, "CRYPTOCURRENCY", StringComparison.OrdinalIgnoreCase) && sym.EndsWith("-USD", StringComparison.Ordinal)
+                                ? sym[..^4]
+                                : sym;
+                        var exchange = GetString(q, "exchDisp") ?? GetString(q, "exchange") ?? (sym.EndsWith(".SA", StringComparison.Ordinal) ? "B3" : "Global");
+                        var cls = ClassifyMarketTicker(sym, quoteType: qt, exchange: exchange);
+
+                        items.Add(new SearchResultItem(
+                            sym,
+                            displayTicker,
+                            GetString(q, "longname") ?? GetString(q, "shortname") ?? displayTicker,
+                            exchange,
+                            qt ?? "EQUITY",
+                            cls.AssetClass,
+                            cls.Currency,
+                            GetString(q, "sector") ?? cls.AssetClass));
+
+                        if (items.Count >= 10) break;
+                    }
+                }
+
+                _cache.Set(cacheKey, items, TimeSpan.FromSeconds(60));
+                return items;
+            }
+            catch
+            {
+                // Try next host
+            }
+        }
+        return [];
+    }
+
+    public async Task<List<SearchResultItem>> GetUnifiedSearchAsync(string query, string? marketFilter, CancellationToken ct)
+    {
+        var mf = (marketFilter ?? string.Empty).Trim().ToLowerInvariant();
+        var wantB3 = string.IsNullOrEmpty(mf) || mf is "todos" or "b3" or "acoes" or "fiis" or "etfs" or "bdrs";
+        var wantGlobal = string.IsNullOrEmpty(mf) || mf is "todos" or "eua" or "etfs" or "cripto";
+        var brapiType = mf switch { "acoes" => "stock", "fiis" => "fund", "bdrs" => "bdr", _ => "" };
+
+        var brapiTask = wantB3
+            ? FetchBrapiCatalogAsync(query, brapiType, null, 12, 1, ct)
+            : Task.FromResult<(List<SearchResultItem>, int, List<string>)>(([], 0, []));
+        var yahooTask = wantGlobal
+            ? SearchYahooSymbolsAsync(query, ct)
+            : Task.FromResult<List<SearchResultItem>>([]);
+
+        await Task.WhenAll(brapiTask, yahooTask);
+
+        var merged = new Dictionary<string, SearchResultItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in brapiTask.Result.Item1) merged[item.DisplayTicker] = item;
+        foreach (var item in yahooTask.Result) merged.TryAdd(item.DisplayTicker, item);
+
+        var qUpper = query.Trim().ToUpperInvariant();
+        foreach (var preset in GlobalDiscoveryPresets)
+        {
+            if (preset.DisplayTicker.Contains(qUpper, StringComparison.OrdinalIgnoreCase) ||
+                preset.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                merged.TryAdd(preset.DisplayTicker, preset);
+            }
+        }
+
+        var list = merged.Values.AsEnumerable();
+        list = mf switch
+        {
+            "acoes" => list.Where(i => i.AssetClass == "Ações BR"),
+            "fiis" => list.Where(i => i.AssetClass == "FIIs"),
+            "etfs" => list.Where(i => i.AssetClass == "ETFs"),
+            "bdrs" => list.Where(i => i.AssetClass == "BDRs"),
+            "eua" => list.Where(i => i.AssetClass == "Stocks EUA" || (i.AssetClass == "ETFs" && i.Currency == "USD")),
+            "cripto" => list.Where(i => i.AssetClass == "Cripto"),
+            _ => list
+        };
+
+        return list
+            .OrderByDescending(i => i.DisplayTicker.Equals(qUpper, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(i => i.DisplayTicker.StartsWith(qUpper, StringComparison.OrdinalIgnoreCase))
+            .Take(16)
+            .ToList();
+    }
+
+    public async Task<object> GetCatalogAsync(
+        string market,
+        string? search,
+        string? sector,
+        int limit,
+        int page,
+        CancellationToken ct)
+    {
+        var mf = string.IsNullOrWhiteSpace(market) ? "todos" : market.Trim().ToLowerInvariant();
+        var limitNum = Math.Clamp(limit, 1, 60);
+        var pageNum = Math.Clamp(page, 1, 25);
+
+        if (mf is "eua" or "cripto")
+        {
+            var items = GlobalDiscoveryPresets
+                .Where(p => mf == "cripto"
+                    ? p.AssetClass == "Cripto"
+                    : p.AssetClass == "Stocks EUA" || (p.AssetClass == "ETFs" && p.Currency == "USD"))
+                .ToList();
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                items = items
+                    .Where(i => i.DisplayTicker.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                                i.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (items.Count < 4)
+                {
+                    var extras = await GetUnifiedSearchAsync(search, mf, ct);
+                    var seen = items.Select(i => i.DisplayTicker).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var ex in extras)
+                    {
+                        if (seen.Add(ex.DisplayTicker)) items.Add(ex);
+                    }
+                }
+            }
+
+            return new
+            {
+                items = items.Take(limitNum).ToList(),
+                totalCount = items.Count,
+                hasMore = false,
+                sectors = items.Select(i => i.Sector).Distinct().ToList(),
+                brapiTokenConfigured = IsBrapiTokenConfigured,
+                fetchedAt = DateTimeOffset.UtcNow.ToString("O")
+            };
+        }
+
+        var brapiType = mf switch
+        {
+            "acoes" => "stock",
+            "fiis" or "etfs" => "fund",
+            "bdrs" => "bdr",
+            _ => string.IsNullOrWhiteSpace(search) && string.IsNullOrWhiteSpace(sector) && pageNum == 1 ? "stock" : ""
+        };
+
+        var (brapiItems, brapiTotal, brapiSectors) = await FetchBrapiCatalogAsync(search, brapiType, sector, limitNum, pageNum, ct);
+        var resultItems = brapiItems.ToList();
+
+        if (mf == "fiis")
+        {
+            resultItems = resultItems.Where(i => i.AssetClass == "FIIs").ToList();
+        }
+        else if (mf == "etfs")
+        {
+            resultItems = resultItems.Where(i => i.AssetClass == "ETFs")
+                .Concat(GlobalDiscoveryPresets.Where(p => p.AssetClass == "ETFs"))
+                .ToList();
+        }
+        else if (mf == "todos" && pageNum == 1 && string.IsNullOrWhiteSpace(search) && string.IsNullOrWhiteSpace(sector))
+        {
+            var seen = resultItems.Select(i => i.DisplayTicker).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in GlobalDiscoveryPresets.Take(10))
+            {
+                if (seen.Add(p.DisplayTicker)) resultItems.Add(p);
+            }
+        }
+
+        var totalCount = brapiTotal > 0 ? brapiTotal : resultItems.Count;
+        return new
+        {
+            items = resultItems,
+            totalCount,
+            hasMore = pageNum * limitNum < totalCount,
+            sectors = brapiSectors,
+            brapiTokenConfigured = IsBrapiTokenConfigured,
+            fetchedAt = DateTimeOffset.UtcNow.ToString("O")
+        };
+    }
+
+    private async Task<JsonDocument?> FetchBrapiDetailedQuoteAsync(string ticker, CancellationToken ct)
+    {
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        var token = GetBrapiToken();
+        if (string.IsNullOrWhiteSpace(token) && !FreeBrapiTickers.Contains(clean)) return null;
+        if (!IsBrazilianExchangeTicker(clean)) return null;
+
+        var attempts = !string.IsNullOrWhiteSpace(token)
+            ? new (bool Fundamental, bool Dividends, string? Modules)[]
+            {
+                (true, true, "summaryProfile,defaultKeyStatistics,financialData"),
+                (true, true, null),
+                (false, false, null)
+            }
+            : new (bool Fundamental, bool Dividends, string? Modules)[]
+            {
+                (true, true, null)
+            };
+
+        var client = _httpClientFactory.CreateClient("MarketUpstream");
+        foreach (var cfg in attempts)
+        {
+            var qs = new List<string>();
+            if (cfg.Fundamental) qs.Add("fundamental=true");
+            if (cfg.Dividends) qs.Add("dividends=true");
+            if (!string.IsNullOrWhiteSpace(cfg.Modules)) qs.Add($"modules={Uri.EscapeDataString(cfg.Modules)}");
+            if (!string.IsNullOrWhiteSpace(token)) qs.Add($"token={Uri.EscapeDataString(token)}");
+
+            var url = $"https://brapi.dev/api/quote/{Uri.EscapeDataString(clean)}" + (qs.Count > 0 ? "?" + string.Join('&', qs) : "");
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                if (!string.IsNullOrWhiteSpace(token))
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                using var resp = await client.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode) continue;
+                await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+                if (doc.RootElement.TryGetProperty("results", out var resArr) &&
+                    resArr.ValueKind == JsonValueKind.Array && resArr.GetArrayLength() > 0)
+                {
+                    return JsonDocument.Parse(resArr[0].GetRawText());
+                }
+            }
+            catch
+            {
+                // Try fallback tier
+            }
+        }
+        return null;
+    }
+
+    private async Task<(List<ServerCorporateEvent> Events, JsonElement? Meta, List<double> Sparkline)> FetchYahooEventsAndMetaAsync(
+        string cleanTicker,
+        string range,
+        CancellationToken ct)
+    {
+        foreach (var yahooSym in ToYahooCandidates(cleanTicker))
+        {
+            using var doc = await FetchYahooChartAsync(yahooSym, range, "1wk", includeEvents: true, ct);
+            if (doc is null || !TryGetChartResult0(doc.RootElement, out var res0)) continue;
+
+            var events = new List<ServerCorporateEvent>();
+            var currency = res0.TryGetProperty("meta", out var metaEl) &&
+                           string.Equals(GetString(metaEl, "currency"), "BRL", StringComparison.OrdinalIgnoreCase)
+                ? "BRL"
+                : IsBrazilianExchangeTicker(cleanTicker) ? "BRL" : "USD";
+
+            if (res0.TryGetProperty("events", out var evObj) && evObj.ValueKind == JsonValueKind.Object)
+            {
+                if (evObj.TryGetProperty("dividends", out var divObj) && divObj.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var prop in divObj.EnumerateObject())
+                    {
+                        var amount = GetNullableDouble(prop.Value, "amount");
+                        var unix = prop.Value.TryGetProperty("date", out var dEl) && dEl.ValueKind == JsonValueKind.Number
+                            ? dEl.GetInt64()
+                            : 0L;
+                        if (amount is not > 0 || unix <= 0) continue;
+                        var exDate = DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                        events.Add(new ServerCorporateEvent(
+                            $"{cleanTicker}_div_{exDate}_{amount.Value.ToString("F4", CultureInfo.InvariantCulture)}",
+                            cleanTicker,
+                            "dividend",
+                            exDate,
+                            null,
+                            Math.Round(amount.Value, 6),
+                            null,
+                            null,
+                            null,
+                            currency,
+                            "yahoo",
+                            currency == "BRL" ? "Provento" : "Dividend"));
+                    }
+                }
+
+                if (evObj.TryGetProperty("splits", out var spObj) && spObj.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var prop in spObj.EnumerateObject())
+                    {
+                        var num = GetNullableDouble(prop.Value, "numerator") ?? 0;
+                        var den = GetNullableDouble(prop.Value, "denominator") ?? 0;
+                        var unix = prop.Value.TryGetProperty("date", out var dEl) && dEl.ValueKind == JsonValueKind.Number
+                            ? dEl.GetInt64()
+                            : 0L;
+                        if (num <= 0 || den <= 0 || Math.Abs(num - den) < 0.0001 || unix <= 0) continue;
+
+                        var exDate = DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                        var ratio = GetString(prop.Value, "splitRatio") ?? $"{num}:{den}";
+                        var isSmallBonus = num > den && (num / den) < 1.5;
+                        var kind = isSmallBonus ? "bonus" : "split";
+                        var label = kind == "bonus"
+                            ? $"Bonificação {Math.Round(((num / den) - 1d) * 100d)}% ({ratio})"
+                            : num > den ? $"Desdobramento {ratio}" : $"Agrupamento {ratio}";
+
+                        events.Add(new ServerCorporateEvent(
+                            $"{cleanTicker}_{kind}_{exDate}_{Regex.Replace(ratio, "[^0-9]", "_")}",
+                            cleanTicker,
+                            kind,
+                            exDate,
+                            exDate,
+                            null,
+                            num,
+                            den,
+                            ratio,
+                            currency,
+                            "yahoo",
+                            label));
+                    }
+                }
+            }
+
+            var sparkline = new List<double>();
+            if (res0.TryGetProperty("indicators", out var indEl) &&
+                indEl.TryGetProperty("quote", out var qArr) &&
+                qArr.ValueKind == JsonValueKind.Array && qArr.GetArrayLength() > 0)
+            {
+                sparkline = ReadDoubleArray(qArr[0], "close")
+                    .Where(v => v is > 0)
+                    .Select(v => Math.Round(v!.Value, 2))
+                    .TakeLast(12)
+                    .ToList();
+            }
+
+            events.Sort((a, b) => string.CompareOrdinal(a.ExDate, b.ExDate));
+            JsonElement? metaClone = res0.TryGetProperty("meta", out var m) ? m.Clone() : null;
+            return (events, metaClone, sparkline);
+        }
+
+        return ([], null, []);
+    }
+
+    public async Task<List<ServerCorporateEvent>> GetCorporateEventsAsync(string ticker, string range, CancellationToken ct)
+    {
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return [];
+
+        var cacheKey = $"events:{clean}|{range}";
+        if (_cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var yahooTask = FetchYahooEventsAndMetaAsync(clean, range, ct);
+        var brapiTask = FetchBrapiDetailedQuoteAsync(clean, ct);
+        await Task.WhenAll(yahooTask, brapiTask);
+
+        var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.Ordinal);
+        foreach (var ev in yahooTask.Result.Events)
+        {
+            var k = $"{(ev.Kind == "jcp" ? "dividend" : ev.Kind)}_{ev.ExDate}";
+            merged[k] = ev;
+        }
+
+        using var brapiDoc = brapiTask.Result;
+        if (brapiDoc is not null &&
+            brapiDoc.RootElement.TryGetProperty("dividendsData", out var divData) &&
+            divData.TryGetProperty("cashDividends", out var cashDivs) &&
+            cashDivs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var cd in cashDivs.EnumerateArray())
+            {
+                var rate = GetNullableDouble(cd, "rate");
+                var exRaw = GetString(cd, "lastDatePrior") ?? GetString(cd, "paymentDate");
+                if (rate is not > 0 || string.IsNullOrWhiteSpace(exRaw) || exRaw.Length < 10) continue;
+
+                var exDate = exRaw[..10];
+                var payRaw = GetString(cd, "paymentDate");
+                var payDate = !string.IsNullOrWhiteSpace(payRaw) && payRaw.Length >= 10 ? payRaw[..10] : null;
+                var labelRaw = GetString(cd, "label") ?? "";
+                var upperLabel = labelRaw.ToUpperInvariant();
+                var kind = upperLabel.Contains("JCP") || upperLabel.Contains("JRS") ? "jcp" : "dividend";
+
+                merged[$"dividend_{exDate}"] = new ServerCorporateEvent(
+                    $"{clean}_{kind}_{exDate}_{rate.Value.ToString("F4", CultureInfo.InvariantCulture)}",
+                    clean,
+                    kind,
+                    exDate,
+                    payDate,
+                    Math.Round(rate.Value, 6),
+                    null,
+                    null,
+                    null,
+                    "BRL",
+                    "brapi",
+                    string.IsNullOrWhiteSpace(labelRaw) ? (kind == "jcp" ? "JCP" : "Dividendo") : labelRaw);
+            }
+        }
+
+        var list = merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
+        _cache.Set(cacheKey, list, TimeSpan.FromHours(6));
+        return list;
+    }
+
+    public async Task<DynamicAssetProfilePayload?> GetDynamicAssetProfileAsync(string ticker, CancellationToken ct)
+    {
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return null;
+
+        var cacheKey = $"profile:{clean}";
+        if (_cache.TryGetValue(cacheKey, out DynamicAssetProfilePayload? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var yahooTask = FetchYahooEventsAndMetaAsync(clean, "5y", ct);
+        var brapiTask = FetchBrapiDetailedQuoteAsync(clean, ct);
+        var catTask = IsBrazilianExchangeTicker(clean)
+            ? FetchBrapiCatalogAsync(clean, null, null, 5, 1, ct)
+            : Task.FromResult<(List<SearchResultItem>, int, List<string>)>(([], 0, []));
+
+        await Task.WhenAll(yahooTask, brapiTask, catTask);
+
+        using var brapiDoc = brapiTask.Result;
+        var brapiEl = brapiDoc?.RootElement;
+        var meta = yahooTask.Result.Meta;
+        var listHit = catTask.Result.Item1.FirstOrDefault(i => i.DisplayTicker.Equals(clean, StringComparison.OrdinalIgnoreCase));
+
+        double? price = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "regularMarketPrice") : null)
+            ?? (meta.HasValue ? GetNullableDouble(meta.Value, "regularMarketPrice") : null)
+            ?? listHit?.Price
+            ?? (yahooTask.Result.Sparkline.Count > 0 ? yahooTask.Result.Sparkline[^1] : null);
+
+        if (price is not > 0) return null;
+
+        var prevClose = (meta.HasValue ? GetNullableDouble(meta.Value, "previousClose") : null)
+            ?? (meta.HasValue ? GetNullableDouble(meta.Value, "chartPreviousClose") : null);
+
+        double? changePct = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "regularMarketChangePercent") : null) is { } bChg
+            ? Math.Round(bChg, 2)
+            : listHit?.ChangePct ?? (prevClose is > 0 ? Math.Round(((price.Value - prevClose.Value) / prevClose.Value) * 100d, 2) : null);
+
+        var cls = ClassifyMarketTicker(
+            clean,
+            quoteType: (meta.HasValue ? GetString(meta.Value, "instrumentType") : null) ?? listHit?.QuoteType,
+            exchange: (meta.HasValue ? GetString(meta.Value, "exchangeName") : null) ?? listHit?.Exchange);
+
+        var events = await GetCorporateEventsAsync(clean, "5y", ct);
+        var now = DateTimeOffset.UtcNow;
+        var oneYearAgo = now.AddDays(-365);
+        double div12mSum = 0;
+        var byYear = new Dictionary<int, double>();
+
+        foreach (var ev in events)
+        {
+            if (ev.Kind is "dividend" or "jcp" && ev.AmountPerShare is > 0 &&
+                DateTimeOffset.TryParseExact(ev.ExDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt))
+            {
+                if (dt >= oneYearAgo && dt <= now) div12mSum += ev.AmountPerShare.Value;
+                if (dt.Year >= 2020)
+                {
+                    byYear[dt.Year] = byYear.GetValueOrDefault(dt.Year) + ev.AmountPerShare.Value;
+                }
+            }
+        }
+
+        var cy = DateTime.UtcNow.Year;
+        var annualDps5y = Enumerable.Range(cy - 4, 5)
+            .Select(y => Math.Round(byYear.GetValueOrDefault(y), 4))
+            .ToList();
+        double? dy12m = div12mSum > 0 ? Math.Round((div12mSum / price.Value) * 100d, 2) : null;
+
+        JsonElement? keyStats = brapiEl.HasValue && brapiEl.Value.TryGetProperty("defaultKeyStatistics", out var ks) ? ks : null;
+        JsonElement? finData = brapiEl.HasValue && brapiEl.Value.TryGetProperty("financialData", out var fd) ? fd : null;
+        JsonElement? summaryProfile = brapiEl.HasValue && brapiEl.Value.TryGetProperty("summaryProfile", out var sp) ? sp : null;
+
+        var pl = brapiEl.HasValue && GetNullableDouble(brapiEl.Value, "priceEarnings") is { } plv ? Math.Round(plv, 2) : (double?)null;
+        var lpa = brapiEl.HasValue && GetNullableDouble(brapiEl.Value, "earningsPerShare") is { } lpav ? Math.Round(lpav, 2) : (double?)null;
+        var pvp = keyStats.HasValue && GetNullableDouble(keyStats.Value, "priceToBook") is > 0 and var pvpv ? Math.Round(pvpv, 2) : (double?)null;
+        var vpa = keyStats.HasValue && GetNullableDouble(keyStats.Value, "bookValue") is > 0 and var vpav ? Math.Round(vpav, 2) : (double?)null;
+        var roePct = finData.HasValue && GetNullableDouble(finData.Value, "returnOnEquity") is { } roev ? Math.Round(roev * 100d, 2) : (double?)null;
+
+        var mcapRaw = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "marketCap") : null) ?? listHit?.MarketCap;
+        var valorMercadoBi = mcapRaw is > 0 ? Math.Round(mcapRaw.Value / 1e9, 2) : (double?)null;
+
+        var volRaw = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "regularMarketVolume") : null)
+            ?? (meta.HasValue ? GetNullableDouble(meta.Value, "regularMarketVolume") : null)
+            ?? listHit?.Volume;
+        var liquidezMediaM = volRaw is > 0 ? Math.Round((volRaw.Value * price.Value) / 1e6, 2) : (double?)null;
+
+        var name = (brapiEl.HasValue ? GetString(brapiEl.Value, "longName") ?? GetString(brapiEl.Value, "shortName") : null)
+            ?? (meta.HasValue ? GetString(meta.Value, "longName") ?? GetString(meta.Value, "shortName") : null)
+            ?? listHit?.Name
+            ?? clean;
+
+        var sector = (summaryProfile.HasValue ? GetString(summaryProfile.Value, "sector") : null)
+            ?? listHit?.Sector
+            ?? cls.AssetClass;
+
+        var exchange = (meta.HasValue ? GetString(meta.Value, "fullExchangeName") ?? GetString(meta.Value, "exchangeName") : null)
+            ?? listHit?.Exchange
+            ?? (cls.Currency == "BRL" ? "B3" : "Global");
+
+        var spark = yahooTask.Result.Sparkline.Count >= 2
+            ? yahooTask.Result.Sparkline
+            : [Math.Round(price.Value * 0.96, 2), Math.Round(price.Value * 0.99, 2), Math.Round(price.Value, 2)];
+
+        var profile = new DynamicAssetProfilePayload(
+            clean,
+            name,
+            listHit?.AssetClass ?? cls.AssetClass,
+            sector,
+            exchange,
+            cls.Currency,
+            Math.Round(price.Value, 2),
+            changePct,
+            spark,
+            meta.HasValue && GetNullableDouble(meta.Value, "fiftyTwoWeekHigh") is { } h52 ? Math.Round(h52, 2) : null,
+            meta.HasValue && GetNullableDouble(meta.Value, "fiftyTwoWeekLow") is { } l52 ? Math.Round(l52, 2) : null,
+            dy12m,
+            annualDps5y,
+            new DynamicAssetFundamentals(pl, pvp, lpa, vpa, valorMercadoBi, liquidezMediaM, roePct, dy12m),
+            events,
+            brapiEl.HasValue ? "hybrid" : "yahoo",
+            brapiEl.HasValue,
+            DateTimeOffset.UtcNow.ToString("O"));
+
+        _cache.Set(cacheKey, profile, TimeSpan.FromMinutes(10));
+        return profile;
+    }
+
+    private static bool TryGetChartResult0(JsonElement root, out JsonElement res0)
+    {
+        res0 = default;
+        if (root.TryGetProperty("chart", out var chart) &&
+            chart.TryGetProperty("result", out var results) &&
+            results.ValueKind == JsonValueKind.Array &&
+            results.GetArrayLength() > 0)
+        {
+            res0 = results[0];
+            return true;
+        }
+        return false;
+    }
+
+    private static string? GetString(JsonElement el, string prop)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return null;
+        return el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    }
+
+    private static double? GetNullableDouble(JsonElement el, string prop)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return null;
+        if (el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) && double.IsFinite(d))
+            return d;
+        return null;
+    }
+
+    private static List<double?> ReadDoubleArray(JsonElement el, string prop)
+    {
+        var list = new List<double?>();
+        if (el.ValueKind != JsonValueKind.Object || !el.TryGetProperty(prop, out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return list;
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var d) && double.IsFinite(d))
+                list.Add(d);
+            else
+                list.Add(null);
+        }
+        return list;
+    }
+}

@@ -1,0 +1,78 @@
+name: Deploy API (.NET 10) to Google Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-cloudrun-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: comprei-no-topo-api
+  GCP_REGION: us-west2
+  CLOUD_RUN_SERVICE: comprei-no-topo-api-dotnet10
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy Cloud Run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore CompreiNoTopo.Api.csproj
+
+      - name: Build (.NET 10 Release)
+        run: dotnet build CompreiNoTopo.Api.csproj -c Release --no-restore
+
+      - name: Run unit tests (if test projects exist)
+        run: |
+          if ls **/*Tests*.csproj 1> /dev/null 2>&1; then
+            dotnet test -c Release --no-build
+          else
+            echo "Nenhum projeto de testes encontrado; prosseguindo após build Release."
+          fi
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Deploy to Google Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.CLOUD_RUN_SERVICE }}
+          region: ${{ env.GCP_REGION }}
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          source: .
+          flags: '--allow-unauthenticated'
+          env_vars: |
+            FIREBASE_PROJECT_ID=${{ vars.FIREBASE_PROJECT_ID || 'manifest-camera-vlhpf' }}
+            ALLOWED_EMAILS=${{ secrets.ALLOWED_EMAILS }}
+            FIREBASE_WEB_API_KEY=${{ vars.FIREBASE_WEB_API_KEY }}
+            FIREBASE_APP_ID=${{ vars.FIREBASE_APP_ID }}
+            CORS_ALLOWED_ORIGINS=${{ vars.CORS_ALLOWED_ORIGINS }}
+          secrets: |
+            OAUTH_JWT_SECRET=OAUTH_JWT_SECRET:latest
+            BRAPI_TOKEN=BRAPI_TOKEN:latest
+            GEMINI_API_KEY=GEMINI_API_KEY:latest
+
+      - name: Verify /api/health endpoint
+        run: |
+          echo "Cloud Run URL: ${{ steps.deploy.outputs.url }}"
+          curl -fsS --retry 3 --retry-delay 5 "${{ steps.deploy.outputs.url }}/api/health"
