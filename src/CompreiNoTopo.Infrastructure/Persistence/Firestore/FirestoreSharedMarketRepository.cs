@@ -130,7 +130,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                     AmountPerShare: TryConvertDouble(m, "amountPerShare"),
                     Numerator: TryConvertDouble(m, "numerator"),
                     Denominator: TryConvertDouble(m, "denominator"),
-                    RatioLabel: m.TryGetValue("ratioLabel", out var rv) ? rv?.ToString() : null,
+                    SplitRatio: m.TryGetValue("splitRatio", out var rv) ? rv?.ToString() : null,
                     Currency: m.TryGetValue("currency", out var cv) ? cv?.ToString() ?? "BRL" : "BRL",
                     Source: m.TryGetValue("source", out var sv) ? sv?.ToString() ?? "firestore_cache" : "firestore_cache",
                     Label: m.TryGetValue("label", out var lv) ? lv?.ToString() ?? "Provento" : "Provento"));
@@ -171,7 +171,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
                 if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
                 if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
-                if (!string.IsNullOrWhiteSpace(e.RatioLabel)) d["ratioLabel"] = e.RatioLabel;
+                if (!string.IsNullOrWhiteSpace(e.SplitRatio)) d["splitRatio"] = e.SplitRatio;
                 return d;
             }).ToList();
 
