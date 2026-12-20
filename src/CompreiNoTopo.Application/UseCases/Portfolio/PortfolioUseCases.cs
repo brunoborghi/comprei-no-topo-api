@@ -1,0 +1,265 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Enums;
+using CompreiNoTopo.Domain.Services;
+
+namespace CompreiNoTopo.Application.UseCases.Portfolio;
+
+public sealed class GetPortfolioUseCase(IPortfolioRepository repository)
+{
+    public Task<PortfolioSnapshot> ExecuteAsync(string uid, CancellationToken ct) =>
+        repository.GetSnapshotAsync(uid, ct);
+}
+
+public sealed class AddTransactionUseCase(IPortfolioRepository repository)
+{
+    public async Task<(bool Ok, string? Error, AddTransactionResponse? Data)> ExecuteAsync(
+        string uid,
+        AddTransactionRequest req,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(req.Date) || req.Date.Trim().Length != 10)
+            return (false, "Data da transação deve estar no formato YYYY-MM-DD.", null);
+
+        if (string.IsNullOrWhiteSpace(req.Type) || !PortfolioConstants.ValidTransactionTypes.Contains(req.Type.Trim()))
+            return (false, $"Tipo de transação inválido: {req.Type}.", null);
+
+        if (string.IsNullOrWhiteSpace(req.AssetClass) || !PortfolioConstants.ValidAssetClasses.Contains(req.AssetClass.Trim()))
+            return (false, $"Classe de ativo inválida: {req.AssetClass}.", null);
+
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var txId = PortfolioConsolidationEngine.SanitizeDocId($"tx_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}");
+        var cleanTicker = string.IsNullOrWhiteSpace(req.Ticker) ? null : req.Ticker.Trim().ToUpperInvariant();
+        var group = string.IsNullOrWhiteSpace(req.Group) ? InferGroup(req.Type.Trim()) : req.Group.Trim();
+
+        var transaction = new PortfolioTransaction(
+            Id: txId,
+            OwnerId: uid,
+            Date: req.Date.Trim(),
+            Group: group,
+            Type: req.Type.Trim(),
+            Ticker: cleanTicker,
+            AssetClass: req.AssetClass.Trim(),
+            Quantity: req.Quantity,
+            UnitPrice: req.UnitPrice,
+            TotalBrl: Math.Round(req.TotalBrl, 2),
+            FeesBrl: Math.Round(req.FeesBrl ?? 0, 2),
+            Status: string.IsNullOrWhiteSpace(req.Status) ? "Confirmado" : req.Status.Trim(),
+            Notes: (req.Notes ?? string.Empty).Trim(),
+            CustomProductId: req.CustomProductId,
+            YieldCurve: req.YieldCurve,
+            CreatedAt: now,
+            UpdatedAt: now);
+
+        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var allTransactions = snapshot.Transactions.Concat([transaction]).ToList();
+        var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker);
+
+        await repository.SaveTransactionAndAssetsAsync(uid, transaction, consolidated, ct);
+        return (true, null, new AddTransactionResponse(transaction, consolidated.Count, now));
+    }
+
+    internal static string InferGroup(string type) => type switch
+    {
+        "Compra" or "Venda" => "Negociação",
+        "Aporte" or "Retirada" => "Fluxo externo",
+        "Dividendo" or "Rendimento" or "JCP" => "Renda",
+        _ => "Custo"
+    };
+}
+
+public sealed class DeleteTransactionUseCase(IPortfolioRepository repository)
+{
+    public async Task<(bool Found, DeleteTransactionResponse? Data)> ExecuteAsync(
+        string uid,
+        string transactionId,
+        CancellationToken ct)
+    {
+        var remainingAssets = 0;
+        var deleted = await repository.DeleteTransactionAndReconcileAsync(
+            uid,
+            transactionId,
+            (remainingTxs, existingAssets) =>
+            {
+                var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, remainingTxs, existingAssets);
+                remainingAssets = consolidated.Count;
+                return consolidated;
+            },
+            ct);
+
+        if (!deleted)
+            return (false, null);
+
+        return (true, new DeleteTransactionResponse(transactionId, remainingAssets, DateTimeOffset.UtcNow.ToString("O")));
+    }
+}
+
+public sealed class UpdateClassTargetsUseCase(IPortfolioRepository repository)
+{
+    public async Task<(bool Ok, string? Error)> ExecuteAsync(
+        string uid,
+        UpdateTargetsRequest req,
+        CancellationToken ct)
+    {
+        if (req.ClassTargets is null || req.ClassTargets.Count == 0)
+            return (false, "Informe ao menos uma meta por classe de ativo.");
+
+        var sanitized = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var (key, value) in req.ClassTargets)
+        {
+            if (value < 0 || value > 100 || double.IsNaN(value) || double.IsInfinity(value))
+                return (false, $"Percentual inválido para {key}: deve estar entre 0 e 100.");
+            sanitized[key.Trim()] = Math.Round(value, 2);
+        }
+
+        await repository.SaveClassTargetsAsync(uid, sanitized, ct);
+        return (true, null);
+    }
+}
+
+public sealed class ImportPortfolioUseCase(IPortfolioRepository repository)
+{
+    public async Task<(bool Ok, string? Error, ImportPortfolioResult? Data)> ExecuteAsync(
+        string uid,
+        ImportPortfolioRequest req,
+        CancellationToken ct)
+    {
+        if (req.Transactions is null || req.Transactions.Count == 0)
+            return (false, "Informe ao menos uma transação para importar.", null);
+
+        if (req.Transactions.Count > 500)
+            return (false, "Limite máximo de 500 transações por lote de importação.", null);
+
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var incoming = new List<PortfolioTransaction>(req.Transactions.Count);
+        var idx = 0;
+        foreach (var item in req.Transactions)
+        {
+            if (string.IsNullOrWhiteSpace(item.Date) || item.Date.Trim().Length != 10)
+                return (false, $"Transação #{idx + 1} com data inválida (esperado YYYY-MM-DD).", null);
+            if (string.IsNullOrWhiteSpace(item.Type) || !PortfolioConstants.ValidTransactionTypes.Contains(item.Type.Trim()))
+                return (false, $"Transação #{idx + 1} com tipo inválido: {item.Type}.", null);
+
+            var txId = PortfolioConsolidationEngine.SanitizeDocId($"imp_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{idx}_{Guid.NewGuid().ToString("N")[..4]}");
+            incoming.Add(new PortfolioTransaction(
+                Id: txId,
+                OwnerId: uid,
+                Date: item.Date.Trim(),
+                Group: string.IsNullOrWhiteSpace(item.Group) ? AddTransactionUseCase.InferGroup(item.Type.Trim()) : item.Group.Trim(),
+                Type: item.Type.Trim(),
+                Ticker: string.IsNullOrWhiteSpace(item.Ticker) ? null : item.Ticker.Trim().ToUpperInvariant(),
+                AssetClass: string.IsNullOrWhiteSpace(item.AssetClass) ? "Ações BR" : item.AssetClass.Trim(),
+                Quantity: item.Quantity,
+                UnitPrice: item.UnitPrice,
+                TotalBrl: Math.Round(item.TotalBrl, 2),
+                FeesBrl: Math.Round(item.FeesBrl ?? 0, 2),
+                Status: string.IsNullOrWhiteSpace(item.Status) ? "Confirmado" : item.Status.Trim(),
+                Notes: (item.Notes ?? string.Empty).Trim(),
+                CustomProductId: item.CustomProductId,
+                YieldCurve: item.YieldCurve,
+                CreatedAt: now,
+                UpdatedAt: now));
+            idx++;
+        }
+
+        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var (newItems, skipped) = PortfolioConsolidationEngine.DeduplicateTransactions(snapshot.Transactions, incoming);
+
+        var allTransactions = snapshot.Transactions.Concat(newItems).ToList();
+        var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker);
+
+        if (newItems.Count > 0)
+        {
+            await repository.SaveImportedTransactionsAndAssetsAsync(uid, newItems, consolidated, ct);
+        }
+
+        return (true, null, new ImportPortfolioResult(newItems.Count, skipped, consolidated.Count, now));
+    }
+}
+
+public sealed class ExportPortfolioUseCase(IPortfolioRepository repository)
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true
+    };
+
+    public async Task<PortfolioExportResult> ExecuteAsync(string uid, string? format, CancellationToken ct)
+    {
+        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var cleanFormat = string.Equals(format?.Trim(), "csv", StringComparison.OrdinalIgnoreCase) ? "csv" : "json";
+
+        if (cleanFormat == "csv")
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("date,group,type,ticker,assetClass,quantity,unitPrice,totalBrl,feesBrl,status,notes");
+            foreach (var tx in snapshot.Transactions.OrderBy(t => t.Date, StringComparer.Ordinal))
+            {
+                sb.Append(EscapeCsv(tx.Date)).Append(',')
+                  .Append(EscapeCsv(tx.Group)).Append(',')
+                  .Append(EscapeCsv(tx.Type)).Append(',')
+                  .Append(EscapeCsv(tx.Ticker ?? string.Empty)).Append(',')
+                  .Append(EscapeCsv(tx.AssetClass)).Append(',')
+                  .Append(tx.Quantity?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append(',')
+                  .Append(tx.UnitPrice?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append(',')
+                  .Append(tx.TotalBrl.ToString("0.00", CultureInfo.InvariantCulture)).Append(',')
+                  .Append(tx.FeesBrl.ToString("0.00", CultureInfo.InvariantCulture)).Append(',')
+                  .Append(EscapeCsv(tx.Status)).Append(',')
+                  .AppendLine(EscapeCsv(tx.Notes));
+            }
+
+            return new PortfolioExportResult(
+                Format: "csv",
+                ContentType: "text/csv; charset=utf-8",
+                FileName: $"comprei-no-topo-transactions-{stamp}.csv",
+                Content: sb.ToString());
+        }
+
+        var json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        return new PortfolioExportResult(
+            Format: "json",
+            ContentType: "application/json; charset=utf-8",
+            FileName: $"comprei-no-topo-backup-{stamp}.json",
+            Content: json);
+    }
+
+    private static string EscapeCsv(string value)
+    {
+        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
+        {
+            return $"\"{value.Replace("\"", "\"\"")}\"";
+        }
+        return value;
+    }
+}
+
+public sealed class ResetPortfolioUseCase(IPortfolioRepository repository)
+{
+    public async Task<(bool Ok, string? Error, ResetPortfolioResult? Data)> ExecuteAsync(
+        string uid,
+        ResetPortfolioRequest req,
+        CancellationToken ct)
+    {
+        if (!string.Equals(req.ConfirmPhrase?.Trim(), PortfolioConstants.ResetConfirmPhrase, StringComparison.Ordinal))
+        {
+            return (false, $"Confirmação inválida. Envie confirmPhrase exatamente igual a \"{PortfolioConstants.ResetConfirmPhrase}\".", null);
+        }
+
+        // Captura snapshot completo de backup ANTES de apagar qualquer coleção
+        var backup = await repository.GetSnapshotAsync(uid, ct);
+        var deletedCounts = await repository.ResetPortfolioCollectionsAsync(uid, ct);
+
+        return (true, null, new ResetPortfolioResult(
+            Cleared: true,
+            DeletedCounts: deletedCounts,
+            Backup: backup,
+            ResetAt: DateTimeOffset.UtcNow.ToString("O")));
+    }
+}

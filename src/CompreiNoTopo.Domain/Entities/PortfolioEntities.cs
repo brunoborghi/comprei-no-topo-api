@@ -1,0 +1,114 @@
+namespace CompreiNoTopo.Domain.Entities;
+
+public sealed record YieldCurveConfig(
+    string CurveType,
+    double RateValue,
+    string? Benchmark = null);
+
+public sealed record PortfolioAsset(
+    string Id,
+    string OwnerId,
+    string Ticker,
+    string Name,
+    string AssetClass,
+    string Sector,
+    string Currency,
+    double Quantity,
+    double AvgPrice,
+    double CurrentPrice,
+    double FxRate,
+    double BalanceBrl,
+    double InvestedBrl,
+    double? TargetPct = null,
+    string? CustomProductId = null,
+    YieldCurveConfig? YieldCurve = null,
+    string? UpdatedAt = null);
+
+public sealed record PortfolioTransaction(
+    string Id,
+    string OwnerId,
+    string Date,
+    string Group,
+    string Type,
+    string? Ticker,
+    string AssetClass,
+    double? Quantity,
+    double? UnitPrice,
+    double TotalBrl,
+    double FeesBrl,
+    string Status,
+    string Notes,
+    string? CustomProductId = null,
+    YieldCurveConfig? YieldCurve = null,
+    string? CreatedAt = null,
+    string? UpdatedAt = null);
+
+public sealed record CustomProduct(
+    string Id,
+    string OwnerId,
+    string Code,
+    string Name,
+    string Category,
+    string Institution,
+    string CurveType,
+    double RateValue,
+    string? TaxRegime = null,
+    string? Notes = null);
+
+public sealed record PriceAlert(
+    string Id,
+    string OwnerId,
+    string Ticker,
+    string RuleType,
+    double TargetValue,
+    string Note,
+    bool Active);
+
+public sealed record CorporateEventOverride(
+    string Id,
+    string OwnerId,
+    string EventKey,
+    string Ticker,
+    string Kind,
+    string Action,
+    string ExDate,
+    string? PaymentDate,
+    double? AmountPerShare,
+    double? TotalOverrideBrl,
+    double? Numerator,
+    double? Denominator,
+    double? TaxRatePct,
+    string Notes);
+
+public sealed record PortfolioSnapshot(
+    string OwnerId,
+    List<PortfolioAsset> Assets,
+    List<PortfolioTransaction> Transactions,
+    List<CustomProduct> CustomProducts,
+    List<PriceAlert> PriceAlerts,
+    List<CorporateEventOverride> CorporateEventOverrides,
+    Dictionary<string, double> ClassTargets,
+    string ExportedAt);
+
+public sealed record SharedMarketSnapshot(
+    string SnapshotKey,
+    string Source,
+    Dictionary<string, object?> Summary,
+    int RecordCount,
+    string? UpdatedBy,
+    string UpdatedAt);
+
+public sealed record SharedCatalogEntry(
+    string Ticker,
+    string Name,
+    string AssetClass,
+    string Sector,
+    string Currency,
+    string? UpdatedBy,
+    string UpdatedAt);
+
+public sealed record SystemConfigSnapshot(
+    string SchemaVersion,
+    bool MaintenanceMode,
+    string? UpdatedBy,
+    string UpdatedAt);

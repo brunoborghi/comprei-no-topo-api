@@ -1,14 +1,14 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using CompreiNoTopo.Api.Models;
+using CompreiNoTopo.Application.DTOs;
 using Microsoft.Extensions.Caching.Memory;
 
-namespace CompreiNoTopo.Api.Services;
+namespace CompreiNoTopo.Infrastructure.Intelligence;
 
 public sealed partial class DadosDeMercadoService
 {
@@ -19,14 +19,14 @@ public sealed partial class DadosDeMercadoService
 
     private static readonly (string Key, string Label, string Description, string Prefix)[] DatasetCatalog =
     [
-        ("financial-statements-10y", "Demonstrativos CVM (10 anos)", "DRE, Balanço Patrimonial, DFC e indicadores fundamentalistas oficiais de empresas B3.", "financial-statements-10y"),
+        ("financial-statements-10y", "Demonstrativos CVM (10 anos)", "DRE, BalanÃ§o Patrimonial, DFC e indicadores fundamentalistas oficiais de empresas B3.", "financial-statements-10y"),
         ("dividends-5y", "Dividendos & FIIs B3 (5 anos)", "Proventos, JCP e rendimentos oficiais com data-com e data de pagamento.", "dividends-5y"),
-        ("corporate-actions-10y", "Eventos Corporativos (10 anos)", "Desdobramentos (splits), grupamentos e bonificações oficiais da B3.", "corporate-actions-10y"),
-        ("macro-indicators-10y", "Indicadores Macro & Focus (10 anos)", "Selic, IPCA, CDI, PTAX e medianas históricas do Boletim Focus BCB.", "macro-indicators-10y"),
-        ("yield-curves-10y", "Curvas de Juros ETTJ (10 anos)", "Estrutura a termo das taxas prefixadas (ETTJ Pré) e juro real (ETTJ IPCA+).", "yield-curves-10y"),
-        ("investor-flow-5y", "Fluxo de Investidores B3 (5 anos)", "Saldo líquido diário/mensal de Estrangeiros, Institucionais e Pessoa Física na B3.", "investor-flow-5y"),
-        ("quotes-5y", "Cotações Históricas B3 (5 anos)", "Fechamentos ajustados e volume histórico de ações, FIIs e BDRs.", "quotes-5y"),
-        ("ibov-composition-10y", "Composição Ibovespa (10 anos)", "Pesos históricos teóricos dos papéis na carteira do Ibovespa.", "ibov-composition-10y")
+        ("corporate-actions-10y", "Eventos Corporativos (10 anos)", "Desdobramentos (splits), grupamentos e bonificaÃ§Ãµes oficiais da B3.", "corporate-actions-10y"),
+        ("macro-indicators-10y", "Indicadores Macro & Focus (10 anos)", "Selic, IPCA, CDI, PTAX e medianas histÃ³ricas do Boletim Focus BCB.", "macro-indicators-10y"),
+        ("yield-curves-10y", "Curvas de Juros ETTJ (10 anos)", "Estrutura a termo das taxas prefixadas (ETTJ PrÃ©) e juro real (ETTJ IPCA+).", "yield-curves-10y"),
+        ("investor-flow-5y", "Fluxo de Investidores B3 (5 anos)", "Saldo lÃ­quido diÃ¡rio/mensal de Estrangeiros, Institucionais e Pessoa FÃ­sica na B3.", "investor-flow-5y"),
+        ("quotes-5y", "CotaÃ§Ãµes HistÃ³ricas B3 (5 anos)", "Fechamentos ajustados e volume histÃ³rico de aÃ§Ãµes, FIIs e BDRs.", "quotes-5y"),
+        ("ibov-composition-10y", "ComposiÃ§Ã£o Ibovespa (10 anos)", "Pesos histÃ³ricos teÃ³ricos dos papÃ©is na carteira do Ibovespa.", "ibov-composition-10y")
     ];
 
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
@@ -401,14 +401,14 @@ public sealed partial class DadosDeMercadoService
         }
 
         if (records.Count == 0)
-            return (false, "Nenhum registro JSONL/JSON válido encontrado no arquivo.", null);
+            return (false, "Nenhum registro JSONL/JSON vÃ¡lido encontrado no arquivo.", null);
 
         var datasetKey = !string.IsNullOrWhiteSpace(requestedDatasetType) && _datasets.ContainsKey(requestedDatasetType)
             ? requestedDatasetType
             : DetectDatasetType(safeFileName, records);
 
         if (datasetKey is null)
-            return (false, "Não foi possível detectar o tipo de dump automaticamente. Selecione o dataset antes de enviar.", null);
+            return (false, "NÃ£o foi possÃ­vel detectar o tipo de dump automaticamente. Selecione o dataset antes de enviar.", null);
 
         var (tickersIndexed, bytesStored) = ApplyIngestedRecords(datasetKey, safeFileName, records);
         return (true, null, new
@@ -429,7 +429,7 @@ public sealed partial class DadosDeMercadoService
         using var ms = new MemoryStream(zipBytes, writable: false);
         using var archive = new ZipArchive(ms, ZipArchiveMode.Read, leaveOpen: false);
         if (archive.Entries.Count == 0 || archive.Entries.Count > MaxZipEntries)
-            throw new InvalidOperationException($"Quantidade de entradas ZIP não permitida ({archive.Entries.Count}).");
+            throw new InvalidOperationException($"Quantidade de entradas ZIP nÃ£o permitida ({archive.Entries.Count}).");
 
         long totalRead = 0;
         var lines = new List<string>();
@@ -438,7 +438,7 @@ public sealed partial class DadosDeMercadoService
             if (entry.FullName.EndsWith('/') || entry.FullName.StartsWith("__MACOSX/", StringComparison.Ordinal))
                 continue;
             if (entry.Length > MaxUncompressedBytes || totalRead + entry.Length > MaxUncompressedBytes)
-                throw new InvalidOperationException("Arquivo excede o limite de segurança de 150 MB descomprimidos.");
+                throw new InvalidOperationException("Arquivo excede o limite de seguranÃ§a de 150 MB descomprimidos.");
 
             using var stream = entry.Open();
             using var reader = new StreamReader(stream, Encoding.UTF8);
@@ -447,7 +447,7 @@ public sealed partial class DadosDeMercadoService
             {
                 totalRead += Encoding.UTF8.GetByteCount(line) + 1;
                 if (totalRead > MaxUncompressedBytes)
-                    throw new InvalidOperationException("Limite máximo descomprimido (150 MB) atingido.");
+                    throw new InvalidOperationException("Limite mÃ¡ximo descomprimido (150 MB) atingido.");
                 var trimmed = line.Trim();
                 if (trimmed.Length > 0) lines.Add(trimmed);
             }
@@ -616,7 +616,7 @@ public sealed partial class DadosDeMercadoService
                         var id = $"ddm-{tk}-{kind}-{exDate}-{ratio}";
                         if (list.All(e => e.Id != id))
                         {
-                            list.Add(new ServerCorporateEvent(id, tk, kind, exDate, null, null, num, den, ratio, "BRL", "dadosdemercado", kind == "bonus" ? $"Bonificação {ratio} (B3)" : $"Desdobramento {ratio} (B3)"));
+                            list.Add(new ServerCorporateEvent(id, tk, kind, exDate, null, null, num, den, ratio, "BRL", "dadosdemercado", kind == "bonus" ? $"BonificaÃ§Ã£o {ratio} (B3)" : $"Desdobramento {ratio} (B3)"));
                         }
                     }
                     list.Sort((a, b) => string.CompareOrdinal(b.ExDate, a.ExDate));
@@ -819,7 +819,7 @@ public sealed partial class DadosDeMercadoService
                     "ipca" => "IPCA",
                     "selic" => "Selic",
                     "pib" => "PIB Total",
-                    "cambio" => "Câmbio",
+                    "cambio" => "CÃ¢mbio",
                     _ => ""
                 };
                 if (string.IsNullOrEmpty(bcb)) return item;
@@ -1151,11 +1151,11 @@ public sealed partial class DadosDeMercadoService
         new MacroCurrentRates(14.25, 14.15, 4.82, 5.68),
         [
             new("ipca", "IPCA", "%", 4.35, 3.95, 3.65, 0.04, "Alta"),
-            new("selic", "Selic", "%", 12.75, 10.75, 9.75, 0.0, "Estável"),
+            new("selic", "Selic", "%", 12.75, 10.75, 9.75, 0.0, "EstÃ¡vel"),
             new("pib", "PIB Total", "%", 2.05, 1.95, 2.0, 0.03, "Alta"),
-            new("cambio", "Câmbio (USD/BRL)", "R$", 5.72, 5.65, 5.60, -0.02, "Estável"),
+            new("cambio", "CÃ¢mbio (USD/BRL)", "R$", 5.72, 5.65, 5.60, -0.02, "EstÃ¡vel"),
             new("igpm", "IGP-M", "%", 4.45, 4.00, 3.80, -0.05, "Queda"),
-            new("divida", "Dívida Líq. / PIB", "%", 66.8, 69.2, 71.0, 0.15, "Alta")
+            new("divida", "DÃ­vida LÃ­q. / PIB", "%", 66.8, 69.2, 71.0, 0.15, "Alta")
         ],
         [
             new(6, "6m", 14.35, 8.15, 5.73),
@@ -1240,17 +1240,17 @@ public sealed partial class DadosDeMercadoService
     {
         var profiles = new Dictionary<string, (string Name, int Cvm, double Rev, double Margin, double EbMargin, double DebtF, double EqF)>(StringComparer.OrdinalIgnoreCase)
         {
-            ["ITUB4"] = ("Itaú Unibanco Holding S.A.", 19348, 162.4, 24.8, 32.0, 0.4, 1.25),
-            ["ITUB3"] = ("Itaú Unibanco Holding S.A.", 19348, 162.4, 24.8, 32.0, 0.4, 1.25),
+            ["ITUB4"] = ("ItaÃº Unibanco Holding S.A.", 19348, 162.4, 24.8, 32.0, 0.4, 1.25),
+            ["ITUB3"] = ("ItaÃº Unibanco Holding S.A.", 19348, 162.4, 24.8, 32.0, 0.4, 1.25),
             ["WEGE3"] = ("WEG S.A.", 5410, 38.6, 16.4, 22.1, 0.14, 0.52),
-            ["PETR4"] = ("Petróleo Brasileiro S.A. — Petrobras", 9512, 498.5, 21.6, 48.2, 0.62, 0.82),
-            ["PETR3"] = ("Petróleo Brasileiro S.A. — Petrobras", 9512, 498.5, 21.6, 48.2, 0.62, 0.82),
+            ["PETR4"] = ("PetrÃ³leo Brasileiro S.A. â€” Petrobras", 9512, 498.5, 21.6, 48.2, 0.62, 0.82),
+            ["PETR3"] = ("PetrÃ³leo Brasileiro S.A. â€” Petrobras", 9512, 498.5, 21.6, 48.2, 0.62, 0.82),
             ["VALE3"] = ("Vale S.A.", 4170, 212.8, 20.8, 41.5, 0.45, 0.96),
             ["BBAS3"] = ("Banco do Brasil S.A.", 1023, 148.2, 25.1, 31.0, 0.35, 1.22),
-            ["TAEE11"] = ("Transmissora Aliança de Energia Elétrica S.A.", 20257, 2.55, 54.2, 82.5, 3.6, 2.85),
+            ["TAEE11"] = ("Transmissora AlianÃ§a de Energia ElÃ©trica S.A.", 20257, 2.55, 54.2, 82.5, 3.6, 2.85),
             ["EGIE3"] = ("Engie Brasil Energia S.A.", 17329, 11.4, 31.2, 64.0, 2.4, 0.95),
-            ["BBSE3"] = ("BB Seguridade Participações S.A.", 23159, 10.6, 74.5, 79.0, 0.05, 1.05),
-            ["B3SA3"] = ("B3 S.A. — Brasil, Bolsa, Balcão", 21610, 10.8, 43.2, 70.5, 1.25, 1.92),
+            ["BBSE3"] = ("BB Seguridade ParticipaÃ§Ãµes S.A.", 23159, 10.6, 74.5, 79.0, 0.05, 1.05),
+            ["B3SA3"] = ("B3 S.A. â€” Brasil, Bolsa, BalcÃ£o", 21610, 10.8, 43.2, 70.5, 1.25, 1.92),
             ["PRIO3"] = ("PRIO S.A.", 22187, 13.8, 38.4, 74.0, 1.15, 1.4)
         };
         if (!profiles.TryGetValue(ticker, out var p)) return null;
@@ -1285,9 +1285,10 @@ public sealed partial class DadosDeMercadoService
             new CvmRatios(roe, Math.Round(roe * 0.78, 1), lastInc.NetMarginPct, p.EbMargin, lastInc.EbitdaBn > 0 ? Math.Round(lastBal.NetDebtBn / lastInc.EbitdaBn.Value, 2) : null, 1.62, ComputeCagr(incomes.Select(i => i.RevenueBn)), ComputeCagr(incomes.Select(i => i.NetIncomeBn))),
             incomes, balances, cfs,
             [
-                new($"cvm-{ticker}-1", "2026-12-12", "Fato Relevante", $"{p.Name} — Aviso aos Acionistas sobre distribuição de proventos e JCP", $"https://www.dadosdemercado.com.br/acoes/{ticker}"),
-                new($"cvm-{ticker}-2", "2026-11-08", "ITR / Resultado Trimestral", $"{p.Name} — Divulgação de Resultados 3T26 e Apresentação Institucional CVM", $"https://www.dadosdemercado.com.br/acoes/{ticker}"),
-                new($"cvm-{ticker}-3", "2026-10-19", "Comunicado ao Mercado", $"{p.Name} — Atualização de Guidance de Capex e Alocação de Capital", $"https://www.dadosdemercado.com.br/acoes/{ticker}")
+                new($"cvm-{ticker}-1", "2026-12-12", "Fato Relevante", $"{p.Name} â€” Aviso aos Acionistas sobre distribuiÃ§Ã£o de proventos e JCP", $"https://www.dadosdemercado.com.br/acoes/{ticker}"),
+                new($"cvm-{ticker}-2", "2026-11-08", "ITR / Resultado Trimestral", $"{p.Name} â€” DivulgaÃ§Ã£o de Resultados 3T26 e ApresentaÃ§Ã£o Institucional CVM", $"https://www.dadosdemercado.com.br/acoes/{ticker}"),
+                new($"cvm-{ticker}-3", "2026-10-19", "Comunicado ao Mercado", $"{p.Name} â€” AtualizaÃ§Ã£o de Guidance de Capex e AlocaÃ§Ã£o de Capital", $"https://www.dadosdemercado.com.br/acoes/{ticker}")
             ]);
     }
 }
+

@@ -1,12 +1,13 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using CompreiNoTopo.Api.Models;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Infrastructure.Market;
 
-namespace CompreiNoTopo.Api.Services;
+namespace CompreiNoTopo.Infrastructure.Ai;
 
 public sealed class GeminiApiException : Exception
 {
@@ -96,7 +97,7 @@ public sealed partial class GeminiAiService
 
         if (!MarketProxyService.IsSafeSymbol(ticker) || string.IsNullOrWhiteSpace(name))
         {
-            throw new GeminiApiException(StatusCodes.Status400BadRequest, "Parâmetros do ativo inválidos para análise.");
+            throw new GeminiApiException(400, "ParÃ¢metros do ativo invÃ¡lidos para anÃ¡lise.");
         }
 
         var sector = string.IsNullOrWhiteSpace(body.Sector) ? "N/D" : body.Sector.Trim();
@@ -115,12 +116,12 @@ public sealed partial class GeminiAiService
         var prompt = string.Join('\n',
         [
             $"Analise os indicadores fundamentalistas do ativo {ticker} ({name}, classe {assetClass}, setor {sector}).",
-            $"Cotação atual: {currency} {priceText}.",
+            $"CotaÃ§Ã£o atual: {currency} {priceText}.",
             $"Score do checklist local: {scoreText}/100.",
             $"Indicadores fundamentalistas: {fundamentalsJson}.",
             $"Valuation (Graham e Bazin): {valuationJson}.",
             $"Resumo DRE 5 anos: {dreJson}.",
-            "Responda em português brasileiro claro, objetivo e técnico, sem recomendação direta de compra ou venda, focando em leitura de múltiplos, qualidade operacional, sustentabilidade de proventos e principais riscos."
+            "Responda em portuguÃªs brasileiro claro, objetivo e tÃ©cnico, sem recomendaÃ§Ã£o direta de compra ou venda, focando em leitura de mÃºltiplos, qualidade operacional, sustentabilidade de proventos e principais riscos."
         ]);
 
         var priceTag = body.Price.HasValue && double.IsFinite(body.Price.Value)
@@ -134,17 +135,17 @@ public sealed partial class GeminiAiService
             {
                 summary = new { type = "STRING", description = "Resumo executivo da tese e momento do ativo em 2 a 3 frases." },
                 strengths = new { type = "ARRAY", items = new { type = "STRING" }, description = "Lista de 3 pontos fortes objetivos baseados nos indicadores." },
-                risks = new { type = "ARRAY", items = new { type = "STRING" }, description = "Lista de 3 riscos ou pontos de atenção objetivos." },
-                valuationRead = new { type = "STRING", description = "Leitura direta de preço justo (Graham/Bazin) e múltiplos atuais." },
-                dividendRead = new { type = "STRING", description = "Leitura sobre consistência e sustentabilidade de proventos." },
-                verdictLabel = new { type = "STRING", description = "Classificação educacional curta (ex: Qualidade com Desconto, Qualidade a Preço Justo, Foco em Renda, Atenção ao Valuation)." }
+                risks = new { type = "ARRAY", items = new { type = "STRING" }, description = "Lista de 3 riscos ou pontos de atenÃ§Ã£o objetivos." },
+                valuationRead = new { type = "STRING", description = "Leitura direta de preÃ§o justo (Graham/Bazin) e mÃºltiplos atuais." },
+                dividendRead = new { type = "STRING", description = "Leitura sobre consistÃªncia e sustentabilidade de proventos." },
+                verdictLabel = new { type = "STRING", description = "ClassificaÃ§Ã£o educacional curta (ex: Qualidade com Desconto, Qualidade a PreÃ§o Justo, Foco em Renda, AtenÃ§Ã£o ao Valuation)." }
             },
             required = new[] { "summary", "strengths", "risks", "valuationRead", "dividendRead", "verdictLabel" }
         };
 
         var result = await RunResilientGeminiJsonAsync(
             prompt,
-            "Você é um analista CNPI educacional de uma plataforma financeira brasileira. Produza análises concisas, rigorosas e imparciais baseadas estritamente nos indicadores fornecidos. Nunca invente números que não foram informados; quando um indicador for null/N/D, reconheça a ausência.",
+            "VocÃª Ã© um analista CNPI educacional de uma plataforma financeira brasileira. Produza anÃ¡lises concisas, rigorosas e imparciais baseadas estritamente nos indicadores fornecidos. Nunca invente nÃºmeros que nÃ£o foram informados; quando um indicador for null/N/D, reconheÃ§a a ausÃªncia.",
             schema,
             cacheKey: $"analyze-asset:{ticker}:{priceTag}",
             cacheTtl: TimeSpan.FromMinutes(15),
@@ -204,13 +205,13 @@ public sealed partial class GeminiAiService
 
         var prompt = string.Join('\n',
         [
-            "Elabore o Resumo Diário Inteligente do Mercado para um investidor brasileiro.",
+            "Elabore o Resumo DiÃ¡rio Inteligente do Mercado para um investidor brasileiro.",
             $"Manchetes recentes do mercado: {JsonSerializer.Serialize(headlines)}.",
-            $"Índices globais atuais: {indicesJson}.",
+            $"Ãndices globais atuais: {indicesJson}.",
             $"Expectativas Boletim Focus BCB: {focusJson}.",
             $"Ativos na carteira do investidor: {(portfolioTickers.Count > 0 ? string.Join(", ", portfolioTickers) : "Carteira diversificada")}.",
-            $"Alocação aproximada por classe: {allocationJson}.",
-            "Responda em português brasileiro claro, analítico, direto e educacional, sem recomendações diretas de compra ou venda. Conecte o cenário macro (juros, inflação, câmbio, bolsa global) com o perfil da carteira informada."
+            $"AlocaÃ§Ã£o aproximada por classe: {allocationJson}.",
+            "Responda em portuguÃªs brasileiro claro, analÃ­tico, direto e educacional, sem recomendaÃ§Ãµes diretas de compra ou venda. Conecte o cenÃ¡rio macro (juros, inflaÃ§Ã£o, cÃ¢mbio, bolsa global) com o perfil da carteira informada."
         ]);
 
         var firstHeadline = headlines.Count > 0 ? (headlines[0].Length > 40 ? headlines[0][..40] : headlines[0]) : string.Empty;
@@ -226,19 +227,19 @@ public sealed partial class GeminiAiService
                 sentiment = new
                 {
                     type = "STRING",
-                    @enum = new[] { "Construtivo", "Neutro", "Cauteloso", "Volátil" },
-                    description = "Termômetro de humor do mercado hoje."
+                    @enum = new[] { "Construtivo", "Neutro", "Cauteloso", "VolÃ¡til" },
+                    description = "TermÃ´metro de humor do mercado hoje."
                 },
                 macroHighlights = new { type = "ARRAY", items = new { type = "STRING" }, description = "3 pontos-chave objetivos sobre macroeconomia, bolsa e juros." },
-                portfolioImpact = new { type = "STRING", description = "Leitura prática de como o cenário de hoje conversa com os ativos e classes da carteira do investidor." },
-                watchToday = new { type = "ARRAY", items = new { type = "STRING" }, description = "3 pontos de atenção ou gatilhos para acompanhar nos próximos pregões." }
+                portfolioImpact = new { type = "STRING", description = "Leitura prÃ¡tica de como o cenÃ¡rio de hoje conversa com os ativos e classes da carteira do investidor." },
+                watchToday = new { type = "ARRAY", items = new { type = "STRING" }, description = "3 pontos de atenÃ§Ã£o ou gatilhos para acompanhar nos prÃ³ximos pregÃµes." }
             },
             required = new[] { "headline", "summary", "sentiment", "macroHighlights", "portfolioImpact", "watchToday" }
         };
 
         var result = await RunResilientGeminiJsonAsync(
             prompt,
-            "Você é o estrategista-chefe educacional de uma plataforma brasileira de investimentos. Produza um briefing diário conciso, realista e objetivo baseado exclusivamente nos dados recebidos.",
+            "VocÃª Ã© o estrategista-chefe educacional de uma plataforma brasileira de investimentos. Produza um briefing diÃ¡rio conciso, realista e objetivo baseado exclusivamente nos dados recebidos.",
             schema,
             cacheKey: $"market-briefing:{cacheSig}",
             cacheTtl: TimeSpan.FromMinutes(10),
@@ -267,8 +268,8 @@ public sealed partial class GeminiAiService
         if (body.Sheets is null || body.Sheets.Count == 0)
         {
             throw new GeminiApiException(
-                StatusCodes.Status400BadRequest,
-                "Envie ao menos uma aba ou tabela com amostras para análise.");
+                400,
+                "Envie ao menos uma aba ou tabela com amostras para anÃ¡lise.");
         }
 
         var fileName = string.IsNullOrWhiteSpace(body.FileName) ? "arquivo" : body.FileName.Trim();
@@ -315,13 +316,13 @@ public sealed partial class GeminiAiService
 
         var prompt = string.Join('\n',
         [
-            $"Você recebeu a estrutura e amostras do arquivo \"{fileName}\" (tipo: {fileType}) exportado pelo investidor.",
+            $"VocÃª recebeu a estrutura e amostras do arquivo \"{fileName}\" (tipo: {fileType}) exportado pelo investidor.",
             $"Abas / tabelas encontradas: {JsonSerializer.Serialize(sanitizedSheets)}",
-            "Identifique a provável origem do arquivo (ex: B3 / Área do Investidor, Investidor10, Kinvo, StatusInvest, nota de corretora ou planilha pessoal) e, para CADA aba, determine:",
-            "1) category: \"transactions\" (negociações/compras/vendas/aportes), \"positions\" (posição consolidada de carteira/saldos), \"dividends\" (proventos/dividendos/JCP/rendimentos), \"custom_products\" (previdência privada VGBL/PGBL, fundos ou renda fixa customizada com curva de juros), ou \"ignore\" (se for capa/resumo vazio/metadados).",
-            "2) columnMap: mapeie cada campo normalizado para o NOME EXATO de uma das colunas presentes em \"headers\" daquela aba, ou null se a coluna não existir. Nunca invente nomes de colunas que não estejam em headers.",
-            "3) defaultAssetClass, defaultTransactionType e currency (\"BRL\" ou \"USD\") conforme o conteúdo das amostras.",
-            "4) notes: observação curta e prática em português explicando o mapeamento proposto."
+            "Identifique a provÃ¡vel origem do arquivo (ex: B3 / Ãrea do Investidor, Investidor10, Kinvo, StatusInvest, nota de corretora ou planilha pessoal) e, para CADA aba, determine:",
+            "1) category: \"transactions\" (negociaÃ§Ãµes/compras/vendas/aportes), \"positions\" (posiÃ§Ã£o consolidada de carteira/saldos), \"dividends\" (proventos/dividendos/JCP/rendimentos), \"custom_products\" (previdÃªncia privada VGBL/PGBL, fundos ou renda fixa customizada com curva de juros), ou \"ignore\" (se for capa/resumo vazio/metadados).",
+            "2) columnMap: mapeie cada campo normalizado para o NOME EXATO de uma das colunas presentes em \"headers\" daquela aba, ou null se a coluna nÃ£o existir. Nunca invente nomes de colunas que nÃ£o estejam em headers.",
+            "3) defaultAssetClass, defaultTransactionType e currency (\"BRL\" ou \"USD\") conforme o conteÃºdo das amostras.",
+            "4) notes: observaÃ§Ã£o curta e prÃ¡tica em portuguÃªs explicando o mapeamento proposto."
         ]);
 
         var nullableString = new { type = "STRING", nullable = true };
@@ -330,7 +331,7 @@ public sealed partial class GeminiAiService
             type = "OBJECT",
             properties = new
             {
-                detectedSource = new { type = "STRING", description = "Origem provável do arquivo (ex: Investidor10, B3, Planilha Pessoal)." },
+                detectedSource = new { type = "STRING", description = "Origem provÃ¡vel do arquivo (ex: Investidor10, B3, Planilha Pessoal)." },
                 summary = new { type = "STRING", description = "Resumo curto em 1 a 2 frases do que a IA identificou no arquivo." },
                 sheets = new
                 {
@@ -348,7 +349,7 @@ public sealed partial class GeminiAiService
                             defaultAssetClass = new
                             {
                                 type = "STRING",
-                                @enum = new[] { "Ações BR", "FIIs", "Stocks EUA", "Tesouro", "Renda Fixa", "Previdência / Outros", "auto" }
+                                @enum = new[] { "AÃ§Ãµes BR", "FIIs", "Stocks EUA", "Tesouro", "Renda Fixa", "PrevidÃªncia / Outros", "auto" }
                             },
                             defaultTransactionType = new
                             {
@@ -394,7 +395,7 @@ public sealed partial class GeminiAiService
 
         var result = await RunResilientGeminiJsonAsync(
             prompt,
-            "Você é um especialista em integração de dados financeiros brasileiros (B3, CEI/Área do Investidor, Investidor10, StatusInvest, Kinvo, corretoras e previdência privada). Mapeie colunas rigorosamente usando apenas os nomes exatos existentes em headers.",
+            "VocÃª Ã© um especialista em integraÃ§Ã£o de dados financeiros brasileiros (B3, CEI/Ãrea do Investidor, Investidor10, StatusInvest, Kinvo, corretoras e previdÃªncia privada). Mapeie colunas rigorosamente usando apenas os nomes exatos existentes em headers.",
             schema,
             cacheKey: null,
             cacheTtl: null,
@@ -423,8 +424,8 @@ public sealed partial class GeminiAiService
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             throw new GeminiApiException(
-                StatusCodes.Status503ServiceUnavailable,
-                "GEMINI_API_KEY não configurada no servidor .NET 10. Defina a variável de ambiente GEMINI_API_KEY no Cloud Run / Secret Manager.");
+                503,
+                "GEMINI_API_KEY nÃ£o configurada no servidor .NET 10. Defina a variÃ¡vel de ambiente GEMINI_API_KEY no Cloud Run / Secret Manager.");
         }
 
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -561,7 +562,7 @@ public sealed partial class GeminiAiService
             }
         }
 
-        throw MapFriendlyException(lastError ?? new InvalidOperationException("Não foi possível obter resposta dos modelos de IA no momento."));
+        throw MapFriendlyException(lastError ?? new InvalidOperationException("NÃ£o foi possÃ­vel obter resposta dos modelos de IA no momento."));
     }
 
     private static string? ExtractCandidateText(JsonElement root)
@@ -621,7 +622,7 @@ public sealed partial class GeminiAiService
         var raw = ex.Message ?? string.Empty;
         if (raw.Contains("GEMINI_API_KEY", StringComparison.OrdinalIgnoreCase))
         {
-            return new GeminiApiException(StatusCodes.Status503ServiceUnavailable, raw);
+            return new GeminiApiException(503, raw);
         }
 
         if (raw.Contains("PERMISSION_DENIED", StringComparison.OrdinalIgnoreCase) ||
@@ -630,8 +631,8 @@ public sealed partial class GeminiAiService
             raw.Contains("HTTP 401", StringComparison.OrdinalIgnoreCase))
         {
             return new GeminiApiException(
-                StatusCodes.Status403Forbidden,
-                "Chave da API Gemini inválida ou sem permissão. Verifique a chave configurada em GEMINI_API_KEY.");
+                403,
+                "Chave da API Gemini invÃ¡lida ou sem permissÃ£o. Verifique a chave configurada em GEMINI_API_KEY.");
         }
 
         if (raw.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase) ||
@@ -639,8 +640,8 @@ public sealed partial class GeminiAiService
             raw.Contains("quota", StringComparison.OrdinalIgnoreCase))
         {
             return new GeminiApiException(
-                StatusCodes.Status429TooManyRequests,
-                "Limite temporário de requisições da cota gratuita atingido. Aguarde alguns segundos e tente novamente.");
+                429,
+                "Limite temporÃ¡rio de requisiÃ§Ãµes da cota gratuita atingido. Aguarde alguns segundos e tente novamente.");
         }
 
         if (raw.Contains("HTTP 503", StringComparison.OrdinalIgnoreCase) ||
@@ -649,13 +650,14 @@ public sealed partial class GeminiAiService
             raw.Contains("overloaded", StringComparison.OrdinalIgnoreCase))
         {
             return new GeminiApiException(
-                StatusCodes.Status503ServiceUnavailable,
-                "Os modelos gratuitos da IA estão com pico momentâneo de demanda (503). Tente novamente em alguns instantes.");
+                503,
+                "Os modelos gratuitos da IA estÃ£o com pico momentÃ¢neo de demanda (503). Tente novamente em alguns instantes.");
         }
 
         var clipped = raw.Length > 260 ? raw[..260] : raw;
         return new GeminiApiException(
-            StatusCodes.Status502BadGateway,
+            502,
             string.IsNullOrWhiteSpace(clipped) ? "Erro ao processar resposta da IA no servidor." : clipped);
     }
 }
+

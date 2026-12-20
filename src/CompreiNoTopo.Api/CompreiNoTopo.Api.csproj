@@ -9,9 +9,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\CompreiNoTopo.Application\CompreiNoTopo.Application.csproj" />
+    <ProjectReference Include="..\CompreiNoTopo.Infrastructure\CompreiNoTopo.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.0.0" />
     <PackageReference Include="Scalar.AspNetCore" Version="2.4.*" />
   </ItemGroup>
 

@@ -1,0 +1,61 @@
+using CompreiNoTopo.Domain.Entities;
+
+namespace CompreiNoTopo.Application.DTOs;
+
+public sealed record AddTransactionRequest(
+    string Date,
+    string? Group,
+    string Type,
+    string? Ticker,
+    string AssetClass,
+    double? Quantity,
+    double? UnitPrice,
+    double TotalBrl,
+    double? FeesBrl = 0,
+    string? Status = "Confirmado",
+    string? Notes = "",
+    string? CustomProductId = null,
+    YieldCurveConfig? YieldCurve = null);
+
+public sealed record AddTransactionResponse(
+    PortfolioTransaction Transaction,
+    int ConsolidatedAssetsCount,
+    string UpdatedAt);
+
+public sealed record DeleteTransactionResponse(
+    string DeletedTransactionId,
+    int RemainingAssetsCount,
+    string UpdatedAt);
+
+public sealed record UpdateTargetsRequest(
+    Dictionary<string, double> ClassTargets);
+
+public sealed record ImportPortfolioRequest(
+    List<AddTransactionRequest> Transactions);
+
+public sealed record ImportPortfolioResult(
+    int ImportedCount,
+    int SkippedDuplicatesCount,
+    int ConsolidatedAssetsCount,
+    string ImportedAt);
+
+public sealed record PortfolioExportResult(
+    string Format,
+    string ContentType,
+    string FileName,
+    string Content);
+
+public sealed record ResetPortfolioRequest(
+    string? ConfirmPhrase);
+
+public sealed record ResetPortfolioResult(
+    bool Cleared,
+    Dictionary<string, int> DeletedCounts,
+    PortfolioSnapshot Backup,
+    string ResetAt);
+
+public sealed record UpsertCatalogEntryRequest(
+    string Name,
+    string AssetClass,
+    string Sector,
+    string Currency);

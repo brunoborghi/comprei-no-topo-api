@@ -1,0 +1,261 @@
+using System.Text.RegularExpressions;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Infrastructure.Intelligence;
+using CompreiNoTopo.Infrastructure.Market;
+
+namespace CompreiNoTopo.Api.Endpoints;
+
+public static class MarketAndIntelligenceEndpoints
+{
+    public static void MapMarketAndIntelligenceEndpoints(this WebApplication app)
+    {
+        MapMarketRoutes(app, "/api/v1/market", excludeFromOpenApi: false);
+        MapMarketRoutes(app, "/api/market", excludeFromOpenApi: true);
+
+        MapIntelligenceRoutes(app, "/api/v1/intelligence", excludeFromOpenApi: false);
+        MapIntelligenceRoutes(app, "/api/market", excludeFromOpenApi: true);
+    }
+
+    private static void MapMarketRoutes(WebApplication app, string prefix, bool excludeFromOpenApi)
+    {
+        var group = app.MapGroup(prefix)
+            .RequireAuthorization("AllowlistedInvestor")
+            .RequireRateLimiting("api")
+            .WithTags("Mercado");
+
+        if (excludeFromOpenApi) group.ExcludeFromDescription();
+
+        group.MapGet("/quotes", async (string? tickers, MarketProxyService market, CancellationToken ct) =>
+        {
+            var list = (tickers ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(t => t.ToUpperInvariant())
+                .Where(MarketProxyService.IsSafeSymbol)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(35)
+                .ToArray();
+
+            if (list.Length == 0)
+                return Results.BadRequest(new { error = "Informe ao menos um ticker válido." });
+
+            var quotes = await market.GetQuotesAsync(list, ct);
+            return Results.Ok(new
+            {
+                quotes,
+                liveCount = quotes.Count,
+                requestedCount = list.Length,
+                fetchedAt = DateTimeOffset.UtcNow.ToString("O")
+            });
+        });
+
+        group.MapGet("/candles", async (string? symbol, string? range, string? interval, MarketProxyService market, CancellationToken ct) =>
+        {
+            var cleanSymbol = (symbol ?? string.Empty).Trim().ToUpperInvariant();
+            var cleanRange = string.IsNullOrWhiteSpace(range) ? "6mo" : range.Trim().ToLowerInvariant();
+            var cleanInterval = string.IsNullOrWhiteSpace(interval) ? "1d" : interval.Trim().ToLowerInvariant();
+
+            if (!MarketProxyService.IsSafeSymbol(cleanSymbol))
+                return Results.BadRequest(new { error = "Símbolo inválido para consulta de velas." });
+            if (!MarketProxyService.AllowedRanges.Contains(cleanRange) || !MarketProxyService.AllowedIntervals.Contains(cleanInterval))
+                return Results.BadRequest(new { error = "Período ou intervalo não suportado." });
+
+            var payload = await market.GetCandlesAsync(cleanSymbol, cleanRange, cleanInterval, ct);
+            if (payload is null)
+                return Results.Json(
+                    new { error = $"Não foi possível carregar velas de {cleanSymbol} no Yahoo Finance neste momento." },
+                    statusCode: StatusCodes.Status502BadGateway);
+
+            return Results.Ok(payload);
+        });
+
+        group.MapGet("/search", async (string? q, string? market, MarketProxyService marketService, CancellationToken ct) =>
+        {
+            var cleaned = Regex.Replace(q ?? string.Empty, @"[^\p{L}\p{N}\s.^=-]", string.Empty).Trim();
+            if (cleaned.Length > 40) cleaned = cleaned[..40];
+
+            var marketFilter = (market ?? string.Empty).Trim().ToLowerInvariant();
+            if (marketFilter.Length > 20) marketFilter = marketFilter[..20];
+
+            if (cleaned.Length < 1)
+            {
+                return Results.Ok(new
+                {
+                    items = Array.Empty<SearchResultItem>(),
+                    brapiTokenConfigured = marketService.IsBrapiTokenConfigured
+                });
+            }
+
+            var items = await marketService.GetUnifiedSearchAsync(cleaned, marketFilter, ct);
+            return Results.Ok(new
+            {
+                items,
+                brapiTokenConfigured = marketService.IsBrapiTokenConfigured
+            });
+        });
+
+        group.MapGet("/catalog", async (string? market, string? search, string? sector, int? limit, int? page, MarketProxyService marketService, CancellationToken ct) =>
+        {
+            var cleanMarket = string.IsNullOrWhiteSpace(market) ? "todos" : market.Trim().ToLowerInvariant();
+            if (cleanMarket.Length > 20) cleanMarket = cleanMarket[..20];
+
+            var cleanSearch = Regex.Replace(search ?? string.Empty, @"[^\p{L}\p{N}\s.^=-]", string.Empty).Trim();
+            if (cleanSearch.Length > 40) cleanSearch = cleanSearch[..40];
+
+            var cleanSector = Regex.Replace(sector ?? string.Empty, @"[^\p{L}\p{N}\s&/-]", string.Empty).Trim();
+            if (cleanSector.Length > 60) cleanSector = cleanSector[..60];
+
+            var result = await marketService.GetCatalogAsync(
+                cleanMarket,
+                string.IsNullOrWhiteSpace(cleanSearch) ? null : cleanSearch,
+                string.IsNullOrWhiteSpace(cleanSector) ? null : cleanSector,
+                limit ?? 40,
+                page ?? 1,
+                ct);
+
+            return Results.Ok(result);
+        });
+
+        group.MapGet("/profile/{ticker}", async (string ticker, MarketProxyService marketService, CancellationToken ct) =>
+        {
+            var cleanTicker = (ticker ?? string.Empty).Trim().ToUpperInvariant();
+            if (!MarketProxyService.IsSafeSymbol(cleanTicker))
+                return Results.BadRequest(new { error = "Ticker inválido para consulta de perfil." });
+
+            var profile = await marketService.GetDynamicAssetProfileAsync(cleanTicker, ct);
+            return profile is null
+                ? Results.NotFound(new { error = $"Não foi possível localizar dados de mercado para {cleanTicker}." })
+                : Results.Ok(profile);
+        });
+
+        group.MapGet("/events", async (string? tickers, string? range, MarketProxyService marketService, DadosDeMercadoService ddm, CancellationToken ct) =>
+        {
+            var cleanRange = !string.IsNullOrWhiteSpace(range) &&
+                             MarketProxyService.AllowedEventRanges.Contains(range.Trim().ToLowerInvariant())
+                ? range.Trim().ToLowerInvariant()
+                : "5y";
+
+            var list = (tickers ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(t =>
+                {
+                    var upper = t.ToUpperInvariant();
+                    return upper.EndsWith(".SA", StringComparison.OrdinalIgnoreCase) ? upper[..^3] : upper;
+                })
+                .Where(t => MarketProxyService.IsSafeSymbol(t) && !MarketProxyService.IsNonExchangeTicker(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(35)
+                .ToArray();
+
+            if (list.Length == 0)
+                return Results.BadRequest(new { error = "Informe ao menos um ticker de bolsa válido." });
+
+            var tasks = list.Select(async t =>
+            {
+                var remote = await marketService.GetCorporateEventsAsync(t, cleanRange, ct);
+                var dumpEvs = ddm.GetCorporateEventsForTicker(t);
+                if (dumpEvs.Count == 0) return (Ticker: t, Events: remote);
+                var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.OrdinalIgnoreCase);
+                foreach (var ev in remote) merged[$"{ev.Kind}:{ev.ExDate}"] = ev;
+                foreach (var dev in dumpEvs) merged[$"{dev.Kind}:{dev.ExDate}"] = dev;
+                return (Ticker: t, Events: merged.Values.OrderByDescending(e => e.ExDate, StringComparer.Ordinal).ToList());
+            });
+            var settled = await Task.WhenAll(tasks);
+
+            var eventsByTicker = new Dictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase);
+            var totalEvents = 0;
+            foreach (var item in settled)
+            {
+                eventsByTicker[item.Ticker] = item.Events;
+                totalEvents += item.Events.Count;
+            }
+
+            return Results.Ok(new
+            {
+                eventsByTicker,
+                tickersCount = list.Length,
+                totalEvents,
+                range = cleanRange,
+                brapiTokenConfigured = marketService.IsBrapiTokenConfigured,
+                dadosDeMercadoConfigured = ddm.IsConfigured,
+                loadedDumpsCount = ddm.LoadedDumpsCount,
+                fetchedAt = DateTimeOffset.UtcNow.ToString("O")
+            });
+        });
+
+        group.MapGet("/news", async (string? tickers, NewsAndLogoService newsAndLogo, CancellationToken ct) =>
+        {
+            var list = (tickers ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            var (items, cached) = await newsAndLogo.GetNewsAsync(list, ct);
+            return Results.Ok(new
+            {
+                items,
+                cached,
+                fetchedAt = DateTimeOffset.UtcNow.ToString("O")
+            });
+        });
+
+        group.MapGet("/logo/{ticker}", async (string ticker, HttpResponse response, NewsAndLogoService newsAndLogo, CancellationToken ct) =>
+        {
+            var cleanTicker = (ticker ?? string.Empty).Trim().ToUpperInvariant();
+            if (cleanTicker.EndsWith(".SA", StringComparison.OrdinalIgnoreCase))
+                cleanTicker = cleanTicker[..^3];
+
+            if (!NewsAndLogoService.IsValidLogoTicker(cleanTicker))
+                return Results.BadRequest(new { error = "Ticker inválido." });
+
+            if (NewsAndLogoService.IsSkippedLogoTicker(cleanTicker))
+                return Results.NotFound();
+
+            var logo = await newsAndLogo.GetLogoAsync(cleanTicker, ct);
+            if (logo.Body is null)
+            {
+                response.Headers.CacheControl = "public, max-age=3600";
+                return Results.NotFound();
+            }
+
+            response.Headers.CacheControl = "public, max-age=86400";
+            response.Headers.XContentTypeOptions = "nosniff";
+            response.Headers["Cross-Origin-Resource-Policy"] = "cross-origin";
+            if (logo.ContentType == "image/svg+xml")
+                response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'";
+
+            return Results.File(logo.Body, logo.ContentType);
+        });
+    }
+
+    private static void MapIntelligenceRoutes(WebApplication app, string prefix, bool excludeFromOpenApi)
+    {
+        var group = app.MapGroup(prefix)
+            .RequireAuthorization("AllowlistedInvestor")
+            .RequireRateLimiting("api")
+            .WithTags("Inteligência");
+
+        if (excludeFromOpenApi) group.ExcludeFromDescription();
+
+        group.MapGet("/macro", async (DadosDeMercadoService ddm, CancellationToken ct) =>
+            Results.Ok(await ddm.GetMacroAsync(ct)));
+
+        group.MapGet("/treasury", async (DadosDeMercadoService ddm, CancellationToken ct) =>
+            Results.Ok(await ddm.GetTreasuryAsync(ct)));
+
+        group.MapGet("/investor-flow", async (string? range, DadosDeMercadoService ddm, CancellationToken ct) =>
+            Results.Ok(await ddm.GetInvestorFlowAsync(range ?? "12m", ct)));
+
+        group.MapGet("/financials/{ticker}", async (string ticker, DadosDeMercadoService ddm, CancellationToken ct) =>
+        {
+            var clean = (ticker ?? string.Empty).Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+            if (!DadosDeMercadoService.IsValidB3Ticker(clean))
+                return Results.BadRequest(new { error = "Ticker B3 inválido para consulta CVM." });
+
+            var payload = await ddm.GetCvmFinancialsAsync(clean, ct);
+            return payload is null
+                ? Results.NotFound(new { error = $"Demonstrativos CVM de 10 anos ainda não ingeridos para {clean}." })
+                : Results.Ok(payload);
+        });
+
+        group.MapGet("/dumps/status", (DadosDeMercadoService ddm) =>
+            Results.Ok(ddm.GetDumpStatus()));
+    }
+}

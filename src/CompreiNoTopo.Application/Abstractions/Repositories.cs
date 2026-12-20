@@ -1,0 +1,38 @@
+using CompreiNoTopo.Domain.Entities;
+
+namespace CompreiNoTopo.Application.Abstractions;
+
+public sealed class FirestoreUnavailableException(string message) : Exception(message);
+
+public interface IPortfolioRepository
+{
+    bool IsConfigured { get; }
+    Task<PortfolioSnapshot> GetSnapshotAsync(string uid, CancellationToken ct);
+    Task SaveTransactionAndAssetsAsync(
+        string uid,
+        PortfolioTransaction transaction,
+        IReadOnlyList<PortfolioAsset> consolidatedAssets,
+        CancellationToken ct);
+    Task<bool> DeleteTransactionAndReconcileAsync(
+        string uid,
+        string transactionId,
+        Func<IReadOnlyList<PortfolioTransaction>, IReadOnlyDictionary<string, PortfolioAsset>, IReadOnlyList<PortfolioAsset>> consolidator,
+        CancellationToken ct);
+    Task SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, CancellationToken ct);
+    Task SaveImportedTransactionsAndAssetsAsync(
+        string uid,
+        IReadOnlyList<PortfolioTransaction> newTransactions,
+        IReadOnlyList<PortfolioAsset> consolidatedAssets,
+        CancellationToken ct);
+    Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(string uid, CancellationToken ct);
+}
+
+public interface ISharedMarketRepository
+{
+    bool IsConfigured { get; }
+    Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct);
+    Task<IReadOnlyList<SharedMarketSnapshot>> ListSnapshotsAsync(CancellationToken ct);
+    Task SaveSnapshotAsync(SharedMarketSnapshot snapshot, CancellationToken ct);
+    Task UpsertCatalogEntryAsync(SharedCatalogEntry entry, CancellationToken ct);
+    Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct);
+}

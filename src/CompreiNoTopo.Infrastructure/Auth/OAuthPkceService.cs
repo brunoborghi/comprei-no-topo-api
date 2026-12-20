@@ -3,9 +3,11 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using CompreiNoTopo.Domain.Enums;
+using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 
-namespace CompreiNoTopo.Api.Services;
+namespace CompreiNoTopo.Infrastructure.Auth;
 
 public sealed record PendingAuthCode(
     string Code,
@@ -29,12 +31,13 @@ public sealed class OAuthPkceService
 
     private static readonly HashSet<string> AllowedScopes = new(StringComparer.Ordinal)
     {
-        "openid", "profile", "email", "market:read", "portfolio:read", "portfolio:write", "ai:analyze"
+        "openid", "profile", "email", "market:read", "portfolio:read", "portfolio:write", "ai:analyze", "admin:write"
     };
 
     private readonly ConcurrentDictionary<string, PendingAuthCode> _codes = new();
     private readonly SymmetricSecurityKey _signingKey;
     private readonly HashSet<string> _allowedEmails;
+    private readonly HashSet<string> _adminEmails;
     private readonly HashSet<string> _allowedOrigins;
 
     public string FirebaseProjectId { get; }
@@ -65,16 +68,16 @@ public sealed class OAuthPkceService
         var rawAllowlist = (Environment.GetEnvironmentVariable("ALLOWED_EMAILS")
             ?? config["Security:AllowedEmails"]
             ?? "bruno.borghi@gmail.com").Trim();
-        _allowedEmails = rawAllowlist
-            .Split([',', ';', ' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(e => e.ToLowerInvariant())
-            .Where(e => e.Contains('@'))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
+        _allowedEmails = ParseEmailSet(rawAllowlist);
         if (_allowedEmails.Count == 0)
         {
             _allowedEmails.Add("bruno.borghi@gmail.com");
         }
+
+        var rawAdmins = (Environment.GetEnvironmentVariable("ADMIN_EMAILS")
+            ?? config["Security:AdminEmails"]
+            ?? string.Empty).Trim();
+        _adminEmails = ParseEmailSet(rawAdmins);
 
         var rawOrigins = (Environment.GetEnvironmentVariable("CORS_ALLOWED_ORIGINS")
             ?? config["Security:CorsAllowedOrigins"] ?? string.Empty).Trim();
@@ -90,10 +93,32 @@ public sealed class OAuthPkceService
     public bool IsEmailAllowed(string? email) =>
         !string.IsNullOrWhiteSpace(email) && _allowedEmails.Contains(email.Trim().ToLowerInvariant());
 
+    public bool IsAdminEmail(string? email) =>
+        !string.IsNullOrWhiteSpace(email) &&
+        IsEmailAllowed(email) &&
+        _adminEmails.Contains(email.Trim().ToLowerInvariant());
+
+    public bool IsAdmin(ClaimsPrincipal user)
+    {
+        var email = user.FindFirst(ClaimTypes.Email)?.Value ?? user.FindFirst("email")?.Value;
+        if (IsAdminEmail(email)) return true;
+
+        var roleClaims = user.FindAll(ClaimTypes.Role)
+            .Concat(user.FindAll("role"))
+            .Concat(user.FindAll("roles"))
+            .Select(c => c.Value);
+        return roleClaims.Any(r => string.Equals(r, PortfolioConstants.RoleAdmin, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public string[] GetRolesForUser(ClaimsPrincipal user) =>
+        IsAdmin(user)
+            ? [PortfolioConstants.RoleInvestor, PortfolioConstants.RoleAdmin]
+            : [PortfolioConstants.RoleInvestor];
+
     public bool IsAllowedClient(string? clientId) =>
         !string.IsNullOrWhiteSpace(clientId) && AllowedClients.Contains(clientId.Trim());
 
-    public bool IsAllowedOrigin(string? origin, HttpRequest req)
+    public bool IsAllowedOrigin(string? origin, string currentScheme, string currentHost)
     {
         if (string.IsNullOrWhiteSpace(origin)) return false;
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
@@ -101,18 +126,19 @@ public sealed class OAuthPkceService
         {
             return true;
         }
-        var currentOrigin = $"{req.Scheme}://{req.Host}";
+        var currentOrigin = $"{currentScheme}://{currentHost}";
         if (origin.Equals(currentOrigin, StringComparison.OrdinalIgnoreCase)) return true;
+        var hostOnly = currentHost.Split(':')[0];
         if (uri.Scheme == Uri.UriSchemeHttps &&
-            req.Host.HasValue &&
-            uri.Host.Equals(req.Host.Host, StringComparison.OrdinalIgnoreCase))
+            !string.IsNullOrWhiteSpace(hostOnly) &&
+            uri.Host.Equals(hostOnly, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
         return _allowedOrigins.Contains(uri.GetLeftPart(UriPartial.Authority));
     }
 
-    public bool IsAllowedRedirectUri(string? redirectUri, HttpRequest req)
+    public bool IsAllowedRedirectUri(string? redirectUri, string currentScheme, string currentHost)
     {
         if (string.IsNullOrWhiteSpace(redirectUri) || redirectUri.Length > 512) return false;
         if (redirectUri.StartsWith("compreinotopo://auth/callback", StringComparison.Ordinal)) return true;
@@ -124,7 +150,7 @@ public sealed class OAuthPkceService
         {
             return false;
         }
-        return IsAllowedOrigin(uri.GetLeftPart(UriPartial.Authority), req);
+        return IsAllowedOrigin(uri.GetLeftPart(UriPartial.Authority), currentScheme, currentHost);
     }
 
     public string SanitizeScopes(string? rawScope)
@@ -190,17 +216,23 @@ public sealed class OAuthPkceService
             return (false, null, null, "access_denied: e-mail não autorizado.");
         }
 
-        var claims = new[]
+        var claims = new List<Claim>
         {
-            new Claim(JwtRegisteredClaimNames.Sub, entry.Uid),
-            new Claim(JwtRegisteredClaimNames.Email, entry.Email),
-            new Claim("email_verified", "true"),
-            new Claim("name", entry.Name),
-            new Claim("scope", entry.Scope),
-            new Claim("client_id", entry.ClientId),
-            new Claim("token_use", "access"),
-            new Claim("auth_provider", "oauth2_pkce")
+            new(JwtRegisteredClaimNames.Sub, entry.Uid),
+            new(JwtRegisteredClaimNames.Email, entry.Email),
+            new("email_verified", "true"),
+            new("name", entry.Name),
+            new("scope", entry.Scope),
+            new("client_id", entry.ClientId),
+            new("token_use", "access"),
+            new("auth_provider", "oauth2_pkce"),
+            new("role", PortfolioConstants.RoleInvestor)
         };
+
+        if (IsAdminEmail(entry.Email))
+        {
+            claims.Add(new Claim("role", PortfolioConstants.RoleAdmin));
+        }
 
         var token = new JwtSecurityToken(
             issuer: "comprei-no-topo-oauth",
@@ -213,6 +245,12 @@ public sealed class OAuthPkceService
         var encoded = new JwtSecurityTokenHandler().WriteToken(token);
         return (true, encoded, entry.Scope, null);
     }
+
+    private static HashSet<string> ParseEmailSet(string raw) =>
+        raw.Split([',', ';', ' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(e => e.ToLowerInvariant())
+            .Where(e => e.Contains('@'))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static bool VerifyPkceS256(string verifier, string expectedChallenge)
     {

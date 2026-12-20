@@ -1,11 +1,11 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using CompreiNoTopo.Api.Models;
+using CompreiNoTopo.Application.DTOs;
 using Microsoft.Extensions.Caching.Memory;
 
-namespace CompreiNoTopo.Api.Services;
+namespace CompreiNoTopo.Infrastructure.Market;
 
 public sealed partial class MarketProxyService
 {
@@ -66,11 +66,11 @@ public sealed partial class MarketProxyService
         new("GOOGL", "GOOGL", "Alphabet Inc.", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Tecnologia"),
         new("AMZN", "AMZN", "Amazon.com Inc.", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Consumo & Cloud"),
         new("META", "META", "Meta Platforms Inc.", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Tecnologia"),
-        new("VOO", "VOO", "Vanguard S&P 500 ETF", "NYSE Arca", "ETF", "ETFs", "USD", "Índice S&P 500"),
+        new("VOO", "VOO", "Vanguard S&P 500 ETF", "NYSE Arca", "ETF", "ETFs", "USD", "Ãndice S&P 500"),
         new("SCHD", "SCHD", "Schwab US Dividend Equity ETF", "NYSE Arca", "ETF", "ETFs", "USD", "Dividendos EUA"),
-        new("QQQ", "QQQ", "Invesco QQQ Trust (Nasdaq-100)", "NASDAQ", "ETF", "ETFs", "USD", "Índice Nasdaq-100"),
+        new("QQQ", "QQQ", "Invesco QQQ Trust (Nasdaq-100)", "NASDAQ", "ETF", "ETFs", "USD", "Ãndice Nasdaq-100"),
         new("O", "O", "Realty Income Corporation", "NYSE", "EQUITY", "Stocks EUA", "USD", "REIT Mensal"),
-        new("KO", "KO", "The Coca-Cola Company", "NYSE", "EQUITY", "Stocks EUA", "USD", "Consumo Básico"),
+        new("KO", "KO", "The Coca-Cola Company", "NYSE", "EQUITY", "Stocks EUA", "USD", "Consumo BÃ¡sico"),
         new("BTC-USD", "BTC", "Bitcoin", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
         new("ETH-USD", "ETH", "Ethereum", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
         new("SOL-USD", "SOL", "Solana", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
@@ -156,7 +156,7 @@ public sealed partial class MarketProxyService
         if (IsBrazilianExchangeTicker(upper) ||
             string.Equals(exchange, "B3", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(exchange, "SAO", StringComparison.OrdinalIgnoreCase))
-            return ("Ações BR", "BRL");
+            return ("AÃ§Ãµes BR", "BRL");
 
         if (string.Equals(quoteType, "ETF", StringComparison.OrdinalIgnoreCase))
             return ("ETFs", "USD");
@@ -580,7 +580,7 @@ public sealed partial class MarketProxyService
         var list = merged.Values.AsEnumerable();
         list = mf switch
         {
-            "acoes" => list.Where(i => i.AssetClass == "Ações BR"),
+            "acoes" => list.Where(i => i.AssetClass == "AÃ§Ãµes BR"),
             "fiis" => list.Where(i => i.AssetClass == "FIIs"),
             "etfs" => list.Where(i => i.AssetClass == "ETFs"),
             "bdrs" => list.Where(i => i.AssetClass == "BDRs"),
@@ -798,7 +798,7 @@ public sealed partial class MarketProxyService
                         var isSmallBonus = num > den && (num / den) < 1.5;
                         var kind = isSmallBonus ? "bonus" : "split";
                         var label = kind == "bonus"
-                            ? $"Bonificação {Math.Round(((num / den) - 1d) * 100d)}% ({ratio})"
+                            ? $"BonificaÃ§Ã£o {Math.Round(((num / den) - 1d) * 100d)}% ({ratio})"
                             : num > den ? $"Desdobramento {ratio}" : $"Agrupamento {ratio}";
 
                         events.Add(new ServerCorporateEvent(
@@ -1070,3 +1070,4 @@ public sealed partial class MarketProxyService
         return list;
     }
 }
+
