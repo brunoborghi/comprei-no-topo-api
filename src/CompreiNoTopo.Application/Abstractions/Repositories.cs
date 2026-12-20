@@ -43,6 +43,11 @@ public interface ITreasuryPriceProvider
     Task<(double CdiAnnualPct, double IpcaAnnualPct)> GetReferenceRatesAsync(CancellationToken ct);
 }
 
+public interface ILiveQuoteProvider
+{
+    Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct);
+}
+
 public interface ISharedMarketRepository
 {
     bool IsConfigured { get; }
