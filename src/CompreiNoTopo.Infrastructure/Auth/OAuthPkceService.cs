@@ -100,7 +100,7 @@ public sealed class OAuthPkceService
 
     public bool IsAdmin(ClaimsPrincipal user)
     {
-        var email = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email");
+        var email = user.FindFirst(ClaimTypes.Email)?.Value ?? user.FindFirst("email")?.Value;
         if (IsAdminEmail(email)) return true;
 
         var roleClaims = user.FindAll(ClaimTypes.Role)

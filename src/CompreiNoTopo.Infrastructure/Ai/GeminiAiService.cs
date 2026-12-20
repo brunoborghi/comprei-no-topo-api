@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Infrastructure.Market;
 
 namespace CompreiNoTopo.Infrastructure.Ai;
 
@@ -96,7 +97,7 @@ public sealed partial class GeminiAiService
 
         if (!MarketProxyService.IsSafeSymbol(ticker) || string.IsNullOrWhiteSpace(name))
         {
-            throw new GeminiApiException(StatusCodes.Status400BadRequest, "ParÃ¢metros do ativo invÃ¡lidos para anÃ¡lise.");
+            throw new GeminiApiException(400, "ParÃ¢metros do ativo invÃ¡lidos para anÃ¡lise.");
         }
 
         var sector = string.IsNullOrWhiteSpace(body.Sector) ? "N/D" : body.Sector.Trim();
@@ -267,7 +268,7 @@ public sealed partial class GeminiAiService
         if (body.Sheets is null || body.Sheets.Count == 0)
         {
             throw new GeminiApiException(
-                StatusCodes.Status400BadRequest,
+                400,
                 "Envie ao menos uma aba ou tabela com amostras para anÃ¡lise.");
         }
 
@@ -423,7 +424,7 @@ public sealed partial class GeminiAiService
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             throw new GeminiApiException(
-                StatusCodes.Status503ServiceUnavailable,
+                503,
                 "GEMINI_API_KEY nÃ£o configurada no servidor .NET 10. Defina a variÃ¡vel de ambiente GEMINI_API_KEY no Cloud Run / Secret Manager.");
         }
 
@@ -621,7 +622,7 @@ public sealed partial class GeminiAiService
         var raw = ex.Message ?? string.Empty;
         if (raw.Contains("GEMINI_API_KEY", StringComparison.OrdinalIgnoreCase))
         {
-            return new GeminiApiException(StatusCodes.Status503ServiceUnavailable, raw);
+            return new GeminiApiException(503, raw);
         }
 
         if (raw.Contains("PERMISSION_DENIED", StringComparison.OrdinalIgnoreCase) ||
@@ -630,7 +631,7 @@ public sealed partial class GeminiAiService
             raw.Contains("HTTP 401", StringComparison.OrdinalIgnoreCase))
         {
             return new GeminiApiException(
-                StatusCodes.Status403Forbidden,
+                403,
                 "Chave da API Gemini invÃ¡lida ou sem permissÃ£o. Verifique a chave configurada em GEMINI_API_KEY.");
         }
 
@@ -639,7 +640,7 @@ public sealed partial class GeminiAiService
             raw.Contains("quota", StringComparison.OrdinalIgnoreCase))
         {
             return new GeminiApiException(
-                StatusCodes.Status429TooManyRequests,
+                429,
                 "Limite temporÃ¡rio de requisiÃ§Ãµes da cota gratuita atingido. Aguarde alguns segundos e tente novamente.");
         }
 
@@ -649,13 +650,13 @@ public sealed partial class GeminiAiService
             raw.Contains("overloaded", StringComparison.OrdinalIgnoreCase))
         {
             return new GeminiApiException(
-                StatusCodes.Status503ServiceUnavailable,
+                503,
                 "Os modelos gratuitos da IA estÃ£o com pico momentÃ¢neo de demanda (503). Tente novamente em alguns instantes.");
         }
 
         var clipped = raw.Length > 260 ? raw[..260] : raw;
         return new GeminiApiException(
-            StatusCodes.Status502BadGateway,
+            502,
             string.IsNullOrWhiteSpace(clipped) ? "Erro ao processar resposta da IA no servidor." : clipped);
     }
 }
