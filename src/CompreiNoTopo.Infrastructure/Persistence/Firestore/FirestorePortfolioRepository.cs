@@ -1,0 +1,412 @@
+using Google.Cloud.Firestore;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+
+namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
+
+public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : IPortfolioRepository
+{
+    public bool IsConfigured => factory.IsConfigured;
+
+    private DocumentReference UserDoc(FirestoreDb db, string uid) =>
+        db.Collection("users").Document(uid);
+
+    public async Task<PortfolioSnapshot> GetSnapshotAsync(string uid, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var userDocRef = UserDoc(db, uid);
+
+        var userSnapTask = userDocRef.GetSnapshotAsync(ct);
+        var assetsTask = userDocRef.Collection("assets").Limit(150).GetSnapshotAsync(ct);
+        var txsTask = userDocRef.Collection("transactions").Limit(250).GetSnapshotAsync(ct);
+        var productsTask = userDocRef.Collection("customProducts").Limit(100).GetSnapshotAsync(ct);
+        var alertsTask = userDocRef.Collection("priceAlerts").Limit(100).GetSnapshotAsync(ct);
+        var overridesTask = userDocRef.Collection("corporateEventOverrides").Limit(200).GetSnapshotAsync(ct);
+
+        await Task.WhenAll(userSnapTask, assetsTask, txsTask, productsTask, alertsTask, overridesTask);
+
+        var classTargets = new Dictionary<string, double>(StringComparer.Ordinal);
+        if (userSnapTask.Result.Exists && userSnapTask.Result.TryGetValue<Dictionary<string, object>>("classTargets", out var rawTargets) && rawTargets is not null)
+        {
+            foreach (var (k, v) in rawTargets)
+            {
+                if (TryToDouble(v, out var d)) classTargets[k] = d;
+            }
+        }
+
+        var assets = assetsTask.Result.Documents
+            .Select(doc => MapAsset(doc, uid))
+            .Where(a => a is not null)
+            .Cast<PortfolioAsset>()
+            .ToList();
+
+        var transactions = txsTask.Result.Documents
+            .Select(doc => MapTransaction(doc, uid))
+            .Where(t => t is not null)
+            .Cast<PortfolioTransaction>()
+            .ToList();
+
+        var customProducts = productsTask.Result.Documents
+            .Select(doc => MapCustomProduct(doc, uid))
+            .Where(p => p is not null)
+            .Cast<CustomProduct>()
+            .ToList();
+
+        var priceAlerts = alertsTask.Result.Documents
+            .Select(doc => MapPriceAlert(doc, uid))
+            .Where(a => a is not null)
+            .Cast<PriceAlert>()
+            .ToList();
+
+        var overrides = overridesTask.Result.Documents
+            .Select(doc => MapOverride(doc, uid))
+            .Where(o => o is not null)
+            .Cast<CorporateEventOverride>()
+            .ToList();
+
+        return new PortfolioSnapshot(
+            OwnerId: uid,
+            Assets: assets,
+            Transactions: transactions,
+            CustomProducts: customProducts,
+            PriceAlerts: priceAlerts,
+            CorporateEventOverrides: overrides,
+            ClassTargets: classTargets,
+            ExportedAt: DateTimeOffset.UtcNow.ToString("O"));
+    }
+
+    public async Task SaveTransactionAndAssetsAsync(
+        string uid,
+        PortfolioTransaction transaction,
+        IReadOnlyList<PortfolioAsset> consolidatedAssets,
+        CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var userDocRef = UserDoc(db, uid);
+
+        var batch = db.StartBatch();
+        var txDocRef = userDocRef.Collection("transactions").Document(PortfolioConsolidationEngine.SanitizeDocId(transaction.Id));
+        batch.Set(txDocRef, ToFirestoreTransaction(transaction, uid), SetOptions.MergeAll);
+
+        await SyncAssetsInBatchAsync(userDocRef, consolidatedAssets, uid, batch, ct);
+        await batch.CommitAsync(ct);
+    }
+
+    public async Task<bool> DeleteTransactionAndReconcileAsync(
+        string uid,
+        string transactionId,
+        Func<IReadOnlyList<PortfolioTransaction>, IReadOnlyDictionary<string, PortfolioAsset>, IReadOnlyList<PortfolioAsset>> consolidator,
+        CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var userDocRef = UserDoc(db, uid);
+        var cleanId = PortfolioConsolidationEngine.SanitizeDocId(transactionId);
+        var txDocRef = userDocRef.Collection("transactions").Document(cleanId);
+        var existingDoc = await txDocRef.GetSnapshotAsync(ct);
+        if (!existingDoc.Exists)
+            return false;
+
+        var snapshot = await GetSnapshotAsync(uid, ct);
+        var remainingTxs = snapshot.Transactions.Where(t => !string.Equals(t.Id, cleanId, StringComparison.Ordinal)).ToList();
+        var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
+        var consolidated = consolidator(remainingTxs, existingByTicker);
+
+        var batch = db.StartBatch();
+        batch.Delete(txDocRef);
+        await SyncAssetsInBatchAsync(userDocRef, consolidated, uid, batch, ct);
+        await batch.CommitAsync(ct);
+        return true;
+    }
+
+    public async Task SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var userDocRef = UserDoc(db, uid);
+        await userDocRef.SetAsync(new Dictionary<string, object>
+        {
+            ["ownerId"] = uid,
+            ["classTargets"] = targets,
+            ["updatedAt"] = FieldValue.ServerTimestamp
+        }, SetOptions.MergeAll, ct);
+    }
+
+    public async Task SaveImportedTransactionsAndAssetsAsync(
+        string uid,
+        IReadOnlyList<PortfolioTransaction> newTransactions,
+        IReadOnlyList<PortfolioAsset> consolidatedAssets,
+        CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var userDocRef = UserDoc(db, uid);
+
+        foreach (var chunk in newTransactions.Chunk(400))
+        {
+            var batch = db.StartBatch();
+            foreach (var tx in chunk)
+            {
+                var docRef = userDocRef.Collection("transactions").Document(PortfolioConsolidationEngine.SanitizeDocId(tx.Id));
+                batch.Set(docRef, ToFirestoreTransaction(tx, uid), SetOptions.MergeAll);
+            }
+            await batch.CommitAsync(ct);
+        }
+
+        var assetBatch = db.StartBatch();
+        await SyncAssetsInBatchAsync(userDocRef, consolidatedAssets, uid, assetBatch, ct);
+        await assetBatch.CommitAsync(ct);
+    }
+
+    public async Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(string uid, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var userDocRef = UserDoc(db, uid);
+        var collections = new[] { "assets", "transactions", "customProducts", "corporateEventOverrides" };
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var colName in collections)
+        {
+            var deleted = 0;
+            while (true)
+            {
+                var snap = await userDocRef.Collection(colName).Limit(400).GetSnapshotAsync(ct);
+                if (snap.Count == 0) break;
+
+                var batch = db.StartBatch();
+                foreach (var doc in snap.Documents)
+                {
+                    batch.Delete(doc.Reference);
+                    deleted++;
+                }
+                await batch.CommitAsync(ct);
+            }
+            counts[colName] = deleted;
+        }
+
+        await userDocRef.SetAsync(new Dictionary<string, object>
+        {
+            ["ownerId"] = uid,
+            ["updatedAt"] = FieldValue.ServerTimestamp
+        }, SetOptions.MergeAll, ct);
+
+        return counts;
+    }
+
+    private static async Task SyncAssetsInBatchAsync(
+        DocumentReference userDocRef,
+        IReadOnlyList<PortfolioAsset> consolidatedAssets,
+        string uid,
+        WriteBatch batch,
+        CancellationToken ct)
+    {
+        var existingSnap = await userDocRef.Collection("assets").Limit(150).GetSnapshotAsync(ct);
+        var keepIds = consolidatedAssets.Select(a => PortfolioConsolidationEngine.SanitizeDocId(a.Id)).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var doc in existingSnap.Documents)
+        {
+            if (!keepIds.Contains(doc.Id))
+            {
+                batch.Delete(doc.Reference);
+            }
+        }
+
+        foreach (var asset in consolidatedAssets)
+        {
+            var docRef = userDocRef.Collection("assets").Document(PortfolioConsolidationEngine.SanitizeDocId(asset.Id));
+            batch.Set(docRef, ToFirestoreAsset(asset, uid), SetOptions.MergeAll);
+        }
+    }
+
+    private static Dictionary<string, object> ToFirestoreAsset(PortfolioAsset a, string uid)
+    {
+        var map = new Dictionary<string, object>
+        {
+            ["ownerId"] = uid,
+            ["ticker"] = a.Ticker,
+            ["name"] = a.Name,
+            ["assetClass"] = a.AssetClass,
+            ["sector"] = a.Sector,
+            ["currency"] = a.Currency,
+            ["quantity"] = a.Quantity,
+            ["avgPrice"] = a.AvgPrice,
+            ["currentPrice"] = a.CurrentPrice,
+            ["fxRate"] = a.FxRate,
+            ["balanceBrl"] = a.BalanceBrl,
+            ["investedBrl"] = a.InvestedBrl,
+            ["updatedAt"] = FieldValue.ServerTimestamp
+        };
+        if (a.TargetPct.HasValue) map["targetPct"] = a.TargetPct.Value;
+        if (!string.IsNullOrWhiteSpace(a.CustomProductId)) map["customProductId"] = a.CustomProductId;
+        if (a.YieldCurve is not null)
+        {
+            map["yieldCurve"] = new Dictionary<string, object>
+            {
+                ["curveType"] = a.YieldCurve.CurveType,
+                ["rateValue"] = a.YieldCurve.RateValue
+            };
+        }
+        return map;
+    }
+
+    private static Dictionary<string, object> ToFirestoreTransaction(PortfolioTransaction t, string uid)
+    {
+        var map = new Dictionary<string, object>
+        {
+            ["ownerId"] = uid,
+            ["date"] = t.Date,
+            ["group"] = t.Group,
+            ["type"] = t.Type,
+            ["assetClass"] = t.AssetClass,
+            ["totalBrl"] = t.TotalBrl,
+            ["feesBrl"] = t.FeesBrl,
+            ["status"] = t.Status,
+            ["notes"] = t.Notes,
+            ["createdAt"] = FieldValue.ServerTimestamp,
+            ["updatedAt"] = FieldValue.ServerTimestamp
+        };
+        if (!string.IsNullOrWhiteSpace(t.Ticker)) map["ticker"] = t.Ticker;
+        if (t.Quantity.HasValue) map["quantity"] = t.Quantity.Value;
+        if (t.UnitPrice.HasValue) map["unitPrice"] = t.UnitPrice.Value;
+        if (!string.IsNullOrWhiteSpace(t.CustomProductId)) map["customProductId"] = t.CustomProductId;
+        return map;
+    }
+
+    private static PortfolioAsset? MapAsset(DocumentSnapshot doc, string uid)
+    {
+        var data = doc.ToDictionary();
+        var ticker = GetString(data, "ticker");
+        if (string.IsNullOrWhiteSpace(ticker)) return null;
+
+        return new PortfolioAsset(
+            Id: doc.Id,
+            OwnerId: GetString(data, "ownerId", uid),
+            Ticker: ticker,
+            Name: GetString(data, "name", ticker),
+            AssetClass: GetString(data, "assetClass", "Ações BR"),
+            Sector: GetString(data, "sector", "Outros"),
+            Currency: GetString(data, "currency", "BRL"),
+            Quantity: GetDouble(data, "quantity"),
+            AvgPrice: GetDouble(data, "avgPrice"),
+            CurrentPrice: GetDouble(data, "currentPrice"),
+            FxRate: GetDouble(data, "fxRate", 1.0),
+            BalanceBrl: GetDouble(data, "balanceBrl"),
+            InvestedBrl: GetDouble(data, "investedBrl"),
+            TargetPct: GetNullableDouble(data, "targetPct"),
+            CustomProductId: GetNullableString(data, "customProductId"),
+            YieldCurve: null,
+            UpdatedAt: GetTimestampIso(data, "updatedAt"));
+    }
+
+    private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid)
+    {
+        var data = doc.ToDictionary();
+        var date = GetString(data, "date");
+        var type = GetString(data, "type");
+        if (string.IsNullOrWhiteSpace(date) || string.IsNullOrWhiteSpace(type)) return null;
+
+        return new PortfolioTransaction(
+            Id: doc.Id,
+            OwnerId: GetString(data, "ownerId", uid),
+            Date: date,
+            Group: GetString(data, "group", "Negociação"),
+            Type: type,
+            Ticker: GetNullableString(data, "ticker"),
+            AssetClass: GetString(data, "assetClass", "Ações BR"),
+            Quantity: GetNullableDouble(data, "quantity"),
+            UnitPrice: GetNullableDouble(data, "unitPrice"),
+            TotalBrl: GetDouble(data, "totalBrl"),
+            FeesBrl: GetDouble(data, "feesBrl"),
+            Status: GetString(data, "status", "Confirmado"),
+            Notes: GetString(data, "notes"),
+            CustomProductId: GetNullableString(data, "customProductId"),
+            YieldCurve: null,
+            CreatedAt: GetTimestampIso(data, "createdAt"),
+            UpdatedAt: GetTimestampIso(data, "updatedAt"));
+    }
+
+    private static CustomProduct? MapCustomProduct(DocumentSnapshot doc, string uid)
+    {
+        var data = doc.ToDictionary();
+        var code = GetString(data, "code");
+        if (string.IsNullOrWhiteSpace(code)) return null;
+        return new CustomProduct(
+            Id: doc.Id,
+            OwnerId: GetString(data, "ownerId", uid),
+            Code: code,
+            Name: GetString(data, "name", code),
+            Category: GetString(data, "category", "Renda Fixa"),
+            Institution: GetString(data, "institution", ""),
+            CurveType: GetString(data, "curveType", "pct_cdi"),
+            RateValue: GetDouble(data, "rateValue"),
+            TaxRegime: GetNullableString(data, "taxRegime"),
+            Notes: GetNullableString(data, "notes"));
+    }
+
+    private static PriceAlert? MapPriceAlert(DocumentSnapshot doc, string uid)
+    {
+        var data = doc.ToDictionary();
+        var ticker = GetString(data, "ticker");
+        if (string.IsNullOrWhiteSpace(ticker)) return null;
+        return new PriceAlert(
+            Id: doc.Id,
+            OwnerId: GetString(data, "ownerId", uid),
+            Ticker: ticker,
+            RuleType: GetString(data, "ruleType", "below_price"),
+            TargetValue: GetDouble(data, "targetValue"),
+            Note: GetString(data, "note"),
+            Active: data.TryGetValue("active", out var act) && act is bool b && b);
+    }
+
+    private static CorporateEventOverride? MapOverride(DocumentSnapshot doc, string uid)
+    {
+        var data = doc.ToDictionary();
+        var ticker = GetString(data, "ticker");
+        if (string.IsNullOrWhiteSpace(ticker)) return null;
+        return new CorporateEventOverride(
+            Id: doc.Id,
+            OwnerId: GetString(data, "ownerId", uid),
+            EventKey: GetString(data, "eventKey"),
+            Ticker: ticker,
+            Kind: GetString(data, "kind", "dividend"),
+            Action: GetString(data, "action", "override"),
+            ExDate: GetString(data, "exDate"),
+            PaymentDate: GetNullableString(data, "paymentDate"),
+            AmountPerShare: GetNullableDouble(data, "amountPerShare"),
+            TotalOverrideBrl: GetNullableDouble(data, "totalOverrideBrl"),
+            Numerator: GetNullableDouble(data, "numerator"),
+            Denominator: GetNullableDouble(data, "denominator"),
+            TaxRatePct: GetNullableDouble(data, "taxRatePct"),
+            Notes: GetString(data, "notes"));
+    }
+
+    private static string GetString(Dictionary<string, object> d, string key, string fallback = "") =>
+        d.TryGetValue(key, out var v) && v is not null ? v.ToString() ?? fallback : fallback;
+
+    private static string? GetNullableString(Dictionary<string, object> d, string key) =>
+        d.TryGetValue(key, out var v) && v is not null && !string.IsNullOrWhiteSpace(v.ToString()) ? v.ToString() : null;
+
+    private static double GetDouble(Dictionary<string, object> d, string key, double fallback = 0) =>
+        d.TryGetValue(key, out var v) && TryToDouble(v, out var num) ? num : fallback;
+
+    private static double? GetNullableDouble(Dictionary<string, object> d, string key) =>
+        d.TryGetValue(key, out var v) && TryToDouble(v, out var num) ? num : null;
+
+    private static bool TryToDouble(object? v, out double result)
+    {
+        switch (v)
+        {
+            case double d: result = d; return true;
+            case float f: result = f; return true;
+            case long l: result = l; return true;
+            case int i: result = i; return true;
+            case decimal m: result = (double)m; return true;
+            default: result = 0; return false;
+        }
+    }
+
+    private static string? GetTimestampIso(Dictionary<string, object> d, string key)
+    {
+        if (!d.TryGetValue(key, out var v) || v is null) return null;
+        if (v is Timestamp ts) return ts.ToDateTimeOffset().ToString("O");
+        return v.ToString();
+    }
+}

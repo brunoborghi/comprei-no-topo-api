@@ -146,3 +146,50 @@ Em **Settings → Secrets and variables → Actions**:
 | **Variable** | `CORS_ALLOWED_ORIGINS` | URL HTTPS do Flutter Web no Render (ex.: `https://comprei-no-topo.onrender.com`) |
 
 > Nota: `--allow-unauthenticated` no Cloud Run apenas permite que o tráfego HTTPS chegue ao container; toda rota `/api/*` (exceto `/api/health` e `/api/oauth/*`) é protegida internamente pela policy `AllowlistedInvestor` (Bearer JWT + Allowlist).
+
+---
+
+## Clean Architecture (v3.0), Persistência Firestore & RBAC (`admin`)
+
+A solução `CompreiNoTopo.sln` segue Clean Architecture estrita:
+- `src/CompreiNoTopo.Domain` — Entidades puras, enums e `PortfolioConsolidationEngine` (zero dependências externas).
+- `src/CompreiNoTopo.Application` — Interfaces (`IPortfolioRepository`, `ISharedMarketRepository`), DTOs e UseCases de Carteira (`Get`, `AddTransaction`, `DeleteTransaction`, `UpdateTargets`, `Import`, `Export`, `Reset`).
+- `src/CompreiNoTopo.Infrastructure` — `FirestoreDbFactory` + repositórios Firestore (`Google.Cloud.Firestore` via ADC), Market/Intelligence/Gemini/OAuth+RBAC.
+- `src/CompreiNoTopo.Api` — Minimal APIs modularizadas sob `/api/v1/*` com aliases retrocompatíveis `/api/*`.
+- `tests/CompreiNoTopo.Tests` — Testes unitários xUnit (`dotnet test CompreiNoTopo.sln`).
+
+### Permissão Cross-Project para o Cloud Run ler/gravar o Firestore (`manifest-camera-vlhpf`)
+
+Execute uma única vez no PowerShell para permitir que o Cloud Run (`comprei-no-topo-api`) acesse o Firestore nomeado em `manifest-camera-vlhpf` via ADC (sem chaves JSON):
+
+```powershell
+gcloud projects add-iam-policy-binding manifest-camera-vlhpf `
+  --member="serviceAccount:213953763714-compute@developer.gserviceaccount.com" `
+  --role="roles/datastore.user"
+```
+
+### Secret adicional no GitHub (`brunoborghi/comprei-no-topo-api`)
+- **`ADMIN_EMAILS`** (Secret): e-mails com permissão `admin` para `/api/v1/admin/*` e ingestão de dumps (ex.: `bruno.borghi@gmail.com`).
+
+### Regras recomendadas no Firestore (`firestore.rules`)
+
+```javascript
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Dados globais compartilhados: leitura autenticada, escrita EXCLUSIVA da API .NET 10 (AdminInvestor)
+    match /system/{doc=**} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    match /market/{doc=**} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    // Dados privados da carteira: isolamento estrito por ownerId == uid
+    match /users/{userId}/{doc=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
+```

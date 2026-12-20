@@ -1,6 +1,6 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
-namespace CompreiNoTopo.Api.Models;
+namespace CompreiNoTopo.Application.DTOs;
 
 public sealed record LiveQuoteEntry(
     string Ticker,
@@ -314,4 +314,5 @@ public sealed record CvmFinancialsPayload(
     List<CvmBalanceRow> Balances,
     List<CvmCashFlowRow> CashFlows,
     List<CvmDocumentItem> Documents);
+
 

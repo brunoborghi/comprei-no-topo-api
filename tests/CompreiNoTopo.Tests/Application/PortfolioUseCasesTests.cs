@@ -1,0 +1,153 @@
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Portfolio;
+using CompreiNoTopo.Domain.Entities;
+using Xunit;
+
+namespace CompreiNoTopo.Tests.Application;
+
+public sealed class PortfolioUseCasesTests
+{
+    [Fact]
+    public async Task ResetPortfolio_RejectsWhenConfirmPhraseDoesNotMatchZerar()
+    {
+        var repo = new FakePortfolioRepository();
+        var useCase = new ResetPortfolioUseCase(repo);
+
+        var (ok, error, data) = await useCase.ExecuteAsync("uid-1", new ResetPortfolioRequest("apagar"), CancellationToken.None);
+
+        Assert.False(ok);
+        Assert.NotNull(error);
+        Assert.Null(data);
+        Assert.False(repo.ResetCalled);
+    }
+
+    [Fact]
+    public async Task ResetPortfolio_CapturesBackupAndClearsCollectionsWhenConfirmed()
+    {
+        var repo = new FakePortfolioRepository();
+        repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2026-01-10", "Negociação", "Compra", "ITUB4", "Ações BR", 10, 30, 300, 0, "Confirmado", ""));
+        var useCase = new ResetPortfolioUseCase(repo);
+
+        var (ok, error, data) = await useCase.ExecuteAsync("uid-1", new ResetPortfolioRequest("ZERAR"), CancellationToken.None);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.NotNull(data);
+        Assert.True(data!.Cleared);
+        Assert.Single(data.Backup.Transactions);
+        Assert.True(repo.ResetCalled);
+        Assert.Empty(repo.Transactions);
+    }
+
+    [Fact]
+    public async Task ImportPortfolio_SkipsDuplicatesAndConsolidatesAssets()
+    {
+        var repo = new FakePortfolioRepository();
+        repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2026-01-10", "Negociação", "Compra", "PETR4", "Ações BR", 10, 38, 380, 0, "Confirmado", ""));
+        var useCase = new ImportPortfolioUseCase(repo);
+
+        var req = new ImportPortfolioRequest(
+        [
+            new AddTransactionRequest("2026-01-10", "Negociação", "Compra", "PETR4", "Ações BR", 10, 38, 380),
+            new AddTransactionRequest("2026-01-15", "Negociação", "Compra", "PETR4", "Ações BR", 20, 41, 820)
+        ]);
+
+        var (ok, error, data) = await useCase.ExecuteAsync("uid-1", req, CancellationToken.None);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Equal(1, data!.ImportedCount);
+        Assert.Equal(1, data.SkippedDuplicatesCount);
+        Assert.Equal(1, data.ConsolidatedAssetsCount);
+        var petr = Assert.Single(repo.Assets);
+        Assert.Equal(30, petr.Quantity);
+        Assert.Equal(40.0, petr.AvgPrice, precision: 2);
+    }
+
+    [Fact]
+    public async Task ExportPortfolio_GeneratesCsvWithEscapedQuotes()
+    {
+        var repo = new FakePortfolioRepository();
+        repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2026-01-10", "Negociação", "Compra", "WEGE3", "Ações BR", 5, 50, 250, 0, "Confirmado", "Nota, com \"aspas\""));
+        var useCase = new ExportPortfolioUseCase(repo);
+
+        var result = await useCase.ExecuteAsync("uid-1", "csv", CancellationToken.None);
+
+        Assert.Equal("csv", result.Format);
+        Assert.Contains("date,group,type,ticker", result.Content);
+        Assert.Contains("\"Nota, com \"\"aspas\"\"\"", result.Content);
+    }
+
+    private sealed class FakePortfolioRepository : IPortfolioRepository
+    {
+        public bool IsConfigured => true;
+        public List<PortfolioAsset> Assets { get; } = [];
+        public List<PortfolioTransaction> Transactions { get; } = [];
+        public Dictionary<string, double> Targets { get; } = new();
+        public bool ResetCalled { get; private set; }
+
+        public Task<PortfolioSnapshot> GetSnapshotAsync(string uid, CancellationToken ct) =>
+            Task.FromResult(new PortfolioSnapshot(
+                uid,
+                [.. Assets],
+                [.. Transactions],
+                [],
+                [],
+                [],
+                new Dictionary<string, double>(Targets),
+                DateTimeOffset.UtcNow.ToString("O")));
+
+        public Task SaveTransactionAndAssetsAsync(string uid, PortfolioTransaction transaction, IReadOnlyList<PortfolioAsset> consolidatedAssets, CancellationToken ct)
+        {
+            Transactions.Add(transaction);
+            Assets.Clear();
+            Assets.AddRange(consolidatedAssets);
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> DeleteTransactionAndReconcileAsync(
+            string uid,
+            string transactionId,
+            Func<IReadOnlyList<PortfolioTransaction>, IReadOnlyDictionary<string, PortfolioAsset>, IReadOnlyList<PortfolioAsset>> consolidator,
+            CancellationToken ct)
+        {
+            var removed = Transactions.RemoveAll(t => t.Id == transactionId) > 0;
+            if (!removed) return Task.FromResult(false);
+            var updated = consolidator(Transactions, Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase));
+            Assets.Clear();
+            Assets.AddRange(updated);
+            return Task.FromResult(true);
+        }
+
+        public Task SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, CancellationToken ct)
+        {
+            Targets.Clear();
+            foreach (var kv in targets) Targets[kv.Key] = kv.Value;
+            return Task.CompletedTask;
+        }
+
+        public Task SaveImportedTransactionsAndAssetsAsync(string uid, IReadOnlyList<PortfolioTransaction> newTransactions, IReadOnlyList<PortfolioAsset> consolidatedAssets, CancellationToken ct)
+        {
+            Transactions.AddRange(newTransactions);
+            Assets.Clear();
+            Assets.AddRange(consolidatedAssets);
+            return Task.CompletedTask;
+        }
+
+        public Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(string uid, CancellationToken ct)
+        {
+            ResetCalled = true;
+            var counts = new Dictionary<string, int>
+            {
+                ["assets"] = Assets.Count,
+                ["transactions"] = Transactions.Count,
+                ["customProducts"] = 0,
+                ["corporateEventOverrides"] = 0
+            };
+            Assets.Clear();
+            Transactions.Clear();
+            return Task.FromResult(counts);
+        }
+    }
+}
