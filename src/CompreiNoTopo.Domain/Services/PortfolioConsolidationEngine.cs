@@ -41,7 +41,7 @@ public static partial class PortfolioConsolidationEngine
         }
 
         var ticker = (tx.Ticker ?? string.Empty).Trim().ToUpperInvariant();
-        var qty = Math.Round(tx.Quantity ?? 0, 6).ToString("0.######", CultureInfo.InvariantCulture);
+        var qty = Math.Round(tx.Quantity ?? 0, 8).ToString("0.########", CultureInfo.InvariantCulture);
         var price = Math.Round(tx.UnitPrice ?? 0, 4).ToString("0.####", CultureInfo.InvariantCulture);
         var total = Math.Round(tx.TotalBrl, 2).ToString("0.00", CultureInfo.InvariantCulture);
         return $"{tx.Date.Trim()}|{tx.Type.Trim().ToUpperInvariant()}|{ticker}|{qty}|{price}|{total}";
@@ -345,7 +345,7 @@ public static partial class PortfolioConsolidationEngine
                 AssetClass: acc.AssetClass,
                 Sector: acc.Sector,
                 Currency: acc.Currency,
-                Quantity: Math.Round(effectiveQuantity, 6),
+                Quantity: Math.Round(effectiveQuantity, 8),
                 AvgPrice: Math.Round(avgPrice, 4),
                 CurrentPrice: Math.Round(effectivePrice, 4),
                 FxRate: acc.FxRate,
