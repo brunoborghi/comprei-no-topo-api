@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Application.Abstractions;
@@ -50,4 +51,6 @@ public interface ISharedMarketRepository
     Task SaveSnapshotAsync(SharedMarketSnapshot snapshot, CancellationToken ct);
     Task UpsertCatalogEntryAsync(SharedCatalogEntry entry, CancellationToken ct);
     Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct);
+    Task<List<ServerCorporateEvent>?> GetCachedCorporateEventsAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
+    Task SaveCachedCorporateEventsAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, CancellationToken ct);
 }

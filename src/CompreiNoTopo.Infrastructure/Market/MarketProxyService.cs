@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -22,7 +23,7 @@ public sealed partial class MarketProxyService
 
     private static readonly string[] NonExchangePrefixes =
     [
-        "TD-", "CDB-", "LCI-", "LCA-", "LFT", "NTN", "LTN", "VGBL", "PGBL", "PREV", "CRI-", "CRA-"
+        "TD-", "TESOURO-", "RDB-", "CDB-", "LCI-", "LCA-", "LFT", "NTN", "LTN", "VGBL", "PGBL", "PREV", "CRI-", "CRA-"
     ];
 
     private static readonly HashSet<string> CryptoBaseTickers = new(StringComparer.OrdinalIgnoreCase)
@@ -81,11 +82,16 @@ public sealed partial class MarketProxyService
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
+    private readonly ISharedMarketRepository? _sharedMarketRepository;
 
-    public MarketProxyService(IHttpClientFactory httpClientFactory, IMemoryCache cache)
+    public MarketProxyService(
+        IHttpClientFactory httpClientFactory,
+        IMemoryCache cache,
+        ISharedMarketRepository? sharedMarketRepository = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
+        _sharedMarketRepository = sharedMarketRepository;
     }
 
     public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(GetBrapiToken());
@@ -849,8 +855,22 @@ public sealed partial class MarketProxyService
             return cached;
         }
 
-        var yahooTask = FetchYahooEventsAndMetaAsync(clean, range, ct);
-        var brapiTask = FetchBrapiDetailedQuoteAsync(clean, ct);
+        if (_sharedMarketRepository is not null)
+        {
+            var persisted = await _sharedMarketRepository.GetCachedCorporateEventsAsync(clean, TimeSpan.FromHours(24), ct);
+            if (persisted is { Count: > 0 })
+            {
+                _cache.Set(cacheKey, persisted, TimeSpan.FromHours(6));
+                return persisted;
+            }
+        }
+
+        using var upstreamCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        upstreamCts.CancelAfter(TimeSpan.FromSeconds(5));
+        var uct = upstreamCts.Token;
+
+        var yahooTask = SafeFetchYahooEventsAsync(clean, range, uct);
+        var brapiTask = SafeFetchBrapiDetailedQuoteAsync(clean, uct);
         await Task.WhenAll(yahooTask, brapiTask);
 
         var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.Ordinal);
@@ -897,7 +917,38 @@ public sealed partial class MarketProxyService
 
         var list = merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
         _cache.Set(cacheKey, list, TimeSpan.FromHours(6));
+        if (_sharedMarketRepository is not null && list.Count > 0)
+        {
+            await _sharedMarketRepository.SaveCachedCorporateEventsAsync(clean, list, ct);
+        }
         return list;
+    }
+
+    private async Task<(List<ServerCorporateEvent> Events, JsonElement? Meta, List<double> Sparkline)> SafeFetchYahooEventsAsync(
+        string clean,
+        string range,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await FetchYahooEventsAndMetaAsync(clean, range, ct);
+        }
+        catch
+        {
+            return ([], null, []);
+        }
+    }
+
+    private async Task<JsonDocument?> SafeFetchBrapiDetailedQuoteAsync(string clean, CancellationToken ct)
+    {
+        try
+        {
+            return await FetchBrapiDetailedQuoteAsync(clean, ct);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public async Task<DynamicAssetProfilePayload?> GetDynamicAssetProfileAsync(string ticker, CancellationToken ct)

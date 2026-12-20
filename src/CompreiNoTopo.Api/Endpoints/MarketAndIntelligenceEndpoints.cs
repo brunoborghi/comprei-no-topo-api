@@ -149,15 +149,24 @@ public static class MarketAndIntelligenceEndpoints
             if (list.Length == 0)
                 return Results.BadRequest(new { error = "Informe ao menos um ticker de bolsa válido." });
 
+            using var gate = new SemaphoreSlim(6);
             var tasks = list.Select(async t =>
             {
-                var remote = await marketService.GetCorporateEventsAsync(t, cleanRange, ct);
-                var dumpEvs = ddm.GetCorporateEventsForTicker(t);
-                if (dumpEvs.Count == 0) return (Ticker: t, Events: remote);
-                var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.OrdinalIgnoreCase);
-                foreach (var ev in remote) merged[$"{ev.Kind}:{ev.ExDate}"] = ev;
-                foreach (var dev in dumpEvs) merged[$"{dev.Kind}:{dev.ExDate}"] = dev;
-                return (Ticker: t, Events: merged.Values.OrderByDescending(e => e.ExDate, StringComparer.Ordinal).ToList());
+                await gate.WaitAsync(ct);
+                try
+                {
+                    var remote = await marketService.GetCorporateEventsAsync(t, cleanRange, ct);
+                    var dumpEvs = ddm.GetCorporateEventsForTicker(t);
+                    if (dumpEvs.Count == 0) return (Ticker: t, Events: remote);
+                    var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var ev in remote) merged[$"{ev.Kind}:{ev.ExDate}"] = ev;
+                    foreach (var dev in dumpEvs) merged[$"{dev.Kind}:{dev.ExDate}"] = dev;
+                    return (Ticker: t, Events: merged.Values.OrderByDescending(e => e.ExDate, StringComparer.Ordinal).ToList());
+                }
+                finally
+                {
+                    gate.Release();
+                }
             });
             var settled = await Task.WhenAll(tasks);
 
