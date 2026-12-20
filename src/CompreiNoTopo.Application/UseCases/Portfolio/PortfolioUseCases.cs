@@ -11,11 +11,45 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
 public sealed class GetPortfolioUseCase(IPortfolioRepository repository)
 {
-    public Task<PortfolioSnapshot> ExecuteAsync(string uid, CancellationToken ct) =>
-        repository.GetSnapshotAsync(uid, ct);
+    public async Task<PortfolioSnapshot> ExecuteAsync(string uid, CancellationToken ct)
+    {
+        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        if (snapshot.ConsolidatedSummary is null && snapshot.Transactions.Count > 0)
+        {
+            var computed = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+                snapshot.Transactions,
+                snapshot.Assets);
+            return snapshot with { ConsolidatedSummary = computed };
+        }
+        return snapshot;
+    }
 }
 
-public sealed class AddTransactionUseCase(IPortfolioRepository repository)
+internal static class ConsolidationContextHelper
+{
+    public static async Task<ConsolidationMarketContext> BuildAsync(
+        ITreasuryPriceProvider? provider,
+        CancellationToken ct)
+    {
+        if (provider is null)
+        {
+            return new ConsolidationMarketContext();
+        }
+
+        var ratesTask = provider.GetReferenceRatesAsync(ct);
+        var treasuryTask = provider.GetSecondaryMarketUnitPricesAsync(ct);
+        await Task.WhenAll(ratesTask, treasuryTask);
+        var (cdi, ipca) = ratesTask.Result;
+        return new ConsolidationMarketContext(
+            CdiAnnualPct: cdi,
+            IpcaAnnualPct: ipca,
+            TreasuryUnitPrices: treasuryTask.Result);
+    }
+}
+
+public sealed class AddTransactionUseCase(
+    IPortfolioRepository repository,
+    ITreasuryPriceProvider? treasuryProvider = null)
 {
     public async Task<(bool Ok, string? Error, AddTransactionResponse? Data)> ExecuteAsync(
         string uid,
@@ -63,9 +97,12 @@ public sealed class AddTransactionUseCase(IPortfolioRepository repository)
         var snapshot = await repository.GetSnapshotAsync(uid, ct);
         var allTransactions = snapshot.Transactions.Concat([transaction]).ToList();
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker);
+        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker, marketCtx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated);
 
         await repository.SaveTransactionAndAssetsAsync(uid, transaction, consolidated, ct);
+        await repository.SaveConsolidatedSummaryAsync(uid, summary, ct);
         return (true, null, new AddTransactionResponse(transaction, consolidated.Count, now));
     }
 
@@ -128,7 +165,9 @@ public sealed class UpdateClassTargetsUseCase(IPortfolioRepository repository)
     }
 }
 
-public sealed class ImportPortfolioUseCase(IPortfolioRepository repository)
+public sealed class ImportPortfolioUseCase(
+    IPortfolioRepository repository,
+    ITreasuryPriceProvider? treasuryProvider = null)
 {
     public async Task<(bool Ok, string? Error, ImportPortfolioResult? Data)> ExecuteAsync(
         string uid,
@@ -183,11 +222,14 @@ public sealed class ImportPortfolioUseCase(IPortfolioRepository repository)
 
         var allTransactions = snapshot.Transactions.Concat(newItems).ToList();
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker);
+        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker, marketCtx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated);
 
         if (newItems.Count > 0)
         {
             await repository.SaveImportedTransactionsAndAssetsAsync(uid, newItems, consolidated, ct);
+            await repository.SaveConsolidatedSummaryAsync(uid, summary, ct);
         }
 
         return (true, null, new ImportPortfolioResult(newItems.Count, skipped, consolidated.Count, now));
@@ -272,5 +314,68 @@ public sealed class ResetPortfolioUseCase(IPortfolioRepository repository)
             DeletedCounts: deletedCounts,
             Backup: backup,
             ResetAt: DateTimeOffset.UtcNow.ToString("O")));
+    }
+}
+
+public sealed class ReconcilePortfolioUseCase(
+    IPortfolioRepository repository,
+    ITreasuryPriceProvider? treasuryProvider = null)
+{
+    public async Task<ReconcilePortfolioResult> ExecuteAsync(string uid, CancellationToken ct)
+    {
+        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
+        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated);
+
+        await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, ct);
+
+        return new ReconcilePortfolioResult(
+            ConsolidatedAssetsCount: consolidated.Count,
+            MonthlyHistoryPoints: summary.MonthlyHistory.Count,
+            TotalBalanceBrl: summary.TotalBalanceBrl,
+            TotalInvestedBrl: summary.TotalInvestedBrl,
+            ReconciledAt: summary.UpdatedAt);
+    }
+}
+
+public sealed class UpdateAssetValuationUseCase(
+    IPortfolioRepository repository,
+    ITreasuryPriceProvider? treasuryProvider = null)
+{
+    public async Task<(bool Ok, string? Error, PortfolioAsset? Asset)> ExecuteAsync(
+        string uid,
+        string ticker,
+        UpdateAssetValuationRequest req,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(ticker))
+            return (false, "Ticker obrigatório.", null);
+
+        if (req.ManualBalanceBrl is < 0)
+            return (false, "Saldo manual não pode ser negativo.", null);
+
+        var cleanTicker = ticker.Trim().ToUpperInvariant();
+        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
+
+        if (!existingByTicker.TryGetValue(cleanTicker, out var current))
+            return (false, $"Ativo '{cleanTicker}' não encontrado na carteira.", null);
+
+        existingByTicker[cleanTicker] = current with
+        {
+            ManualBalanceBrl = req.ManualBalanceBrl ?? current.ManualBalanceBrl,
+            YieldCurve = req.YieldCurve ?? current.YieldCurve,
+            Name = string.IsNullOrWhiteSpace(req.Name) ? current.Name : req.Name.Trim()
+        };
+
+        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated);
+
+        await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, ct);
+        var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));
+        return (true, null, updated);
     }
 }

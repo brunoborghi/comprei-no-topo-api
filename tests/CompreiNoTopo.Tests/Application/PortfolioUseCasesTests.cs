@@ -128,12 +128,40 @@ public sealed class PortfolioUseCasesTests
         Assert.Contains("\"Nota, com \"\"aspas\"\"\"", result.Content);
     }
 
+    [Fact]
+    public async Task ReconcileAndUpdateAssetValuation_UpdatesPrevidenciaManualBalanceAndMaterializesSummary()
+    {
+        var repo = new FakePortfolioRepository();
+        repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2020-09-30", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 402.94, 402.94, 0, "Confirmado", ""));
+        repo.Transactions.Add(new PortfolioTransaction("tx2", "uid-1", "2026-12-15", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 2733.68, 2733.68, 0, "Confirmado", ""));
+
+        var reconcile = new ReconcilePortfolioUseCase(repo);
+        var recResult = await reconcile.ExecuteAsync("uid-1", CancellationToken.None);
+
+        Assert.Equal(1, recResult.ConsolidatedAssetsCount);
+        Assert.Equal(3136.62, recResult.TotalBalanceBrl, precision: 2);
+        Assert.NotNull(repo.Summary);
+        Assert.Equal("2020-09", repo.Summary!.MonthlyHistory.First().Month);
+
+        var updateVal = new UpdateAssetValuationUseCase(repo);
+        var (ok, err, updated) = await updateVal.ExecuteAsync(
+            "uid-1",
+            "PREV-IFM-B3",
+            new UpdateAssetValuationRequest(ManualBalanceBrl: 82058.66),
+            CancellationToken.None);
+
+        Assert.True(ok, err);
+        Assert.Equal(82058.66, updated!.BalanceBrl, precision: 2);
+        Assert.Equal(82058.66, repo.Summary!.TotalBalanceBrl, precision: 2);
+    }
+
     private sealed class FakePortfolioRepository : IPortfolioRepository
     {
         public bool IsConfigured => true;
         public List<PortfolioAsset> Assets { get; } = [];
         public List<PortfolioTransaction> Transactions { get; } = [];
         public Dictionary<string, double> Targets { get; } = new();
+        public PortfolioConsolidatedSummary? Summary { get; private set; }
         public bool ResetCalled { get; private set; }
 
         public Task<PortfolioSnapshot> GetSnapshotAsync(string uid, CancellationToken ct) =>
@@ -145,7 +173,8 @@ public sealed class PortfolioUseCasesTests
                 [],
                 [],
                 new Dictionary<string, double>(Targets),
-                DateTimeOffset.UtcNow.ToString("O")));
+                DateTimeOffset.UtcNow.ToString("O"),
+                Summary));
 
         public Task SaveTransactionAndAssetsAsync(string uid, PortfolioTransaction transaction, IReadOnlyList<PortfolioAsset> consolidatedAssets, CancellationToken ct)
         {
@@ -181,6 +210,20 @@ public sealed class PortfolioUseCasesTests
             Transactions.AddRange(newTransactions);
             Assets.Clear();
             Assets.AddRange(consolidatedAssets);
+            return Task.CompletedTask;
+        }
+
+        public Task SaveConsolidatedPortfolioAsync(string uid, IReadOnlyList<PortfolioAsset> consolidatedAssets, PortfolioConsolidatedSummary summary, CancellationToken ct)
+        {
+            Assets.Clear();
+            Assets.AddRange(consolidatedAssets);
+            Summary = summary;
+            return Task.CompletedTask;
+        }
+
+        public Task SaveConsolidatedSummaryAsync(string uid, PortfolioConsolidatedSummary summary, CancellationToken ct)
+        {
+            Summary = summary;
             return Task.CompletedTask;
         }
 
