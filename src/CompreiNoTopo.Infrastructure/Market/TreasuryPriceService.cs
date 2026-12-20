@@ -71,7 +71,7 @@ public sealed partial class TreasuryPriceService(
     {
         try
         {
-            var macro = await dadosDeMercadoService.GetMacroSnapshotAsync(ct);
+            var macro = await dadosDeMercadoService.GetMacroAsync(ct);
             var cdi = macro.CurrentRates.CdiPct > 0 ? macro.CurrentRates.CdiPct : FixedIncomeYieldEngine.DefaultCdiAnnualPct;
             var ipca = macro.CurrentRates.Ipca12mPct > 0 ? macro.CurrentRates.Ipca12mPct : FixedIncomeYieldEngine.DefaultIpcaAnnualPct;
             return (cdi, ipca);
