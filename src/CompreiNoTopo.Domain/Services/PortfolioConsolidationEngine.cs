@@ -13,7 +13,10 @@ public sealed record ConsolidationMarketContext(
     IReadOnlyDictionary<DateOnly, double>? HistoricalDailyCdiPct = null,
     IReadOnlyDictionary<(int Year, int Month), double>? HistoricalMonthlyIpcaPct = null,
     double UsdBrlRate = 5.72,
-    IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>? HistoricalMonthlyTreasuryPu = null);
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>? HistoricalMonthlyTreasuryPu = null,
+    IReadOnlyDictionary<string, List<HistoricalDividendEvent>>? CorporateDividendsByTicker = null,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>? MonthlyClosesByTicker = null,
+    IReadOnlyDictionary<string, double>? MonthlyUsdBrl = null);
 
 public static partial class PortfolioConsolidationEngine
 {
@@ -458,13 +461,22 @@ public static partial class PortfolioConsolidationEngine
             }
             else
             {
+                List<HistoricalDividendEvent>? corpDivs = null;
+                marketContext?.CorporateDividendsByTicker?.TryGetValue(acc.Ticker, out corpDivs);
+                IReadOnlyDictionary<string, double>? monthlyCloses = null;
+                marketContext?.MonthlyClosesByTicker?.TryGetValue(acc.Ticker, out monthlyCloses);
+
                 profMetrics = PortfolioProfitabilityEngine.ComputeListedAssetProfitability(
                     assetTxs,
                     balanceBrl,
                     effectiveInvested,
                     acc.FxRate,
                     isUsd,
-                    asOfDate);
+                    asOfDate,
+                    currentPriceNative: effectivePrice,
+                    corporateDividends: corpDivs,
+                    monthlyClosesNative: monthlyCloses,
+                    monthlyUsdBrl: marketContext?.MonthlyUsdBrl);
             }
 
             result.Add(new PortfolioAsset(
@@ -517,12 +529,28 @@ public static partial class PortfolioConsolidationEngine
         var totalInvested = Math.Round(consolidatedAssets.Sum(a => a.InvestedBrl), 2);
         var totalProfit = Math.Round(totalBalance - totalInvested, 2);
         var totalProfitPct = totalInvested > 0 ? Math.Round((totalProfit / totalInvested) * 100.0, 2) : 0.0;
-        var classSummaries = PortfolioProfitabilityEngine.BuildClassSummaries(consolidatedAssets);
+        var effectiveAsOf = asOfDate ?? marketContext?.AsOfDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var txList = transactions as IReadOnlyList<PortfolioTransaction> ?? transactions.ToList();
+        var classTwrOverrides = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var fiAssets = consolidatedAssets
+            .Where(a => a.AssetClass.Equals("Renda Fixa", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var fiClassTwr = PortfolioProfitabilityEngine.ComputeFixedIncomeClassTwrPct(
+            fiAssets,
+            txList,
+            effectiveAsOf,
+            marketContext);
+        if (fiClassTwr.HasValue)
+        {
+            classTwrOverrides["Renda Fixa"] = fiClassTwr.Value;
+        }
+
+        var classSummaries = PortfolioProfitabilityEngine.BuildClassSummaries(consolidatedAssets, classTwrOverrides);
         var totalProfitabilityPct = PortfolioProfitabilityEngine.ComputePortfolioProfitabilityPct(
             consolidatedAssets,
             totalProfitPct);
 
-        var parsedTxs = transactions
+        var parsedTxs = txList
             .Select(t => (Tx: t, Ok: DateOnly.TryParseExact(t.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d), Date: d))
             .Where(x => x.Ok)
             .OrderBy(x => x.Date)
