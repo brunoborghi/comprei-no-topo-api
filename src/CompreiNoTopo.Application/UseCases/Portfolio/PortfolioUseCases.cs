@@ -340,11 +340,54 @@ public sealed class ReconcilePortfolioUseCase(
         var snapshot = await repository.GetSnapshotAsync(uid, ct);
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+
+        if (liveQuoteProvider is not null)
+        {
+            var listedTickers = snapshot.Transactions
+                .Where(t => !string.IsNullOrWhiteSpace(t.Ticker) &&
+                            !NonListedClasses.Contains(PortfolioConstants.NormalizeAssetClass(t.AssetClass)))
+                .Select(t => t.Ticker!.Trim().ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (listedTickers.Count > 0)
+            {
+                var eventsTask = liveQuoteProvider.GetCorporateEventsBatchAsync(listedTickers, ct);
+                var closesRequest = listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var closesTask = liveQuoteProvider.GetMonthlyClosesBatchAsync(closesRequest, ct);
+                await Task.WhenAll(eventsTask, closesTask);
+
+                var divByTicker = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (ticker, evList) in eventsTask.Result)
+                {
+                    var divs = new List<HistoricalDividendEvent>();
+                    foreach (var ev in evList)
+                    {
+                        var isDiv = ev.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase);
+                        var isJcp = ev.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
+                        if ((!isDiv && !isJcp) || ev.AmountPerShare is not > 0) continue;
+                        if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
+                            continue;
+                        divs.Add(new HistoricalDividendEvent(exDate, ev.AmountPerShare.Value, ev.Currency, isJcp));
+                    }
+                    if (divs.Count > 0) divByTicker[ticker] = divs;
+                }
+
+                closesTask.Result.TryGetValue("USDBRL=X", out var monthlyUsdBrl);
+                marketCtx = marketCtx with
+                {
+                    CorporateDividendsByTicker = divByTicker,
+                    MonthlyClosesByTicker = closesTask.Result,
+                    MonthlyUsdBrl = monthlyUsdBrl
+                };
+            }
+        }
+
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
 
         if (liveQuoteProvider is not null && consolidated.Count > 0)
         {
-            consolidated = await EnrichWithLiveQuotesAsync(consolidated, liveQuoteProvider, ct);
+            consolidated = await EnrichWithLiveQuotesAsync(consolidated, snapshot.Transactions, marketCtx, liveQuoteProvider, ct);
         }
 
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx);
@@ -361,6 +404,8 @@ public sealed class ReconcilePortfolioUseCase(
 
     private static async Task<List<PortfolioAsset>> EnrichWithLiveQuotesAsync(
         List<PortfolioAsset> assets,
+        IReadOnlyList<PortfolioTransaction> allTransactions,
+        ConsolidationMarketContext marketCtx,
         ILiveQuoteProvider provider,
         CancellationToken ct)
     {
@@ -394,6 +439,13 @@ public sealed class ReconcilePortfolioUseCase(
             ? fxQuote.Price
             : 5.72;
 
+        var txsByTicker = allTransactions
+            .Where(t => !string.IsNullOrWhiteSpace(t.Ticker))
+            .OrderBy(t => t.Date, StringComparer.Ordinal)
+            .GroupBy(t => t.Ticker!.Trim().ToUpperInvariant(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var asOfDate = marketCtx.AsOfDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+
         var enriched = new List<PortfolioAsset>(assets.Count);
         foreach (var asset in assets)
         {
@@ -417,18 +469,29 @@ public sealed class ReconcilePortfolioUseCase(
             var investedBrl = asset.InvestedBrl;
             if (isUsdAsset && asset.InvestedNative is > 0 && asset.FxRate > 1.0 && Math.Abs(asset.FxRate - usdBrl) > 0.001)
             {
-                // Keep BRL cost aligned when legacy USD transactions were converted using fallback FX
                 if (Math.Abs(asset.InvestedBrl - asset.InvestedNative.Value * asset.FxRate) < 1.0)
                 {
                     investedBrl = Math.Round(asset.InvestedNative.Value * usdBrl, 2);
                 }
             }
 
-            var newVariationPct = PortfolioProfitabilityEngine.ComputeVariationPct(balanceBrl, investedBrl);
-            var deltaVar = newVariationPct - (asset.VariationPct ?? newVariationPct);
-            var updatedProfPct = asset.ProfitabilityPct.HasValue
-                ? Math.Round(asset.ProfitabilityPct.Value + deltaVar, 2)
-                : newVariationPct;
+            var assetTxs = txsByTicker.GetValueOrDefault(asset.Ticker) ?? [];
+            List<HistoricalDividendEvent>? corpDivs = null;
+            marketCtx.CorporateDividendsByTicker?.TryGetValue(asset.Ticker, out corpDivs);
+            IReadOnlyDictionary<string, double>? monthlyCloses = null;
+            marketCtx.MonthlyClosesByTicker?.TryGetValue(asset.Ticker, out monthlyCloses);
+
+            var prof = PortfolioProfitabilityEngine.ComputeListedAssetProfitability(
+                assetTxs,
+                balanceBrl,
+                investedBrl,
+                fxRate,
+                isUsdAsset,
+                asOfDate,
+                currentPriceNative: unitPrice,
+                corporateDividends: corpDivs,
+                monthlyClosesNative: monthlyCloses,
+                monthlyUsdBrl: marketCtx.MonthlyUsdBrl);
 
             enriched.Add(asset with
             {
@@ -438,8 +501,10 @@ public sealed class ReconcilePortfolioUseCase(
                 BalanceBrl = balanceBrl,
                 InvestedBrl = investedBrl,
                 DailyChangePct = q.ChangePct.HasValue ? Math.Round(q.ChangePct.Value, 2) : asset.DailyChangePct,
-                VariationPct = newVariationPct,
-                ProfitabilityPct = updatedProfPct
+                VariationPct = prof.VariationPct,
+                ProfitabilityPct = prof.ProfitabilityPct,
+                TotalDividendsBrl = prof.TotalDividendsBrl,
+                ProfitabilityMethod = prof.ProfitabilityMethod
             });
         }
 

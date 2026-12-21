@@ -129,4 +129,117 @@ public sealed class PortfolioProfitabilityEngineTests
         Assert.Equal(20.0, summary.MonthlyProfitability![^1].PortfolioTwrPct, precision: 2);
         Assert.True(summary.MonthlyProfitability![^1].CdiTwrPct > 10.0);
     }
+
+    [Fact]
+    public void FiiWithCorporateDividendsAndMonthlyCloses_ComputesReinvestedTotalReturnTwr()
+    {
+        // Reproduces HGRU11: bought at 121, price dropped to 111 (-8.26%), paid R$ 0.90/month for 48 months
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2022-01-10", "Negociação", "Compra", "HGRU11", "FIIs",
+                100, 121.0, 12100.0, 0, "Confirmado", "")
+        };
+        var existing = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["HGRU11"] = new PortfolioAsset(
+                "HGRU11", "uid-1", "HGRU11", "CSHG Renda Urbana", "FIIs", "Tijolo", "BRL",
+                100, 121.0, 111.0, 1.0, 11100.0, 12100.0)
+        };
+
+        var corpDivs = new List<HistoricalDividendEvent>();
+        var monthlyCloses = new Dictionary<string, double>(StringComparer.Ordinal);
+        var cursor = new DateOnly(2022, 1, 1);
+        for (var m = 0; m < 48; m++)
+        {
+            var d = cursor.AddMonths(m);
+            var ym = $"{d.Year:D4}-{d.Month:D2}";
+            monthlyCloses[ym] = 121.0 - (10.0 * m / 47.0);
+            corpDivs.Add(new HistoricalDividendEvent(new DateOnly(d.Year, d.Month, 20), 0.90, "BRL"));
+        }
+
+        var ctx = new ConsolidationMarketContext(
+            AsOfDate: new DateOnly(2025, 12, 28),
+            CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["HGRU11"] = corpDivs
+            },
+            MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["HGRU11"] = monthlyCloses
+            });
+
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, existing, ctx);
+        var hgru = Assert.Single(consolidated);
+
+        Assert.Equal("twr_monthly", hgru.ProfitabilityMethod);
+        Assert.True(hgru.VariationPct!.Value < 0);
+        Assert.True(hgru.TotalDividendsBrl!.Value > 4000.0);
+        Assert.True(hgru.ProfitabilityPct!.Value > 30.0, $"Expected HGRU11 TWR > 30%, got {hgru.ProfitabilityPct}");
+    }
+
+    [Fact]
+    public void UsStockWithHistoricalFx_ComputesBrlTotalReturnTwr()
+    {
+        // Reproduces GOOG: bought at US$ 97 when USDBRL=4.20, now US$ 278.61 when USDBRL=5.65
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2022-01-10", "Negociação", "Compra", "GOOG", "Stocks EUA",
+                3.0, 97.04, 291.12, 0, "Confirmado", "", Currency: "USD")
+        };
+        var existing = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["GOOG"] = new PortfolioAsset(
+                "GOOG", "uid-1", "GOOG", "Alphabet", "Stocks EUA", "Tech", "USD",
+                3.0, 97.04, 278.61, 5.65, 4722.44, 1644.83)
+        };
+
+        var monthlyCloses = new Dictionary<string, double>(StringComparer.Ordinal)
+        {
+            ["2022-01"] = 100.0,
+            ["2023-06"] = 150.0,
+            ["2025-12"] = 278.61
+        };
+        var monthlyFx = new Dictionary<string, double>(StringComparer.Ordinal)
+        {
+            ["2022-01"] = 4.20,
+            ["2023-06"] = 5.00,
+            ["2025-12"] = 5.65
+        };
+
+        var ctx = new ConsolidationMarketContext(
+            AsOfDate: new DateOnly(2025, 12, 20),
+            UsdBrlRate: 5.65,
+            MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["GOOG"] = monthlyCloses
+            },
+            MonthlyUsdBrl: monthlyFx);
+
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, existing, ctx);
+        var goog = Assert.Single(consolidated);
+
+        Assert.Equal("twr_monthly", goog.ProfitabilityMethod);
+        Assert.InRange(goog.VariationPct!.Value, 185.0, 190.0);
+        // BRL TWR = (278.61 * 5.65) / (97.04 * 4.20) - 1 = ~+286%
+        Assert.True(goog.ProfitabilityPct!.Value > 270.0, $"Expected GOOG BRL TWR > 270%, got {goog.ProfitabilityPct}");
+    }
+
+    [Fact]
+    public void FixedIncomeClassTwr_IsNotDilutedByNewlyOpenedCaixinha()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2022-01-03", "Negociação", "Compra", "RDB-NU-CLT", "Renda Fixa",
+                50000, 1, 50000, 0, "Confirmado", "100% CDI", YieldCurve: new YieldCurveConfig("pct_cdi", 100, "CDI")),
+            new("tx2", "uid-1", "2025-07-01", "Negociação", "Compra", "RDB-NU-TURBOUV", "Renda Fixa",
+                10000, 1, 10000, 0, "Confirmado", "120% CDI", YieldCurve: new YieldCurveConfig("pct_cdi", 120, "CDI"))
+        };
+        var ctx = new ConsolidationMarketContext(CdiAnnualPct: 13.0, AsOfDate: new DateOnly(2026, 1, 15));
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, consolidated, asOfDate: new DateOnly(2026, 1, 15), marketContext: ctx);
+
+        var rfClass = Assert.Single(summary.ClassSummaries!);
+        Assert.Equal("Renda Fixa", rfClass.AssetClass);
+        Assert.True(rfClass.ProfitabilityPct > 60.0, $"Expected Renda Fixa class TWR > 60%, got {rfClass.ProfitabilityPct}");
+    }
 }

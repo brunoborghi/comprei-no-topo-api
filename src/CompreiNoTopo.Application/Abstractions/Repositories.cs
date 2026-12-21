@@ -53,6 +53,16 @@ public interface ITreasuryPriceProvider
 public interface ILiveQuoteProvider
 {
     Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct);
+    Task<IReadOnlyDictionary<string, List<ServerCorporateEvent>>> GetCorporateEventsBatchAsync(
+        IReadOnlyList<string> tickers,
+        CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, List<ServerCorporateEvent>>>(
+            new Dictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase));
+    Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(
+        IReadOnlyList<string> tickers,
+        CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>>(
+            new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase));
 }
 
 public interface ISharedMarketRepository

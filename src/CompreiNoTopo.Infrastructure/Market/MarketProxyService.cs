@@ -844,6 +844,93 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         return ([], null, []);
     }
 
+    public async Task<IReadOnlyDictionary<string, List<ServerCorporateEvent>>> GetCorporateEventsBatchAsync(
+        IReadOnlyList<string> tickers,
+        CancellationToken ct)
+    {
+        var result = new System.Collections.Concurrent.ConcurrentDictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase);
+        var unique = tickers
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (unique.Count == 0) return result;
+
+        using var sem = new SemaphoreSlim(6);
+        var tasks = unique.Select(async ticker =>
+        {
+            await sem.WaitAsync(ct);
+            try
+            {
+                var events = await GetCorporateEventsAsync(ticker, "10y", ct);
+                if (events.Count > 0)
+                {
+                    result[ticker] = events;
+                }
+            }
+            catch
+            {
+                // Graceful skip per ticker
+            }
+            finally
+            {
+                sem.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks);
+        return result;
+    }
+
+    public async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(
+        IReadOnlyList<string> tickers,
+        CancellationToken ct)
+    {
+        var result = new System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
+        var unique = tickers
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (unique.Count == 0) return result;
+
+        using var sem = new SemaphoreSlim(6);
+        var tasks = unique.Select(async ticker =>
+        {
+            await sem.WaitAsync(ct);
+            try
+            {
+                var candles = await GetCandlesAsync(ticker, "10y", "1mo", ct);
+                if (candles is { Bars.Count: > 0 })
+                {
+                    var monthly = new Dictionary<string, double>(StringComparer.Ordinal);
+                    foreach (var bar in candles.Bars)
+                    {
+                        if (bar.Close <= 0) continue;
+                        var dt = DateTimeOffset.FromUnixTimeSeconds(bar.Time).UtcDateTime;
+                        var ym = $"{dt.Year:D4}-{dt.Month:D2}";
+                        monthly[ym] = Math.Round(bar.Close, 4);
+                    }
+                    if (monthly.Count > 0)
+                    {
+                        result[ticker] = monthly;
+                    }
+                }
+            }
+            catch
+            {
+                // Graceful skip per ticker
+            }
+            finally
+            {
+                sem.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks);
+        return result;
+    }
+
     public async Task<List<ServerCorporateEvent>> GetCorporateEventsAsync(string ticker, string range, CancellationToken ct)
     {
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
