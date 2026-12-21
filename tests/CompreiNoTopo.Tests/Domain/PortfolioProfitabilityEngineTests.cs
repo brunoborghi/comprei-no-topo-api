@@ -327,9 +327,10 @@ public sealed class PortfolioProfitabilityEngineTests
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, consolidated, asOfDate: new DateOnly(2025, 7, 1), marketContext: ctx);
 
         Assert.NotNull(summary.DividendsSummary);
-        // PETR4: 100 * 1.0 * 0.85 = 85.00 BRL; AAPL: 10 * 0.25 * 5.50 = 13.75 BRL => Total 98.75 BRL
-        Assert.Equal(98.75, summary.DividendsSummary!.TotalAllTimeBrl, precision: 2);
-        Assert.Equal(98.75, summary.DividendsSummary.Total12mBrl, precision: 2);
+        // PETR4 (2025 JCP 15% IR): 100 * 1.0 * 0.85 = 85.00 BRL
+        // AAPL (US 30% withholding): 10 * 0.25 * 0.70 * 5.50 = 9.625 -> 9.62 BRL => Total 94.62 BRL
+        Assert.Equal(94.62, summary.DividendsSummary!.TotalAllTimeBrl, precision: 2);
+        Assert.Equal(94.62, summary.DividendsSummary.Total12mBrl, precision: 2);
         Assert.Equal(2, summary.DividendsSummary.Entries.Count);
     }
 }

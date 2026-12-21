@@ -406,8 +406,9 @@ public static class PortfolioProfitabilityEngine
                     if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
                     var q = ComputeQuantityUpToDate(tList, ev.ExDate);
                     if (q <= 1e-8) continue;
-                    var netPerShare = ev.IsJcp ? ev.AmountPerShare * 0.85 : ev.AmountPerShare;
-                    var evFx = isUsd || ev.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase)
+                    var isUsdEv = isUsd || ev.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase);
+                    var netPerShare = ev.AmountPerShare * NetDividendMultiplier(ev.IsJcp, isUsdEv, ev.ExDate);
+                    var evFx = isUsdEv
                         ? (ResolveMonthlyPrice(monthlyUsdBrl, ev.ExDate) ?? tickerFx)
                         : 1.0;
                     var ym = $"{ev.ExDate.Year:D4}-{ev.ExDate.Month:D2}";
@@ -492,7 +493,7 @@ public static class PortfolioProfitabilityEngine
                 if (denom > 1.0)
                 {
                     var r = (mvBrl + divBrl - prevMvBrl - cfBrl) / denom;
-                    r = Math.Clamp(r, -0.85, 2.5);
+                    r = Math.Clamp(r, -0.55, 0.85);
                     quota *= 1.0 + r;
                     hasStepped = true;
                 }
@@ -500,7 +501,7 @@ public static class PortfolioProfitabilityEngine
             else if (cfBrl > 1.0 && mvBrl > 0)
             {
                 var r = (mvBrl + divBrl - cfBrl) / cfBrl;
-                r = Math.Clamp(r, -0.85, 2.5);
+                r = Math.Clamp(r, -0.55, 0.85);
                 quota *= 1.0 + r;
                 hasStepped = true;
             }
@@ -555,7 +556,6 @@ public static class PortfolioProfitabilityEngine
         var entries = new List<ConsolidatedDividendEntry>();
         var dedupKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // 1) Corporate dividends replayed against exact historical quantity on exDate
         foreach (var (ticker, tList) in txsByTicker)
         {
             var assetClass = activeByTicker.TryGetValue(ticker, out var active)
@@ -566,47 +566,8 @@ public static class PortfolioProfitabilityEngine
                 : isUsdByTicker.GetValueOrDefault(ticker, false);
             var tickerFx = active is { FxRate: > 1.0 } ? active.FxRate : defaultUsdBrl;
 
-            List<HistoricalDividendEvent>? corpDivs = null;
-            marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker, out corpDivs);
-            if (corpDivs is { Count: > 0 })
-            {
-                foreach (var ev in corpDivs.OrderBy(e => e.ExDate))
-                {
-                    if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
-                    var qty = ComputeQuantityUpToDate(tList, ev.ExDate);
-                    if (qty <= 1e-8) continue;
-
-                    var payDate = ev.PaymentDate ?? ev.ExDate;
-                    var payStr = payDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    var exStr = ev.ExDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    var typeLabel = ev.IsJcp ? "JCP" : (assetClass.Equals("FIIs", StringComparison.OrdinalIgnoreCase) ? "Rendimento" : "Dividendo");
-                    var dedupKey = $"{ticker}|{exStr}|{typeLabel}";
-                    if (!dedupKeys.Add(dedupKey)) continue;
-
-                    var currency = isUsd || ev.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase) ? "USD" : "BRL";
-                    var fx = currency == "USD" ? (ResolveMonthlyPrice(monthlyUsdBrl, ev.ExDate) ?? tickerFx) : 1.0;
-                    var netUnit = ev.IsJcp ? ev.AmountPerShare * 0.85 : ev.AmountPerShare;
-                    var netTotalBrl = Math.Round(qty * netUnit * fx, 2);
-                    if (netTotalBrl <= 0) continue;
-
-                    entries.Add(new ConsolidatedDividendEntry(
-                        Id: $"div_{ticker}_{exStr}_{typeLabel.ToLowerInvariant()}",
-                        Date: payStr,
-                        ExDate: exStr,
-                        Ticker: ticker,
-                        AssetClass: assetClass,
-                        Type: typeLabel,
-                        Quantity: Math.Round(qty, 6),
-                        UnitAmountNative: Math.Round(ev.AmountPerShare, 6),
-                        Currency: currency,
-                        FxRate: Math.Round(fx, 4),
-                        NetTotalBrl: netTotalBrl,
-                        Source: string.IsNullOrWhiteSpace(ev.Source) ? "market" : ev.Source,
-                        Label: string.IsNullOrWhiteSpace(ev.Label) ? typeLabel : ev.Label));
-                }
-            }
-
-            // 2) Manual dividend/JCP transactions that don't duplicate corporate events
+            // Track months that already have authoritative manual/imported dividend transactions
+            var manualMonths = new HashSet<string>(StringComparer.Ordinal);
             foreach (var tx in tList)
             {
                 if (!tx.Type.Equals("Dividendo", StringComparison.OrdinalIgnoreCase) &&
@@ -616,13 +577,17 @@ public static class PortfolioProfitabilityEngine
                 if (!DateOnly.TryParseExact(tx.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var txDate))
                     continue;
                 var dateStr = txDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                var dedupKey = $"{ticker}|{dateStr}|{tx.Type}";
-                if (!dedupKeys.Add(dedupKey)) continue;
-
                 var currency = isUsd && tx.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase) ? "USD" : "BRL";
                 var fx = currency == "USD" ? (ResolveMonthlyPrice(monthlyUsdBrl, txDate) ?? tickerFx) : 1.0;
                 var netTotalBrl = Math.Round(Math.Abs(tx.TotalBrl) * fx, 2);
                 if (netTotalBrl <= 0) continue;
+
+                manualMonths.Add($"{txDate.Year:D4}-{txDate.Month:D2}");
+                var status = txDate > asOfDate || tx.Status.Equals("A Receber", StringComparison.OrdinalIgnoreCase)
+                    ? "A Receber"
+                    : "Pago";
+                var dedupKey = $"{ticker}|{dateStr}|{tx.Type}|{netTotalBrl:F2}";
+                if (!dedupKeys.Add(dedupKey)) continue;
 
                 entries.Add(new ConsolidatedDividendEntry(
                     Id: tx.Id,
@@ -637,7 +602,56 @@ public static class PortfolioProfitabilityEngine
                     FxRate: Math.Round(fx, 4),
                     NetTotalBrl: netTotalBrl,
                     Source: "manual",
-                    Label: string.IsNullOrWhiteSpace(tx.Notes) ? tx.Type : tx.Notes));
+                    Label: string.IsNullOrWhiteSpace(tx.Notes) ? tx.Type : tx.Notes,
+                    Status: status));
+            }
+
+            // Corporate dividends replayed against exact historical quantity on exDate (skip months covered by manual imports)
+            List<HistoricalDividendEvent>? corpDivs = null;
+            marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker, out corpDivs);
+            if (corpDivs is { Count: > 0 })
+            {
+                foreach (var ev in corpDivs.OrderBy(e => e.ExDate))
+                {
+                    if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
+                    var payDate = ev.PaymentDate ?? ev.ExDate;
+                    var payYm = $"{payDate.Year:D4}-{payDate.Month:D2}";
+                    var exYm = $"{ev.ExDate.Year:D4}-{ev.ExDate.Month:D2}";
+                    if (manualMonths.Contains(payYm) || manualMonths.Contains(exYm)) continue;
+
+                    var qty = ComputeQuantityUpToDate(tList, ev.ExDate);
+                    if (qty <= 1e-8) continue;
+
+                    var payStr = payDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    var exStr = ev.ExDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    var typeLabel = ev.IsJcp ? "JCP" : (assetClass.Equals("FIIs", StringComparison.OrdinalIgnoreCase) ? "Rendimento" : "Dividendo");
+                    var isUsdEv = isUsd || ev.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase);
+                    var currency = isUsdEv ? "USD" : "BRL";
+                    var fx = isUsdEv ? (ResolveMonthlyPrice(monthlyUsdBrl, ev.ExDate) ?? tickerFx) : 1.0;
+                    var netUnit = ev.AmountPerShare * NetDividendMultiplier(ev.IsJcp, isUsdEv, ev.ExDate);
+                    var netTotalBrl = Math.Round(qty * netUnit * fx, 2);
+                    if (netTotalBrl <= 0) continue;
+
+                    var dedupKey = $"{ticker}|{exStr}|{typeLabel}|{netTotalBrl:F2}";
+                    if (!dedupKeys.Add(dedupKey)) continue;
+
+                    var status = payDate > asOfDate ? "A Receber" : "Pago";
+                    entries.Add(new ConsolidatedDividendEntry(
+                        Id: $"div_{ticker}_{exStr}_{typeLabel.ToLowerInvariant()}_{Math.Round(ev.AmountPerShare, 4).ToString("F4", CultureInfo.InvariantCulture)}",
+                        Date: payStr,
+                        ExDate: exStr,
+                        Ticker: ticker,
+                        AssetClass: assetClass,
+                        Type: typeLabel,
+                        Quantity: Math.Round(qty, 6),
+                        UnitAmountNative: Math.Round(ev.AmountPerShare, 6),
+                        Currency: currency,
+                        FxRate: Math.Round(fx, 4),
+                        NetTotalBrl: netTotalBrl,
+                        Source: string.IsNullOrWhiteSpace(ev.Source) ? "market" : ev.Source,
+                        Label: string.IsNullOrWhiteSpace(ev.Label) ? typeLabel : ev.Label,
+                        Status: status));
+                }
             }
         }
 
@@ -646,12 +660,18 @@ public static class PortfolioProfitabilityEngine
         var totalAllTime = 0.0;
         var total12m = 0.0;
         var totalPrev12m = 0.0;
+        var upcomingTotal = 0.0;
 
         var monthlyAgg = new Dictionary<string, (double Total, Dictionary<string, double> ByClass)>(StringComparer.Ordinal);
         var tickerAgg = new Dictionary<string, (string AssetClass, double AllTime, double Last12m, int Count)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var e in entries)
         {
+            if (e.Status.Equals("A Receber", StringComparison.OrdinalIgnoreCase))
+            {
+                upcomingTotal += e.NetTotalBrl;
+            }
+
             totalAllTime += e.NetTotalBrl;
             var ym = e.Date.Length >= 7 ? e.Date[..7] : e.ExDate[..7];
             if (!monthlyAgg.TryGetValue(ym, out var mAcc))
@@ -712,7 +732,21 @@ public static class PortfolioProfitabilityEngine
             ProjectedAnnualBrl: Math.Round(total12m, 2),
             MonthlySeries: monthlySeries,
             ByTicker: byTicker,
-            Entries: orderedEntries);
+            Entries: orderedEntries,
+            UpcomingTotalBrl: Math.Round(upcomingTotal, 2));
+    }
+
+    /// <summary>
+    /// Statutory net dividend multiplier:
+    /// - US Stocks/REITs: 30% withholding tax (0.70)
+    /// - BR JCP: 15% IR up to 2025 (0.85), 17.5% IR from 2026 onwards (0.825)
+    /// - BR Dividends & FII Rendimentos: tax-exempt (1.0)
+    /// </summary>
+    internal static double NetDividendMultiplier(bool isJcp, bool isUsd, DateOnly exDate)
+    {
+        if (isUsd) return 0.70;
+        if (isJcp) return exDate.Year >= 2026 ? 0.825 : 0.85;
+        return 1.0;
     }
 
     private static double ResolveTransactionAmountBrl(
@@ -908,8 +942,9 @@ public static class PortfolioProfitabilityEngine
                 var qtyOnExDate = ComputeQuantityUpToDate(orderedAssetTxs, ev.ExDate);
                 if (qtyOnExDate <= 1e-8) continue;
 
-                var netPerShare = ev.IsJcp ? ev.AmountPerShare * 0.85 : ev.AmountPerShare;
-                var evFx = isUsd || string.Equals(ev.Currency, "USD", StringComparison.OrdinalIgnoreCase)
+                var isUsdEv = isUsd || string.Equals(ev.Currency, "USD", StringComparison.OrdinalIgnoreCase);
+                var netPerShare = ev.AmountPerShare * NetDividendMultiplier(ev.IsJcp, isUsdEv, ev.ExDate);
+                var evFx = isUsdEv
                     ? (ResolveMonthlyPrice(monthlyUsdBrl, ev.ExDate) ?? currentFxRate)
                     : 1.0;
                 var perShareBrl = netPerShare * evFx;

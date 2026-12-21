@@ -988,7 +988,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.Ordinal);
         foreach (var ev in yahooTask.Result.Events)
         {
-            var k = $"{(ev.Kind == "jcp" ? "dividend" : ev.Kind)}_{ev.ExDate}";
+            var amt = ev.AmountPerShare.HasValue ? Math.Round(ev.AmountPerShare.Value, 4).ToString("F4", CultureInfo.InvariantCulture) : "0";
+            var k = $"{ev.Kind}_{ev.ExDate}_{amt}";
             merged[k] = ev;
         }
 
@@ -1010,9 +1011,10 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                 var labelRaw = GetString(cd, "label") ?? "";
                 var upperLabel = labelRaw.ToUpperInvariant();
                 var kind = upperLabel.Contains("JCP") || upperLabel.Contains("JRS") ? "jcp" : "dividend";
+                var amtKey = Math.Round(rate.Value, 4).ToString("F4", CultureInfo.InvariantCulture);
 
-                merged[$"dividend_{exDate}"] = new ServerCorporateEvent(
-                    $"{clean}_{kind}_{exDate}_{rate.Value.ToString("F4", CultureInfo.InvariantCulture)}",
+                merged[$"{kind}_{exDate}_{amtKey}"] = new ServerCorporateEvent(
+                    $"{clean}_{kind}_{exDate}_{amtKey}",
                     clean,
                     kind,
                     exDate,
@@ -1029,7 +1031,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
 
         foreach (var b3Ev in b3Task.Result)
         {
-            merged[$"dividend_{b3Ev.ExDate}"] = b3Ev;
+            var amtKey = b3Ev.AmountPerShare.HasValue ? Math.Round(b3Ev.AmountPerShare.Value, 4).ToString("F4", CultureInfo.InvariantCulture) : "0";
+            merged[$"{b3Ev.Kind}_{b3Ev.ExDate}_{amtKey}"] = b3Ev;
         }
 
         var list = merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();

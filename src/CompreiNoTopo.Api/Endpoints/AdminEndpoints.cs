@@ -220,6 +220,7 @@ public static class AdminEndpoints
             IAuthorizationService authService,
             ITreasuryPriceProvider treasuryProvider,
             B3OfficialMarketDataService b3Service,
+            CvmFiiDividendsService cvmFiiService,
             MarketProxyService marketProxy,
             ISharedMarketRepository sharedRepo,
             FirestoreDbFactory firestoreFactory,
@@ -240,6 +241,8 @@ public static class AdminEndpoints
             var syncPtax = body?.SyncPtax ?? true;
             var syncCotahist = body?.SyncCotahist ?? true;
             var syncDividends = body?.SyncDividends ?? true;
+            var syncCvmFii = body?.SyncCvmFii ?? true;
+            var syncUsCloses = body?.SyncUsCloses ?? true;
             var includePortfolioTickers = body?.IncludePortfolioTickers ?? (body?.Tickers is null or { Count: 0 });
 
             var currentYear = DateTime.UtcNow.Year;
@@ -369,6 +372,83 @@ public static class AdminEndpoints
                 await Task.WhenAll(divTasks);
             }
 
+            var cvmFiiTickersSynced = 0;
+            if (syncCvmFii && sharedRepo.IsConfigured && years.Count > 0)
+            {
+                var cvmMergedByTicker = new Dictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var year in years)
+                {
+                    var yearDivs = await cvmFiiService.FetchYearFiiDividendsAsync(year, filterSet, ct);
+                    foreach (var (ticker, evs) in yearDivs)
+                    {
+                        if (!cvmMergedByTicker.TryGetValue(ticker, out var acc))
+                        {
+                            acc = [];
+                            cvmMergedByTicker[ticker] = acc;
+                        }
+                        acc.AddRange(evs);
+                    }
+                }
+
+                foreach (var (ticker, cvmEvents) in cvmMergedByTicker)
+                {
+                    var existing = await sharedRepo.GetCachedCorporateEventsAsync(ticker, TimeSpan.FromDays(3650), ct) ?? [];
+                    var combined = new Dictionary<string, ServerCorporateEvent>(StringComparer.Ordinal);
+                    foreach (var e in existing)
+                    {
+                        var amt = e.AmountPerShare.HasValue ? Math.Round(e.AmountPerShare.Value, 4).ToString("F4", System.Globalization.CultureInfo.InvariantCulture) : "0";
+                        combined[$"{e.Kind}_{e.ExDate}_{amt}"] = e;
+                    }
+                    foreach (var e in cvmEvents)
+                    {
+                        var amt = e.AmountPerShare.HasValue ? Math.Round(e.AmountPerShare.Value, 4).ToString("F4", System.Globalization.CultureInfo.InvariantCulture) : "0";
+                        combined.TryAdd($"{e.Kind}_{e.ExDate}_{amt}", e);
+                    }
+                    var ordered = combined.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
+                    await sharedRepo.SaveCachedCorporateEventsAsync(ticker, ordered, ct);
+                    cvmFiiTickersSynced++;
+                }
+            }
+
+            var usClosesTickersSynced = 0;
+            if (syncUsCloses && sharedRepo.IsConfigured && tickers.Count > 0)
+            {
+                var nonB3Tickers = tickers.Where(t => !MarketProxyService.IsBrazilianExchangeTicker(t)).ToList();
+                using var usSem = new SemaphoreSlim(6);
+                var usTasks = nonB3Tickers.Select(async ticker =>
+                {
+                    await usSem.WaitAsync(ct);
+                    try
+                    {
+                        var candles = await marketProxy.GetCandlesAsync(ticker, "10y", "1mo", ct);
+                        if (candles is { Bars.Count: > 0 })
+                        {
+                            var monthly = new Dictionary<string, double>(StringComparer.Ordinal);
+                            foreach (var bar in candles.Bars)
+                            {
+                                if (bar.Close <= 0) continue;
+                                var dt = DateTimeOffset.FromUnixTimeSeconds(bar.Time).UtcDateTime;
+                                monthly[$"{dt.Year:D4}-{dt.Month:D2}"] = Math.Round(bar.Close, 4);
+                            }
+                            if (monthly.Count > 0)
+                            {
+                                await sharedRepo.SaveCachedMonthlyClosesAsync(ticker, monthly, ct);
+                                Interlocked.Increment(ref usClosesTickersSynced);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Best effort per US ticker
+                    }
+                    finally
+                    {
+                        usSem.Release();
+                    }
+                });
+                await Task.WhenAll(usTasks);
+            }
+
             return Results.Ok(new
             {
                 synced = true,
@@ -377,6 +457,8 @@ public static class AdminEndpoints
                 cotahistYears = years,
                 cotahistTickersSynced,
                 dividendsTickersSynced,
+                cvmFiiTickersSynced,
+                usClosesTickersSynced,
                 syncedAt = DateTimeOffset.UtcNow.ToString("O")
             });
         })
@@ -414,4 +496,6 @@ public sealed record SyncOfficialMarketDataRequest(
     bool SyncCotahist = true,
     bool SyncDividends = true,
     bool SyncPtax = true,
-    bool? IncludePortfolioTickers = null);
+    bool? IncludePortfolioTickers = null,
+    bool SyncCvmFii = true,
+    bool SyncUsCloses = true);

@@ -148,7 +148,8 @@ public sealed record ConsolidatedDividendEntry(
     double FxRate,
     double NetTotalBrl,
     string Source,
-    string Label);
+    string Label,
+    string Status = "Pago");
 
 public sealed record ConsolidatedDividendsByTicker(
     string Ticker,
@@ -171,7 +172,8 @@ public sealed record DividendsConsolidatedSummary(
     double ProjectedAnnualBrl,
     List<ConsolidatedMonthlyDividend> MonthlySeries,
     List<ConsolidatedDividendsByTicker> ByTicker,
-    List<ConsolidatedDividendEntry> Entries);
+    List<ConsolidatedDividendEntry> Entries,
+    double UpcomingTotalBrl = 0.0);
 
 public sealed record PortfolioConsolidatedSummary(
     double TotalBalanceBrl,
