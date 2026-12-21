@@ -38,16 +38,18 @@ internal static class ConsolidationContextHelper
 
         var ratesTask = provider.GetReferenceRatesAsync(ct);
         var treasuryTask = provider.GetSecondaryMarketUnitPricesAsync(ct);
+        var treasuryHistoryTask = provider.GetHistoricalMonthlyTreasuryPuAsync(ct);
         var dailyCdiTask = provider.GetHistoricalDailyCdiPctAsync(ct);
         var monthlyIpcaTask = provider.GetHistoricalMonthlyIpcaPctAsync(ct);
-        await Task.WhenAll(ratesTask, treasuryTask, dailyCdiTask, monthlyIpcaTask);
+        await Task.WhenAll(ratesTask, treasuryTask, treasuryHistoryTask, dailyCdiTask, monthlyIpcaTask);
         var (cdi, ipca) = ratesTask.Result;
         return new ConsolidationMarketContext(
             CdiAnnualPct: cdi,
             IpcaAnnualPct: ipca,
             TreasuryUnitPrices: treasuryTask.Result,
             HistoricalDailyCdiPct: dailyCdiTask.Result,
-            HistoricalMonthlyIpcaPct: monthlyIpcaTask.Result);
+            HistoricalMonthlyIpcaPct: monthlyIpcaTask.Result,
+            HistoricalMonthlyTreasuryPu: treasuryHistoryTask.Result);
     }
 }
 
@@ -103,7 +105,7 @@ public sealed class AddTransactionUseCase(
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker, marketCtx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated, marketContext: marketCtx);
 
         await repository.SaveTransactionAndAssetsAsync(uid, transaction, consolidated, ct);
         await repository.SaveConsolidatedSummaryAsync(uid, summary, ct);
@@ -228,7 +230,7 @@ public sealed class ImportPortfolioUseCase(
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker, marketCtx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated, marketContext: marketCtx);
 
         if (newItems.Count > 0)
         {
@@ -345,7 +347,7 @@ public sealed class ReconcilePortfolioUseCase(
             consolidated = await EnrichWithLiveQuotesAsync(consolidated, liveQuoteProvider, ct);
         }
 
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx);
 
         await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, ct);
 
@@ -422,6 +424,12 @@ public sealed class ReconcilePortfolioUseCase(
                 }
             }
 
+            var newVariationPct = PortfolioProfitabilityEngine.ComputeVariationPct(balanceBrl, investedBrl);
+            var deltaVar = newVariationPct - (asset.VariationPct ?? newVariationPct);
+            var updatedProfPct = asset.ProfitabilityPct.HasValue
+                ? Math.Round(asset.ProfitabilityPct.Value + deltaVar, 2)
+                : newVariationPct;
+
             enriched.Add(asset with
             {
                 CurrentPrice = Math.Round(unitPrice, 4),
@@ -429,7 +437,9 @@ public sealed class ReconcilePortfolioUseCase(
                 BalanceNative = balanceNative,
                 BalanceBrl = balanceBrl,
                 InvestedBrl = investedBrl,
-                DailyChangePct = q.ChangePct.HasValue ? Math.Round(q.ChangePct.Value, 2) : asset.DailyChangePct
+                DailyChangePct = q.ChangePct.HasValue ? Math.Round(q.ChangePct.Value, 2) : asset.DailyChangePct,
+                VariationPct = newVariationPct,
+                ProfitabilityPct = updatedProfPct
             });
         }
 
@@ -469,7 +479,7 @@ public sealed class UpdateAssetValuationUseCase(
 
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx);
 
         await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, ct);
         var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));
