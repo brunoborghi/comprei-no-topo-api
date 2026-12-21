@@ -393,18 +393,25 @@ public static class AdminEndpoints
                 foreach (var (ticker, cvmEvents) in cvmMergedByTicker)
                 {
                     var existing = await sharedRepo.GetCachedCorporateEventsAsync(ticker, TimeSpan.FromDays(3650), ct) ?? [];
-                    var combined = new Dictionary<string, ServerCorporateEvent>(StringComparer.Ordinal);
-                    foreach (var e in existing)
-                    {
-                        var amt = e.AmountPerShare.HasValue ? Math.Round(e.AmountPerShare.Value, 4).ToString("F4", System.Globalization.CultureInfo.InvariantCulture) : "0";
-                        combined[$"{e.Kind}_{e.ExDate}_{amt}"] = e;
-                    }
+                    // Keep non-CVM events intact, and only add CVM dividend for months that do NOT already have a dividend
+                    var nonCvm = existing.Where(e => !e.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase)).ToList();
+                    var coveredMonths = nonCvm
+                        .Where(e => e.Kind is "dividend" or "jcp" && e.ExDate.Length >= 7)
+                        .Select(e => e.ExDate[..7])
+                        .ToHashSet(StringComparer.Ordinal);
+
+                    var mergedList = new List<ServerCorporateEvent>(nonCvm);
                     foreach (var e in cvmEvents)
                     {
-                        var amt = e.AmountPerShare.HasValue ? Math.Round(e.AmountPerShare.Value, 4).ToString("F4", System.Globalization.CultureInfo.InvariantCulture) : "0";
-                        combined.TryAdd($"{e.Kind}_{e.ExDate}_{amt}", e);
+                        var ym = e.ExDate.Length >= 7 ? e.ExDate[..7] : e.ExDate;
+                        if (!coveredMonths.Contains(ym))
+                        {
+                            mergedList.Add(e);
+                            coveredMonths.Add(ym);
+                        }
                     }
-                    var ordered = combined.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
+
+                    var ordered = mergedList.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
                     await sharedRepo.SaveCachedCorporateEventsAsync(ticker, ordered, ct);
                     cvmFiiTickersSynced++;
                 }

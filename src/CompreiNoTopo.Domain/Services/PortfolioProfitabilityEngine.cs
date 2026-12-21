@@ -401,7 +401,8 @@ public static class PortfolioProfitabilityEngine
             var matchedCorp = false;
             if (corpDivs is { Count: > 0 })
             {
-                foreach (var ev in corpDivs)
+                var effectiveCorpDivs = DeduplicateFiiCrossSourceByMonth(corpDivs, assetClass);
+                foreach (var ev in effectiveCorpDivs)
                 {
                     if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
                     var q = ComputeQuantityUpToDate(tList, ev.ExDate);
@@ -611,7 +612,8 @@ public static class PortfolioProfitabilityEngine
             marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker, out corpDivs);
             if (corpDivs is { Count: > 0 })
             {
-                foreach (var ev in corpDivs.OrderBy(e => e.ExDate))
+                var effectiveCorpDivs = DeduplicateFiiCrossSourceByMonth(corpDivs, assetClass);
+                foreach (var ev in effectiveCorpDivs.OrderBy(e => e.ExDate))
                 {
                     if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
                     var payDate = ev.PaymentDate ?? ev.ExDate;
@@ -747,6 +749,39 @@ public static class PortfolioProfitabilityEngine
         if (isUsd) return 0.70;
         if (isJcp) return exDate.Year >= 2026 ? 0.825 : 0.85;
         return 1.0;
+    }
+
+    /// <summary>
+    /// Prevents double-counting FII monthly dividends when both CVM (month-end reference) and
+    /// Yahoo/B3 (exact data-com) exist in the same yyyy-MM: keeps non-CVM events when present,
+    /// using CVM only for months without a direct market event.
+    /// </summary>
+    private static List<HistoricalDividendEvent> DeduplicateFiiCrossSourceByMonth(
+        IReadOnlyList<HistoricalDividendEvent> events,
+        string assetClass)
+    {
+        if (!assetClass.Equals("FIIs", StringComparison.OrdinalIgnoreCase))
+            return events as List<HistoricalDividendEvent> ?? events.ToList();
+
+        var nonCvmMonths = events
+            .Where(e => !e.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase))
+            .Select(e => $"{e.ExDate.Year:D4}-{e.ExDate.Month:D2}")
+            .ToHashSet(StringComparer.Ordinal);
+
+        if (nonCvmMonths.Count == 0)
+            return events as List<HistoricalDividendEvent> ?? events.ToList();
+
+        var filtered = new List<HistoricalDividendEvent>(events.Count);
+        foreach (var e in events)
+        {
+            if (e.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase))
+            {
+                var ym = $"{e.ExDate.Year:D4}-{e.ExDate.Month:D2}";
+                if (nonCvmMonths.Contains(ym)) continue;
+            }
+            filtered.Add(e);
+        }
+        return filtered;
     }
 
     private static double ResolveTransactionAmountBrl(
