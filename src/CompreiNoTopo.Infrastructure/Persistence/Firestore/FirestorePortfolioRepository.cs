@@ -279,6 +279,10 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         if (a.NetBalanceBrl.HasValue) map["netBalanceBrl"] = a.NetBalanceBrl.Value;
         if (a.NetProfitBrl.HasValue) map["netProfitBrl"] = a.NetProfitBrl.Value;
         if (a.NetProfitPct.HasValue) map["netProfitPct"] = a.NetProfitPct.Value;
+        if (a.VariationPct.HasValue) map["variationPct"] = a.VariationPct.Value;
+        if (a.ProfitabilityPct.HasValue) map["profitabilityPct"] = a.ProfitabilityPct.Value;
+        if (a.TotalDividendsBrl.HasValue) map["totalDividendsBrl"] = a.TotalDividendsBrl.Value;
+        if (!string.IsNullOrWhiteSpace(a.ProfitabilityMethod)) map["profitabilityMethod"] = a.ProfitabilityMethod;
         if (a.YieldCurve is not null)
         {
             var curveMap = new Dictionary<string, object>
@@ -350,6 +354,31 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         };
         if (!string.IsNullOrWhiteSpace(s.FirstTransactionDate))
             map["firstTransactionDate"] = s.FirstTransactionDate;
+        if (s.TotalVariationPct.HasValue) map["totalVariationPct"] = s.TotalVariationPct.Value;
+        if (s.TotalProfitabilityPct.HasValue) map["totalProfitabilityPct"] = s.TotalProfitabilityPct.Value;
+        if (s.ClassSummaries is { Count: > 0 })
+        {
+            map["classSummaries"] = s.ClassSummaries.Select(c => new Dictionary<string, object>
+            {
+                ["assetClass"] = c.AssetClass,
+                ["assetCount"] = c.AssetCount,
+                ["balanceBrl"] = c.BalanceBrl,
+                ["investedBrl"] = c.InvestedBrl,
+                ["weightPct"] = c.WeightPct,
+                ["variationPct"] = c.VariationPct,
+                ["profitabilityPct"] = c.ProfitabilityPct
+            }).ToList();
+        }
+        if (s.MonthlyProfitability is { Count: > 0 })
+        {
+            map["monthlyProfitability"] = s.MonthlyProfitability.Select(m => new Dictionary<string, object>
+            {
+                ["month"] = m.Month,
+                ["label"] = m.Label,
+                ["portfolioTwrPct"] = m.PortfolioTwrPct,
+                ["cdiTwrPct"] = m.CdiTwrPct
+            }).ToList();
+        }
         return map;
     }
 
@@ -389,7 +418,11 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             EstimatedIrBrl: GetNullableDouble(data, "estimatedIrBrl"),
             NetBalanceBrl: GetNullableDouble(data, "netBalanceBrl"),
             NetProfitBrl: GetNullableDouble(data, "netProfitBrl"),
-            NetProfitPct: GetNullableDouble(data, "netProfitPct"));
+            NetProfitPct: GetNullableDouble(data, "netProfitPct"),
+            VariationPct: GetNullableDouble(data, "variationPct"),
+            ProfitabilityPct: GetNullableDouble(data, "profitabilityPct"),
+            TotalDividendsBrl: GetNullableDouble(data, "totalDividendsBrl"),
+            ProfitabilityMethod: GetNullableString(data, "profitabilityMethod"));
     }
 
     private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid)
@@ -454,6 +487,46 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             }
         }
 
+        var classSummaries = new List<AssetClassPerformanceSummary>();
+        if (data.TryGetValue("classSummaries", out var rawClasses) && rawClasses is IEnumerable<object> clsItems)
+        {
+            foreach (var item in clsItems)
+            {
+                if (item is Dictionary<string, object> c)
+                {
+                    var ac = GetString(c, "assetClass");
+                    if (string.IsNullOrWhiteSpace(ac)) continue;
+                    classSummaries.Add(new AssetClassPerformanceSummary(
+                        AssetClass: ac,
+                        AssetCount: (int)Math.Round(GetDouble(c, "assetCount")),
+                        BalanceBrl: GetDouble(c, "balanceBrl"),
+                        InvestedBrl: GetDouble(c, "investedBrl"),
+                        WeightPct: GetDouble(c, "weightPct"),
+                        VariationPct: GetDouble(c, "variationPct"),
+                        ProfitabilityPct: GetDouble(c, "profitabilityPct")));
+                }
+            }
+        }
+
+        var monthlyProfitability = new List<MonthlyProfitabilityPoint>();
+        if (data.TryGetValue("monthlyProfitability", out var rawProf) && rawProf is IEnumerable<object> profItems)
+        {
+            foreach (var item in profItems)
+            {
+                if (item is Dictionary<string, object> p)
+                {
+                    var month = GetString(p, "month");
+                    var label = GetString(p, "label");
+                    if (string.IsNullOrWhiteSpace(month)) continue;
+                    monthlyProfitability.Add(new MonthlyProfitabilityPoint(
+                        Month: month,
+                        Label: string.IsNullOrWhiteSpace(label) ? month : label,
+                        PortfolioTwrPct: GetDouble(p, "portfolioTwrPct"),
+                        CdiTwrPct: GetDouble(p, "cdiTwrPct")));
+                }
+            }
+        }
+
         return new PortfolioConsolidatedSummary(
             TotalBalanceBrl: GetDouble(data, "totalBalanceBrl"),
             TotalInvestedBrl: GetDouble(data, "totalInvestedBrl"),
@@ -461,7 +534,11 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             TotalProfitPct: GetDouble(data, "totalProfitPct"),
             FirstTransactionDate: GetNullableString(data, "firstTransactionDate"),
             MonthlyHistory: history,
-            UpdatedAt: GetTimestampIso(data, "updatedAt") ?? DateTimeOffset.UtcNow.ToString("O"));
+            UpdatedAt: GetTimestampIso(data, "updatedAt") ?? DateTimeOffset.UtcNow.ToString("O"),
+            TotalVariationPct: GetNullableDouble(data, "totalVariationPct"),
+            TotalProfitabilityPct: GetNullableDouble(data, "totalProfitabilityPct"),
+            ClassSummaries: classSummaries.Count > 0 ? classSummaries : null,
+            MonthlyProfitability: monthlyProfitability.Count > 0 ? monthlyProfitability : null);
     }
 
     private static CustomProduct? MapCustomProduct(DocumentSnapshot doc, string uid)

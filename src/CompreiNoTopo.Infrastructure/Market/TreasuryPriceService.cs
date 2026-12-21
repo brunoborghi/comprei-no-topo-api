@@ -25,6 +25,7 @@ public sealed partial class TreasuryPriceService(
         "https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
 
     private const string TreasuryCacheKey = "treasury_secondary_pu_v2";
+    private const string TreasuryHistoryCacheKey = "treasury_monthly_pu_history_v1";
     private const string DailyCdiCacheKey = "bcb_sgs12_daily_cdi_v1";
     private const string MonthlyIpcaCacheKey = "bcb_sgs433_monthly_ipca_v1";
 
@@ -88,10 +89,14 @@ public sealed partial class TreasuryPriceService(
             {
                 await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
                 using var reader = new StreamReader(stream);
-                var csvPrices = ParseTesouroTransparenteCsv(reader);
+                var (csvPrices, csvHistory) = ParseTesouroTransparenteCsvWithHistory(reader);
                 foreach (var (k, v) in csvPrices)
                 {
                     map[k] = v;
+                }
+                if (csvHistory.Count > 0)
+                {
+                    cache.Set(TreasuryHistoryCacheKey, csvHistory, TimeSpan.FromHours(6));
                 }
             }
         }
@@ -301,11 +306,40 @@ public sealed partial class TreasuryPriceService(
     /// Streams Tesouro Transparente CKAN CSV (`Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha;PU Base Manha`)
     /// keeping only the latest `Data Base` per bond/maturity to keep memory footprint minimal.
     /// </summary>
-    public static Dictionary<string, double> ParseTesouroTransparenteCsv(TextReader reader)
+    public async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct)
+    {
+        if (cache.TryGetValue(TreasuryHistoryCacheKey, out Dictionary<string, IReadOnlyDictionary<string, double>>? cached) &&
+            cached is not null && cached.Count > 0)
+        {
+            return cached;
+        }
+
+        // Ensure CSV is fetched and parsed (which populates TreasuryHistoryCacheKey)
+        await GetSecondaryMarketUnitPricesAsync(ct);
+
+        if (cache.TryGetValue(TreasuryHistoryCacheKey, out cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        return new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static Dictionary<string, double> ParseTesouroTransparenteCsv(TextReader reader) =>
+        ParseTesouroTransparenteCsvWithHistory(reader).LatestPrices;
+
+    public static (Dictionary<string, double> LatestPrices, Dictionary<string, IReadOnlyDictionary<string, double>> MonthlyHistory)
+        ParseTesouroTransparenteCsvWithHistory(TextReader reader)
     {
         var latestByBond = new Dictionary<string, (DateOnly BaseDate, double Pu)>(StringComparer.OrdinalIgnoreCase);
+        var monthlyByBond = new Dictionary<string, Dictionary<string, (DateOnly BaseDate, double Pu)>>(StringComparer.OrdinalIgnoreCase);
         var headerLine = reader.ReadLine();
-        if (string.IsNullOrWhiteSpace(headerLine)) return new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(headerLine))
+        {
+            return (
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase));
+        }
 
         var sep = headerLine.Contains(';') ? ';' : ',';
         string? line;
@@ -327,23 +361,46 @@ public sealed partial class TreasuryPriceService(
             var pu = puVenda > 0 ? puVenda : puBase;
             if (pu <= 0) continue;
 
+            var roundedPu = Math.Round(pu, 2);
             var key = $"{bondType} {maturityRaw}";
             if (!latestByBond.TryGetValue(key, out var existing) || baseDate >= existing.BaseDate)
             {
-                latestByBond[key] = (baseDate, Math.Round(pu, 2));
+                latestByBond[key] = (baseDate, roundedPu);
+            }
+
+            if (!monthlyByBond.TryGetValue(key, out var monthMap))
+            {
+                monthMap = new Dictionary<string, (DateOnly BaseDate, double Pu)>(StringComparer.Ordinal);
+                monthlyByBond[key] = monthMap;
+            }
+            var ym = $"{baseDate.Year:D4}-{baseDate.Month:D2}";
+            if (!monthMap.TryGetValue(ym, out var existingMonth) || baseDate >= existingMonth.BaseDate)
+            {
+                monthMap[ym] = (baseDate, roundedPu);
             }
         }
 
         var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var historyResult = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (bondDescriptor, (_, pu)) in latestByBond)
         {
+            IReadOnlyDictionary<string, double>? bondMonthSeries = null;
+            if (monthlyByBond.TryGetValue(bondDescriptor, out var mm))
+            {
+                bondMonthSeries = mm.ToDictionary(kv => kv.Key, kv => kv.Value.Pu, StringComparer.Ordinal);
+            }
+
             foreach (var alias in BuildTickerAliases(bondDescriptor))
             {
                 result[alias] = pu;
+                if (bondMonthSeries is not null)
+                {
+                    historyResult[alias] = bondMonthSeries;
+                }
             }
         }
 
-        return result;
+        return (result, historyResult);
     }
 
     public static IEnumerable<string> BuildTickerAliases(string bondName)

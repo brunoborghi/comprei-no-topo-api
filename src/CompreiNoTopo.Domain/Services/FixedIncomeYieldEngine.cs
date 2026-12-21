@@ -13,7 +13,8 @@ public sealed record FixedIncomeAccrualResult(
     double EstimatedIrBrl,
     double NetBalanceBrl,
     double NetProfitBrl,
-    double NetProfitPct);
+    double NetProfitPct,
+    double TwrProfitabilityPct = 0.0);
 
 public static partial class FixedIncomeYieldEngine
 {
@@ -164,6 +165,7 @@ public static partial class FixedIncomeYieldEngine
 
         var lots = new List<DepositLot>();
         DateOnly? lastDate = null;
+        var twrQuota = 1.0;
 
         foreach (var tx in orderedAssetTxs)
         {
@@ -186,6 +188,11 @@ public static partial class FixedIncomeYieldEngine
                     historicalMonthlyIpcaPct);
                 if (factor != 1.0)
                 {
+                    var activeBefore = lots.Sum(l => l.AccruedBrl);
+                    if (activeBefore > 0.01)
+                    {
+                        twrQuota *= factor;
+                    }
                     foreach (var lot in lots)
                     {
                         lot.AccruedBrl *= factor;
@@ -228,6 +235,11 @@ public static partial class FixedIncomeYieldEngine
                 historicalMonthlyIpcaPct);
             if (factor != 1.0)
             {
+                var activeBefore = lots.Sum(l => l.AccruedBrl);
+                if (activeBefore > 0.01)
+                {
+                    twrQuota *= factor;
+                }
                 foreach (var lot in lots)
                 {
                     lot.AccruedBrl *= factor;
@@ -239,6 +251,7 @@ public static partial class FixedIncomeYieldEngine
         var principal = lots.Sum(l => l.PrincipalBrl);
         var grossProfit = grossBalance - principal;
         var grossProfitPct = principal > 0 ? (grossProfit / principal) * 100.0 : 0.0;
+        var twrProfitabilityPct = Math.Round((twrQuota - 1.0) * 100.0, 2);
 
         var totalIr = 0.0;
         foreach (var lot in lots)
@@ -264,7 +277,8 @@ public static partial class FixedIncomeYieldEngine
             EstimatedIrBrl: Math.Round(totalIr, 2),
             NetBalanceBrl: Math.Round(netBalance, 2),
             NetProfitBrl: Math.Round(netProfit, 2),
-            NetProfitPct: Math.Round(netProfitPct, 2));
+            NetProfitPct: Math.Round(netProfitPct, 2),
+            TwrProfitabilityPct: twrProfitabilityPct);
     }
 
     public static FixedIncomeAccrualResult ComputeYieldMetricsFromBalances(
@@ -299,7 +313,54 @@ public static partial class FixedIncomeYieldEngine
             EstimatedIrBrl: Math.Round(irBrl, 2),
             NetBalanceBrl: Math.Round(netBalance, 2),
             NetProfitBrl: Math.Round(netProfit, 2),
-            NetProfitPct: Math.Round(netProfitPct, 2));
+            NetProfitPct: Math.Round(netProfitPct, 2),
+            TwrProfitabilityPct: Math.Round(grossProfitPct, 2));
+    }
+
+    public static Dictionary<string, double> ComputeCumulativeCdiPctByMonth(
+        DateOnly firstDate,
+        DateOnly endDate,
+        IReadOnlyDictionary<DateOnly, double>? historicalDailyCdiPct,
+        double fallbackCdiAnnualPct = DefaultCdiAnnualPct)
+    {
+        var result = new Dictionary<string, double>(StringComparer.Ordinal);
+        if (endDate < firstDate) return result;
+
+        List<DateOnly>? sortedDates = historicalDailyCdiPct is { Count: > 0 }
+            ? historicalDailyCdiPct.Keys.OrderBy(d => d).ToList()
+            : null;
+        var fallbackRate = Math.Max(0, fallbackCdiAnnualPct) / 100.0;
+
+        var cursor = new DateOnly(firstDate.Year, firstDate.Month, 1);
+        var endMonth = new DateOnly(endDate.Year, endDate.Month, 1);
+        var prevEnd = firstDate;
+        var quota = 1.0;
+
+        while (cursor <= endMonth)
+        {
+            var lastDayOfMonth = new DateOnly(cursor.Year, cursor.Month, DateTime.DaysInMonth(cursor.Year, cursor.Month));
+            var periodEnd = lastDayOfMonth > endDate ? endDate : lastDayOfMonth;
+            if (periodEnd > prevEnd)
+            {
+                var factor = ComputeCompoundFactor(
+                    prevEnd,
+                    periodEnd,
+                    "pct_cdi",
+                    100.0,
+                    fallbackRate,
+                    DefaultIpcaAnnualPct,
+                    sortedDates,
+                    historicalDailyCdiPct,
+                    null);
+                quota *= factor;
+                prevEnd = periodEnd;
+            }
+
+            result[$"{cursor.Year:D4}-{cursor.Month:D2}"] = Math.Round((quota - 1.0) * 100.0, 2);
+            cursor = cursor.AddMonths(1);
+        }
+
+        return result;
     }
 
     private static double ComputeCompoundFactor(

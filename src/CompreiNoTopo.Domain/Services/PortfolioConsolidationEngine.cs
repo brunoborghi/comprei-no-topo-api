@@ -12,7 +12,8 @@ public sealed record ConsolidationMarketContext(
     DateOnly? AsOfDate = null,
     IReadOnlyDictionary<DateOnly, double>? HistoricalDailyCdiPct = null,
     IReadOnlyDictionary<(int Year, int Month), double>? HistoricalMonthlyIpcaPct = null,
-    double UsdBrlRate = 5.72);
+    double UsdBrlRate = 5.72,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>? HistoricalMonthlyTreasuryPu = null);
 
 public static partial class PortfolioConsolidationEngine
 {
@@ -428,6 +429,44 @@ public static partial class PortfolioConsolidationEngine
             var profile = AssetDisplayProfileResolver.ForAssetClass(acc.AssetClass);
             var dailyChangePct = profile.HasDailyChange ? acc.DailyChangePct : null;
 
+            AssetProfitabilityMetrics profMetrics;
+            if (isFixedIncome || (isPrevidencia && resolvedCurve is not null) || (!isTreasury && resolvedCurve is not null))
+            {
+                var variationPct = PortfolioProfitabilityEngine.ComputeVariationPct(balanceBrl, effectiveInvested);
+                var twrPct = yieldMetrics?.TwrProfitabilityPct ?? variationPct;
+                profMetrics = new AssetProfitabilityMetrics(variationPct, twrPct, 0.0, "twr_daily");
+            }
+            else if (isTreasury)
+            {
+                IReadOnlyDictionary<string, double>? treasuryHistory = null;
+                if (marketContext?.HistoricalMonthlyTreasuryPu is not null)
+                {
+                    marketContext.HistoricalMonthlyTreasuryPu.TryGetValue(acc.Ticker, out treasuryHistory);
+                }
+                profMetrics = PortfolioProfitabilityEngine.ComputeTreasuryProfitability(
+                    assetTxs,
+                    effectivePrice,
+                    balanceBrl,
+                    effectiveInvested,
+                    treasuryHistory,
+                    asOfDate);
+            }
+            else if (isPrevidencia)
+            {
+                var variationPct = PortfolioProfitabilityEngine.ComputeVariationPct(balanceBrl, effectiveInvested);
+                profMetrics = new AssetProfitabilityMetrics(variationPct, variationPct, 0.0, "twr_daily");
+            }
+            else
+            {
+                profMetrics = PortfolioProfitabilityEngine.ComputeListedAssetProfitability(
+                    assetTxs,
+                    balanceBrl,
+                    effectiveInvested,
+                    acc.FxRate,
+                    isUsd,
+                    asOfDate);
+            }
+
             result.Add(new PortfolioAsset(
                 Id: SanitizeDocId(acc.Ticker),
                 OwnerId: ownerId,
@@ -457,7 +496,11 @@ public static partial class PortfolioConsolidationEngine
                 EstimatedIrBrl: yieldMetrics?.EstimatedIrBrl,
                 NetBalanceBrl: yieldMetrics?.NetBalanceBrl,
                 NetProfitBrl: yieldMetrics?.NetProfitBrl,
-                NetProfitPct: yieldMetrics?.NetProfitPct));
+                NetProfitPct: yieldMetrics?.NetProfitPct,
+                VariationPct: profMetrics.VariationPct,
+                ProfitabilityPct: profMetrics.ProfitabilityPct,
+                TotalDividendsBrl: profMetrics.TotalDividendsBrl,
+                ProfitabilityMethod: profMetrics.ProfitabilityMethod));
         }
 
         return result.OrderByDescending(a => a.BalanceBrl).ToList();
@@ -466,13 +509,18 @@ public static partial class PortfolioConsolidationEngine
     public static PortfolioConsolidatedSummary BuildConsolidatedSummary(
         IEnumerable<PortfolioTransaction> transactions,
         IReadOnlyList<PortfolioAsset> consolidatedAssets,
-        DateOnly? asOfDate = null)
+        DateOnly? asOfDate = null,
+        ConsolidationMarketContext? marketContext = null)
     {
         var now = DateTimeOffset.UtcNow.ToString("O");
         var totalBalance = Math.Round(consolidatedAssets.Sum(a => a.BalanceBrl), 2);
         var totalInvested = Math.Round(consolidatedAssets.Sum(a => a.InvestedBrl), 2);
         var totalProfit = Math.Round(totalBalance - totalInvested, 2);
         var totalProfitPct = totalInvested > 0 ? Math.Round((totalProfit / totalInvested) * 100.0, 2) : 0.0;
+        var classSummaries = PortfolioProfitabilityEngine.BuildClassSummaries(consolidatedAssets);
+        var totalProfitabilityPct = PortfolioProfitabilityEngine.ComputePortfolioProfitabilityPct(
+            consolidatedAssets,
+            totalProfitPct);
 
         var parsedTxs = transactions
             .Select(t => (Tx: t, Ok: DateOnly.TryParseExact(t.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d), Date: d))
@@ -489,7 +537,11 @@ public static partial class PortfolioConsolidationEngine
                 TotalProfitPct: totalProfitPct,
                 FirstTransactionDate: null,
                 MonthlyHistory: [],
-                UpdatedAt: now);
+                UpdatedAt: now,
+                TotalVariationPct: totalProfitPct,
+                TotalProfitabilityPct: totalProfitabilityPct,
+                ClassSummaries: classSummaries,
+                MonthlyProfitability: []);
         }
 
         var firstDate = parsedTxs[0].Date;
@@ -558,6 +610,14 @@ public static partial class PortfolioConsolidationEngine
             history.Add(new MonthlyWealthPoint(ymStr, label, wealthPoint, investedPoint));
         }
 
+        var monthlyProfitability = PortfolioProfitabilityEngine.BuildMonthlyProfitability(
+            history,
+            firstDate,
+            endDate,
+            totalProfitabilityPct,
+            marketContext?.HistoricalDailyCdiPct,
+            marketContext?.CdiAnnualPct ?? FixedIncomeYieldEngine.DefaultCdiAnnualPct);
+
         return new PortfolioConsolidatedSummary(
             TotalBalanceBrl: totalBalance,
             TotalInvestedBrl: totalInvested,
@@ -565,7 +625,11 @@ public static partial class PortfolioConsolidationEngine
             TotalProfitPct: totalProfitPct,
             FirstTransactionDate: firstDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             MonthlyHistory: history,
-            UpdatedAt: now);
+            UpdatedAt: now,
+            TotalVariationPct: totalProfitPct,
+            TotalProfitabilityPct: totalProfitabilityPct,
+            ClassSummaries: classSummaries,
+            MonthlyProfitability: monthlyProfitability);
     }
 
     private static bool TryResolveTreasuryPu(

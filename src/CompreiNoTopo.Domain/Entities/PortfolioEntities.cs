@@ -49,7 +49,11 @@ public sealed record PortfolioAsset(
     double? EstimatedIrBrl = null,
     double? NetBalanceBrl = null,
     double? NetProfitBrl = null,
-    double? NetProfitPct = null);
+    double? NetProfitPct = null,
+    double? VariationPct = null,
+    double? ProfitabilityPct = null,
+    double? TotalDividendsBrl = null,
+    string? ProfitabilityMethod = null);
 
 public sealed record PortfolioTransaction(
     string Id,
@@ -116,6 +120,21 @@ public sealed record MonthlyWealthPoint(
     double WealthBrl,
     double InvestedBrl);
 
+public sealed record AssetClassPerformanceSummary(
+    string AssetClass,
+    int AssetCount,
+    double BalanceBrl,
+    double InvestedBrl,
+    double WeightPct,
+    double VariationPct,
+    double ProfitabilityPct);
+
+public sealed record MonthlyProfitabilityPoint(
+    string Month,
+    string Label,
+    double PortfolioTwrPct,
+    double CdiTwrPct);
+
 public sealed record PortfolioConsolidatedSummary(
     double TotalBalanceBrl,
     double TotalInvestedBrl,
@@ -123,7 +142,11 @@ public sealed record PortfolioConsolidatedSummary(
     double TotalProfitPct,
     string? FirstTransactionDate,
     List<MonthlyWealthPoint> MonthlyHistory,
-    string UpdatedAt);
+    string UpdatedAt,
+    double? TotalVariationPct = null,
+    double? TotalProfitabilityPct = null,
+    List<AssetClassPerformanceSummary>? ClassSummaries = null,
+    List<MonthlyProfitabilityPoint>? MonthlyProfitability = null);
 
 public sealed record PortfolioSnapshot(
     string OwnerId,
