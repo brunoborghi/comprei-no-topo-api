@@ -38,12 +38,16 @@ internal static class ConsolidationContextHelper
 
         var ratesTask = provider.GetReferenceRatesAsync(ct);
         var treasuryTask = provider.GetSecondaryMarketUnitPricesAsync(ct);
-        await Task.WhenAll(ratesTask, treasuryTask);
+        var dailyCdiTask = provider.GetHistoricalDailyCdiPctAsync(ct);
+        var monthlyIpcaTask = provider.GetHistoricalMonthlyIpcaPctAsync(ct);
+        await Task.WhenAll(ratesTask, treasuryTask, dailyCdiTask, monthlyIpcaTask);
         var (cdi, ipca) = ratesTask.Result;
         return new ConsolidationMarketContext(
             CdiAnnualPct: cdi,
             IpcaAnnualPct: ipca,
-            TreasuryUnitPrices: treasuryTask.Result);
+            TreasuryUnitPrices: treasuryTask.Result,
+            HistoricalDailyCdiPct: dailyCdiTask.Result,
+            HistoricalMonthlyIpcaPct: monthlyIpcaTask.Result);
     }
 }
 
@@ -404,14 +408,28 @@ public sealed class ReconcilePortfolioUseCase(
                                 q.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase);
 
             var unitPrice = isCryptoInBrl ? q.Price * usdBrl : q.Price;
-            var fxRate = asset.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase) ? usdBrl : 1.0;
-            var balanceBrl = Math.Round(asset.Quantity * unitPrice * fxRate, 2);
+            var isUsdAsset = asset.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase);
+            var fxRate = isUsdAsset ? usdBrl : 1.0;
+            var balanceNative = Math.Round(asset.Quantity * unitPrice, 2);
+            var balanceBrl = Math.Round(balanceNative * fxRate, 2);
+            var investedBrl = asset.InvestedBrl;
+            if (isUsdAsset && asset.InvestedNative is > 0 && asset.FxRate > 1.0 && Math.Abs(asset.FxRate - usdBrl) > 0.001)
+            {
+                // Keep BRL cost aligned when legacy USD transactions were converted using fallback FX
+                if (Math.Abs(asset.InvestedBrl - asset.InvestedNative.Value * asset.FxRate) < 1.0)
+                {
+                    investedBrl = Math.Round(asset.InvestedNative.Value * usdBrl, 2);
+                }
+            }
 
             enriched.Add(asset with
             {
                 CurrentPrice = Math.Round(unitPrice, 4),
                 FxRate = fxRate,
-                BalanceBrl = balanceBrl
+                BalanceNative = balanceNative,
+                BalanceBrl = balanceBrl,
+                InvestedBrl = investedBrl,
+                DailyChangePct = q.ChangePct.HasValue ? Math.Round(q.ChangePct.Value, 2) : asset.DailyChangePct
             });
         }
 
@@ -444,7 +462,7 @@ public sealed class UpdateAssetValuationUseCase(
 
         existingByTicker[cleanTicker] = current with
         {
-            ManualBalanceBrl = req.ManualBalanceBrl ?? current.ManualBalanceBrl,
+            ManualBalanceBrl = req.ClearManualBalance ? null : (req.ManualBalanceBrl ?? current.ManualBalanceBrl),
             YieldCurve = req.YieldCurve ?? current.YieldCurve,
             Name = string.IsNullOrWhiteSpace(req.Name) ? current.Name : req.Name.Trim()
         };

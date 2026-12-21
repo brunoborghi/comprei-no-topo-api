@@ -66,7 +66,8 @@ public sealed record UpsertCatalogEntryRequest(
 public sealed record UpdateAssetValuationRequest(
     double? ManualBalanceBrl = null,
     YieldCurveConfig? YieldCurve = null,
-    string? Name = null);
+    string? Name = null,
+    bool ClearManualBalance = false);
 
 public sealed record ReconcilePortfolioResult(
     int ConsolidatedAssetsCount,

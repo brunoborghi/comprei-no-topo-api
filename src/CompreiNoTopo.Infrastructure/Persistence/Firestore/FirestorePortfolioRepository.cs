@@ -268,7 +268,17 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         };
         if (a.TargetPct.HasValue) map["targetPct"] = a.TargetPct.Value;
         if (!string.IsNullOrWhiteSpace(a.CustomProductId)) map["customProductId"] = a.CustomProductId;
-        if (a.ManualBalanceBrl.HasValue) map["manualBalanceBrl"] = a.ManualBalanceBrl.Value;
+        map["manualBalanceBrl"] = a.ManualBalanceBrl.HasValue ? a.ManualBalanceBrl.Value : FieldValue.Delete;
+        map["dailyChangePct"] = a.DailyChangePct.HasValue ? a.DailyChangePct.Value : FieldValue.Delete;
+        if (a.InvestedNative.HasValue) map["investedNative"] = a.InvestedNative.Value;
+        if (a.BalanceNative.HasValue) map["balanceNative"] = a.BalanceNative.Value;
+        if (a.GrossProfitBrl.HasValue) map["grossProfitBrl"] = a.GrossProfitBrl.Value;
+        if (a.GrossProfitPct.HasValue) map["grossProfitPct"] = a.GrossProfitPct.Value;
+        if (a.EstimatedIrRatePct.HasValue) map["estimatedIrRatePct"] = a.EstimatedIrRatePct.Value;
+        if (a.EstimatedIrBrl.HasValue) map["estimatedIrBrl"] = a.EstimatedIrBrl.Value;
+        if (a.NetBalanceBrl.HasValue) map["netBalanceBrl"] = a.NetBalanceBrl.Value;
+        if (a.NetProfitBrl.HasValue) map["netProfitBrl"] = a.NetProfitBrl.Value;
+        if (a.NetProfitPct.HasValue) map["netProfitPct"] = a.NetProfitPct.Value;
         if (a.YieldCurve is not null)
         {
             var curveMap = new Dictionary<string, object>
@@ -349,12 +359,13 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         var ticker = GetString(data, "ticker");
         if (string.IsNullOrWhiteSpace(ticker)) return null;
 
+        var assetClass = GetString(data, "assetClass", "Ações BR");
         return new PortfolioAsset(
             Id: doc.Id,
             OwnerId: GetString(data, "ownerId", uid),
             Ticker: ticker,
             Name: GetString(data, "name", ticker),
-            AssetClass: GetString(data, "assetClass", "Ações BR"),
+            AssetClass: assetClass,
             Sector: GetString(data, "sector", "Outros"),
             Currency: GetString(data, "currency", "BRL"),
             Quantity: GetDouble(data, "quantity"),
@@ -367,7 +378,18 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             CustomProductId: GetNullableString(data, "customProductId"),
             YieldCurve: MapYieldCurve(data),
             UpdatedAt: GetTimestampIso(data, "updatedAt"),
-            ManualBalanceBrl: GetNullableDouble(data, "manualBalanceBrl"));
+            ManualBalanceBrl: GetNullableDouble(data, "manualBalanceBrl"),
+            DisplayProfile: AssetDisplayProfileResolver.ForAssetClass(assetClass),
+            DailyChangePct: GetNullableDouble(data, "dailyChangePct"),
+            InvestedNative: GetNullableDouble(data, "investedNative"),
+            BalanceNative: GetNullableDouble(data, "balanceNative"),
+            GrossProfitBrl: GetNullableDouble(data, "grossProfitBrl"),
+            GrossProfitPct: GetNullableDouble(data, "grossProfitPct"),
+            EstimatedIrRatePct: GetNullableDouble(data, "estimatedIrRatePct"),
+            EstimatedIrBrl: GetNullableDouble(data, "estimatedIrBrl"),
+            NetBalanceBrl: GetNullableDouble(data, "netBalanceBrl"),
+            NetProfitBrl: GetNullableDouble(data, "netProfitBrl"),
+            NetProfitPct: GetNullableDouble(data, "netProfitPct"));
     }
 
     private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid)

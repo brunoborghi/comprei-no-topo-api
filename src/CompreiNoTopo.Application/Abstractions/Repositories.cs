@@ -41,6 +41,10 @@ public interface ITreasuryPriceProvider
 {
     Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct);
     Task<(double CdiAnnualPct, double IpcaAnnualPct)> GetReferenceRatesAsync(CancellationToken ct);
+    Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<DateOnly, double>>(new Dictionary<DateOnly, double>());
+    Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<(int Year, int Month), double>>(new Dictionary<(int Year, int Month), double>());
 }
 
 public interface ILiveQuoteProvider

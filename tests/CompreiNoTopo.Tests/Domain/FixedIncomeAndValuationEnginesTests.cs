@@ -1,0 +1,189 @@
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+using CompreiNoTopo.Infrastructure.Market;
+using Xunit;
+
+namespace CompreiNoTopo.Tests.Domain;
+
+public sealed class FixedIncomeAndValuationEnginesTests
+{
+    [Fact]
+    public void FixedIncome_UsesHistoricalDailyCdiSeriesAndComputesGrossAndNetIr()
+    {
+        var historicalCdi = new Dictionary<DateOnly, double>
+        {
+            [new DateOnly(2025, 1, 2)] = 0.045513,
+            [new DateOnly(2025, 1, 3)] = 0.045513,
+            // 2025-01-06 is treated as a business day; 2025-01-07 omitted (holiday)
+            [new DateOnly(2025, 1, 6)] = 0.045513,
+            [new DateOnly(2025, 1, 8)] = 0.045513,
+        };
+
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2025-01-01", "Negociação", "Compra", "RDB-NU-FII", "Renda Fixa",
+                10000, 1, 10000, 0, "Confirmado", "100% CDI", YieldCurve: new YieldCurveConfig("pct_cdi", 100, "CDI"))
+        };
+
+        var result = FixedIncomeYieldEngine.ComputeDetailedAccrual(
+            txs,
+            new YieldCurveConfig("pct_cdi", 100, "CDI"),
+            asOfDate: new DateOnly(2025, 1, 8),
+            historicalDailyCdiPct: historicalCdi,
+            ticker: "RDB-NU-FII");
+
+        // 4 BCB business days: 10000 * (1.00045513)^4 = 10018.22
+        Assert.Equal(10018.22, result.GrossBalanceBrl, precision: 2);
+        Assert.Equal(18.22, result.GrossProfitBrl, precision: 2);
+        Assert.Equal(22.5, result.EstimatedIrRatePct, precision: 2);
+        Assert.Equal(4.10, result.EstimatedIrBrl, precision: 2);
+        Assert.Equal(10014.12, result.NetBalanceBrl, precision: 2);
+        Assert.Equal(14.12, result.NetProfitBrl, precision: 2);
+    }
+
+    [Fact]
+    public void FixedIncome_TaxExemptLciHasZeroIr()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2025-01-02", "Negociação", "Compra", "LCI-INTER-95CDI", "Renda Fixa",
+                10000, 1, 10000, 0, "Confirmado", "95% CDI", YieldCurve: new YieldCurveConfig("pct_cdi", 95, "CDI"))
+        };
+
+        var result = FixedIncomeYieldEngine.ComputeDetailedAccrual(
+            txs,
+            new YieldCurveConfig("pct_cdi", 95, "CDI"),
+            asOfDate: new DateOnly(2025, 7, 2),
+            ticker: "LCI-INTER-95CDI");
+
+        Assert.True(result.GrossProfitBrl > 0);
+        Assert.Equal(0.0, result.EstimatedIrRatePct);
+        Assert.Equal(0.0, result.EstimatedIrBrl);
+        Assert.Equal(result.GrossBalanceBrl, result.NetBalanceBrl);
+    }
+
+    [Fact]
+    public void Previdencia_WithCurveAndNoManualBalance_CompoundsGloballyOverMultipleAportes()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2023-01-10", "Fluxo externo", "Aporte", "PREV-IFM-B3", "Previdência / Outros",
+                1, 1000, 1000, 0, "Confirmado", ""),
+            new("tx2", "uid-1", "2024-01-10", "Fluxo externo", "Aporte", "PREV-IFM-B3", "Previdência / Outros",
+                1, 1000, 1000, 0, "Confirmado", "")
+        };
+        var existing = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PREV-IFM-B3"] = new PortfolioAsset(
+                "PREV-IFM-B3", "uid-1", "PREV-IFM-B3", "Previdência B3", "Previdência / Outros",
+                "Outros", "BRL", 2, 1000, 1000, 1.0, 2000, 2000,
+                YieldCurve: new YieldCurveConfig("pct_cdi", 100, "CDI"),
+                ManualBalanceBrl: null)
+        };
+
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(
+            "uid-1",
+            txs,
+            existing,
+            new ConsolidationMarketContext(CdiAnnualPct: 12.0, AsOfDate: new DateOnly(2025, 1, 10)));
+
+        var prev = Assert.Single(assets);
+        Assert.Equal("fixed_income", prev.DisplayProfile!.ProfileKind);
+        Assert.False(prev.DisplayProfile.HasQuantity);
+        Assert.False(prev.DisplayProfile.HasAvgPrice);
+        Assert.True(prev.DisplayProfile.HasGrossAndNetYield);
+        Assert.Equal(2000.0, prev.InvestedBrl, precision: 2);
+        Assert.True(prev.BalanceBrl > 2350.0);
+        Assert.NotNull(prev.NetBalanceBrl);
+        Assert.True(prev.NetBalanceBrl < prev.BalanceBrl);
+    }
+
+    [Fact]
+    public void TesouroTransparenteCsv_ResolvesDiscontinuedIpca45LatestRedemptionPu()
+    {
+        const string sampleCsv = """
+            Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha;PU Base Manha
+            Tesouro IPCA+;15/05/2045;10/12/2026;6,40;6,52;0,00;1310,50;1309,90
+            Tesouro IPCA+;15/05/2045;18/12/2026;6,35;6,47;0,00;1342,85;1342,10
+            Tesouro Selic;01/03/2029;18/12/2026;0,10;0,11;15890,20;15885,40;15884,00
+            """;
+
+        using var reader = new StringReader(sampleCsv);
+        var map = TreasuryPriceService.ParseTesouroTransparenteCsv(reader);
+
+        Assert.Equal(1342.85, map["TESOURO-IPCA45"]);
+        Assert.Equal(1342.85, map["TESOURO-IPCA2045"]);
+        Assert.Equal(1342.85, map["TESOURO-IPCA-2045"]);
+        Assert.Equal(15885.40, map["TESOURO-SELIC29"]);
+
+        // Consolidating TESOURO-IPCA45 applies the resolved PU and computes gross + net yield
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2024-06-01", "Negociação", "Compra", "TESOURO-IPCA45", "Tesouro",
+                11.87, 1263.16, 14993.71, 0, "Confirmado", "")
+        };
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(
+            "uid-1",
+            txs,
+            marketContext: new ConsolidationMarketContext(TreasuryUnitPrices: map, AsOfDate: new DateOnly(2026, 12, 18)));
+
+        var ipca45 = Assert.Single(consolidated);
+        Assert.Equal("treasury", ipca45.DisplayProfile!.ProfileKind);
+        Assert.Equal(1342.85, ipca45.CurrentPrice, precision: 2);
+        Assert.Equal(Math.Round(11.87 * 1342.85, 2), ipca45.BalanceBrl, precision: 2);
+        Assert.True(ipca45.GrossProfitBrl > 900.0);
+        Assert.NotNull(ipca45.NetBalanceBrl);
+    }
+
+    [Fact]
+    public void BcbSeriesParsers_ParseDailyCdiAndMonthlyIpcaJson()
+    {
+        const string cdiJson = """[{"data":"02/01/2025","valor":"0.045513"},{"data":"03/01/2025","valor":"0.045513"}]""";
+        const string ipcaJson = """[{"data":"01/01/2025","valor":"0.16"},{"data":"01/02/2025","valor":"1.31"}]""";
+
+        var cdi = TreasuryPriceService.ParseBcbDailySeries(cdiJson);
+        var ipca = TreasuryPriceService.ParseBcbMonthlySeries(ipcaJson);
+
+        Assert.Equal(0.045513, cdi[new DateOnly(2025, 1, 2)], precision: 6);
+        Assert.Equal(0.16, ipca[(2025, 1)], precision: 2);
+        Assert.Equal(1.31, ipca[(2025, 2)], precision: 2);
+    }
+
+    [Fact]
+    public void StocksEua_SeparatesUsdNativeFromBrlAndEliminatesFxProfitDistortion()
+    {
+        // Reproduces real IRS case: 184.39 shares bought at US$ 8.31 with legacy TotalBrl stored in USD (1532.91)
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2024-05-10", "Negociação", "Compra", "IRS", "Stocks EUA",
+                184.39, 8.3134, 1532.91, 0, "Confirmado", "", Currency: "USD")
+        };
+        var existing = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["IRS"] = new PortfolioAsset(
+                "IRS", "uid-1", "IRS", "IRSA Inversiones", "Stocks EUA", "Outros", "USD",
+                184.39, 8.3134, 11.76, 5.65, 12251.61, 1532.91, DailyChangePct: 3.52)
+        };
+
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(
+            "uid-1",
+            txs,
+            existing,
+            new ConsolidationMarketContext(UsdBrlRate: 5.65));
+
+        var irs = Assert.Single(consolidated);
+        Assert.Equal("USD", irs.Currency);
+        Assert.Equal("equities_intl", irs.DisplayProfile!.ProfileKind);
+        Assert.Equal(8.3134, irs.AvgPrice, precision: 3);
+        Assert.Equal(11.76, irs.CurrentPrice, precision: 2);
+        Assert.Equal(3.52, irs.DailyChangePct);
+        Assert.Equal(1532.91, irs.InvestedNative!.Value, precision: 2);
+        Assert.Equal(Math.Round(184.39 * 11.76, 2), irs.BalanceNative!.Value, precision: 2);
+        Assert.Equal(Math.Round(184.39 * 8.3134 * 5.65, 2), irs.InvestedBrl, precision: 2);
+        Assert.Equal(Math.Round(irs.BalanceNative.Value * 5.65, 2), irs.BalanceBrl, precision: 2);
+
+        // Return should be ~+41.45%, NOT +699.57%!
+        var profitPct = ((irs.BalanceBrl - irs.InvestedBrl) / irs.InvestedBrl) * 100.0;
+        Assert.InRange(profitPct, 40.0, 43.0);
+    }
+}
