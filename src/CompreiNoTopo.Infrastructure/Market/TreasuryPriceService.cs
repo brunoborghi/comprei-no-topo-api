@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using Microsoft.Extensions.Caching.Memory;
@@ -10,29 +12,103 @@ namespace CompreiNoTopo.Infrastructure.Market;
 public sealed partial class TreasuryPriceService(
     IHttpClientFactory httpClientFactory,
     IMemoryCache cache,
-    DadosDeMercadoService dadosDeMercadoService) : ITreasuryPriceProvider
+    DadosDeMercadoService dadosDeMercadoService,
+    ISharedMarketRepository? sharedMarketRepository = null) : ITreasuryPriceProvider
 {
     private const string TreasuryApiUrl =
         "https://www.tesourodireto.com.br/json/br/com/b3/tesourodireto/service/api/treasurybondsinfo.json";
-    private const string CacheKey = "treasury_secondary_pu_v1";
+    private const string TesouroTransparenteCsvUrl =
+        "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/PrecoTaxaTesouroDireto.csv";
+    private const string BcbSgsCdiDailyUrl =
+        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
+    private const string BcbSgsIpcaMonthlyUrl =
+        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
+
+    private const string TreasuryCacheKey = "treasury_secondary_pu_v2";
+    private const string DailyCdiCacheKey = "bcb_sgs12_daily_cdi_v1";
+    private const string MonthlyIpcaCacheKey = "bcb_sgs433_monthly_ipca_v1";
 
     [GeneratedRegex(@"20(\d{2})")]
     private static partial Regex YearRegex();
 
     public async Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct)
     {
-        if (cache.TryGetValue(CacheKey, out Dictionary<string, double>? cached) && cached is not null)
+        if (cache.TryGetValue(TreasuryCacheKey, out Dictionary<string, double>? cached) && cached is not null && cached.Count > 0)
         {
             return cached;
         }
 
+        // 1) Try shared Firestore snapshot if fresh (< 12h)
+        if (sharedMarketRepository is { IsConfigured: true })
+        {
+            try
+            {
+                var snap = await sharedMarketRepository.GetSnapshotAsync("treasury", ct);
+                if (snap is not null &&
+                    DateTimeOffset.TryParse(snap.UpdatedAt, out var updatedAt) &&
+                    DateTimeOffset.UtcNow - updatedAt < TimeSpan.FromHours(12) &&
+                    snap.Summary.TryGetValue("unitPrices", out var rawPrices) &&
+                    rawPrices is Dictionary<string, object> priceObjMap &&
+                    priceObjMap.Count > 0)
+                {
+                    var fromSnap = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (k, v) in priceObjMap)
+                    {
+                        if (TryConvertDouble(v, out var d) && d > 0)
+                        {
+                            fromSnap[k] = d;
+                        }
+                    }
+
+                    if (fromSnap.Count > 0)
+                    {
+                        cache.Set(TreasuryCacheKey, fromSnap, TimeSpan.FromHours(6));
+                        return fromSnap;
+                    }
+                }
+            }
+            catch
+            {
+                // Continue to upstream fetch
+            }
+        }
+
         var map = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+        // 2) Primary comprehensive source: Tesouro Transparente CKAN CSV (includes redemption-only bonds like IPCA+ 2045)
         try
         {
-            var client = httpClientFactory.CreateClient("DadosDeMercadoUpstream");
+            var client = httpClientFactory.CreateClient("MarketUpstream");
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-            using var resp = await client.GetAsync(TreasuryApiUrl, cts.Token);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
+            using var req = new HttpRequestMessage(HttpMethod.Get, TesouroTransparenteCsvUrl);
+            req.Headers.Accept.ParseAdd("text/csv, */*");
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            if (resp.IsSuccessStatusCode)
+            {
+                await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
+                using var reader = new StreamReader(stream);
+                var csvPrices = ParseTesouroTransparenteCsv(reader);
+                foreach (var (k, v) in csvPrices)
+                {
+                    map[k] = v;
+                }
+            }
+        }
+        catch
+        {
+            // Graceful fallback to Tesouro Direto JSON
+        }
+
+        // 3) Complementary intraday source: Tesouro Direto active trading JSON
+        try
+        {
+            var client = httpClientFactory.CreateClient("MarketUpstream");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(6));
+            using var req = new HttpRequestMessage(HttpMethod.Get, TreasuryApiUrl);
+            req.Headers.Accept.ParseAdd("application/json");
+            using var resp = await client.SendAsync(req, cts.Token);
             if (resp.IsSuccessStatusCode)
             {
                 await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
@@ -63,7 +139,29 @@ public sealed partial class TreasuryPriceService(
             // Graceful fallback when Tesouro Direto endpoint is unreachable
         }
 
-        cache.Set(CacheKey, map, map.Count > 0 ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(15));
+        cache.Set(TreasuryCacheKey, map, map.Count > 0 ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(10));
+
+        if (map.Count > 0 && sharedMarketRepository is { IsConfigured: true })
+        {
+            try
+            {
+                var summaryObj = map.ToDictionary(kv => kv.Key, kv => (object?)kv.Value, StringComparer.OrdinalIgnoreCase);
+                await sharedMarketRepository.SaveSnapshotAsync(
+                    new SharedMarketSnapshot(
+                        SnapshotKey: "treasury",
+                        Source: "tesouro_transparente_ckan",
+                        Summary: new Dictionary<string, object?> { ["unitPrices"] = summaryObj },
+                        RecordCount: map.Count,
+                        UpdatedBy: "system",
+                        UpdatedAt: DateTimeOffset.UtcNow.ToString("O")),
+                    ct);
+            }
+            catch
+            {
+                // Non-fatal persistence failure
+            }
+        }
+
         return map;
     }
 
@@ -82,7 +180,173 @@ public sealed partial class TreasuryPriceService(
         }
     }
 
-    private static IEnumerable<string> BuildTickerAliases(string bondName)
+    public async Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct)
+    {
+        if (cache.TryGetValue(DailyCdiCacheKey, out Dictionary<DateOnly, double>? cached) && cached is not null && cached.Count > 0)
+        {
+            return cached;
+        }
+
+        try
+        {
+            var todayStr = DateTime.UtcNow.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+            var url = string.Format(CultureInfo.InvariantCulture, BcbSgsCdiDailyUrl, todayStr);
+            var client = httpClientFactory.CreateClient("MarketUpstream");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(8));
+            using var resp = await client.GetAsync(url, cts.Token);
+            if (resp.IsSuccessStatusCode)
+            {
+                var json = await resp.Content.ReadAsStringAsync(cts.Token);
+                var parsed = ParseBcbDailySeries(json);
+                if (parsed.Count > 0)
+                {
+                    cache.Set(DailyCdiCacheKey, parsed, TimeSpan.FromHours(12));
+                    return parsed;
+                }
+            }
+        }
+        catch
+        {
+            // Fallback gracefully to reference annual rate
+        }
+
+        return new Dictionary<DateOnly, double>();
+    }
+
+    public async Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct)
+    {
+        if (cache.TryGetValue(MonthlyIpcaCacheKey, out Dictionary<(int Year, int Month), double>? cached) && cached is not null && cached.Count > 0)
+        {
+            return cached;
+        }
+
+        try
+        {
+            var todayStr = DateTime.UtcNow.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+            var url = string.Format(CultureInfo.InvariantCulture, BcbSgsIpcaMonthlyUrl, todayStr);
+            var client = httpClientFactory.CreateClient("MarketUpstream");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(8));
+            using var resp = await client.GetAsync(url, cts.Token);
+            if (resp.IsSuccessStatusCode)
+            {
+                var json = await resp.Content.ReadAsStringAsync(cts.Token);
+                var parsed = ParseBcbMonthlySeries(json);
+                if (parsed.Count > 0)
+                {
+                    cache.Set(MonthlyIpcaCacheKey, parsed, TimeSpan.FromHours(12));
+                    return parsed;
+                }
+            }
+        }
+        catch
+        {
+            // Fallback gracefully to reference annual IPCA
+        }
+
+        return new Dictionary<(int Year, int Month), double>();
+    }
+
+    public static Dictionary<DateOnly, double> ParseBcbDailySeries(string json)
+    {
+        var map = new Dictionary<DateOnly, double>();
+        if (string.IsNullOrWhiteSpace(json)) return map;
+
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return map;
+
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var dateRaw = item.TryGetProperty("data", out var dEl) ? dEl.GetString() : null;
+            var valRaw = item.TryGetProperty("valor", out var vEl) ? vEl.GetString() : null;
+            if (string.IsNullOrWhiteSpace(dateRaw) || string.IsNullOrWhiteSpace(valRaw)) continue;
+
+            if (DateOnly.TryParseExact(dateRaw.Trim(), "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) &&
+                double.TryParse(valRaw.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var val) &&
+                val >= 0)
+            {
+                map[date] = val;
+            }
+        }
+
+        return map;
+    }
+
+    public static Dictionary<(int Year, int Month), double> ParseBcbMonthlySeries(string json)
+    {
+        var map = new Dictionary<(int Year, int Month), double>();
+        if (string.IsNullOrWhiteSpace(json)) return map;
+
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return map;
+
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var dateRaw = item.TryGetProperty("data", out var dEl) ? dEl.GetString() : null;
+            var valRaw = item.TryGetProperty("valor", out var vEl) ? vEl.GetString() : null;
+            if (string.IsNullOrWhiteSpace(dateRaw) || string.IsNullOrWhiteSpace(valRaw)) continue;
+
+            if (DateOnly.TryParseExact(dateRaw.Trim(), "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) &&
+                double.TryParse(valRaw.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
+            {
+                map[(date.Year, date.Month)] = val;
+            }
+        }
+
+        return map;
+    }
+
+    /// <summary>
+    /// Streams Tesouro Transparente CKAN CSV (`Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha;PU Base Manha`)
+    /// keeping only the latest `Data Base` per bond/maturity to keep memory footprint minimal.
+    /// </summary>
+    public static Dictionary<string, double> ParseTesouroTransparenteCsv(TextReader reader)
+    {
+        var latestByBond = new Dictionary<string, (DateOnly BaseDate, double Pu)>(StringComparer.OrdinalIgnoreCase);
+        var headerLine = reader.ReadLine();
+        if (string.IsNullOrWhiteSpace(headerLine)) return new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+        var sep = headerLine.Contains(';') ? ';' : ',';
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var parts = line.Split(sep);
+            if (parts.Length < 8) continue;
+
+            var bondType = parts[0].Trim();
+            var maturityRaw = parts[1].Trim();
+            var baseDateRaw = parts[2].Trim();
+
+            if (!DateOnly.TryParseExact(baseDateRaw, "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var baseDate))
+                continue;
+
+            var puVenda = ParsePtBrDouble(parts[6]);
+            var puBase = ParsePtBrDouble(parts[7]);
+            var pu = puVenda > 0 ? puVenda : puBase;
+            if (pu <= 0) continue;
+
+            var key = $"{bondType} {maturityRaw}";
+            if (!latestByBond.TryGetValue(key, out var existing) || baseDate >= existing.BaseDate)
+            {
+                latestByBond[key] = (baseDate, Math.Round(pu, 2));
+            }
+        }
+
+        var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (bondDescriptor, (_, pu)) in latestByBond)
+        {
+            foreach (var alias in BuildTickerAliases(bondDescriptor))
+            {
+                result[alias] = pu;
+            }
+        }
+
+        return result;
+    }
+
+    public static IEnumerable<string> BuildTickerAliases(string bondName)
     {
         var lower = bondName.Trim().ToLowerInvariant();
         var yearMatch = YearRegex().Match(lower);
@@ -96,33 +360,67 @@ public sealed partial class TreasuryPriceService(
         {
             yield return $"TESOURO-IPCA{yy}";
             yield return $"TESOURO-IPCA{yyyy}";
+            yield return $"TESOURO-IPCA-{yy}";
+            yield return $"TESOURO-IPCA-{yyyy}";
         }
         else if (lower.Contains("ipca") && hasJuros)
         {
             yield return $"TESOURO-IPCAJS{yy}";
             yield return $"TESOURO-IPCA-JS{yy}";
+            yield return $"TESOURO-IPCAJS{yyyy}";
         }
         else if (lower.Contains("selic"))
         {
             yield return $"TESOURO-SELIC{yy}";
             yield return $"TESOURO-SELIC{yyyy}";
+            yield return $"TESOURO-SELIC-{yy}";
+            yield return $"TESOURO-SELIC-{yyyy}";
         }
         else if (lower.Contains("prefixado") && !hasJuros)
         {
             yield return $"TESOURO-PRE{yy}";
             yield return $"TESOURO-PRE{yyyy}";
+            yield return $"TESOURO-PRE-{yy}";
+            yield return $"TESOURO-PRE-{yyyy}";
         }
         else if (lower.Contains("prefixado") && hasJuros)
         {
             yield return $"TESOURO-PREJS{yy}";
+            yield return $"TESOURO-PRE-JS{yy}";
         }
         else if (lower.Contains("renda+"))
         {
             yield return $"TESOURO-RENDA{yy}";
+            yield return $"TESOURO-RENDA{yyyy}";
         }
         else if (lower.Contains("educa+"))
         {
             yield return $"TESOURO-EDUCA{yy}";
+            yield return $"TESOURO-EDUCA{yyyy}";
+        }
+    }
+
+    private static double ParsePtBrDouble(string raw)
+    {
+        var clean = raw.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(clean)) return 0;
+        if (clean.Contains(','))
+        {
+            clean = clean.Replace(".", "").Replace(',', '.');
+        }
+        return double.TryParse(clean, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
+    }
+
+    private static bool TryConvertDouble(object? v, out double result)
+    {
+        switch (v)
+        {
+            case double d: result = d; return true;
+            case float f: result = f; return true;
+            case long l: result = l; return true;
+            case int i: result = i; return true;
+            case decimal m: result = (double)m; return true;
+            default: result = 0; return false;
         }
     }
 }

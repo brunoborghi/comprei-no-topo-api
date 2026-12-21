@@ -153,6 +153,20 @@ public sealed class PortfolioUseCasesTests
         Assert.True(ok, err);
         Assert.Equal(82058.66, updated!.BalanceBrl, precision: 2);
         Assert.Equal(82058.66, repo.Summary!.TotalBalanceBrl, precision: 2);
+
+        // Clearing manual balance with a curve switches back to compound yield accrual
+        var (okClear, errClear, cleared) = await updateVal.ExecuteAsync(
+            "uid-1",
+            "PREV-IFM-B3",
+            new UpdateAssetValuationRequest(
+                YieldCurve: new YieldCurveConfig("pct_cdi", 100, "CDI"),
+                ClearManualBalance: true),
+            CancellationToken.None);
+
+        Assert.True(okClear, errClear);
+        Assert.Null(cleared!.ManualBalanceBrl);
+        Assert.True(cleared.BalanceBrl > cleared.InvestedBrl);
+        Assert.NotEqual(82058.66, cleared.BalanceBrl);
     }
 
     [Fact]

@@ -5,6 +5,21 @@ public sealed record YieldCurveConfig(
     double RateValue,
     string? Benchmark = null);
 
+public sealed record AssetDisplayProfile(
+    string ProfileKind,
+    bool HasUnitPrice,
+    bool HasQuantity,
+    bool HasAvgPrice,
+    bool HasDailyChange,
+    bool HasGrossAndNetYield,
+    bool HasScore,
+    bool HasValuation,
+    bool HasMultiples,
+    bool HasDividends,
+    bool HasAiAnalysis,
+    bool HasLiveChart,
+    List<string> Tabs);
+
 public sealed record PortfolioAsset(
     string Id,
     string OwnerId,
@@ -23,7 +38,18 @@ public sealed record PortfolioAsset(
     string? CustomProductId = null,
     YieldCurveConfig? YieldCurve = null,
     string? UpdatedAt = null,
-    double? ManualBalanceBrl = null);
+    double? ManualBalanceBrl = null,
+    AssetDisplayProfile? DisplayProfile = null,
+    double? DailyChangePct = null,
+    double? InvestedNative = null,
+    double? BalanceNative = null,
+    double? GrossProfitBrl = null,
+    double? GrossProfitPct = null,
+    double? EstimatedIrRatePct = null,
+    double? EstimatedIrBrl = null,
+    double? NetBalanceBrl = null,
+    double? NetProfitBrl = null,
+    double? NetProfitPct = null);
 
 public sealed record PortfolioTransaction(
     string Id,
