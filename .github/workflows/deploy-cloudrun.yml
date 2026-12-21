@@ -69,6 +69,7 @@ jobs:
             OAUTH_JWT_SECRET=OAUTH_JWT_SECRET:latest
             BRAPI_TOKEN=BRAPI_TOKEN:latest
             GEMINI_API_KEY=GEMINI_API_KEY:latest
+            MARKET_SYNC_SECRET=MARKET_SYNC_SECRET:latest
 
       - name: Verify /api/v1/health endpoint
         run: |

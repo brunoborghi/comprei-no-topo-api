@@ -26,8 +26,9 @@ jobs:
           INPUT_TICKERS: ${{ github.event.inputs.tickers }}
           INPUT_YEARS: ${{ github.event.inputs.years }}
         run: |
-          if [ -z "$API_BASE_URL" ] || [ -z "$MARKET_SYNC_SECRET" ]; then
-            echo "Secrets API_BASE_URL e MARKET_SYNC_SECRET não configurados; pulando sync."
+          API_URL="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
+          if [ -z "$MARKET_SYNC_SECRET" ]; then
+            echo "Secret MARKET_SYNC_SECRET não configurado; pulando sync."
             exit 0
           fi
 
@@ -41,10 +42,10 @@ jobs:
           fi
 
           PAYLOAD="{\"tickers\":${TICKERS_JSON},\"years\":${YEARS_JSON},\"syncCotahist\":true,\"syncDividends\":true,\"syncPtax\":true}"
-          echo "Calling ${API_BASE_URL}/api/v1/admin/market/sync-official with years=${YEARS_JSON}"
+          echo "Calling ${API_URL}/api/v1/admin/market/sync-official with years=${YEARS_JSON}"
 
           curl -fsS --max-time 300 \
-            -X POST "${API_BASE_URL}/api/v1/admin/market/sync-official" \
+            -X POST "${API_URL}/api/v1/admin/market/sync-official" \
             -H "Content-Type: application/json" \
             -H "X-Sync-Secret: ${MARKET_SYNC_SECRET}" \
             -d "$PAYLOAD"
