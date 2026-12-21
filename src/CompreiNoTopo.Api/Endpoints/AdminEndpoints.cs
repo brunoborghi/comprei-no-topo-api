@@ -411,7 +411,9 @@ public static class AdminEndpoints
                         }
                     }
 
-                    var ordered = mergedList.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
+                    var ordered = MarketProxyService.CanonicalizeServerEvents(
+                        ticker,
+                        mergedList.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
                     await sharedRepo.SaveCachedCorporateEventsAsync(ticker, ordered, ct);
                     cvmFiiTickersSynced++;
                 }

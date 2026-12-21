@@ -107,7 +107,9 @@ public static class PortfolioProfitabilityEngine
         IReadOnlyList<HistoricalDividendEvent>? corporateDividends = null,
         IReadOnlyDictionary<string, double>? monthlyClosesNative = null,
         IReadOnlyDictionary<string, double>? monthlyUsdBrl = null,
-        IReadOnlyList<HistoricalSplitEvent>? corporateSplits = null)
+        IReadOnlyList<HistoricalSplitEvent>? corporateSplits = null,
+        string? assetClass = null,
+        string? ticker = null)
     {
         var variationPct = ComputeVariationPct(currentBalanceBrl, currentInvestedBrl);
         if (orderedAssetTxs.Count == 0)
@@ -116,12 +118,15 @@ public static class PortfolioProfitabilityEngine
         }
 
         var effectiveFx = isUsd && fxRate > 1.0 ? fxRate : 1.0;
+        var canonicalDividends = corporateDividends is { Count: > 0 }
+            ? CorporateDividendCanonicalizer.Canonicalize(corporateDividends, assetClass, ticker)
+            : corporateDividends;
 
         // 1) Replay exact historical quantity at each date and sum dividends received on `exDate`
         var (totalDividendsBrl, divPerShareBrlByMonth, firstTxDate, firstBuyPriceNative) =
             ReplayDividendsAndEntry(
                 orderedAssetTxs,
-                corporateDividends,
+                canonicalDividends,
                 monthlyUsdBrl,
                 effectiveFx,
                 isUsd,
@@ -401,7 +406,7 @@ public static class PortfolioProfitabilityEngine
             var matchedCorp = false;
             if (corpDivs is { Count: > 0 })
             {
-                var effectiveCorpDivs = DeduplicateFiiCrossSourceByMonth(corpDivs, assetClass);
+                var effectiveCorpDivs = CorporateDividendCanonicalizer.Canonicalize(corpDivs, assetClass, ticker);
                 foreach (var ev in effectiveCorpDivs)
                 {
                     if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
@@ -612,7 +617,7 @@ public static class PortfolioProfitabilityEngine
             marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker, out corpDivs);
             if (corpDivs is { Count: > 0 })
             {
-                var effectiveCorpDivs = DeduplicateFiiCrossSourceByMonth(corpDivs, assetClass);
+                var effectiveCorpDivs = CorporateDividendCanonicalizer.Canonicalize(corpDivs, assetClass, ticker);
                 foreach (var ev in effectiveCorpDivs.OrderBy(e => e.ExDate))
                 {
                     if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
@@ -669,32 +674,38 @@ public static class PortfolioProfitabilityEngine
 
         foreach (var e in entries)
         {
-            if (e.Status.Equals("A Receber", StringComparison.OrdinalIgnoreCase))
+            var isUpcoming = e.Status.Equals("A Receber", StringComparison.OrdinalIgnoreCase);
+            if (isUpcoming)
             {
                 upcomingTotal += e.NetTotalBrl;
             }
 
-            totalAllTime += e.NetTotalBrl;
             var ym = e.Date.Length >= 7 ? e.Date[..7] : e.ExDate[..7];
-            if (!monthlyAgg.TryGetValue(ym, out var mAcc))
-            {
-                mAcc = (0.0, new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase));
-            }
-            mAcc.Total += e.NetTotalBrl;
-            mAcc.ByClass[e.AssetClass] = Math.Round(mAcc.ByClass.GetValueOrDefault(e.AssetClass) + e.NetTotalBrl, 2);
-            monthlyAgg[ym] = mAcc;
-
             var is12m = DateOnly.TryParseExact(e.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) &&
                         d > cutoff12m && d <= asOfDate;
             var isPrev12m = d > cutoffPrev12m && d <= cutoff12m;
-            if (is12m) total12m += e.NetTotalBrl;
-            else if (isPrev12m) totalPrev12m += e.NetTotalBrl;
+
+            if (!isUpcoming)
+            {
+                totalAllTime += e.NetTotalBrl;
+                if (!monthlyAgg.TryGetValue(ym, out var mAcc))
+                {
+                    mAcc = (0.0, new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase));
+                }
+                mAcc.Total += e.NetTotalBrl;
+                mAcc.ByClass[e.AssetClass] = Math.Round(mAcc.ByClass.GetValueOrDefault(e.AssetClass) + e.NetTotalBrl, 2);
+                monthlyAgg[ym] = mAcc;
+
+                if (is12m) total12m += e.NetTotalBrl;
+                else if (isPrev12m) totalPrev12m += e.NetTotalBrl;
+            }
 
             if (!tickerAgg.TryGetValue(e.Ticker, out var tAcc))
             {
                 tAcc = (e.AssetClass, 0.0, 0.0, 0);
             }
-            tickerAgg[e.Ticker] = (tAcc.AssetClass, tAcc.AllTime + e.NetTotalBrl, tAcc.Last12m + (is12m ? e.NetTotalBrl : 0.0), tAcc.Count + 1);
+            var paidAmount = isUpcoming ? 0.0 : e.NetTotalBrl;
+            tickerAgg[e.Ticker] = (tAcc.AssetClass, tAcc.AllTime + paidAmount, tAcc.Last12m + (is12m && !isUpcoming ? e.NetTotalBrl : 0.0), tAcc.Count + 1);
         }
 
         var yoyGrowthPct = totalPrev12m > 0.01
@@ -749,39 +760,6 @@ public static class PortfolioProfitabilityEngine
         if (isUsd) return 0.70;
         if (isJcp) return exDate.Year >= 2026 ? 0.825 : 0.85;
         return 1.0;
-    }
-
-    /// <summary>
-    /// Prevents double-counting FII monthly dividends when both CVM (month-end reference) and
-    /// Yahoo/B3 (exact data-com) exist in the same yyyy-MM: keeps non-CVM events when present,
-    /// using CVM only for months without a direct market event.
-    /// </summary>
-    private static List<HistoricalDividendEvent> DeduplicateFiiCrossSourceByMonth(
-        IReadOnlyList<HistoricalDividendEvent> events,
-        string assetClass)
-    {
-        if (!assetClass.Equals("FIIs", StringComparison.OrdinalIgnoreCase))
-            return events as List<HistoricalDividendEvent> ?? events.ToList();
-
-        var nonCvmMonths = events
-            .Where(e => !e.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase))
-            .Select(e => $"{e.ExDate.Year:D4}-{e.ExDate.Month:D2}")
-            .ToHashSet(StringComparer.Ordinal);
-
-        if (nonCvmMonths.Count == 0)
-            return events as List<HistoricalDividendEvent> ?? events.ToList();
-
-        var filtered = new List<HistoricalDividendEvent>(events.Count);
-        foreach (var e in events)
-        {
-            if (e.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase))
-            {
-                var ym = $"{e.ExDate.Year:D4}-{e.ExDate.Month:D2}";
-                if (nonCvmMonths.Contains(ym)) continue;
-            }
-            filtered.Add(e);
-        }
-        return filtered;
     }
 
     private static double ResolveTransactionAmountBrl(

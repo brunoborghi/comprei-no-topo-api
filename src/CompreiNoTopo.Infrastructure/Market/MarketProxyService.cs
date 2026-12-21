@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Domain.Services;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace CompreiNoTopo.Infrastructure.Market;
@@ -961,7 +962,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         var cacheKey = $"events:{clean}|{range}";
         if (_cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null)
         {
-            return cached;
+            return CanonicalizeServerEvents(clean, cached);
         }
 
         if (_sharedMarketRepository is not null)
@@ -969,8 +970,13 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             var persisted = await _sharedMarketRepository.GetCachedCorporateEventsAsync(clean, TimeSpan.FromHours(24), ct);
             if (persisted is { Count: > 0 })
             {
-                _cache.Set(cacheKey, persisted, TimeSpan.FromHours(6));
-                return persisted;
+                var canonicalPersisted = CanonicalizeServerEvents(clean, persisted);
+                if (canonicalPersisted.Count != persisted.Count)
+                {
+                    await _sharedMarketRepository.SaveCachedCorporateEventsAsync(clean, canonicalPersisted, ct);
+                }
+                _cache.Set(cacheKey, canonicalPersisted, TimeSpan.FromHours(6));
+                return canonicalPersisted;
             }
         }
 
@@ -1035,13 +1041,83 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             merged[$"{b3Ev.Kind}_{b3Ev.ExDate}_{amtKey}"] = b3Ev;
         }
 
-        var list = merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
+        var list = CanonicalizeServerEvents(
+            clean,
+            merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
         _cache.Set(cacheKey, list, TimeSpan.FromHours(6));
         if (_sharedMarketRepository is not null && list.Count > 0)
         {
             await _sharedMarketRepository.SaveCachedCorporateEventsAsync(clean, list, ct);
         }
         return list;
+    }
+
+    /// <summary>
+    /// Collapses duplicate cash dividends from B3/Yahoo/Brapi/CVM. Splits and bonuses pass through.
+    /// </summary>
+    public static List<ServerCorporateEvent> CanonicalizeServerEvents(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> events)
+    {
+        if (events.Count <= 1) return events.ToList();
+
+        var cash = new List<(ServerCorporateEvent Event, HistoricalDividendEvent Historical)>();
+        var passthrough = new List<ServerCorporateEvent>();
+        foreach (var ev in events)
+        {
+            var historical = TryMapCashEvent(ev);
+            if (historical is null)
+            {
+                passthrough.Add(ev);
+                continue;
+            }
+
+            cash.Add((ev, historical));
+        }
+
+        if (cash.Count <= 1)
+        {
+            return events.ToList();
+        }
+
+        var assetClass = CorporateDividendCanonicalizer.LooksLikeListedFiiTicker(ticker) ? "FIIs" : null;
+        var keptIndices = CorporateDividendCanonicalizer.SelectCanonicalIndices(
+            cash.Select(x => x.Historical).ToList(),
+            assetClass,
+            ticker);
+
+        var canonical = keptIndices.Select(i => cash[i].Event).ToList();
+        canonical.AddRange(passthrough);
+        return canonical
+            .OrderBy(e => e.ExDate, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static HistoricalDividendEvent? TryMapCashEvent(ServerCorporateEvent ev)
+    {
+        var isDiv = ev.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase);
+        var isJcp = ev.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
+        if ((!isDiv && !isJcp) || ev.AmountPerShare is not > 0) return null;
+        if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
+        {
+            return null;
+        }
+
+        DateOnly? payDate = null;
+        if (!string.IsNullOrWhiteSpace(ev.PaymentDate) &&
+            DateOnly.TryParseExact(ev.PaymentDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var pd))
+        {
+            payDate = pd;
+        }
+
+        return new HistoricalDividendEvent(
+            exDate,
+            ev.AmountPerShare.Value,
+            ev.Currency,
+            isJcp,
+            payDate,
+            ev.Source,
+            ev.Label);
     }
 
     private async Task<(List<ServerCorporateEvent> Events, JsonElement? Meta, List<double> Sparkline)> SafeFetchYahooEventsAsync(

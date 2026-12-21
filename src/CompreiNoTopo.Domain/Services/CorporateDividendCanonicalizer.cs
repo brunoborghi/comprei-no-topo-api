@@ -1,0 +1,175 @@
+using CompreiNoTopo.Domain.Enums;
+
+namespace CompreiNoTopo.Domain.Services;
+
+/// <summary>
+/// Collapses multi-source cash dividends into one economic payment per ticker.
+/// Stocks/BDRs match by kind, nearby ex-date and amount. FIIs collapse by competence month.
+/// Source rank: b3 &gt; brapi &gt; yahoo &gt; cvm.
+/// </summary>
+public static class CorporateDividendCanonicalizer
+{
+    private static readonly HashSet<string> KnownB3Units = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "KLBN11", "SANB11", "TAEE11", "BPAC11", "ENGI11", "ALUP11", "SAPR11",
+        "BRBI11", "IGTI11", "SULA11", "TIET11", "AESB11", "CPLE11", "CMIG11"
+    };
+
+    public static bool UsesFiiCompetenceCollapse(string? assetClass, string? ticker = null)
+    {
+        if (!string.IsNullOrWhiteSpace(assetClass) &&
+            PortfolioConstants.NormalizeAssetClass(assetClass)
+                .Equals("FIIs", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(assetClass) && !string.IsNullOrWhiteSpace(ticker))
+        {
+            return LooksLikeListedFiiTicker(ticker);
+        }
+
+        return false;
+    }
+
+    public static bool LooksLikeListedFiiTicker(string ticker)
+    {
+        var clean = ticker.Trim().ToUpperInvariant();
+        if (clean.Length is < 6 or > 7) return false;
+        if (!clean.EndsWith("11", StringComparison.Ordinal) &&
+            !clean.EndsWith("11B", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return !KnownB3Units.Contains(clean);
+    }
+
+    public static List<HistoricalDividendEvent> Canonicalize(
+        IReadOnlyList<HistoricalDividendEvent> events,
+        string? assetClass = null,
+        string? ticker = null)
+    {
+        if (events.Count <= 1) return events.ToList();
+
+        var indexed = events
+            .Select((ev, index) => (Event: ev, Index: index))
+            .Where(x => x.Event.AmountPerShare > 0)
+            .ToList();
+
+        if (indexed.Count == 0) return [];
+
+        var kept = UsesFiiCompetenceCollapse(assetClass, ticker)
+            ? CollapseFiis(indexed)
+            : CollapseListed(indexed);
+
+        return kept
+            .OrderBy(x => x.Event.ExDate)
+            .ThenBy(x => x.Event.PaymentDate ?? x.Event.ExDate)
+            .Select(x => x.Event)
+            .ToList();
+    }
+
+    public static List<int> SelectCanonicalIndices(
+        IReadOnlyList<HistoricalDividendEvent> events,
+        string? assetClass = null,
+        string? ticker = null)
+    {
+        if (events.Count == 0) return [];
+
+        var indexed = events
+            .Select((ev, index) => (Event: ev, Index: index))
+            .Where(x => x.Event.AmountPerShare > 0)
+            .ToList();
+
+        if (indexed.Count == 0) return [];
+        if (indexed.Count == 1) return [indexed[0].Index];
+
+        var kept = UsesFiiCompetenceCollapse(assetClass, ticker)
+            ? CollapseFiis(indexed)
+            : CollapseListed(indexed);
+
+        return kept
+            .OrderBy(x => x.Event.ExDate)
+            .ThenBy(x => x.Event.PaymentDate ?? x.Event.ExDate)
+            .Select(x => x.Index)
+            .ToList();
+    }
+
+    private static List<(HistoricalDividendEvent Event, int Index)> CollapseFiis(
+        List<(HistoricalDividendEvent Event, int Index)> events)
+    {
+        return events
+            .GroupBy(x => CompetenceKey(x.Event), StringComparer.Ordinal)
+            .Select(group => PickWinner(group.ToList()))
+            .ToList();
+    }
+
+    private static List<(HistoricalDividendEvent Event, int Index)> CollapseListed(
+        List<(HistoricalDividendEvent Event, int Index)> events)
+    {
+        var ordered = events
+            .OrderByDescending(x => SourceRank(x.Event.Source))
+            .ThenBy(x => x.Event.ExDate)
+            .ThenBy(x => x.Index)
+            .ToList();
+
+        var kept = new List<(HistoricalDividendEvent Event, int Index)>();
+        foreach (var candidate in ordered)
+        {
+            if (kept.Any(existing => SameListedPayment(existing.Event, candidate.Event)))
+            {
+                continue;
+            }
+
+            kept.Add(candidate);
+        }
+
+        return kept;
+    }
+
+    private static (HistoricalDividendEvent Event, int Index) PickWinner(
+        List<(HistoricalDividendEvent Event, int Index)> group) =>
+        group
+            .OrderByDescending(x => SourceRank(x.Event.Source))
+            .ThenByDescending(x => x.Event.PaymentDate.HasValue)
+            .ThenBy(x => x.Index)
+            .First();
+
+    private static string CompetenceKey(HistoricalDividendEvent ev)
+    {
+        var competence = ev.PaymentDate ?? ev.ExDate;
+        return $"{competence.Year:D4}-{competence.Month:D2}|{(ev.IsJcp ? "jcp" : "dividend")}";
+    }
+
+    private static bool SameListedPayment(HistoricalDividendEvent a, HistoricalDividendEvent b)
+    {
+        if (a.IsJcp != b.IsJcp) return false;
+        if (Math.Abs(a.ExDate.DayNumber - b.ExDate.DayNumber) > 3) return false;
+        return AmountsClose(a.AmountPerShare, b.AmountPerShare);
+    }
+
+    private static bool AmountsClose(double a, double b)
+    {
+        var delta = Math.Abs(a - b);
+        // Absolute 0.5 cent keeps rounding twins together without collapsing
+        // distinct JCP legs such as B3SA3 0.08 vs 0.07.
+        if (delta <= 0.005) return true;
+        var scale = Math.Max(Math.Abs(a), Math.Abs(b));
+        return scale > 0 && delta / scale <= 0.01;
+    }
+
+    private static int SourceRank(string? source)
+    {
+        var key = (source ?? string.Empty).Trim().ToLowerInvariant();
+        return key switch
+        {
+            "b3" => 4,
+            "brapi" => 3,
+            "yahoo" => 2,
+            "cvm" => 1,
+            _ => 0
+        };
+    }
+
+}

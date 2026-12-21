@@ -333,4 +333,92 @@ public sealed class PortfolioProfitabilityEngineTests
         Assert.Equal(94.62, summary.DividendsSummary.Total12mBrl, precision: 2);
         Assert.Equal(2, summary.DividendsSummary.Entries.Count);
     }
+
+    [Fact]
+    public void Visc11_DuplicateCompetenceEvents_CountOnceInLedgerAndTwr()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("t1", "uid-1", "2026-01-05", "Negociação", "Compra", "VISC11", "FIIs", 360, 100.0, 36000.0, 0, "Confirmado", "")
+        };
+        var duplicateDivs = new List<HistoricalDividendEvent>
+        {
+            new(new DateOnly(2026, 5, 29), 0.84, "BRL", PaymentDate: new DateOnly(2026, 6, 15), Source: "b3", Label: "Rendimento"),
+            new(new DateOnly(2026, 6, 30), 0.84, "BRL", PaymentDate: new DateOnly(2026, 6, 15), Source: "cvm", Label: "Rendimento FII (CVM)")
+        };
+        var closes = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["VISC11"] = new Dictionary<string, double>(StringComparer.Ordinal)
+            {
+                ["2026-01"] = 100.0,
+                ["2026-02"] = 100.0,
+                ["2026-03"] = 100.0,
+                ["2026-04"] = 100.0,
+                ["2026-05"] = 100.0,
+                ["2026-06"] = 100.0
+            }
+        };
+        var ctx = new ConsolidationMarketContext(
+            AsOfDate: new DateOnly(2026, 6, 30),
+            CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["VISC11"] = duplicateDivs
+            },
+            MonthlyClosesByTicker: closes);
+
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
+        var visc = Assert.Single(consolidated);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+            txs, consolidated, asOfDate: new DateOnly(2026, 6, 30), marketContext: ctx);
+
+        Assert.Equal(302.40, visc.TotalDividendsBrl!.Value, precision: 2);
+        Assert.NotNull(summary.DividendsSummary);
+        var paid = summary.DividendsSummary!.Entries.Where(e => e.Ticker == "VISC11" && e.Status == "Pago").ToList();
+        Assert.Single(paid);
+        Assert.Equal(302.40, paid[0].NetTotalBrl, precision: 2);
+
+        var singleCtx = ctx with
+        {
+            CorporateDividendsByTicker = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["VISC11"] = [duplicateDivs[0]]
+            }
+        };
+        var singleConsolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: singleCtx);
+        var singleSummary = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+            txs, singleConsolidated, asOfDate: new DateOnly(2026, 6, 30), marketContext: singleCtx);
+        Assert.Equal(singleConsolidated[0].ProfitabilityPct, visc.ProfitabilityPct);
+        Assert.Equal(
+            singleSummary.ClassSummaries!.Single(c => c.AssetClass == "FIIs").ProfitabilityPct,
+            summary.ClassSummaries!.Single(c => c.AssetClass == "FIIs").ProfitabilityPct);
+    }
+
+    [Fact]
+    public void Petr4_FuturePayment_IsUpcomingAndExcludedFromReceivedTotals()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("t1", "uid-1", "2026-01-05", "Negociação", "Compra", "PETR4", "Ações BR", 1000, 30.0, 30000.0, 0, "Confirmado", "")
+        };
+        var divs = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PETR4"] =
+            [
+                new(new DateOnly(2026, 12, 7), 1.21, "BRL", PaymentDate: new DateOnly(2026, 12, 23), Source: "b3", Label: "Dividendo")
+            ]
+        };
+        var ctx = new ConsolidationMarketContext(
+            AsOfDate: new DateOnly(2026, 12, 21),
+            CorporateDividendsByTicker: divs);
+
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+            txs, consolidated, asOfDate: new DateOnly(2026, 12, 21), marketContext: ctx);
+
+        var entry = Assert.Single(summary.DividendsSummary!.Entries);
+        Assert.Equal("A Receber", entry.Status);
+        Assert.Equal(1210.00, summary.DividendsSummary.UpcomingTotalBrl, precision: 2);
+        Assert.Equal(0.0, summary.DividendsSummary.TotalAllTimeBrl, precision: 2);
+        Assert.Equal(0.0, summary.DividendsSummary.Total12mBrl, precision: 2);
+    }
 }
