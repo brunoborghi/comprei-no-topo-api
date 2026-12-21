@@ -856,13 +856,15 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             .ToList();
         if (unique.Count == 0) return result;
 
-        using var sem = new SemaphoreSlim(6);
+        using var sem = new SemaphoreSlim(10);
         var tasks = unique.Select(async ticker =>
         {
             await sem.WaitAsync(ct);
             try
             {
-                var events = await GetCorporateEventsAsync(ticker, "10y", ct);
+                using var perTickerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                perTickerCts.CancelAfter(TimeSpan.FromSeconds(4));
+                var events = await GetCorporateEventsAsync(ticker, "10y", perTickerCts.Token);
                 if (events.Count > 0)
                 {
                     result[ticker] = events;
@@ -894,13 +896,15 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             .ToList();
         if (unique.Count == 0) return result;
 
-        using var sem = new SemaphoreSlim(6);
+        using var sem = new SemaphoreSlim(10);
         var tasks = unique.Select(async ticker =>
         {
             await sem.WaitAsync(ct);
             try
             {
-                var candles = await GetCandlesAsync(ticker, "10y", "1mo", ct);
+                using var perTickerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                perTickerCts.CancelAfter(TimeSpan.FromSeconds(4));
+                var candles = await GetCandlesAsync(ticker, "10y", "1mo", perTickerCts.Token);
                 if (candles is { Bars.Count: > 0 })
                 {
                     var monthly = new Dictionary<string, double>(StringComparer.Ordinal);
