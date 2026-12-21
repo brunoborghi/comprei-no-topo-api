@@ -352,34 +352,44 @@ public sealed class ReconcilePortfolioUseCase(
 
             if (listedTickers.Count > 0)
             {
-                var eventsTask = liveQuoteProvider.GetCorporateEventsBatchAsync(listedTickers, ct);
-                var closesRequest = listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                var closesTask = liveQuoteProvider.GetMonthlyClosesBatchAsync(closesRequest, ct);
-                await Task.WhenAll(eventsTask, closesTask);
-
-                var divByTicker = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
-                foreach (var (ticker, evList) in eventsTask.Result)
+                try
                 {
-                    var divs = new List<HistoricalDividendEvent>();
-                    foreach (var ev in evList)
+                    using var enrichCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    enrichCts.CancelAfter(TimeSpan.FromSeconds(10));
+
+                    var eventsTask = liveQuoteProvider.GetCorporateEventsBatchAsync(listedTickers, enrichCts.Token);
+                    var closesRequest = listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    var closesTask = liveQuoteProvider.GetMonthlyClosesBatchAsync(closesRequest, enrichCts.Token);
+                    await Task.WhenAll(eventsTask, closesTask);
+
+                    var divByTicker = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (ticker, evList) in eventsTask.Result)
                     {
-                        var isDiv = ev.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase);
-                        var isJcp = ev.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
-                        if ((!isDiv && !isJcp) || ev.AmountPerShare is not > 0) continue;
-                        if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
-                            continue;
-                        divs.Add(new HistoricalDividendEvent(exDate, ev.AmountPerShare.Value, ev.Currency, isJcp));
+                        var divs = new List<HistoricalDividendEvent>();
+                        foreach (var ev in evList)
+                        {
+                            var isDiv = ev.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase);
+                            var isJcp = ev.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
+                            if ((!isDiv && !isJcp) || ev.AmountPerShare is not > 0) continue;
+                            if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
+                                continue;
+                            divs.Add(new HistoricalDividendEvent(exDate, ev.AmountPerShare.Value, ev.Currency, isJcp));
+                        }
+                        if (divs.Count > 0) divByTicker[ticker] = divs;
                     }
-                    if (divs.Count > 0) divByTicker[ticker] = divs;
-                }
 
-                closesTask.Result.TryGetValue("USDBRL=X", out var monthlyUsdBrl);
-                marketCtx = marketCtx with
+                    closesTask.Result.TryGetValue("USDBRL=X", out var monthlyUsdBrl);
+                    marketCtx = marketCtx with
+                    {
+                        CorporateDividendsByTicker = divByTicker,
+                        MonthlyClosesByTicker = closesTask.Result,
+                        MonthlyUsdBrl = monthlyUsdBrl
+                    };
+                }
+                catch
                 {
-                    CorporateDividendsByTicker = divByTicker,
-                    MonthlyClosesByTicker = closesTask.Result,
-                    MonthlyUsdBrl = monthlyUsdBrl
-                };
+                    // Never fail reconciliation if upstream historical batch times out
+                }
             }
         }
 
@@ -392,7 +402,7 @@ public sealed class ReconcilePortfolioUseCase(
 
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx);
 
-        await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, ct);
+        await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, CancellationToken.None);
 
         return new ReconcilePortfolioResult(
             ConsolidatedAssetsCount: consolidated.Count,
@@ -546,7 +556,7 @@ public sealed class UpdateAssetValuationUseCase(
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx);
 
-        await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, ct);
+        await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, CancellationToken.None);
         var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));
         return (true, null, updated);
     }
