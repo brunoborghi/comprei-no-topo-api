@@ -357,7 +357,7 @@ public sealed class ReconcilePortfolioUseCase(
                 try
                 {
                     using var enrichCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    enrichCts.CancelAfter(TimeSpan.FromSeconds(10));
+                    enrichCts.CancelAfter(TimeSpan.FromSeconds(15));
 
                     var hasPtax = marketCtx.MonthlyUsdBrl is { Count: > 0 };
                     var eventsTask = liveQuoteProvider.GetCorporateEventsBatchAsync(listedTickers, enrichCts.Token);
@@ -368,19 +368,48 @@ public sealed class ReconcilePortfolioUseCase(
                     await Task.WhenAll(eventsTask, closesTask);
 
                     var divByTicker = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
+                    var splitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>>(StringComparer.OrdinalIgnoreCase);
                     foreach (var (ticker, evList) in eventsTask.Result)
                     {
                         var divs = new List<HistoricalDividendEvent>();
+                        var splits = new List<HistoricalSplitEvent>();
                         foreach (var ev in evList)
                         {
-                            var isDiv = ev.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase);
-                            var isJcp = ev.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
-                            if ((!isDiv && !isJcp) || ev.AmountPerShare is not > 0) continue;
                             if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
                                 continue;
-                            divs.Add(new HistoricalDividendEvent(exDate, ev.AmountPerShare.Value, ev.Currency, isJcp));
+
+                            var isDiv = ev.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase);
+                            var isJcp = ev.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
+                            if ((isDiv || isJcp) && ev.AmountPerShare is > 0)
+                            {
+                                DateOnly? payDate = null;
+                                if (!string.IsNullOrWhiteSpace(ev.PaymentDate) &&
+                                    DateOnly.TryParseExact(ev.PaymentDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var pd))
+                                {
+                                    payDate = pd;
+                                }
+                                divs.Add(new HistoricalDividendEvent(
+                                    exDate,
+                                    ev.AmountPerShare.Value,
+                                    ev.Currency,
+                                    isJcp,
+                                    payDate,
+                                    ev.Source,
+                                    ev.Label));
+                            }
+                            else if ((ev.Kind.Equals("split", StringComparison.OrdinalIgnoreCase) ||
+                                      ev.Kind.Equals("bonus", StringComparison.OrdinalIgnoreCase)) &&
+                                     ev.Numerator is > 0 && ev.Denominator is > 0)
+                            {
+                                var factor = ev.Numerator.Value / ev.Denominator.Value;
+                                if (factor > 0 && Math.Abs(factor - 1.0) > 0.005)
+                                {
+                                    splits.Add(new HistoricalSplitEvent(exDate, factor));
+                                }
+                            }
                         }
                         if (divs.Count > 0) divByTicker[ticker] = divs;
+                        if (splits.Count > 0) splitsByTicker[ticker] = splits;
                     }
 
                     IReadOnlyDictionary<string, double>? resolvedUsdBrl = hasPtax
@@ -389,6 +418,7 @@ public sealed class ReconcilePortfolioUseCase(
                     marketCtx = marketCtx with
                     {
                         CorporateDividendsByTicker = divByTicker,
+                        CorporateSplitsByTicker = splitsByTicker,
                         MonthlyClosesByTicker = closesTask.Result,
                         MonthlyUsdBrl = resolvedUsdBrl
                     };

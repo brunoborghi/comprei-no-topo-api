@@ -379,6 +379,49 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
                 ["cdiTwrPct"] = m.CdiTwrPct
             }).ToList();
         }
+        if (s.DividendsSummary is not null)
+        {
+            var ds = s.DividendsSummary;
+            map["dividendsSummary"] = new Dictionary<string, object>
+            {
+                ["totalAllTimeBrl"] = ds.TotalAllTimeBrl,
+                ["total12mBrl"] = ds.Total12mBrl,
+                ["monthlyAverage12mBrl"] = ds.MonthlyAverage12mBrl,
+                ["yoyGrowthPct"] = ds.YoyGrowthPct,
+                ["projectedAnnualBrl"] = ds.ProjectedAnnualBrl,
+                ["monthlySeries"] = ds.MonthlySeries.Select(m => new Dictionary<string, object>
+                {
+                    ["month"] = m.Month,
+                    ["totalBrl"] = m.TotalBrl,
+                    ["byClass"] = m.ByClass.ToDictionary(kv => kv.Key, kv => (object)kv.Value)
+                }).ToList(),
+                ["byTicker"] = ds.ByTicker.Select(t => new Dictionary<string, object>
+                {
+                    ["ticker"] = t.Ticker,
+                    ["assetClass"] = t.AssetClass,
+                    ["totalAllTimeBrl"] = t.TotalAllTimeBrl,
+                    ["total12mBrl"] = t.Total12mBrl,
+                    ["sharePct"] = t.SharePct,
+                    ["eventsCount"] = t.EventsCount
+                }).ToList(),
+                ["entries"] = ds.Entries.Select(e => new Dictionary<string, object>
+                {
+                    ["id"] = e.Id,
+                    ["date"] = e.Date,
+                    ["exDate"] = e.ExDate,
+                    ["ticker"] = e.Ticker,
+                    ["assetClass"] = e.AssetClass,
+                    ["type"] = e.Type,
+                    ["quantity"] = e.Quantity,
+                    ["unitAmountNative"] = e.UnitAmountNative,
+                    ["currency"] = e.Currency,
+                    ["fxRate"] = e.FxRate,
+                    ["netTotalBrl"] = e.NetTotalBrl,
+                    ["source"] = e.Source,
+                    ["label"] = e.Label
+                }).ToList()
+            };
+        }
         return map;
     }
 
@@ -527,6 +570,89 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             }
         }
 
+        DividendsConsolidatedSummary? dividendsSummary = null;
+        if (data.TryGetValue("dividendsSummary", out var rawDivs) && rawDivs is Dictionary<string, object> dMap)
+        {
+            var monthlySeries = new List<ConsolidatedMonthlyDividend>();
+            if (dMap.TryGetValue("monthlySeries", out var rawMs) && rawMs is IEnumerable<object> msItems)
+            {
+                foreach (var item in msItems)
+                {
+                    if (item is Dictionary<string, object> m)
+                    {
+                        var month = GetString(m, "month");
+                        if (string.IsNullOrWhiteSpace(month)) continue;
+                        var byClass = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                        if (m.TryGetValue("byClass", out var rawBc) && rawBc is Dictionary<string, object> bcMap)
+                        {
+                            foreach (var (k, v) in bcMap)
+                            {
+                                if (TryToDouble(v, out var num)) byClass[k] = num;
+                            }
+                        }
+                        monthlySeries.Add(new ConsolidatedMonthlyDividend(month, GetDouble(m, "totalBrl"), byClass));
+                    }
+                }
+            }
+
+            var byTicker = new List<ConsolidatedDividendsByTicker>();
+            if (dMap.TryGetValue("byTicker", out var rawBt) && rawBt is IEnumerable<object> btItems)
+            {
+                foreach (var item in btItems)
+                {
+                    if (item is Dictionary<string, object> t)
+                    {
+                        var ticker = GetString(t, "ticker");
+                        if (string.IsNullOrWhiteSpace(ticker)) continue;
+                        byTicker.Add(new ConsolidatedDividendsByTicker(
+                            Ticker: ticker,
+                            AssetClass: GetString(t, "assetClass", "Ações BR"),
+                            TotalAllTimeBrl: GetDouble(t, "totalAllTimeBrl"),
+                            Total12mBrl: GetDouble(t, "total12mBrl"),
+                            SharePct: GetDouble(t, "sharePct"),
+                            EventsCount: (int)Math.Round(GetDouble(t, "eventsCount"))));
+                    }
+                }
+            }
+
+            var divEntries = new List<ConsolidatedDividendEntry>();
+            if (dMap.TryGetValue("entries", out var rawEnt) && rawEnt is IEnumerable<object> entItems)
+            {
+                foreach (var item in entItems)
+                {
+                    if (item is Dictionary<string, object> e)
+                    {
+                        var ticker = GetString(e, "ticker");
+                        if (string.IsNullOrWhiteSpace(ticker)) continue;
+                        divEntries.Add(new ConsolidatedDividendEntry(
+                            Id: GetString(e, "id", $"{ticker}_{GetString(e, "date")}"),
+                            Date: GetString(e, "date"),
+                            ExDate: GetString(e, "exDate"),
+                            Ticker: ticker,
+                            AssetClass: GetString(e, "assetClass", "Ações BR"),
+                            Type: GetString(e, "type", "Dividendo"),
+                            Quantity: GetDouble(e, "quantity"),
+                            UnitAmountNative: GetDouble(e, "unitAmountNative"),
+                            Currency: GetString(e, "currency", "BRL"),
+                            FxRate: GetDouble(e, "fxRate", 1.0),
+                            NetTotalBrl: GetDouble(e, "netTotalBrl"),
+                            Source: GetString(e, "source", "market"),
+                            Label: GetString(e, "label")));
+                    }
+                }
+            }
+
+            dividendsSummary = new DividendsConsolidatedSummary(
+                TotalAllTimeBrl: GetDouble(dMap, "totalAllTimeBrl"),
+                Total12mBrl: GetDouble(dMap, "total12mBrl"),
+                MonthlyAverage12mBrl: GetDouble(dMap, "monthlyAverage12mBrl"),
+                YoyGrowthPct: GetDouble(dMap, "yoyGrowthPct"),
+                ProjectedAnnualBrl: GetDouble(dMap, "projectedAnnualBrl"),
+                MonthlySeries: monthlySeries,
+                ByTicker: byTicker,
+                Entries: divEntries);
+        }
+
         return new PortfolioConsolidatedSummary(
             TotalBalanceBrl: GetDouble(data, "totalBalanceBrl"),
             TotalInvestedBrl: GetDouble(data, "totalInvestedBrl"),
@@ -538,7 +664,8 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             TotalVariationPct: GetNullableDouble(data, "totalVariationPct"),
             TotalProfitabilityPct: GetNullableDouble(data, "totalProfitabilityPct"),
             ClassSummaries: classSummaries.Count > 0 ? classSummaries : null,
-            MonthlyProfitability: monthlyProfitability.Count > 0 ? monthlyProfitability : null);
+            MonthlyProfitability: monthlyProfitability.Count > 0 ? monthlyProfitability : null,
+            DividendsSummary: dividendsSummary);
     }
 
     private static CustomProduct? MapCustomProduct(DocumentSnapshot doc, string uid)

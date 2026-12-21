@@ -242,4 +242,94 @@ public sealed class PortfolioProfitabilityEngineTests
         Assert.Equal("Renda Fixa", rfClass.AssetClass);
         Assert.True(rfClass.ProfitabilityPct > 60.0, $"Expected Renda Fixa class TWR > 60%, got {rfClass.ProfitabilityPct}");
     }
+
+    [Fact]
+    public void NominalCotahistSplit_DoesNotCreateFalseMinus50Drop()
+    {
+        // BBAS3 2:1 split in 2024-04: nominal COTAHIST drops from 56.00 to 28.00
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2024-03-01", "Negociação", "Compra", "BBAS3", "Ações BR", 100, 56.0, 5600.0, 0, "Confirmado", ""),
+            new("tx2", "uid-1", "2024-04-16", "Evento corporativo", "Desdobramento", "BBAS3", "Ações BR", 100, 0, 0, 0, "Confirmado", "", EventFactor: 2.0)
+        };
+        var closes = new Dictionary<string, double>(StringComparer.Ordinal)
+        {
+            ["2024-03"] = 56.0,
+            ["2024-04"] = 28.0,
+            ["2024-05"] = 28.0
+        };
+        var splits = new List<HistoricalSplitEvent> { new(new DateOnly(2024, 4, 16), 2.0) };
+
+        var metrics = PortfolioProfitabilityEngine.ComputeListedAssetProfitability(
+            txs,
+            currentBalanceBrl: 5600.0,
+            currentInvestedBrl: 5600.0,
+            fxRate: 1.0,
+            isUsd: false,
+            asOfDate: new DateOnly(2024, 5, 30),
+            currentPriceNative: 28.0,
+            monthlyClosesNative: closes,
+            corporateSplits: splits);
+
+        Assert.Equal("twr_monthly", metrics.ProfitabilityMethod);
+        Assert.InRange(metrics.ProfitabilityPct, -1.0, 1.0);
+    }
+
+    [Fact]
+    public void ListedClassTwr_PreservesHistoricalCompoundingAcrossNewInflowsAndClosedPositions()
+    {
+        // 2022-01: buy OLD1 for R$ 1,000 -> doubles to R$ 2,000 in 2022-02 -> sold in 2022-03
+        // 2022-03: buy NEW1 for R$ 10,000 -> stays flat at R$ 10,000 in 2022-04
+        // Weighted average of active assets would be 0%; true class TWR is +100%!
+        var txs = new List<PortfolioTransaction>
+        {
+            new("t1", "uid-1", "2022-01-05", "Negociação", "Compra", "OLD1", "Ações BR", 100, 10.0, 1000.0, 0, "Confirmado", ""),
+            new("t2", "uid-1", "2022-03-01", "Negociação", "Venda", "OLD1", "Ações BR", 100, 20.0, 2000.0, 0, "Confirmado", ""),
+            new("t3", "uid-1", "2022-03-02", "Negociação", "Compra", "NEW1", "Ações BR", 1000, 10.0, 10000.0, 0, "Confirmado", "")
+        };
+        var closes = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["OLD1"] = new Dictionary<string, double> { ["2022-01"] = 10.0, ["2022-02"] = 20.0, ["2022-03"] = 20.0 },
+            ["NEW1"] = new Dictionary<string, double> { ["2022-03"] = 10.0, ["2022-04"] = 10.0 }
+        };
+        var ctx = new ConsolidationMarketContext(
+            AsOfDate: new DateOnly(2022, 4, 30),
+            MonthlyClosesByTicker: closes);
+
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, consolidated, asOfDate: new DateOnly(2022, 4, 30), marketContext: ctx);
+
+        var acoesClass = Assert.Single(summary.ClassSummaries!);
+        Assert.True(acoesClass.ProfitabilityPct > 80.0, $"Expected class TWR ~100% (preserving closed OLD1 gain), got {acoesClass.ProfitabilityPct}");
+    }
+
+    [Fact]
+    public void BuildDividendsConsolidatedSummary_AppliesJcpTaxAndPtaxConversion()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("t1", "uid-1", "2024-01-02", "Negociação", "Compra", "PETR4", "Ações BR", 100, 35.0, 3500.0, 0, "Confirmado", ""),
+            new("t2", "uid-1", "2024-01-02", "Negociação", "Compra", "AAPL", "Stocks EUA", 10, 180.0, 1800.0, 0, "Confirmado", "", Currency: "USD")
+        };
+        var divs = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PETR4"] = [new(new DateOnly(2025, 6, 15), 1.0, "BRL", IsJcp: true, PaymentDate: new DateOnly(2025, 6, 30), Source: "b3", Label: "JCP")],
+            ["AAPL"] = [new(new DateOnly(2025, 6, 10), 0.25, "USD", IsJcp: false, PaymentDate: new DateOnly(2025, 6, 15), Source: "yahoo", Label: "Dividend")]
+        };
+        var fx = new Dictionary<string, double>(StringComparer.Ordinal) { ["2025-06"] = 5.50 };
+        var ctx = new ConsolidationMarketContext(
+            AsOfDate: new DateOnly(2025, 7, 1),
+            UsdBrlRate: 5.50,
+            CorporateDividendsByTicker: divs,
+            MonthlyUsdBrl: fx);
+
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, consolidated, asOfDate: new DateOnly(2025, 7, 1), marketContext: ctx);
+
+        Assert.NotNull(summary.DividendsSummary);
+        // PETR4: 100 * 1.0 * 0.85 = 85.00 BRL; AAPL: 10 * 0.25 * 5.50 = 13.75 BRL => Total 98.75 BRL
+        Assert.Equal(98.75, summary.DividendsSummary!.TotalAllTimeBrl, precision: 2);
+        Assert.Equal(98.75, summary.DividendsSummary.Total12mBrl, precision: 2);
+        Assert.Equal(2, summary.DividendsSummary.Entries.Count);
+    }
 }

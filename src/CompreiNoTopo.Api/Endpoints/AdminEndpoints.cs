@@ -7,6 +7,7 @@ using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Infrastructure.Ai;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Microsoft.AspNetCore.Authorization;
 
 namespace CompreiNoTopo.Api.Endpoints;
@@ -221,6 +222,7 @@ public static class AdminEndpoints
             B3OfficialMarketDataService b3Service,
             MarketProxyService marketProxy,
             ISharedMarketRepository sharedRepo,
+            FirestoreDbFactory firestoreFactory,
             CancellationToken ct) =>
         {
             if (!await IsAuthorizedForSyncAsync(httpContext, authService))
@@ -238,6 +240,7 @@ public static class AdminEndpoints
             var syncPtax = body?.SyncPtax ?? true;
             var syncCotahist = body?.SyncCotahist ?? true;
             var syncDividends = body?.SyncDividends ?? true;
+            var includePortfolioTickers = body?.IncludePortfolioTickers ?? (body?.Tickers is null or { Count: 0 });
 
             var currentYear = DateTime.UtcNow.Year;
             var years = (body?.Years is { Count: > 0 } reqYears ? reqYears : [currentYear])
@@ -246,12 +249,47 @@ public static class AdminEndpoints
                 .OrderBy(y => y)
                 .ToList();
 
-            var tickers = (body?.Tickers ?? [])
-                .Where(t => !string.IsNullOrWhiteSpace(t))
-                .Select(t => t.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var tickerSet = tickers.Count > 0 ? new HashSet<string>(tickers, StringComparer.OrdinalIgnoreCase) : null;
+            var tickerSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in body?.Tickers ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(t))
+                {
+                    tickerSet.Add(t.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            // Auto-discover ALL historical tickers (including closed/sold positions) from user transactions
+            if (includePortfolioTickers && firestoreFactory.IsConfigured)
+            {
+                try
+                {
+                    var db = firestoreFactory.GetRequiredDb();
+                    var usersSnap = await db.Collection("users").Limit(20).GetSnapshotAsync(ct);
+                    foreach (var userDoc in usersSnap.Documents)
+                    {
+                        var txSnap = await userDoc.Reference.Collection("transactions").Limit(2000).GetSnapshotAsync(ct);
+                        foreach (var txDoc in txSnap.Documents)
+                        {
+                            if (txDoc.TryGetValue<string>("ticker", out var rawTicker) &&
+                                !string.IsNullOrWhiteSpace(rawTicker))
+                            {
+                                var clean = rawTicker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+                                if (MarketProxyService.IsSafeSymbol(clean) && !MarketProxyService.IsNonExchangeTicker(clean))
+                                {
+                                    tickerSet.Add(clean);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Best-effort discovery
+                }
+            }
+
+            var tickers = tickerSet.OrderBy(t => t, StringComparer.Ordinal).ToList();
+            var filterSet = tickerSet.Count > 0 ? tickerSet : null;
 
             var ptaxMonthsCount = 0;
             if (syncPtax)
@@ -266,7 +304,7 @@ public static class AdminEndpoints
                 var mergedByTicker = new Dictionary<string, Dictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
                 foreach (var year in years)
                 {
-                    var yearCloses = await b3Service.FetchCotahistYearAsync(year, tickerSet, ct);
+                    var yearCloses = await b3Service.FetchCotahistYearAsync(year, filterSet, ct);
                     foreach (var (ticker, months) in yearCloses)
                     {
                         if (!mergedByTicker.TryGetValue(ticker, out var acc))
@@ -334,6 +372,7 @@ public static class AdminEndpoints
             return Results.Ok(new
             {
                 synced = true,
+                discoveredTickersCount = tickers.Count,
                 ptaxMonthsCount,
                 cotahistYears = years,
                 cotahistTickersSynced,
@@ -374,4 +413,5 @@ public sealed record SyncOfficialMarketDataRequest(
     List<int>? Years = null,
     bool SyncCotahist = true,
     bool SyncDividends = true,
-    bool SyncPtax = true);
+    bool SyncPtax = true,
+    bool? IncludePortfolioTickers = null);
