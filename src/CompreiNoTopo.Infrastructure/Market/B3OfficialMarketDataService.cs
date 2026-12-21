@@ -1,0 +1,315 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using CompreiNoTopo.Application.DTOs;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace CompreiNoTopo.Infrastructure.Market;
+
+/// <summary>
+/// Official, free B3 data sources: COTAHIST monthly closes (positional file) and public
+/// cash-dividend endpoints for listed companies and FIIs.
+/// Network access is best-effort: every public fetch degrades gracefully to an empty result.
+/// </summary>
+public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpClientFactory, IMemoryCache cache)
+{
+    private const string CotahistAnnualUrl = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_A{0}.ZIP";
+    private const string CompanySupplementUrl =
+        "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/{0}";
+    private const string FundSupplementUrl =
+        "https://sistemaswebb3-listados.b3.com.br/fundsProxy/fundsCall/GetListedSupplementFunds/{0}";
+
+    // BDI codes accepted: 02 standard lot, 12 FIIs, 14 certificates/ETFs, 78 options excluded, 96 fractional excluded
+    private static readonly HashSet<string> AcceptedBdiCodes = new(StringComparer.Ordinal) { "02", "12", "14" };
+
+    [GeneratedRegex(@"^([A-Z]{4})(\d{1,2})$", RegexOptions.Compiled)]
+    private static partial Regex B3TickerRegex();
+
+    public static bool IsFiiTicker(string ticker) =>
+        Regex.IsMatch(ticker, @"^[A-Z]{4}11$", RegexOptions.IgnoreCase);
+
+    public static string? ExtractIssuerRadical(string ticker)
+    {
+        var m = B3TickerRegex().Match(ticker.Trim().ToUpperInvariant());
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    // ------------------------------------------------------------------ COTAHIST
+
+    /// <summary>
+    /// Streams the official COTAHIST positional layout (245 chars/line, TIPREG "01") keeping the close of the
+    /// last trading day of each month per ticker. Returns ticker -> ("yyyy-MM" -> close).
+    /// </summary>
+    public static Dictionary<string, Dictionary<string, double>> ParseCotahistStream(
+        TextReader reader,
+        IReadOnlySet<string>? filterTickers = null)
+    {
+        var lastByTickerMonth = new Dictionary<string, Dictionary<string, (string Day, double Close)>>(StringComparer.OrdinalIgnoreCase);
+
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            if (line.Length < 121 || line[0] != '0' || line[1] != '1') continue;
+
+            var bdi = line.Substring(10, 2);
+            if (!AcceptedBdiCodes.Contains(bdi)) continue;
+
+            var ticker = line.Substring(12, 12).Trim().ToUpperInvariant();
+            if (ticker.Length == 0) continue;
+            if (filterTickers is not null && !filterTickers.Contains(ticker)) continue;
+
+            var day = line.Substring(2, 8); // yyyyMMdd
+            if (!long.TryParse(line.AsSpan(108, 13), NumberStyles.None, CultureInfo.InvariantCulture, out var rawClose) || rawClose <= 0)
+                continue;
+
+            var close = rawClose / 100.0;
+            var ym = $"{day[..4]}-{day.Substring(4, 2)}";
+
+            if (!lastByTickerMonth.TryGetValue(ticker, out var months))
+            {
+                months = new Dictionary<string, (string Day, double Close)>(StringComparer.Ordinal);
+                lastByTickerMonth[ticker] = months;
+            }
+
+            if (!months.TryGetValue(ym, out var existing) || string.CompareOrdinal(day, existing.Day) >= 0)
+            {
+                months[ym] = (day, close);
+            }
+        }
+
+        return lastByTickerMonth.ToDictionary(
+            kv => kv.Key,
+            kv => kv.Value.ToDictionary(m => m.Key, m => Math.Round(m.Value.Close, 4), StringComparer.Ordinal),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Downloads `COTAHIST_A{year}.ZIP` to a temp file and streams it (low memory).</summary>
+    public async Task<Dictionary<string, Dictionary<string, double>>> FetchCotahistYearAsync(
+        int year,
+        IReadOnlySet<string>? filterTickers,
+        CancellationToken ct)
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"cotahist_{year}_{Guid.NewGuid():N}.zip");
+        try
+        {
+            var client = httpClientFactory.CreateClient("B3OfficialUpstream");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromMinutes(5));
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, string.Format(CultureInfo.InvariantCulture, CotahistAnnualUrl, year));
+            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            if (!resp.IsSuccessStatusCode) return new(StringComparer.OrdinalIgnoreCase);
+
+            await using (var fs = File.Create(tmp))
+            {
+                await resp.Content.CopyToAsync(fs, cts.Token);
+            }
+
+            using var zip = ZipFile.OpenRead(tmp);
+            var entry = zip.Entries.FirstOrDefault(e => e.Name.StartsWith("COTAHIST", StringComparison.OrdinalIgnoreCase));
+            if (entry is null) return new(StringComparer.OrdinalIgnoreCase);
+
+            await using var es = entry.Open();
+            using var reader = new StreamReader(es, Encoding.Latin1);
+            return ParseCotahistStream(reader, filterTickers);
+        }
+        catch
+        {
+            return new(StringComparer.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
+        }
+    }
+
+    // ------------------------------------------------------------------ DIVIDENDS (parsers)
+
+    /// <summary>Parses `cashDividends` of FII supplement payloads (rate, lastDatePrior, paymentDate, label).</summary>
+    public static List<ServerCorporateEvent> ParseFundDividendsJson(string ticker, string json)
+    {
+        var clean = ticker.Trim().ToUpperInvariant();
+        var events = new List<ServerCorporateEvent>();
+        foreach (var root in EnumerateRoots(json))
+        {
+            if (!root.TryGetProperty("cashDividends", out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
+            foreach (var item in arr.EnumerateArray())
+            {
+                var amount = ReadDecimal(item, "rate") ?? ReadDecimal(item, "valueCash");
+                var exDate = ReadDate(item, "lastDatePrior") ?? ReadDate(item, "lastDatePriorEx") ?? ReadDate(item, "approvedOn");
+                if (amount is not > 0 || exDate is null) continue;
+
+                var payDate = ReadDate(item, "paymentDate");
+                var label = ReadString(item, "label") ?? ReadString(item, "relatedTo") ?? "Rendimento";
+                events.Add(BuildEvent(clean, "dividend", exDate, payDate, amount.Value, label));
+            }
+        }
+        return Deduplicate(events);
+    }
+
+    /// <summary>
+    /// Parses `cashDividends` of listed-company supplement payloads, keeping only share classes compatible with
+    /// the requested ticker (e.g. PETR4 -> PN) when the payload exposes `typeStock`.
+    /// </summary>
+    public static List<ServerCorporateEvent> ParseCompanyDividendsJson(string ticker, string json)
+    {
+        var clean = ticker.Trim().ToUpperInvariant();
+        var suffix = B3TickerRegex().Match(clean) is { Success: true } m ? m.Groups[2].Value : string.Empty;
+        var events = new List<ServerCorporateEvent>();
+
+        foreach (var root in EnumerateRoots(json))
+        {
+            if (!root.TryGetProperty("cashDividends", out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
+            foreach (var item in arr.EnumerateArray())
+            {
+                var typeStock = ReadString(item, "typeStock");
+                if (!string.IsNullOrWhiteSpace(typeStock) && !ShareClassMatches(typeStock, suffix)) continue;
+
+                var amount = ReadDecimal(item, "valueCash") ?? ReadDecimal(item, "rate");
+                var exDate = ReadDate(item, "lastDatePriorEx") ?? ReadDate(item, "lastDatePrior");
+                if (amount is not > 0 || exDate is null) continue;
+
+                var action = (ReadString(item, "corporateAction") ?? ReadString(item, "label") ?? "DIVIDENDO").ToUpperInvariant();
+                var isJcp = action.Contains("JCP") || action.Contains("JRS") || action.Contains("JUROS");
+                var payDate = ReadDate(item, "paymentDate");
+                events.Add(BuildEvent(clean, isJcp ? "jcp" : "dividend", exDate, payDate, amount.Value, isJcp ? "JCP" : "Dividendo"));
+            }
+        }
+        return Deduplicate(events);
+    }
+
+    private static bool ShareClassMatches(string typeStock, string numericSuffix)
+    {
+        var t = typeStock.Trim().ToUpperInvariant();
+        return numericSuffix switch
+        {
+            "3" => t.StartsWith("ON", StringComparison.Ordinal),
+            "4" or "5" or "6" or "7" or "8" => t.StartsWith("PN", StringComparison.Ordinal),
+            "11" => t.StartsWith("UNT", StringComparison.Ordinal) || t.Contains("UNIT", StringComparison.Ordinal),
+            _ => true
+        };
+    }
+
+    private static ServerCorporateEvent BuildEvent(
+        string ticker,
+        string kind,
+        string exDate,
+        string? payDate,
+        double amount,
+        string label) =>
+        new(
+            Id: $"{ticker}_{kind}_{exDate}_{amount.ToString("F4", CultureInfo.InvariantCulture)}",
+            Ticker: ticker,
+            Kind: kind,
+            ExDate: exDate,
+            PaymentDate: payDate,
+            AmountPerShare: Math.Round(amount, 6),
+            Numerator: null,
+            Denominator: null,
+            SplitRatio: null,
+            Currency: "BRL",
+            Source: "b3",
+            Label: label);
+
+    private static List<ServerCorporateEvent> Deduplicate(List<ServerCorporateEvent> events) =>
+        events
+            .GroupBy(e => $"{e.Kind}_{e.ExDate}_{e.AmountPerShare:F4}", StringComparer.Ordinal)
+            .Select(g => g.First())
+            .OrderBy(e => e.ExDate, StringComparer.Ordinal)
+            .ToList();
+
+    private static IEnumerable<JsonElement> EnumerateRoots(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) yield break;
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(json); }
+        catch { yield break; }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in root.EnumerateArray())
+                {
+                    if (el.ValueKind == JsonValueKind.Object) yield return el.Clone();
+                }
+            }
+            else if (root.ValueKind == JsonValueKind.Object)
+            {
+                yield return root.Clone();
+            }
+        }
+    }
+
+    private static string? ReadString(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static double? ReadDecimal(JsonElement el, string name)
+    {
+        if (!el.TryGetProperty(name, out var v)) return null;
+        if (v.ValueKind == JsonValueKind.Number) return v.GetDouble();
+        if (v.ValueKind != JsonValueKind.String) return null;
+        var raw = v.GetString()?.Trim();
+        if (string.IsNullOrEmpty(raw)) return null;
+        if (raw.Contains(',')) raw = raw.Replace(".", "").Replace(',', '.');
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
+    }
+
+    private static string? ReadDate(JsonElement el, string name)
+    {
+        var raw = ReadString(el, name)?.Trim();
+        if (string.IsNullOrEmpty(raw)) return null;
+        if (DateOnly.TryParseExact(raw, "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var br))
+            return br.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (raw.Length >= 10 && DateOnly.TryParseExact(raw[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var iso))
+            return iso.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return null;
+    }
+
+    // ------------------------------------------------------------------ DIVIDENDS (fetch)
+
+    public async Task<List<ServerCorporateEvent>> FetchOfficialDividendsAsync(string ticker, CancellationToken ct)
+    {
+        var clean = ticker.Trim().ToUpperInvariant();
+        var radical = ExtractIssuerRadical(clean);
+        if (radical is null) return [];
+
+        var cacheKey = $"b3div:{clean}";
+        if (cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null) return cached;
+
+        try
+        {
+            var isFii = IsFiiTicker(clean);
+            var payload = isFii
+                ? JsonSerializer.Serialize(new { identifierFund = radical, typeFund = 7, cnpj = "" })
+                : JsonSerializer.Serialize(new { issuingCompany = radical, language = "pt-br" });
+            var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload));
+            var url = string.Format(CultureInfo.InvariantCulture, isFii ? FundSupplementUrl : CompanySupplementUrl, b64);
+
+            var client = httpClientFactory.CreateClient("MarketUpstream");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(6));
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36");
+            req.Headers.Accept.ParseAdd("application/json");
+            using var resp = await client.SendAsync(req, cts.Token);
+            if (!resp.IsSuccessStatusCode) return [];
+
+            var json = await resp.Content.ReadAsStringAsync(cts.Token);
+            var events = isFii ? ParseFundDividendsJson(clean, json) : ParseCompanyDividendsJson(clean, json);
+            if (events.Count > 0)
+            {
+                cache.Set(cacheKey, events, TimeSpan.FromHours(6));
+            }
+            return events;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+}

@@ -22,6 +22,7 @@ public static class ServiceCollectionExtensions
 
         var oauthService = new OAuthPkceService(config);
         services.AddSingleton(oauthService);
+        services.AddSingleton<B3OfficialMarketDataService>();
         services.AddSingleton<MarketProxyService>();
         services.AddSingleton<ILiveQuoteProvider>(sp => sp.GetRequiredService<MarketProxyService>());
         services.AddSingleton<NewsAndLogoService>();
@@ -51,6 +52,12 @@ public static class ServiceCollectionExtensions
             client.Timeout = TimeSpan.FromSeconds(8);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
         }).AddStandardResilienceHandler();
+
+        services.AddHttpClient("B3OfficialUpstream", client =>
+        {
+            client.Timeout = TimeSpan.FromMinutes(5);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
+        });
 
         services.AddHttpClient("DadosDeMercadoUpstream", client =>
         {

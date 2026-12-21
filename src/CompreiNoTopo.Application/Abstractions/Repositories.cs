@@ -48,6 +48,9 @@ public interface ITreasuryPriceProvider
     Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>>(
             new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase));
+    /// <summary>Official BCB PTAX (SGS 1) last USD/BRL value per month (`yyyy-MM`).</summary>
+    Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, double>>(new Dictionary<string, double>(StringComparer.Ordinal));
 }
 
 public interface ILiveQuoteProvider
@@ -75,4 +78,8 @@ public interface ISharedMarketRepository
     Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct);
     Task<List<ServerCorporateEvent>?> GetCachedCorporateEventsAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
     Task SaveCachedCorporateEventsAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, CancellationToken ct);
+    Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, double>?>(null);
+    Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct) =>
+        Task.CompletedTask;
 }

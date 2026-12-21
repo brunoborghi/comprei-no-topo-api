@@ -19,6 +19,71 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
     private CollectionReference CorporateEventsCollection(FirestoreDb db) =>
         db.Collection("market").Document("shared").Collection("corporateEvents");
 
+    private CollectionReference MonthlyClosesCollection(FirestoreDb db) =>
+        db.Collection("market").Document("shared").Collection("monthlyCloses");
+
+    public async Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(
+        string ticker,
+        TimeSpan maxAge,
+        CancellationToken ct)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return null;
+        try
+        {
+            var db = factory.GetRequiredDb();
+            var doc = await MonthlyClosesCollection(db)
+                .Document(PortfolioConsolidationEngine.SanitizeDocId(ticker.Trim().ToUpperInvariant()))
+                .GetSnapshotAsync(ct);
+            if (!doc.Exists) return null;
+
+            var data = doc.ToDictionary();
+            if (data.TryGetValue("updatedAt", out var tsObj) && tsObj is Timestamp ts &&
+                DateTimeOffset.UtcNow - ts.ToDateTimeOffset() > maxAge)
+            {
+                return null;
+            }
+
+            if (!data.TryGetValue("closes", out var raw) || raw is not Dictionary<string, object> map) return null;
+            var result = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var (k, v) in map)
+            {
+                var d = v switch { double dd => dd, long l => l, int i => i, float f => f, decimal m => (double)m, _ => 0.0 };
+                if (d > 0) result[k] = d;
+            }
+            return result.Count > 0 ? result : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task SaveCachedMonthlyClosesAsync(
+        string ticker,
+        IReadOnlyDictionary<string, double> monthlyCloses,
+        CancellationToken ct)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(ticker) || monthlyCloses.Count == 0) return;
+        try
+        {
+            var db = factory.GetRequiredDb();
+            var clean = ticker.Trim().ToUpperInvariant();
+            var docRef = MonthlyClosesCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
+            var closes = monthlyCloses.ToDictionary(kv => kv.Key, kv => (object)kv.Value, StringComparer.Ordinal);
+            await docRef.SetAsync(new Dictionary<string, object>
+            {
+                ["ticker"] = clean,
+                ["monthsCount"] = closes.Count,
+                ["closes"] = closes,
+                ["updatedAt"] = FieldValue.ServerTimestamp
+            }, SetOptions.MergeAll, ct);
+        }
+        catch
+        {
+            // Non-blocking cache write
+        }
+    }
+
     public async Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct)
     {
         var db = factory.GetRequiredDb();
