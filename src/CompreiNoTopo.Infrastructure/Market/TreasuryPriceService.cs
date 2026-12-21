@@ -24,6 +24,9 @@ public sealed partial class TreasuryPriceService(
     private const string BcbSgsIpcaMonthlyUrl =
         "https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
 
+    private const string BcbSgsPtaxDailyUrl =
+        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
+    private const string PtaxCacheKey = "bcb_sgs1_monthly_ptax_v1";
     private const string TreasuryCacheKey = "treasury_secondary_pu_v2";
     private const string TreasuryHistoryCacheKey = "treasury_monthly_pu_history_v1";
     private const string DailyCdiCacheKey = "bcb_sgs12_daily_cdi_v1";
@@ -251,6 +254,67 @@ public sealed partial class TreasuryPriceService(
         }
 
         return new Dictionary<(int Year, int Month), double>();
+    }
+
+    public async Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct)
+    {
+        if (cache.TryGetValue(PtaxCacheKey, out Dictionary<string, double>? cached) && cached is not null && cached.Count > 0)
+        {
+            return cached;
+        }
+
+        try
+        {
+            var todayStr = DateTime.UtcNow.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+            var url = string.Format(CultureInfo.InvariantCulture, BcbSgsPtaxDailyUrl, todayStr);
+            var client = httpClientFactory.CreateClient("MarketUpstream");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(8));
+            using var resp = await client.GetAsync(url, cts.Token);
+            if (resp.IsSuccessStatusCode)
+            {
+                var json = await resp.Content.ReadAsStringAsync(cts.Token);
+                var parsed = ParseBcbMonthlyLastValueSeries(json);
+                if (parsed.Count > 0)
+                {
+                    cache.Set(PtaxCacheKey, parsed, TimeSpan.FromHours(12));
+                    return parsed;
+                }
+            }
+        }
+        catch
+        {
+            // Graceful fallback to USDBRL=X monthly closes
+        }
+
+        return new Dictionary<string, double>(StringComparer.Ordinal);
+    }
+
+    /// <summary>Keeps the value of the latest dated entry of each month (`yyyy-MM`).</summary>
+    public static Dictionary<string, double> ParseBcbMonthlyLastValueSeries(string json)
+    {
+        var lastByMonth = new Dictionary<string, (DateOnly Date, double Value)>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(json)) return new Dictionary<string, double>(StringComparer.Ordinal);
+
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return new Dictionary<string, double>(StringComparer.Ordinal);
+
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var dateRaw = item.TryGetProperty("data", out var dEl) ? dEl.GetString() : null;
+            var valRaw = item.TryGetProperty("valor", out var vEl) ? vEl.GetString() : null;
+            if (string.IsNullOrWhiteSpace(dateRaw) || string.IsNullOrWhiteSpace(valRaw)) continue;
+            if (!DateOnly.TryParseExact(dateRaw.Trim(), "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) continue;
+            if (!double.TryParse(valRaw.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var val) || val <= 0) continue;
+
+            var ym = $"{date.Year:D4}-{date.Month:D2}";
+            if (!lastByMonth.TryGetValue(ym, out var existing) || date >= existing.Date)
+            {
+                lastByMonth[ym] = (date, val);
+            }
+        }
+
+        return lastByMonth.ToDictionary(kv => kv.Key, kv => kv.Value.Value, StringComparer.Ordinal);
     }
 
     public static Dictionary<DateOnly, double> ParseBcbDailySeries(string json)

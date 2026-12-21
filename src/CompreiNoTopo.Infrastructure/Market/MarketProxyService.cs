@@ -83,15 +83,18 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
     private readonly ISharedMarketRepository? _sharedMarketRepository;
+    private readonly B3OfficialMarketDataService? _b3OfficialService;
 
     public MarketProxyService(
         IHttpClientFactory httpClientFactory,
         IMemoryCache cache,
-        ISharedMarketRepository? sharedMarketRepository = null)
+        ISharedMarketRepository? sharedMarketRepository = null,
+        B3OfficialMarketDataService? b3OfficialService = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _sharedMarketRepository = sharedMarketRepository;
+        _b3OfficialService = b3OfficialService;
     }
 
     public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(GetBrapiToken());
@@ -902,6 +905,16 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             await sem.WaitAsync(ct);
             try
             {
+                if (_sharedMarketRepository is not null)
+                {
+                    var cached = await _sharedMarketRepository.GetCachedMonthlyClosesAsync(ticker, TimeSpan.FromDays(7), ct);
+                    if (cached is { Count: > 0 })
+                    {
+                        result[ticker] = cached;
+                        return;
+                    }
+                }
+
                 using var perTickerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 perTickerCts.CancelAfter(TimeSpan.FromSeconds(4));
                 var candles = await GetCandlesAsync(ticker, "10y", "1mo", perTickerCts.Token);
@@ -918,6 +931,11 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                     if (monthly.Count > 0)
                     {
                         result[ticker] = monthly;
+                        if (_sharedMarketRepository is not null)
+                        {
+                            try { await _sharedMarketRepository.SaveCachedMonthlyClosesAsync(ticker, monthly, CancellationToken.None); }
+                            catch { /* best-effort cache */ }
+                        }
                     }
                 }
             }
@@ -962,7 +980,10 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
 
         var yahooTask = SafeFetchYahooEventsAsync(clean, range, uct);
         var brapiTask = SafeFetchBrapiDetailedQuoteAsync(clean, uct);
-        await Task.WhenAll(yahooTask, brapiTask);
+        var b3Task = _b3OfficialService is not null && IsBrazilianExchangeTicker(clean)
+            ? SafeFetchB3OfficialDividendsAsync(clean, uct)
+            : Task.FromResult<List<ServerCorporateEvent>>([]);
+        await Task.WhenAll(yahooTask, brapiTask, b3Task);
 
         var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.Ordinal);
         foreach (var ev in yahooTask.Result.Events)
@@ -1006,6 +1027,11 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             }
         }
 
+        foreach (var b3Ev in b3Task.Result)
+        {
+            merged[$"dividend_{b3Ev.ExDate}"] = b3Ev;
+        }
+
         var list = merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
         _cache.Set(cacheKey, list, TimeSpan.FromHours(6));
         if (_sharedMarketRepository is not null && list.Count > 0)
@@ -1039,6 +1065,20 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         catch
         {
             return null;
+        }
+    }
+
+    private async Task<List<ServerCorporateEvent>> SafeFetchB3OfficialDividendsAsync(string clean, CancellationToken ct)
+    {
+        try
+        {
+            return _b3OfficialService is not null
+                ? await _b3OfficialService.FetchOfficialDividendsAsync(clean, ct)
+                : [];
+        }
+        catch
+        {
+            return [];
         }
     }
 

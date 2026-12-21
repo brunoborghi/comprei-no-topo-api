@@ -1,0 +1,50 @@
+name: Sync Official Market Data (B3 + BCB)
+
+on:
+  schedule:
+    # 21:00 BRT (00:00 UTC) todos os dias úteis após fechamento da B3
+    - cron: '0 0 * * 2-6'
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: 'Tickers separados por vírgula (ex: HGRU11,VISC11,PETR4,BBSE3)'
+        required: false
+        default: 'HGRU11,PMLL11,VISC11,BTLG11,VGIP11,MCCI11,XPLG11,GARE11,PETR4,B3SA3,VALE3,ITSA4,BBSE3,UNIP6,VAMO3,BBAS3,KLBN4,AURE3,KLBN11,ROXO34'
+      years:
+        description: 'Anos COTAHIST separados por vírgula (vazio = ano atual)'
+        required: false
+        default: ''
+
+jobs:
+  sync-official:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger BFF official market data sync
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          MARKET_SYNC_SECRET: ${{ secrets.MARKET_SYNC_SECRET }}
+          INPUT_TICKERS: ${{ github.event.inputs.tickers }}
+          INPUT_YEARS: ${{ github.event.inputs.years }}
+        run: |
+          if [ -z "$API_BASE_URL" ] || [ -z "$MARKET_SYNC_SECRET" ]; then
+            echo "Secrets API_BASE_URL e MARKET_SYNC_SECRET não configurados; pulando sync."
+            exit 0
+          fi
+
+          TICKERS="${INPUT_TICKERS:-HGRU11,PMLL11,VISC11,BTLG11,VGIP11,MCCI11,XPLG11,GARE11,PETR4,B3SA3,VALE3,ITSA4,BBSE3,UNIP6,VAMO3,BBAS3,KLBN4,AURE3,KLBN11,ROXO34}"
+          TICKERS_JSON=$(printf '%s' "$TICKERS" | awk -F',' '{printf "["; for(i=1;i<=NF;i++){if(i>1)printf ","; printf "\"%s\"", $i} printf "]"}')
+
+          if [ -n "$INPUT_YEARS" ]; then
+            YEARS_JSON=$(printf '%s' "$INPUT_YEARS" | awk -F',' '{printf "["; for(i=1;i<=NF;i++){if(i>1)printf ","; printf "%s", $i} printf "]"}')
+          else
+            YEARS_JSON="[$(date -u +%Y)]"
+          fi
+
+          PAYLOAD="{\"tickers\":${TICKERS_JSON},\"years\":${YEARS_JSON},\"syncCotahist\":true,\"syncDividends\":true,\"syncPtax\":true}"
+          echo "Calling ${API_BASE_URL}/api/v1/admin/market/sync-official with years=${YEARS_JSON}"
+
+          curl -fsS --max-time 300 \
+            -X POST "${API_BASE_URL}/api/v1/admin/market/sync-official" \
+            -H "Content-Type: application/json" \
+            -H "X-Sync-Secret: ${MARKET_SYNC_SECRET}" \
+            -d "$PAYLOAD"

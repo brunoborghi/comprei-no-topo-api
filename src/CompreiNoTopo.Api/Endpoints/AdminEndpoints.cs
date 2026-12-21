@@ -1,9 +1,13 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Infrastructure.Ai;
 using CompreiNoTopo.Infrastructure.Intelligence;
+using CompreiNoTopo.Infrastructure.Market;
+using Microsoft.AspNetCore.Authorization;
 
 namespace CompreiNoTopo.Api.Endpoints;
 
@@ -207,5 +211,167 @@ public static class AdminEndpoints
                 checkedAt = DateTimeOffset.UtcNow.ToString("O")
             });
         });
+
+        // Sincronização oficial gratuita (BCB PTAX + B3 COTAHIST + Proventos oficiais B3)
+        // Aceita AdminInvestor (JWT) OU header X-Sync-Secret igual a MARKET_SYNC_SECRET (para cron GitHub Actions).
+        app.MapPost("/api/v1/admin/market/sync-official", async (
+            HttpContext httpContext,
+            IAuthorizationService authService,
+            ITreasuryPriceProvider treasuryProvider,
+            B3OfficialMarketDataService b3Service,
+            MarketProxyService marketProxy,
+            ISharedMarketRepository sharedRepo,
+            CancellationToken ct) =>
+        {
+            if (!await IsAuthorizedForSyncAsync(httpContext, authService))
+            {
+                return Results.Unauthorized();
+            }
+
+            SyncOfficialMarketDataRequest? body = null;
+            if (httpContext.Request.ContentLength is > 0)
+            {
+                try { body = await httpContext.Request.ReadFromJsonAsync<SyncOfficialMarketDataRequest>(ct); }
+                catch { return Results.BadRequest(new { error = "Payload JSON inválido." }); }
+            }
+
+            var syncPtax = body?.SyncPtax ?? true;
+            var syncCotahist = body?.SyncCotahist ?? true;
+            var syncDividends = body?.SyncDividends ?? true;
+
+            var currentYear = DateTime.UtcNow.Year;
+            var years = (body?.Years is { Count: > 0 } reqYears ? reqYears : [currentYear])
+                .Where(y => y >= 2015 && y <= currentYear)
+                .Distinct()
+                .OrderBy(y => y)
+                .ToList();
+
+            var tickers = (body?.Tickers ?? [])
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Select(t => t.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var tickerSet = tickers.Count > 0 ? new HashSet<string>(tickers, StringComparer.OrdinalIgnoreCase) : null;
+
+            var ptaxMonthsCount = 0;
+            if (syncPtax)
+            {
+                var ptax = await treasuryProvider.GetHistoricalMonthlyPtaxUsdBrlAsync(ct);
+                ptaxMonthsCount = ptax.Count;
+            }
+
+            var cotahistTickersSynced = 0;
+            if (syncCotahist && sharedRepo.IsConfigured && years.Count > 0)
+            {
+                var mergedByTicker = new Dictionary<string, Dictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var year in years)
+                {
+                    var yearCloses = await b3Service.FetchCotahistYearAsync(year, tickerSet, ct);
+                    foreach (var (ticker, months) in yearCloses)
+                    {
+                        if (!mergedByTicker.TryGetValue(ticker, out var acc))
+                        {
+                            acc = new Dictionary<string, double>(StringComparer.Ordinal);
+                            mergedByTicker[ticker] = acc;
+                        }
+                        foreach (var (ym, close) in months)
+                        {
+                            acc[ym] = close;
+                        }
+                    }
+                }
+
+                foreach (var (ticker, months) in mergedByTicker)
+                {
+                    var existing = await sharedRepo.GetCachedMonthlyClosesAsync(ticker, TimeSpan.FromDays(3650), ct);
+                    var combined = existing is not null
+                        ? new Dictionary<string, double>(existing, StringComparer.Ordinal)
+                        : new Dictionary<string, double>(StringComparer.Ordinal);
+                    foreach (var (ym, close) in months)
+                    {
+                        combined[ym] = close;
+                    }
+                    await sharedRepo.SaveCachedMonthlyClosesAsync(ticker, combined, ct);
+                    cotahistTickersSynced++;
+                }
+            }
+
+            var dividendsTickersSynced = 0;
+            if (syncDividends && tickers.Count > 0)
+            {
+                using var sem = new SemaphoreSlim(4);
+                var divTasks = tickers.Select(async ticker =>
+                {
+                    await sem.WaitAsync(ct);
+                    try
+                    {
+                        var events = MarketProxyService.IsBrazilianExchangeTicker(ticker)
+                            ? await b3Service.FetchOfficialDividendsAsync(ticker, ct)
+                            : [];
+                        if (events.Count > 0 && sharedRepo.IsConfigured)
+                        {
+                            await sharedRepo.SaveCachedCorporateEventsAsync(ticker, events, ct);
+                            Interlocked.Increment(ref dividendsTickersSynced);
+                        }
+                        else
+                        {
+                            var warmed = await marketProxy.GetCorporateEventsAsync(ticker, "10y", ct);
+                            if (warmed.Count > 0) Interlocked.Increment(ref dividendsTickersSynced);
+                        }
+                    }
+                    catch
+                    {
+                        // Best effort per ticker
+                    }
+                    finally
+                    {
+                        sem.Release();
+                    }
+                });
+                await Task.WhenAll(divTasks);
+            }
+
+            return Results.Ok(new
+            {
+                synced = true,
+                ptaxMonthsCount,
+                cotahistYears = years,
+                cotahistTickersSynced,
+                dividendsTickersSynced,
+                syncedAt = DateTimeOffset.UtcNow.ToString("O")
+            });
+        })
+        .RequireRateLimiting("api")
+        .WithTags("Administração");
+    }
+
+    private static async Task<bool> IsAuthorizedForSyncAsync(HttpContext httpContext, IAuthorizationService authService)
+    {
+        var expectedSecret = Environment.GetEnvironmentVariable("MARKET_SYNC_SECRET")?.Trim();
+        var providedSecret = httpContext.Request.Headers["X-Sync-Secret"].FirstOrDefault()?.Trim();
+        if (!string.IsNullOrWhiteSpace(expectedSecret) && !string.IsNullOrWhiteSpace(providedSecret))
+        {
+            var a = Encoding.UTF8.GetBytes(expectedSecret);
+            var b = Encoding.UTF8.GetBytes(providedSecret);
+            if (a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b))
+            {
+                return true;
+            }
+        }
+
+        if (httpContext.User.Identity?.IsAuthenticated == true)
+        {
+            var res = await authService.AuthorizeAsync(httpContext.User, "AdminInvestor");
+            return res.Succeeded;
+        }
+
+        return false;
     }
 }
+
+public sealed record SyncOfficialMarketDataRequest(
+    List<string>? Tickers = null,
+    List<int>? Years = null,
+    bool SyncCotahist = true,
+    bool SyncDividends = true,
+    bool SyncPtax = true);

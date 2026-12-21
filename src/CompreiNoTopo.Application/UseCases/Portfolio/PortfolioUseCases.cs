@@ -41,7 +41,8 @@ internal static class ConsolidationContextHelper
         var treasuryHistoryTask = provider.GetHistoricalMonthlyTreasuryPuAsync(ct);
         var dailyCdiTask = provider.GetHistoricalDailyCdiPctAsync(ct);
         var monthlyIpcaTask = provider.GetHistoricalMonthlyIpcaPctAsync(ct);
-        await Task.WhenAll(ratesTask, treasuryTask, treasuryHistoryTask, dailyCdiTask, monthlyIpcaTask);
+        var monthlyPtaxTask = provider.GetHistoricalMonthlyPtaxUsdBrlAsync(ct);
+        await Task.WhenAll(ratesTask, treasuryTask, treasuryHistoryTask, dailyCdiTask, monthlyIpcaTask, monthlyPtaxTask);
         var (cdi, ipca) = ratesTask.Result;
         return new ConsolidationMarketContext(
             CdiAnnualPct: cdi,
@@ -49,7 +50,8 @@ internal static class ConsolidationContextHelper
             TreasuryUnitPrices: treasuryTask.Result,
             HistoricalDailyCdiPct: dailyCdiTask.Result,
             HistoricalMonthlyIpcaPct: monthlyIpcaTask.Result,
-            HistoricalMonthlyTreasuryPu: treasuryHistoryTask.Result);
+            HistoricalMonthlyTreasuryPu: treasuryHistoryTask.Result,
+            MonthlyUsdBrl: monthlyPtaxTask.Result is { Count: > 0 } ? monthlyPtaxTask.Result : null);
     }
 }
 
@@ -357,8 +359,11 @@ public sealed class ReconcilePortfolioUseCase(
                     using var enrichCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     enrichCts.CancelAfter(TimeSpan.FromSeconds(10));
 
+                    var hasPtax = marketCtx.MonthlyUsdBrl is { Count: > 0 };
                     var eventsTask = liveQuoteProvider.GetCorporateEventsBatchAsync(listedTickers, enrichCts.Token);
-                    var closesRequest = listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    var closesRequest = hasPtax
+                        ? listedTickers
+                        : listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     var closesTask = liveQuoteProvider.GetMonthlyClosesBatchAsync(closesRequest, enrichCts.Token);
                     await Task.WhenAll(eventsTask, closesTask);
 
@@ -378,12 +383,14 @@ public sealed class ReconcilePortfolioUseCase(
                         if (divs.Count > 0) divByTicker[ticker] = divs;
                     }
 
-                    closesTask.Result.TryGetValue("USDBRL=X", out var monthlyUsdBrl);
+                    IReadOnlyDictionary<string, double>? resolvedUsdBrl = hasPtax
+                        ? marketCtx.MonthlyUsdBrl
+                        : (closesTask.Result.TryGetValue("USDBRL=X", out var yahooUsdBrl) ? yahooUsdBrl : null);
                     marketCtx = marketCtx with
                     {
                         CorporateDividendsByTicker = divByTicker,
                         MonthlyClosesByTicker = closesTask.Result,
-                        MonthlyUsdBrl = monthlyUsdBrl
+                        MonthlyUsdBrl = resolvedUsdBrl
                     };
                 }
                 catch
