@@ -408,7 +408,10 @@ public sealed class ReconcilePortfolioUseCase(
                                 }
                             }
                         }
-                        if (divs.Count > 0) divByTicker[ticker] = divs;
+                        if (divs.Count > 0)
+                        {
+                            divByTicker[ticker] = CorporateDividendCanonicalizer.Canonicalize(divs, ticker: ticker);
+                        }
                         if (splits.Count > 0) splitsByTicker[ticker] = splits;
                     }
 
@@ -538,7 +541,9 @@ public sealed class ReconcilePortfolioUseCase(
                 currentPriceNative: unitPrice,
                 corporateDividends: corpDivs,
                 monthlyClosesNative: monthlyCloses,
-                monthlyUsdBrl: marketCtx.MonthlyUsdBrl);
+                monthlyUsdBrl: marketCtx.MonthlyUsdBrl,
+                assetClass: asset.AssetClass,
+                ticker: asset.Ticker);
 
             enriched.Add(asset with
             {

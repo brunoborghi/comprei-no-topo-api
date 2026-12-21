@@ -480,7 +480,9 @@ public static partial class PortfolioConsolidationEngine
                     corporateDividends: corpDivs,
                     monthlyClosesNative: monthlyCloses,
                     monthlyUsdBrl: marketContext?.MonthlyUsdBrl,
-                    corporateSplits: corpSplits);
+                    corporateSplits: corpSplits,
+                    assetClass: acc.AssetClass,
+                    ticker: acc.Ticker);
             }
 
             result.Add(new PortfolioAsset(
