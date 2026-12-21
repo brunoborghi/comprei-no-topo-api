@@ -389,6 +389,7 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
                 ["monthlyAverage12mBrl"] = ds.MonthlyAverage12mBrl,
                 ["yoyGrowthPct"] = ds.YoyGrowthPct,
                 ["projectedAnnualBrl"] = ds.ProjectedAnnualBrl,
+                ["upcomingTotalBrl"] = ds.UpcomingTotalBrl,
                 ["monthlySeries"] = ds.MonthlySeries.Select(m => new Dictionary<string, object>
                 {
                     ["month"] = m.Month,
@@ -418,7 +419,8 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
                     ["fxRate"] = e.FxRate,
                     ["netTotalBrl"] = e.NetTotalBrl,
                     ["source"] = e.Source,
-                    ["label"] = e.Label
+                    ["label"] = e.Label,
+                    ["status"] = e.Status
                 }).ToList()
             };
         }
@@ -637,7 +639,8 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
                             FxRate: GetDouble(e, "fxRate", 1.0),
                             NetTotalBrl: GetDouble(e, "netTotalBrl"),
                             Source: GetString(e, "source", "market"),
-                            Label: GetString(e, "label")));
+                            Label: GetString(e, "label"),
+                            Status: GetString(e, "status", "Pago")));
                     }
                 }
             }
@@ -650,7 +653,8 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
                 ProjectedAnnualBrl: GetDouble(dMap, "projectedAnnualBrl"),
                 MonthlySeries: monthlySeries,
                 ByTicker: byTicker,
-                Entries: divEntries);
+                Entries: divEntries,
+                UpcomingTotalBrl: GetDouble(dMap, "upcomingTotalBrl"));
         }
 
         return new PortfolioConsolidatedSummary(

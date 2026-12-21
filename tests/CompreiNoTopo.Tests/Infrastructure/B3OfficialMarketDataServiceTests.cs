@@ -139,4 +139,39 @@ public sealed class B3OfficialMarketDataServiceTests
         Assert.Equal(5.8301, monthly["2025-01"], precision: 4);
         Assert.Equal(5.8488, monthly["2025-02"], precision: 4);
     }
+
+    [Fact]
+    public void ParseCvmFiiStreams_ExtractsFiiDividendsFromIsinAndRendimentosDistribuir()
+    {
+        const string geralCsv = """
+        Tipo_Fundo_Classe;CNPJ_Fundo_Classe;Data_Referencia;Versao;Data_Entrega;Nome_Fundo_Classe;Data_Funcionamento;Publico_Alvo;Codigo_ISIN
+        Fundo;11.111.111/0001-11;2026-06-01;1;2026-07-10;CSHG RENDA URBANA;2018-04-17;GERAL;BRHGRUCTF008
+        Fundo;22.222.222/0001-22;2026-06-01;1;2026-07-10;BTG LOGISTICA;2010-01-01;GERAL;BRBTLGCTF000
+        """;
+        const string compCsv = """
+        CNPJ_Fundo_Classe;Data_Referencia;Cotas_Emitidas;Valor_Patrimonial_Cotas;Percentual_Dividend_Yield_Mes
+        11.111.111/0001-11;2026-06-01;1000000;128.52;0.00738
+        22.222.222/0001-22;2026-06-01;500000;107.04;0.00856
+        """;
+        const string apCsv = """
+        CNPJ_Fundo_Classe;Data_Referencia;Rendimentos_Distribuir
+        11.111.111/0001-11;2026-06-01;951000.00
+        22.222.222/0001-22;2026-06-01;0
+        """;
+
+        using var g = new StringReader(geralCsv);
+        using var c = new StringReader(compCsv);
+        using var a = new StringReader(apCsv);
+        var parsed = CvmFiiDividendsService.ParseCvmFiiStreams(g, c, a);
+
+        Assert.Equal(2, parsed.Count);
+        var hgru = Assert.Single(parsed["HGRU11"]);
+        Assert.Equal("2026-06-30", hgru.ExDate);
+        Assert.Equal("2026-07-15", hgru.PaymentDate);
+        Assert.Equal(0.951, hgru.AmountPerShare!.Value, precision: 3);
+        Assert.Equal("cvm", hgru.Source);
+
+        var btlg = Assert.Single(parsed["BTLG11"]);
+        Assert.Equal(0.9163, btlg.AmountPerShare!.Value, precision: 3);
+    }
 }
