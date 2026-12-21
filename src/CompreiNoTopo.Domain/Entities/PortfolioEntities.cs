@@ -135,6 +135,44 @@ public sealed record MonthlyProfitabilityPoint(
     double PortfolioTwrPct,
     double CdiTwrPct);
 
+public sealed record ConsolidatedDividendEntry(
+    string Id,
+    string Date,
+    string ExDate,
+    string Ticker,
+    string AssetClass,
+    string Type,
+    double Quantity,
+    double UnitAmountNative,
+    string Currency,
+    double FxRate,
+    double NetTotalBrl,
+    string Source,
+    string Label);
+
+public sealed record ConsolidatedDividendsByTicker(
+    string Ticker,
+    string AssetClass,
+    double TotalAllTimeBrl,
+    double Total12mBrl,
+    double SharePct,
+    int EventsCount);
+
+public sealed record ConsolidatedMonthlyDividend(
+    string Month,
+    double TotalBrl,
+    Dictionary<string, double> ByClass);
+
+public sealed record DividendsConsolidatedSummary(
+    double TotalAllTimeBrl,
+    double Total12mBrl,
+    double MonthlyAverage12mBrl,
+    double YoyGrowthPct,
+    double ProjectedAnnualBrl,
+    List<ConsolidatedMonthlyDividend> MonthlySeries,
+    List<ConsolidatedDividendsByTicker> ByTicker,
+    List<ConsolidatedDividendEntry> Entries);
+
 public sealed record PortfolioConsolidatedSummary(
     double TotalBalanceBrl,
     double TotalInvestedBrl,
@@ -146,7 +184,8 @@ public sealed record PortfolioConsolidatedSummary(
     double? TotalVariationPct = null,
     double? TotalProfitabilityPct = null,
     List<AssetClassPerformanceSummary>? ClassSummaries = null,
-    List<MonthlyProfitabilityPoint>? MonthlyProfitability = null);
+    List<MonthlyProfitabilityPoint>? MonthlyProfitability = null,
+    DividendsConsolidatedSummary? DividendsSummary = null);
 
 public sealed record PortfolioSnapshot(
     string OwnerId,

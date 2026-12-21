@@ -16,7 +16,8 @@ public sealed record ConsolidationMarketContext(
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>? HistoricalMonthlyTreasuryPu = null,
     IReadOnlyDictionary<string, List<HistoricalDividendEvent>>? CorporateDividendsByTicker = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>? MonthlyClosesByTicker = null,
-    IReadOnlyDictionary<string, double>? MonthlyUsdBrl = null);
+    IReadOnlyDictionary<string, double>? MonthlyUsdBrl = null,
+    IReadOnlyDictionary<string, List<HistoricalSplitEvent>>? CorporateSplitsByTicker = null);
 
 public static partial class PortfolioConsolidationEngine
 {
@@ -465,6 +466,8 @@ public static partial class PortfolioConsolidationEngine
                 marketContext?.CorporateDividendsByTicker?.TryGetValue(acc.Ticker, out corpDivs);
                 IReadOnlyDictionary<string, double>? monthlyCloses = null;
                 marketContext?.MonthlyClosesByTicker?.TryGetValue(acc.Ticker, out monthlyCloses);
+                List<HistoricalSplitEvent>? corpSplits = null;
+                marketContext?.CorporateSplitsByTicker?.TryGetValue(acc.Ticker, out corpSplits);
 
                 profMetrics = PortfolioProfitabilityEngine.ComputeListedAssetProfitability(
                     assetTxs,
@@ -476,7 +479,8 @@ public static partial class PortfolioConsolidationEngine
                     currentPriceNative: effectivePrice,
                     corporateDividends: corpDivs,
                     monthlyClosesNative: monthlyCloses,
-                    monthlyUsdBrl: marketContext?.MonthlyUsdBrl);
+                    monthlyUsdBrl: marketContext?.MonthlyUsdBrl,
+                    corporateSplits: corpSplits);
             }
 
             result.Add(new PortfolioAsset(
@@ -545,7 +549,33 @@ public static partial class PortfolioConsolidationEngine
             classTwrOverrides["Renda Fixa"] = fiClassTwr.Value;
         }
 
+        // True class-level TWR (including closed/sold positions) for all listed asset classes
+        foreach (var listedClass in consolidatedAssets
+                     .Select(a => a.AssetClass)
+                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .Where(c => !IsNonListedAssetClass(c)))
+        {
+            var classAssets = consolidatedAssets
+                .Where(a => a.AssetClass.Equals(listedClass, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var classTwr = PortfolioProfitabilityEngine.ComputeListedClassTwrPct(
+                listedClass,
+                txList,
+                classAssets,
+                effectiveAsOf,
+                marketContext);
+            if (classTwr.HasValue)
+            {
+                classTwrOverrides[listedClass] = classTwr.Value;
+            }
+        }
+
         var classSummaries = PortfolioProfitabilityEngine.BuildClassSummaries(consolidatedAssets, classTwrOverrides);
+        var dividendsSummary = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(
+            txList,
+            consolidatedAssets,
+            effectiveAsOf,
+            marketContext);
         var totalProfitabilityPct = PortfolioProfitabilityEngine.ComputePortfolioProfitabilityPct(
             consolidatedAssets,
             totalProfitPct);
@@ -569,7 +599,8 @@ public static partial class PortfolioConsolidationEngine
                 TotalVariationPct: totalProfitPct,
                 TotalProfitabilityPct: totalProfitabilityPct,
                 ClassSummaries: classSummaries,
-                MonthlyProfitability: []);
+                MonthlyProfitability: [],
+                DividendsSummary: dividendsSummary);
         }
 
         var firstDate = parsedTxs[0].Date;
@@ -657,7 +688,8 @@ public static partial class PortfolioConsolidationEngine
             TotalVariationPct: totalProfitPct,
             TotalProfitabilityPct: totalProfitabilityPct,
             ClassSummaries: classSummaries,
-            MonthlyProfitability: monthlyProfitability);
+            MonthlyProfitability: monthlyProfitability,
+            DividendsSummary: dividendsSummary);
     }
 
     private static bool TryResolveTreasuryPu(
