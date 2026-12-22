@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using CompreiNoTopo.Application;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
@@ -191,18 +192,37 @@ public static class MarketAndIntelligenceEndpoints
             });
         });
 
-        group.MapGet("/news", async (string? tickers, NewsAndLogoService newsAndLogo, CancellationToken ct) =>
+        group.MapGet("/news", async (string? tickers, int? page, int? limit, NewsAndLogoService newsAndLogo, CancellationToken ct) =>
         {
             var list = (tickers ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
             var (items, cached) = await newsAndLogo.GetNewsAsync(list, ct);
+            var (safePage, safeLimit) = MarketFeedPaging.Normalize(page, limit);
+            var slice = MarketFeedPaging.Slice(items, safePage, safeLimit);
             return Results.Ok(new
             {
-                items,
+                items = slice,
+                page = safePage,
+                limit = safeLimit,
+                total = items.Count,
                 cached,
                 fetchedAt = DateTimeOffset.UtcNow.ToString("O")
             });
+        });
+
+        group.MapGet("/calendar", async (
+            string? from,
+            string? to,
+            string? tickers,
+            string? category,
+            int? page,
+            int? limit,
+            MarketCalendarService calendar,
+            CancellationToken ct) =>
+        {
+            var payload = await calendar.GetCalendarAsync(from, to, tickers, category, page, limit, ct);
+            return Results.Ok(payload);
         });
 
         group.MapGet("/logo/{ticker}", async (string ticker, HttpResponse response, NewsAndLogoService newsAndLogo, CancellationToken ct) =>

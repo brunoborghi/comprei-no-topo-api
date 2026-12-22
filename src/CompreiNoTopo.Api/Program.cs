@@ -50,3 +50,5 @@ app.MapAdminEndpoints();
 var port = Environment.GetEnvironmentVariable("PORT") ?? "5080";
 app.Urls.Add($"http://0.0.0.0:{port}");
 app.Run();
+
+public partial class Program;

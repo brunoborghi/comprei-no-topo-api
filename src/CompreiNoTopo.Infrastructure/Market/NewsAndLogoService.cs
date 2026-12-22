@@ -188,7 +188,7 @@ public sealed partial class NewsAndLogoService
             .Where(t => MarketProxyService.IsSafeSymbol(t) && !MarketProxyService.IsNonExchangeTicker(t))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
-            .Take(8)
+            .Take(35)
             .ToArray();
 
         var cacheKey = $"news:{(sorted.Length > 0 ? string.Join(',', sorted) : "default")}";
@@ -198,7 +198,7 @@ public sealed partial class NewsAndLogoService
         }
 
         var portfolioSet = new HashSet<string>(sorted, StringComparer.OrdinalIgnoreCase);
-        var portfolioQueryTickers = sorted.Take(3).ToArray();
+        var portfolioQueryTickers = sorted;
 
         var tasks = new List<Task<List<NewsItemDto>>>
         {
@@ -239,7 +239,6 @@ public sealed partial class NewsAndLogoService
 
         var finalItems = merged
             .OrderByDescending(i => DateTimeOffset.TryParse(i.PublishedAt, out var dt) ? dt : DateTimeOffset.MinValue)
-            .Take(28)
             .ToList();
 
         if (finalItems.Count > 0)
