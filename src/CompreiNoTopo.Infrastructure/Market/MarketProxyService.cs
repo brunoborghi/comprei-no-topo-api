@@ -954,18 +954,23 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         return result;
     }
 
-    public async Task<List<ServerCorporateEvent>> GetCorporateEventsAsync(string ticker, string range, CancellationToken ct)
+    public async Task<List<ServerCorporateEvent>> GetCorporateEventsAsync(
+        string ticker,
+        string range,
+        CancellationToken ct,
+        bool bypassCache = false,
+        bool includeOfficialDividends = true)
     {
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
         if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return [];
 
         var cacheKey = $"events:{clean}|{range}";
-        if (_cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null)
+        if (!bypassCache && _cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null)
         {
             return CanonicalizeServerEvents(clean, cached);
         }
 
-        if (_sharedMarketRepository is not null)
+        if (!bypassCache && _sharedMarketRepository is not null)
         {
             var persisted = await _sharedMarketRepository.GetCachedCorporateEventsAsync(clean, TimeSpan.FromHours(24), ct);
             if (persisted is { Count: > 0 })
@@ -986,7 +991,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
 
         var yahooTask = SafeFetchYahooEventsAsync(clean, range, uct);
         var brapiTask = SafeFetchBrapiDetailedQuoteAsync(clean, uct);
-        var b3Task = _b3OfficialService is not null && IsBrazilianExchangeTicker(clean)
+        var b3Task = includeOfficialDividends && _b3OfficialService is not null && IsBrazilianExchangeTicker(clean)
             ? SafeFetchB3OfficialDividendsAsync(clean, uct)
             : Task.FromResult<List<ServerCorporateEvent>>([]);
         await Task.WhenAll(yahooTask, brapiTask, b3Task);
@@ -1092,6 +1097,67 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             .OrderBy(e => e.ExDate, StringComparer.Ordinal)
             .ToList();
     }
+
+    /// <summary>
+    /// True when any cash dividend/JCP is missing the official payment date.
+    /// A sync fallback must not treat that cache as complete.
+    /// </summary>
+    public static bool CashEventsLackPaymentDate(IReadOnlyList<ServerCorporateEvent> events) =>
+        events.Any(e =>
+            (e.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase) ||
+             e.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase)) &&
+            string.IsNullOrWhiteSpace(e.PaymentDate));
+
+    /// <summary>
+    /// Merges a fresh official or upstream series into the stored history.
+    /// Incoming cash events replace the overlapping window; older months already cached stay.
+    /// </summary>
+    public static List<ServerCorporateEvent> MergeOfficialDividendHistory(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> existing,
+        IReadOnlyList<ServerCorporateEvent> incoming)
+    {
+        if (incoming.Count == 0)
+        {
+            return CanonicalizeServerEvents(ticker, existing);
+        }
+
+        DateOnly? cutoff = null;
+        foreach (var ev in incoming)
+        {
+            if (!IsCashKind(ev.Kind)) continue;
+            if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
+            {
+                continue;
+            }
+
+            cutoff = cutoff is null || exDate < cutoff ? exDate : cutoff;
+        }
+
+        var kept = new List<ServerCorporateEvent>();
+        foreach (var ev in existing)
+        {
+            if (!IsCashKind(ev.Kind))
+            {
+                kept.Add(ev);
+                continue;
+            }
+
+            if (cutoff is null ||
+                !DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate) ||
+                exDate < cutoff.Value.AddDays(-3))
+            {
+                kept.Add(ev);
+            }
+        }
+
+        kept.AddRange(incoming);
+        return CanonicalizeServerEvents(ticker, kept);
+    }
+
+    private static bool IsCashKind(string kind) =>
+        kind.Equals("dividend", StringComparison.OrdinalIgnoreCase) ||
+        kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
 
     private static HistoricalDividendEvent? TryMapCashEvent(ServerCorporateEvent ev)
     {
