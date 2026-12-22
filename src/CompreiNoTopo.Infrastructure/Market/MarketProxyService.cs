@@ -177,7 +177,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
     public static string[] ToYahooCandidates(string inputSymbol)
     {
         var upper = inputSymbol.Trim().ToUpperInvariant();
-        if (upper is "IFIX" or "^IFIX" or "IFIX.SA") return ["XFIX11.SA", "IFIX.SA"];
+        if (upper is "IFIX" or "^IFIX" or "IFIX.SA") return ["IFIX.SA", "IFIX"];
         if (CryptoBaseTickers.Contains(upper)) return [$"{upper}-USD", upper];
         if (upper.Contains('.') || upper.StartsWith('^') || upper.Contains('=') || upper.Contains('-')) return [upper];
         if (IsBrazilianExchangeTicker(upper)) return [$"{upper}.SA", upper];
@@ -235,6 +235,29 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                 return;
             }
 
+            var isIfix = clean is "IFIX" or "^IFIX" or "IFIX.SA";
+            if (isIfix)
+            {
+                using var brapiIfix = await FetchBrapiIndexQuoteAsync("IFIX", token);
+                var ifixPrice = brapiIfix is null
+                    ? null
+                    : GetNullableDouble(brapiIfix.RootElement, "regularMarketPrice");
+                if (ifixPrice is >= 500)
+                {
+                    var chg = GetNullableDouble(brapiIfix!.RootElement, "regularMarketChangePercent");
+                    var entry = new LiveQuoteEntry(
+                        clean,
+                        Math.Round(ifixPrice.Value, 4),
+                        chg is not null ? Math.Round(chg.Value, 2) : null,
+                        "BRL",
+                        "brapi",
+                        DateTimeOffset.UtcNow.ToString("O"));
+                    _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
+                    lock (result) result[clean] = entry;
+                    return;
+                }
+            }
+
             foreach (var yahooSym in ToYahooCandidates(clean))
             {
                 using var doc = await FetchYahooChartAsync(yahooSym, "5d", "1d", includeEvents: false, token);
@@ -245,6 +268,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
 
                 var price = GetNullableDouble(meta, "regularMarketPrice");
                 if (price is null || price <= 0) continue;
+                if (isIfix && price < 500) continue;
 
                 var prev = GetNullableDouble(meta, "previousClose")
                     ?? GetNullableDouble(meta, "chartPreviousClose");
@@ -267,6 +291,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                 lock (result) result[clean] = entry;
                 return;
             }
+
+            if (isIfix) return;
 
             // Brapi fallback for B3 tickers
             using var brapi = await FetchBrapiDetailedQuoteAsync(clean, token);
@@ -305,10 +331,17 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             return cached;
         }
 
+        var isIfix = clean is "IFIX" or "^IFIX" or "IFIX.SA";
         foreach (var yahooSym in ToYahooCandidates(clean))
         {
             using var doc = await FetchYahooChartAsync(yahooSym, range, interval, includeEvents: false, ct);
             if (doc is null || !TryGetChartResult0(doc.RootElement, out var res0)) continue;
+            if (isIfix &&
+                res0.TryGetProperty("meta", out var ifixMeta) &&
+                (GetNullableDouble(ifixMeta, "regularMarketPrice") ?? 0) < 500)
+            {
+                continue;
+            }
 
             if (!res0.TryGetProperty("timestamp", out var tsEl) || tsEl.ValueKind != JsonValueKind.Array) continue;
             if (!res0.TryGetProperty("indicators", out var indEl) ||
@@ -347,6 +380,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
 
             if (dedup.Count == 0) continue;
             var bars = dedup.Values.ToList();
+            if (isIfix && bars[^1].Close < 500) continue;
 
             res0.TryGetProperty("meta", out var meta);
             var lastClose = bars[^1].Close;
@@ -380,6 +414,17 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             var ttl = IntradayIntervals.Contains(interval) ? TimeSpan.FromSeconds(12) : TimeSpan.FromSeconds(60);
             _cache.Set(cacheKey, payload, ttl);
             return payload;
+        }
+
+        if (isIfix)
+        {
+            var brapiCandles = await FetchBrapiIndexCandlesAsync(clean, range, interval, ct);
+            if (brapiCandles is not null)
+            {
+                var ttl = IntradayIntervals.Contains(interval) ? TimeSpan.FromSeconds(12) : TimeSpan.FromSeconds(60);
+                _cache.Set(cacheKey, brapiCandles, ttl);
+                return brapiCandles;
+            }
         }
 
         return null;
@@ -694,6 +739,126 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             brapiTokenConfigured = IsBrapiTokenConfigured,
             fetchedAt = DateTimeOffset.UtcNow.ToString("O")
         };
+    }
+
+    private async Task<JsonDocument?> FetchBrapiIndexQuoteAsync(string index, CancellationToken ct)
+    {
+        var token = GetBrapiToken();
+        var client = _httpClientFactory.CreateClient("MarketUpstream");
+        var qs = string.IsNullOrWhiteSpace(token) ? "" : $"?token={Uri.EscapeDataString(token)}";
+        var url = $"https://brapi.dev/api/quote/{Uri.EscapeDataString(index)}{qs}";
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!string.IsNullOrWhiteSpace(token))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var resp = await client.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            if (!doc.RootElement.TryGetProperty("results", out var resArr) ||
+                resArr.ValueKind != JsonValueKind.Array ||
+                resArr.GetArrayLength() == 0)
+                return null;
+            return JsonDocument.Parse(resArr[0].GetRawText());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<CandleResponsePayload?> FetchBrapiIndexCandlesAsync(
+        string symbol,
+        string range,
+        string interval,
+        CancellationToken ct)
+    {
+        var token = GetBrapiToken();
+        var client = _httpClientFactory.CreateClient("MarketUpstream");
+        var historyInterval = IntradayIntervals.Contains(interval) ? "1d" : interval;
+        var qs = new List<string>
+        {
+            $"range={Uri.EscapeDataString(range)}",
+            $"interval={Uri.EscapeDataString(historyInterval)}"
+        };
+        if (!string.IsNullOrWhiteSpace(token))
+            qs.Add($"token={Uri.EscapeDataString(token)}");
+
+        var url = $"https://brapi.dev/api/quote/IFIX?{string.Join('&', qs)}";
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!string.IsNullOrWhiteSpace(token))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var resp = await client.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            if (!doc.RootElement.TryGetProperty("results", out var resArr) ||
+                resArr.ValueKind != JsonValueKind.Array ||
+                resArr.GetArrayLength() == 0)
+                return null;
+
+            var result = resArr[0];
+            if (!result.TryGetProperty("historicalDataPrice", out var hist) ||
+                hist.ValueKind != JsonValueKind.Array)
+                return null;
+
+            var dedup = new SortedDictionary<long, CandleBar>();
+            foreach (var row in hist.EnumerateArray())
+            {
+                var close = GetNullableDouble(row, "close") ?? GetNullableDouble(row, "adjustedClose");
+                if (close is not >= 500) continue;
+                if (!row.TryGetProperty("date", out var dateEl) || dateEl.ValueKind != JsonValueKind.Number)
+                    continue;
+                var ts = dateEl.GetInt64();
+                var open = GetNullableDouble(row, "open") ?? close;
+                var high = GetNullableDouble(row, "high") ?? Math.Max(open.Value, close.Value);
+                var low = GetNullableDouble(row, "low") ?? Math.Min(open.Value, close.Value);
+                var volume = GetNullableDouble(row, "volume");
+                dedup[ts] = new CandleBar(
+                    ts,
+                    Math.Round(open.Value, 4),
+                    Math.Round(high, 4),
+                    Math.Round(low, 4),
+                    Math.Round(close.Value, 4),
+                    volume is >= 0 ? (long)Math.Round(volume.Value) : 0L);
+            }
+
+            if (dedup.Count == 0) return null;
+            var bars = dedup.Values.ToList();
+            var lastClose = bars[^1].Close;
+            var regularMarketPrice = GetNullableDouble(result, "regularMarketPrice") is >= 500 and var rmp
+                ? Math.Round(rmp, 4)
+                : lastClose;
+            var previousClose = GetNullableDouble(result, "regularMarketPreviousClose")
+                ?? (bars.Count >= 2 ? bars[^2].Close : lastClose);
+            double? changePct = previousClose > 0
+                ? Math.Round(((regularMarketPrice - previousClose) / previousClose) * 100d, 2)
+                : GetNullableDouble(result, "regularMarketChangePercent");
+
+            return new CandleResponsePayload(
+                symbol,
+                "IFIX",
+                GetString(result, "longName") ?? GetString(result, "shortName") ?? "IFIX",
+                "B3",
+                "BRL",
+                regularMarketPrice,
+                previousClose,
+                changePct,
+                GetNullableDouble(result, "regularMarketDayHigh"),
+                GetNullableDouble(result, "regularMarketDayLow"),
+                range,
+                historyInterval,
+                false,
+                bars,
+                DateTimeOffset.UtcNow.ToString("O"));
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task<JsonDocument?> FetchBrapiDetailedQuoteAsync(string ticker, CancellationToken ct)
