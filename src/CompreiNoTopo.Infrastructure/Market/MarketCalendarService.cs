@@ -45,43 +45,63 @@ public sealed class MarketCalendarService
     {
         var start = ParseDate(from) ?? DateOnly.FromDateTime(DateTime.UtcNow.Date.AddMonths(-1));
         var end = ParseDate(to) ?? DateOnly.FromDateTime(DateTime.UtcNow.Date.AddMonths(3));
-        var tickerList = (tickers ?? string.Empty)
+        var requested = (tickers ?? string.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(t => t.ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase))
             .Where(t => MarketProxyService.IsSafeSymbol(t) && !MarketProxyService.IsNonExchangeTicker(t))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(35)
             .ToArray();
-        if (tickerList.Length == 0)
-        {
-            tickerList = [.. _ddm.GetDumpEventTickers().Take(35)];
-        }
-        else
-        {
-            tickerList = [.. tickerList
+        var tickerList = requested.Length == 0
+            ? _ddm.GetDumpEventTickers().Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            : requested
                 .Concat(_ddm.GetDumpEventTickers())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(35)];
+                .ToArray();
+
+        var cacheKey = $"calendar:{start:yyyy-MM-dd}:{end:yyyy-MM-dd}:{string.Join(',', tickerList)}:{category}";
+        if (_cache.TryGetValue<List<MarketCalendarItemDto>>(cacheKey, out var cachedItems) && cachedItems is not null)
+        {
+            var (cachedPage, cachedLimit) = MarketFeedPaging.Normalize(page, limit);
+            return new
+            {
+                items = MarketFeedPaging.Slice(cachedItems, cachedPage, cachedLimit),
+                page = cachedPage,
+                limit = cachedLimit,
+                total = cachedItems.Count,
+                from = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                to = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                fetchedAt = DateTimeOffset.UtcNow.ToString("O")
+            };
         }
 
         var items = new List<MarketCalendarItemDto>();
         items.AddRange(await LoadCopomEventsAsync(ct));
 
-        foreach (var ticker in tickerList)
+        var bag = new System.Collections.Concurrent.ConcurrentBag<MarketCalendarItemDto>();
+        await Parallel.ForEachAsync(tickerList, new ParallelOptions
         {
-            var remote = await _market.GetCorporateEventsAsync(ticker, "1y", ct);
+            MaxDegreeOfParallelism = 6,
+            CancellationToken = ct
+        }, async (ticker, token) =>
+        {
+            var remote = await _market.GetCorporateEventsAsync(ticker, "1y", token);
             var dump = _ddm.GetCorporateEventsForTicker(ticker);
             foreach (var ev in remote.Concat(dump))
             {
-                var date = string.IsNullOrWhiteSpace(ev.PaymentDate) ? ev.ExDate : ev.PaymentDate!;
-                items.Add(new MarketCalendarItemDto(
+                var rawDate = string.IsNullOrWhiteSpace(ev.PaymentDate) ? ev.ExDate : ev.PaymentDate!;
+                var date = NormalizeEventDate(rawDate);
+                if (date is null) continue;
+                var label = string.IsNullOrWhiteSpace(ev.Label) ? $"{ev.Kind} {ticker}" : ev.Label;
+                label = label.Replace("Dividend", "Dividendo", StringComparison.OrdinalIgnoreCase);
+                bag.Add(new MarketCalendarItemDto(
                     ev.Id,
                     date,
-                    string.IsNullOrWhiteSpace(ev.Label) ? $"{ev.Kind} {ticker}" : ev.Label,
+                    label,
                     MapCategory(ev.Kind),
                     ticker));
             }
-        }
+        });
+        items.AddRange(bag);
 
         var filtered = items
             .Where(item =>
@@ -98,6 +118,8 @@ public sealed class MarketCalendarService
             .Select(g => g.First())
             .OrderBy(item => item.Date, StringComparer.Ordinal)
             .ToList();
+
+        _cache.Set(cacheKey, filtered, CacheTtl);
 
         var (safePage, safeLimit) = MarketFeedPaging.Normalize(page, limit);
         return new
@@ -193,4 +215,14 @@ public sealed class MarketCalendarService
 
     private static DateOnly? ParseDate(string? raw) =>
         DateOnly.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null;
+
+    private static string? NormalizeEventDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (DateOnly.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dto))
+            return DateOnly.FromDateTime(dto.UtcDateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return null;
+    }
 }
