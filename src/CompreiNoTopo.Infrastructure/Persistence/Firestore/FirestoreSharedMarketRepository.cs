@@ -1,6 +1,7 @@
 using Google.Cloud.Firestore;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.Services;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 
@@ -157,51 +158,45 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         TimeSpan maxAge,
         CancellationToken ct)
     {
+        var document = await GetCorporateEventsCacheDocumentAsync(ticker, ct);
+        if (document is null) return null;
+        if (CorporateEventsCachePolicy.IsExpired(document.UpdatedAt, maxAge, DateTimeOffset.UtcNow))
+        {
+            return null;
+        }
+
+        return document.Events.Count > 0 ? document.Events.ToList() : null;
+    }
+
+    public async Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(
+        string ticker,
+        CancellationToken ct)
+    {
         if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return null;
         try
         {
             var db = factory.GetRequiredDb();
+            var clean = ticker.Trim().ToUpperInvariant();
             var doc = await CorporateEventsCollection(db)
-                .Document(PortfolioConsolidationEngine.SanitizeDocId(ticker.Trim().ToUpperInvariant()))
+                .Document(PortfolioConsolidationEngine.SanitizeDocId(clean))
                 .GetSnapshotAsync(ct);
             if (!doc.Exists) return null;
 
             var data = doc.ToDictionary();
+            var events = ParseCorporateEvents(clean, data);
+            string? updatedAt = null;
             if (data.TryGetValue("updatedAt", out var tsObj) && tsObj is Timestamp ts)
             {
-                if (DateTimeOffset.UtcNow - ts.ToDateTimeOffset() > maxAge)
-                    return null;
+                updatedAt = ts.ToDateTimeOffset().ToString("O");
             }
 
-            if (!data.TryGetValue("events", out var rawList) || rawList is not IEnumerable<object> items)
-                return null;
-
-            var list = new List<ServerCorporateEvent>();
-            foreach (var item in items)
-            {
-                if (item is not Dictionary<string, object> m) continue;
-                var id = m.TryGetValue("id", out var idv) ? idv?.ToString() ?? string.Empty : string.Empty;
-                var tk = m.TryGetValue("ticker", out var tkv) ? tkv?.ToString() ?? ticker : ticker;
-                var kind = m.TryGetValue("kind", out var kv) ? kv?.ToString() ?? "dividend" : "dividend";
-                var exDate = m.TryGetValue("exDate", out var ev) ? ev?.ToString() ?? string.Empty : string.Empty;
-                if (string.IsNullOrWhiteSpace(exDate)) continue;
-
-                list.Add(new ServerCorporateEvent(
-                    Id: string.IsNullOrWhiteSpace(id) ? $"{tk}_{kind}_{exDate}" : id,
-                    Ticker: tk,
-                    Kind: kind,
-                    ExDate: exDate,
-                    PaymentDate: m.TryGetValue("paymentDate", out var pv) ? pv?.ToString() : null,
-                    AmountPerShare: TryConvertDouble(m, "amountPerShare"),
-                    Numerator: TryConvertDouble(m, "numerator"),
-                    Denominator: TryConvertDouble(m, "denominator"),
-                    SplitRatio: m.TryGetValue("splitRatio", out var rv) ? rv?.ToString() : null,
-                    Currency: m.TryGetValue("currency", out var cv) ? cv?.ToString() ?? "BRL" : "BRL",
-                    Source: m.TryGetValue("source", out var sv) ? sv?.ToString() ?? "firestore_cache" : "firestore_cache",
-                    Label: m.TryGetValue("label", out var lv) ? lv?.ToString() ?? "Provento" : "Provento"));
-            }
-
-            return list;
+            return new CorporateEventsCacheDocument(
+                Ticker: clean,
+                Events: events,
+                UpdatedAt: updatedAt,
+                ChosenSource: data.TryGetValue("chosenSource", out var cs) ? cs?.ToString() : null,
+                ChosenBy: data.TryGetValue("chosenBy", out var cb) ? cb?.ToString() : null,
+                ChosenAt: data.TryGetValue("chosenAt", out var ca) ? ca?.ToString() : null);
         }
         catch
         {
@@ -209,10 +204,17 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         }
     }
 
+    public Task SaveCachedCorporateEventsAsync(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> events,
+        CancellationToken ct) =>
+        SaveCachedCorporateEventsAsync(ticker, events, ct, meta: null);
+
     public async Task SaveCachedCorporateEventsAsync(
         string ticker,
         IReadOnlyList<ServerCorporateEvent> events,
-        CancellationToken ct)
+        CancellationToken ct,
+        CorporateEventsCacheWriteMeta? meta)
     {
         if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return;
         try
@@ -240,18 +242,115 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 return d;
             }).ToList();
 
-            await docRef.SetAsync(new Dictionary<string, object>
+            var payload = new Dictionary<string, object>
             {
                 ["ticker"] = clean,
                 ["eventsCount"] = serialized.Count,
                 ["events"] = serialized,
                 ["updatedAt"] = FieldValue.ServerTimestamp
-            }, SetOptions.MergeAll, ct);
+            };
+            if (meta is not null)
+            {
+                payload["chosenSource"] = meta.ChosenSource ?? string.Empty;
+                payload["chosenBy"] = meta.ChosenBy ?? string.Empty;
+                payload["chosenAt"] = meta.ChosenAt ?? string.Empty;
+            }
+
+            await docRef.SetAsync(payload, SetOptions.MergeAll, ct);
         }
         catch
         {
             // Non-blocking cache write
         }
+    }
+
+    public async Task ReplaceCorporateEventsCacheDocumentAsync(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> events,
+        CorporateEventsCacheWriteMeta? meta,
+        CancellationToken ct)
+    {
+        if (!IsConfigured)
+        {
+            throw new FirestoreUnavailableException("Firestore compartilhado indisponível para gravar o cache de proventos.");
+        }
+
+        if (string.IsNullOrWhiteSpace(ticker))
+        {
+            throw new ArgumentException("Ticker obrigatório.", nameof(ticker));
+        }
+
+        var db = factory.GetRequiredDb();
+        var clean = ticker.Trim().ToUpperInvariant();
+        var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
+        var serialized = events.Select(e =>
+        {
+            var d = new Dictionary<string, object>
+            {
+                ["id"] = e.Id,
+                ["ticker"] = e.Ticker,
+                ["kind"] = e.Kind,
+                ["exDate"] = e.ExDate,
+                ["currency"] = e.Currency,
+                ["source"] = e.Source,
+                ["label"] = e.Label
+            };
+            if (!string.IsNullOrWhiteSpace(e.PaymentDate)) d["paymentDate"] = e.PaymentDate;
+            if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
+            if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
+            if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
+            if (!string.IsNullOrWhiteSpace(e.SplitRatio)) d["splitRatio"] = e.SplitRatio;
+            return d;
+        }).ToList();
+
+        var payload = new Dictionary<string, object>
+        {
+            ["ticker"] = clean,
+            ["eventsCount"] = serialized.Count,
+            ["events"] = serialized,
+            ["updatedAt"] = FieldValue.ServerTimestamp
+        };
+        if (meta is not null)
+        {
+            payload["chosenSource"] = meta.ChosenSource ?? string.Empty;
+            payload["chosenBy"] = meta.ChosenBy ?? string.Empty;
+            payload["chosenAt"] = meta.ChosenAt ?? string.Empty;
+        }
+
+        await docRef.SetAsync(payload, SetOptions.MergeAll, ct);
+    }
+
+    private static List<ServerCorporateEvent> ParseCorporateEvents(string ticker, Dictionary<string, object> data)
+    {
+        if (!data.TryGetValue("events", out var rawList) || rawList is not IEnumerable<object> items)
+            return [];
+
+        var list = new List<ServerCorporateEvent>();
+        foreach (var item in items)
+        {
+            if (item is not Dictionary<string, object> m) continue;
+            var id = m.TryGetValue("id", out var idv) ? idv?.ToString() ?? string.Empty : string.Empty;
+            var tk = m.TryGetValue("ticker", out var tkv) ? tkv?.ToString() ?? ticker : ticker;
+            var kind = m.TryGetValue("kind", out var kv) ? kv?.ToString() ?? "dividend" : "dividend";
+            var exDate = m.TryGetValue("exDate", out var ev) ? ev?.ToString() ?? string.Empty : string.Empty;
+            if (string.IsNullOrWhiteSpace(exDate)) continue;
+
+            list.Add(new ServerCorporateEvent(
+                Id: string.IsNullOrWhiteSpace(id) ? $"{tk}_{kind}_{exDate}" : id,
+                Ticker: tk,
+                Kind: kind,
+                ExDate: exDate,
+                PaymentDate: m.TryGetValue("paymentDate", out var pv) ? pv?.ToString() : null,
+                AmountPerShare: TryConvertDouble(m, "amountPerShare"),
+                Numerator: TryConvertDouble(m, "numerator"),
+                Denominator: TryConvertDouble(m, "denominator"),
+                SplitRatio: m.TryGetValue("splitRatio", out var rv) ? rv?.ToString() : null,
+                Currency: m.TryGetValue("currency", out var cv) ? cv?.ToString() ?? "BRL" : "BRL",
+                Source: m.TryGetValue("source", out var sv) ? sv?.ToString() ?? "firestore_cache" : "firestore_cache",
+                Label: m.TryGetValue("label", out var lv) ? lv?.ToString() ?? "Provento" : "Provento"));
+        }
+
+        return list;
     }
 
     private static double? TryConvertDouble(Dictionary<string, object> m, string key)

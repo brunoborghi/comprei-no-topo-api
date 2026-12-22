@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Market;
 
@@ -20,10 +21,17 @@ public sealed partial class CvmFiiDividendsService(IHttpClientFactory httpClient
     [GeneratedRegex(@"^BR([A-Z0-9]{4})CTF", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
     private static partial Regex FiiIsinRegex();
 
+    public Task<Dictionary<string, List<ServerCorporateEvent>>> FetchYearFiiDividendsAsync(
+        int year,
+        IReadOnlySet<string>? filterTickers,
+        CancellationToken ct) =>
+        FetchYearFiiDividendsAsync(year, filterTickers, ct, throwOnError: false);
+
     public async Task<Dictionary<string, List<ServerCorporateEvent>>> FetchYearFiiDividendsAsync(
         int year,
         IReadOnlySet<string>? filterTickers,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool throwOnError)
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"cvm_fii_{year}_{Guid.NewGuid():N}.zip");
         try
@@ -34,7 +42,15 @@ public sealed partial class CvmFiiDividendsService(IHttpClientFactory httpClient
 
             var url = string.Format(CultureInfo.InvariantCulture, CvmInfMensalUrl, year);
             using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            if (!resp.IsSuccessStatusCode) return new(StringComparer.OrdinalIgnoreCase);
+            if (!resp.IsSuccessStatusCode)
+            {
+                if (throwOnError)
+                {
+                    throw new HttpRequestException($"CVM HTTP {(int)resp.StatusCode} para {year}.");
+                }
+
+                return new(StringComparer.OrdinalIgnoreCase);
+            }
 
             await using (var fs = File.Create(tmp))
             {
@@ -54,7 +70,7 @@ public sealed partial class CvmFiiDividendsService(IHttpClientFactory httpClient
 
             return ParseCvmFiiStreams(geralReader, compReader, apReader, filterTickers);
         }
-        catch
+        catch (Exception ex) when (!throwOnError && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {
             return new(StringComparer.OrdinalIgnoreCase);
         }
@@ -62,6 +78,76 @@ public sealed partial class CvmFiiDividendsService(IHttpClientFactory httpClient
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
         }
+    }
+
+    public async Task<DividendSourceProbeResult> ProbeListedFiiDividendsAsync(
+        string ticker,
+        CancellationToken ct)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var clean = ticker.Trim().ToUpperInvariant();
+        if (!CorporateDividendCanonicalizer.LooksLikeListedFiiTicker(clean))
+        {
+            return B3OfficialMarketDataService.BuildProbe(
+                "cvm",
+                "not_applicable",
+                started,
+                [],
+                null,
+                applicable: false,
+                note: "CVM só para FII listado.");
+        }
+
+        var filter = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { clean };
+        var events = new List<ServerCorporateEvent>();
+        var year = DateTime.UtcNow.Year;
+        string? lastError = null;
+        var anyYearOk = false;
+        for (var y = year - 2; y <= year; y++)
+        {
+            try
+            {
+                var yearMap = await FetchYearFiiDividendsAsync(y, filter, ct, throwOnError: true);
+                anyYearOk = true;
+                if (yearMap.TryGetValue(clean, out var yearEvents))
+                {
+                    events.AddRange(yearEvents);
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return B3OfficialMarketDataService.BuildProbe("cvm", "timeout", started, [], "Timeout ao ler a CVM.");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                lastError = ex.Message;
+            }
+        }
+
+        var ordered = events
+            .GroupBy(e => e.Id, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .OrderBy(e => e.ExDate, StringComparer.Ordinal)
+            .ToList();
+        if (ordered.Count == 0)
+        {
+            var status = anyYearOk ? "empty" : "error";
+            return B3OfficialMarketDataService.BuildProbe(
+                "cvm",
+                status,
+                started,
+                [],
+                lastError ?? "CVM sem rendimentos para o FII.",
+                note: "Datas CVM são aproximadas (fim do mês / dia 15).");
+        }
+
+        return B3OfficialMarketDataService.BuildProbe(
+            "cvm",
+            "ok",
+            started,
+            ordered,
+            null,
+            note: "Datas CVM são aproximadas (fim do mês / dia 15).");
     }
 
     public static Dictionary<string, List<ServerCorporateEvent>> ParseCvmFiiStreams(

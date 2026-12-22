@@ -63,6 +63,55 @@ public sealed record ServerCorporateEvent(
     string Source,
     string Label);
 
+public sealed record CorporateEventsCacheDocument(
+    string Ticker,
+    IReadOnlyList<ServerCorporateEvent> Events,
+    string? UpdatedAt,
+    string? ChosenSource,
+    string? ChosenBy,
+    string? ChosenAt);
+
+public sealed record CorporateEventsCacheWriteMeta(
+    string? ChosenSource,
+    string? ChosenBy,
+    string? ChosenAt);
+
+public sealed record DividendSourceProbeResult(
+    string Source,
+    string Status,
+    int ElapsedMs,
+    int EventCount,
+    double PaymentDateCoveragePct,
+    string? FirstExDate,
+    string? LastExDate,
+    string? Error,
+    IReadOnlyList<ServerCorporateEvent> Events,
+    bool Applicable = true,
+    string? Note = null);
+
+public sealed record DividendSourceDiagnosisPayload(
+    string Ticker,
+    IReadOnlyList<DividendSourceProbeResult> Sources,
+    DividendSourceProbeResult Dump,
+    CorporateEventsCacheDocument? Cache);
+
+public sealed record DividendReconciliationPreview(
+    string Ticker,
+    string ChosenSource,
+    string WindowStart,
+    string WindowEnd,
+    IReadOnlyList<ServerCorporateEvent> ProposedEvents,
+    IReadOnlyList<ServerCorporateEvent> KeptEvents,
+    IReadOnlyList<ServerCorporateEvent> RemovedEvents,
+    IReadOnlyList<ServerCorporateEvent> UnreplacedExits,
+    bool ExceedsEventCap,
+    int ProposedCount);
+
+public sealed record DividendReconciliationConfirmResult(
+    DividendReconciliationPreview Preview,
+    CorporateEventsCacheDocument Cache,
+    bool MemoryInvalidated);
+
 public sealed record DynamicAssetFundamentals(
     double? Pl,
     double? Pvp,

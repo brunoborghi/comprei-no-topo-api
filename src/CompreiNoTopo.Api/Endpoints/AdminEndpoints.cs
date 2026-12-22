@@ -213,6 +213,67 @@ public static class AdminEndpoints
             });
         });
 
+        adminGroup.MapGet("/market/dividends/{ticker}/sources", async (
+            string ticker,
+            IDividendSourceReconciliationService reconciliation,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var payload = await reconciliation.DiagnoseAsync(ticker, ct);
+                return Results.Ok(payload);
+            }
+            catch (DividendReconciliationException ex)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
+            }
+        });
+
+        adminGroup.MapPost("/market/dividends/{ticker}/preview", async (
+            string ticker,
+            DividendReconciliationRequest body,
+            IDividendSourceReconciliationService reconciliation,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var preview = await reconciliation.PreviewAsync(ticker, body.ChosenSource, ct);
+                return Results.Ok(preview);
+            }
+            catch (DividendReconciliationException ex)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
+            }
+        });
+
+        adminGroup.MapPost("/market/dividends/{ticker}/confirm", async (
+            string ticker,
+            DividendReconciliationRequest body,
+            ClaimsPrincipal user,
+            IDividendSourceReconciliationService reconciliation,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email");
+                var result = await reconciliation.ConfirmAsync(
+                    ticker,
+                    body.ChosenSource,
+                    adminEmail,
+                    body.AcceptEventCap,
+                    ct);
+                return Results.Ok(result);
+            }
+            catch (DividendReconciliationException ex)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
+            }
+            catch (FirestoreUnavailableException ex)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
         // Sincronização oficial gratuita (BCB PTAX + B3 COTAHIST + Proventos oficiais B3)
         // Aceita AdminInvestor (JWT) OU header X-Sync-Secret igual a MARKET_SYNC_SECRET (para cron GitHub Actions).
         app.MapPost("/api/v1/admin/market/sync-official", async (
@@ -222,6 +283,7 @@ public static class AdminEndpoints
             B3OfficialMarketDataService b3Service,
             CvmFiiDividendsService cvmFiiService,
             MarketProxyService marketProxy,
+            IOfficialDividendCacheSyncService dividendSync,
             ISharedMarketRepository sharedRepo,
             FirestoreDbFactory firestoreFactory,
             CancellationToken ct) =>
@@ -346,39 +408,8 @@ public static class AdminEndpoints
                     await sem.WaitAsync(ct);
                     try
                     {
-                        var existing = sharedRepo.IsConfigured
-                            ? await sharedRepo.GetCachedCorporateEventsAsync(ticker, TimeSpan.FromDays(3650), ct) ?? []
-                            : [];
-                        var events = MarketProxyService.IsBrazilianExchangeTicker(ticker)
-                            ? await b3Service.FetchOfficialDividendsAsync(ticker, ct, TimeSpan.FromSeconds(12))
-                            : [];
-                        if (events.Count > 0 && sharedRepo.IsConfigured)
-                        {
-                            var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, events);
-                            await sharedRepo.SaveCachedCorporateEventsAsync(ticker, merged, ct);
-                            Interlocked.Increment(ref dividendsTickersSynced);
-                        }
-                        else if (existing.Count == 0 || MarketProxyService.CashEventsLackPaymentDate(existing))
-                        {
-                            // Do not reuse a 24h cache whose cash events have no paymentDate.
-                            // B3 already failed for this ticker, so refresh Yahoo/Brapi/CVM only.
-                            var warmed = await marketProxy.GetCorporateEventsAsync(
-                                ticker,
-                                "10y",
-                                ct,
-                                bypassCache: true,
-                                includeOfficialDividends: false);
-                            var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, warmed);
-                            if (sharedRepo.IsConfigured && merged.Count > 0)
-                            {
-                                await sharedRepo.SaveCachedCorporateEventsAsync(ticker, merged, ct);
-                            }
-                            if (merged.Count > 0) Interlocked.Increment(ref dividendsTickersSynced);
-                        }
-                        else
-                        {
-                            Interlocked.Increment(ref dividendsTickersSynced);
-                        }
+                        var synced = await dividendSync.SyncTickerAsync(ticker, ct);
+                        if (synced) Interlocked.Increment(ref dividendsTickersSynced);
                     }
                     catch
                     {
@@ -412,6 +443,11 @@ public static class AdminEndpoints
 
                 foreach (var (ticker, cvmEvents) in cvmMergedByTicker)
                 {
+                    if (await dividendSync.HasAdminChoiceAsync(ticker, ct))
+                    {
+                        continue;
+                    }
+
                     var existing = await sharedRepo.GetCachedCorporateEventsAsync(ticker, TimeSpan.FromDays(3650), ct) ?? [];
                     // Keep non-CVM events intact, and only add CVM dividend for months that do NOT already have a dividend
                     var nonCvm = existing.Where(e => !e.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -528,3 +564,7 @@ public sealed record SyncOfficialMarketDataRequest(
     bool? IncludePortfolioTickers = null,
     bool SyncCvmFii = true,
     bool SyncUsCloses = true);
+
+public sealed record DividendReconciliationRequest(
+    string ChosenSource,
+    bool AcceptEventCap = false);

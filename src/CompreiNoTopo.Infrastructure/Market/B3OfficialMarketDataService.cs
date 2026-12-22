@@ -383,4 +383,82 @@ public sealed partial class B3OfficialMarketDataService(
             return [];
         }
     }
+
+    public async Task<DividendSourceProbeResult> ProbeOfficialDividendsAsync(
+        string ticker,
+        CancellationToken ct,
+        TimeSpan? timeout = null)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var clean = ticker.Trim().ToUpperInvariant();
+        var radical = ExtractIssuerRadical(clean);
+        if (radical is null)
+        {
+            return BuildProbe("b3", "not_applicable", started, [], "Ticker sem radical B3.");
+        }
+
+        try
+        {
+            var isFii = IsFiiTicker(clean);
+            var payload = isFii
+                ? JsonSerializer.Serialize(new { identifierFund = radical, typeFund = 7, cnpj = "" })
+                : JsonSerializer.Serialize(new { issuingCompany = radical, language = "pt-br" });
+            var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload));
+            var url = string.Format(CultureInfo.InvariantCulture, isFii ? FundSupplementUrl : CompanySupplementUrl, b64);
+
+            var client = httpClientFactory.CreateClient("B3OfficialUpstream");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(timeout ?? TimeSpan.FromSeconds(12));
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36");
+            req.Headers.Accept.ParseAdd("application/json");
+            using var resp = await client.SendAsync(req, cts.Token);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return BuildProbe("b3", "http_error", started, [], $"HTTP {(int)resp.StatusCode}");
+            }
+
+            var json = await resp.Content.ReadAsStringAsync(cts.Token);
+            var events = isFii ? ParseFundDividendsJson(clean, json) : ParseCompanyDividendsJson(clean, json);
+            return BuildProbe("b3", events.Count == 0 ? "empty" : "ok", started, events, events.Count == 0 ? "Nenhum provento parseado." : null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return BuildProbe("b3", "timeout", started, [], "Timeout ao ler a B3.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex, "B3 dividend probe for {Ticker} failed.", clean);
+            return BuildProbe("b3", "error", started, [], ex.Message);
+        }
+    }
+
+    public static DividendSourceProbeResult BuildProbe(
+        string source,
+        string status,
+        DateTimeOffset started,
+        IReadOnlyList<ServerCorporateEvent> events,
+        string? error,
+        bool applicable = true,
+        string? note = null)
+    {
+        var cash = events.Where(e =>
+            e.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase) ||
+            e.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase)).ToList();
+        var withPay = cash.Count(e => !string.IsNullOrWhiteSpace(e.PaymentDate));
+        var coverage = cash.Count == 0 ? 0d : Math.Round(100d * withPay / cash.Count, 1);
+        var dates = events.Select(e => e.ExDate).Where(d => d.Length >= 10).OrderBy(d => d, StringComparer.Ordinal).ToList();
+        return new DividendSourceProbeResult(
+            Source: source,
+            Status: status,
+            ElapsedMs: (int)Math.Max(0, (DateTimeOffset.UtcNow - started).TotalMilliseconds),
+            EventCount: events.Count,
+            PaymentDateCoveragePct: coverage,
+            FirstExDate: dates.FirstOrDefault(),
+            LastExDate: dates.LastOrDefault(),
+            Error: error,
+            Events: events,
+            Applicable: applicable,
+            Note: note);
+    }
 }

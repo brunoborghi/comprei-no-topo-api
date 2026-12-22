@@ -1222,6 +1222,106 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         return list;
     }
 
+    public void InvalidateCorporateEventsMemoryCache(string ticker)
+    {
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        foreach (var range in AllowedEventRanges)
+        {
+            _cache.Remove($"events:{clean}|{range}");
+        }
+    }
+
+    public async Task<DividendSourceProbeResult> ProbeYahooDividendsAsync(string ticker, CancellationToken ct)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            var fetched = await FetchYahooEventsAndMetaAsync(clean, "10y", cts.Token);
+            var events = fetched.Events;
+            var status = events.Count == 0 ? "empty" : "ok";
+            return B3OfficialMarketDataService.BuildProbe("yahoo", status, started, events, events.Count == 0 ? "Yahoo sem eventos." : null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return B3OfficialMarketDataService.BuildProbe("yahoo", "timeout", started, [], "Timeout ao ler o Yahoo.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return B3OfficialMarketDataService.BuildProbe("yahoo", "error", started, [], ex.Message);
+        }
+    }
+
+    public async Task<DividendSourceProbeResult> ProbeBrapiDividendsAsync(string ticker, CancellationToken ct)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            using var doc = await FetchBrapiDetailedQuoteAsync(clean, cts.Token);
+            if (doc is null)
+            {
+                return B3OfficialMarketDataService.BuildProbe("brapi", "empty", started, [], "Brapi sem payload.");
+            }
+
+            var events = ParseBrapiCashDividends(clean, doc);
+            return B3OfficialMarketDataService.BuildProbe("brapi", events.Count == 0 ? "empty" : "ok", started, events, events.Count == 0 ? "Brapi sem proventos." : null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return B3OfficialMarketDataService.BuildProbe("brapi", "timeout", started, [], "Timeout ao ler a Brapi.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return B3OfficialMarketDataService.BuildProbe("brapi", "error", started, [], ex.Message);
+        }
+    }
+
+    private static List<ServerCorporateEvent> ParseBrapiCashDividends(string clean, JsonDocument brapiDoc)
+    {
+        var events = new List<ServerCorporateEvent>();
+        if (!brapiDoc.RootElement.TryGetProperty("dividendsData", out var divData) ||
+            !divData.TryGetProperty("cashDividends", out var cashDivs) ||
+            cashDivs.ValueKind != JsonValueKind.Array)
+        {
+            return events;
+        }
+
+        foreach (var cd in cashDivs.EnumerateArray())
+        {
+            var rate = GetNullableDouble(cd, "rate");
+            var exRaw = GetString(cd, "lastDatePrior") ?? GetString(cd, "paymentDate");
+            if (rate is not > 0 || string.IsNullOrWhiteSpace(exRaw) || exRaw.Length < 10) continue;
+
+            var exDate = exRaw[..10];
+            var payRaw = GetString(cd, "paymentDate");
+            var payDate = !string.IsNullOrWhiteSpace(payRaw) && payRaw.Length >= 10 ? payRaw[..10] : null;
+            var labelRaw = GetString(cd, "label") ?? "";
+            var upperLabel = labelRaw.ToUpperInvariant();
+            var kind = upperLabel.Contains("JCP") || upperLabel.Contains("JRS") ? "jcp" : "dividend";
+            var amtKey = Math.Round(rate.Value, 4).ToString("F4", CultureInfo.InvariantCulture);
+            events.Add(new ServerCorporateEvent(
+                $"{clean}_{kind}_{exDate}_{amtKey}",
+                clean,
+                kind,
+                exDate,
+                payDate,
+                Math.Round(rate.Value, 6),
+                null,
+                null,
+                null,
+                "BRL",
+                "brapi",
+                string.IsNullOrWhiteSpace(labelRaw) ? (kind == "jcp" ? "JCP" : "Dividendo") : labelRaw));
+        }
+
+        return events;
+    }
+
     /// <summary>
     /// Collapses duplicate cash dividends from B3/Yahoo/Brapi/CVM. Splits and bonuses pass through.
     /// </summary>

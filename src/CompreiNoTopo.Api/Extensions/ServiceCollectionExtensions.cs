@@ -25,6 +25,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<B3OfficialMarketDataService>();
         services.AddSingleton<CvmFiiDividendsService>();
         services.AddSingleton<MarketProxyService>();
+        services.AddSingleton<IDividendMarketProbe, DividendMarketProbe>();
+        services.AddSingleton<IDividendSourceReconciliationService, DividendSourceReconciliationService>();
+        services.AddSingleton<IOfficialDividendCacheSyncService, OfficialDividendCacheSyncService>();
         services.AddSingleton<ILiveQuoteProvider>(sp => sp.GetRequiredService<MarketProxyService>());
         services.AddSingleton<NewsAndLogoService>();
         services.AddSingleton<MarketCalendarService>();
