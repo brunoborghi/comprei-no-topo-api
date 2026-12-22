@@ -103,6 +103,8 @@ public sealed partial class DadosDeMercadoService
         return _dumpEvents.TryGetValue(clean, out var list) ? [.. list] : [];
     }
 
+    public IReadOnlyCollection<string> GetDumpEventTickers() => [.. _dumpEvents.Keys];
+
     public async Task<MacroSnapshotPayload> GetMacroAsync(CancellationToken ct)
     {
         if (_dumpMacro is not null) return _dumpMacro;

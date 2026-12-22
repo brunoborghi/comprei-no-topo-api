@@ -27,6 +27,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<MarketProxyService>();
         services.AddSingleton<ILiveQuoteProvider>(sp => sp.GetRequiredService<MarketProxyService>());
         services.AddSingleton<NewsAndLogoService>();
+        services.AddSingleton<MarketCalendarService>();
         services.AddSingleton<GeminiAiService>();
         services.AddSingleton<DadosDeMercadoService>();
         services.AddSingleton<ITreasuryPriceProvider, TreasuryPriceService>();
@@ -64,6 +65,13 @@ public static class ServiceCollectionExtensions
         {
             client.Timeout = TimeSpan.FromSeconds(6);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo-DotNet10/3.0");
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        });
+
+        services.AddHttpClient("BcbCalendarUpstream", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(8);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         });
 
