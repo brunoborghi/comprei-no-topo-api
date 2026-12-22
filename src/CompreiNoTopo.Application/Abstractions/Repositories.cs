@@ -78,6 +78,20 @@ public interface ISharedMarketRepository
     Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct);
     Task<List<ServerCorporateEvent>?> GetCachedCorporateEventsAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
     Task SaveCachedCorporateEventsAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, CancellationToken ct);
+    Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(string ticker, CancellationToken ct) =>
+        Task.FromResult<CorporateEventsCacheDocument?>(null);
+    Task SaveCachedCorporateEventsAsync(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> events,
+        CancellationToken ct,
+        CorporateEventsCacheWriteMeta? meta) =>
+        SaveCachedCorporateEventsAsync(ticker, events, ct);
+    Task ReplaceCorporateEventsCacheDocumentAsync(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> events,
+        CorporateEventsCacheWriteMeta? meta,
+        CancellationToken ct) =>
+        SaveCachedCorporateEventsAsync(ticker, events, ct, meta);
     Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, double>?>(null);
     Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct) =>
