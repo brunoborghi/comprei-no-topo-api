@@ -166,7 +166,14 @@ public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpC
             foreach (var item in arr.EnumerateArray())
             {
                 var typeStock = ReadString(item, "typeStock");
-                if (!string.IsNullOrWhiteSpace(typeStock) && !ShareClassMatches(typeStock, suffix)) continue;
+                if (!string.IsNullOrWhiteSpace(typeStock))
+                {
+                    if (!ShareClassMatches(typeStock, suffix)) continue;
+                }
+                else if (!IsinMatchesShareClass(ReadString(item, "isinCode") ?? ReadString(item, "assetIssued"), suffix))
+                {
+                    continue;
+                }
 
                 var amount = ReadDecimal(item, "valueCash") ?? ReadDecimal(item, "rate");
                 var exDate = ReadDate(item, "lastDatePriorEx") ?? ReadDate(item, "lastDatePrior");
@@ -193,6 +200,32 @@ public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpC
         };
     }
 
+    /// <summary>
+    /// Live B3 company supplements omit `typeStock` and identify the share class in the ISIN
+    /// (`NOR` ordinary, `NPR` preferred). Unknown ISINs stay eligible.
+    /// </summary>
+    private static bool IsinMatchesShareClass(string? isin, string numericSuffix)
+    {
+        if (string.IsNullOrWhiteSpace(isin)) return true;
+        var token = isin.Trim().ToUpperInvariant();
+        var hasClassToken = token.Contains("NOR", StringComparison.Ordinal)
+            || token.Contains("NPR", StringComparison.Ordinal)
+            || token.Contains("NPA", StringComparison.Ordinal)
+            || token.Contains("NPB", StringComparison.Ordinal)
+            || token.Contains("UNT", StringComparison.Ordinal);
+        if (!hasClassToken) return true;
+
+        return numericSuffix switch
+        {
+            "3" => token.Contains("NOR", StringComparison.Ordinal),
+            "4" => token.Contains("NPR", StringComparison.Ordinal),
+            "5" => token.Contains("NPA", StringComparison.Ordinal),
+            "6" => token.Contains("NPB", StringComparison.Ordinal),
+            "11" => token.Contains("UNT", StringComparison.Ordinal),
+            _ => true
+        };
+    }
+
     private static ServerCorporateEvent BuildEvent(
         string ticker,
         string kind,
@@ -201,7 +234,7 @@ public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpC
         double amount,
         string label) =>
         new(
-            Id: $"{ticker}_{kind}_{exDate}_{amount.ToString("F4", CultureInfo.InvariantCulture)}",
+            Id: $"{ticker}_{kind}_{exDate}_{payDate ?? "na"}_{amount.ToString("F4", CultureInfo.InvariantCulture)}",
             Ticker: ticker,
             Kind: kind,
             ExDate: exDate,
@@ -216,7 +249,7 @@ public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpC
 
     private static List<ServerCorporateEvent> Deduplicate(List<ServerCorporateEvent> events) =>
         events
-            .GroupBy(e => $"{e.Kind}_{e.ExDate}_{e.AmountPerShare:F4}", StringComparer.Ordinal)
+            .GroupBy(e => $"{e.Kind}_{e.ExDate}_{e.PaymentDate}_{e.AmountPerShare:F4}", StringComparer.Ordinal)
             .Select(g => g.First())
             .OrderBy(e => e.ExDate, StringComparer.Ordinal)
             .ToList();
@@ -231,6 +264,20 @@ public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpC
         using (doc)
         {
             var root = doc.RootElement;
+            // The public supplement endpoints often return a JSON string whose content is the real payload.
+            if (root.ValueKind == JsonValueKind.String)
+            {
+                var inner = root.GetString();
+                if (!string.IsNullOrWhiteSpace(inner))
+                {
+                    foreach (var nested in EnumerateRoots(inner))
+                    {
+                        yield return nested;
+                    }
+                }
+                yield break;
+            }
+
             if (root.ValueKind == JsonValueKind.Array)
             {
                 foreach (var el in root.EnumerateArray())

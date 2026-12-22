@@ -122,6 +122,45 @@ public sealed class B3OfficialMarketDataServiceTests
     }
 
     [Fact]
+    public void ParseCompanyDividendsJson_UnwrapsQuotedPayloadAndKeepsPetr4Installments()
+    {
+        const string inner = """
+        [{"cashDividends":[
+          {"isinCode":"BRPETRACNOR9","label":"JRS CAP PROPRIO","rate":"0,31311454000","lastDatePrior":"22/04/2026","paymentDate":"20/05/2026"},
+          {"isinCode":"BRPETRACNPR6","label":"JRS CAP PROPRIO","rate":"0,31311454000","lastDatePrior":"22/04/2026","paymentDate":"20/05/2026"},
+          {"isinCode":"BRPETRACNPR6","label":"JRS CAP PROPRIO","rate":"0,31311454000","lastDatePrior":"22/04/2026","paymentDate":"22/06/2026"},
+          {"isinCode":"BRPETRACNPR6","label":"DIVIDENDO","rate":"1,21035949000","lastDatePrior":"07/12/2026","paymentDate":"23/12/2026"}
+        ]}]
+        """;
+        var quoted = System.Text.Json.JsonSerializer.Serialize(inner);
+
+        var events = B3OfficialMarketDataService.ParseCompanyDividendsJson("PETR4", quoted);
+
+        Assert.Equal(3, events.Count);
+        Assert.All(events, e => Assert.Equal("b3", e.Source));
+        Assert.Contains(events, e => e.Kind == "jcp" && e.PaymentDate == "2026-05-20");
+        Assert.Contains(events, e => e.Kind == "jcp" && e.PaymentDate == "2026-06-22");
+        Assert.Contains(events, e => e.Kind == "dividend" && e.PaymentDate == "2026-12-23" && e.ExDate == "2026-12-07");
+        Assert.DoesNotContain(events, e => e.ExDate == "2026-04-22" && e.PaymentDate == "2026-05-20" && events.Count(x => x.PaymentDate == "2026-05-20") > 1);
+    }
+
+    [Fact]
+    public void ParseFundDividendsJson_UnwrapsQuotedPayloadAndKeepsPaymentDate()
+    {
+        const string inner = """
+        {"cashDividends":[{"rate":"0,84000000000","lastDatePrior":"29/05/2026","paymentDate":"15/06/2026","label":"RENDIMENTO"}]}
+        """;
+        var quoted = System.Text.Json.JsonSerializer.Serialize(inner);
+
+        var events = B3OfficialMarketDataService.ParseFundDividendsJson("VISC11", quoted);
+
+        var single = Assert.Single(events);
+        Assert.Equal("2026-05-29", single.ExDate);
+        Assert.Equal("2026-06-15", single.PaymentDate);
+        Assert.Equal(0.84, single.AmountPerShare!.Value, precision: 4);
+    }
+
+    [Fact]
     public void ParseBcbMonthlyLastValueSeries_KeepsLatestDailyPtaxPerMonth()
     {
         const string json = """

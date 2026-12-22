@@ -351,7 +351,8 @@ public static class AdminEndpoints
                             : [];
                         if (events.Count > 0 && sharedRepo.IsConfigured)
                         {
-                            await sharedRepo.SaveCachedCorporateEventsAsync(ticker, events, ct);
+                            var canonical = MarketProxyService.CanonicalizeServerEvents(ticker, events);
+                            await sharedRepo.SaveCachedCorporateEventsAsync(ticker, canonical, ct);
                             Interlocked.Increment(ref dividendsTickersSynced);
                         }
                         else

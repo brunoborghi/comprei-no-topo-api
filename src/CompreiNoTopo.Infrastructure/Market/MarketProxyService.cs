@@ -1019,7 +1019,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                 var kind = upperLabel.Contains("JCP") || upperLabel.Contains("JRS") ? "jcp" : "dividend";
                 var amtKey = Math.Round(rate.Value, 4).ToString("F4", CultureInfo.InvariantCulture);
 
-                merged[$"{kind}_{exDate}_{amtKey}"] = new ServerCorporateEvent(
+                merged[$"{kind}_{exDate}_{payDate}_{amtKey}"] = new ServerCorporateEvent(
                     $"{clean}_{kind}_{exDate}_{amtKey}",
                     clean,
                     kind,
@@ -1038,7 +1038,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         foreach (var b3Ev in b3Task.Result)
         {
             var amtKey = b3Ev.AmountPerShare.HasValue ? Math.Round(b3Ev.AmountPerShare.Value, 4).ToString("F4", CultureInfo.InvariantCulture) : "0";
-            merged[$"{b3Ev.Kind}_{b3Ev.ExDate}_{amtKey}"] = b3Ev;
+            merged[$"{b3Ev.Kind}_{b3Ev.ExDate}_{b3Ev.PaymentDate}_{amtKey}"] = b3Ev;
         }
 
         var list = CanonicalizeServerEvents(
