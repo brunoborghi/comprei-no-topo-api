@@ -75,6 +75,13 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         });
 
+        services.AddHttpClient("FedCalendarUpstream", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(8);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
+            client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        });
+
         services.AddHttpClient("LogoUpstream", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(4);

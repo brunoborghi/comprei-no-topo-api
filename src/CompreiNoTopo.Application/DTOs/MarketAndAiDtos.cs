@@ -193,7 +193,8 @@ public sealed record FocusExpectationRow(
     string Unit,
     double Y2026,
     double Y2027,
-    double Y2028,
+    double? Y2028,
+    double? Y2029,
     double WeeklyDelta,
     string Trend4w);
 
