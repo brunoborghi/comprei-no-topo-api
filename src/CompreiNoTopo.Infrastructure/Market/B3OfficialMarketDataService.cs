@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.DTOs;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 
 namespace CompreiNoTopo.Infrastructure.Market;
 
@@ -13,7 +14,10 @@ namespace CompreiNoTopo.Infrastructure.Market;
 /// cash-dividend endpoints for listed companies and FIIs.
 /// Network access is best-effort: every public fetch degrades gracefully to an empty result.
 /// </summary>
-public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpClientFactory, IMemoryCache cache)
+public sealed partial class B3OfficialMarketDataService(
+    IHttpClientFactory httpClientFactory,
+    IMemoryCache cache,
+    ILogger<B3OfficialMarketDataService>? logger = null)
 {
     private const string CotahistAnnualUrl = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_A{0}.ZIP";
     private const string CompanySupplementUrl =
@@ -319,7 +323,10 @@ public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpC
 
     // ------------------------------------------------------------------ DIVIDENDS (fetch)
 
-    public async Task<List<ServerCorporateEvent>> FetchOfficialDividendsAsync(string ticker, CancellationToken ct)
+    public async Task<List<ServerCorporateEvent>> FetchOfficialDividendsAsync(
+        string ticker,
+        CancellationToken ct,
+        TimeSpan? timeout = null)
     {
         var clean = ticker.Trim().ToUpperInvariant();
         var radical = ExtractIssuerRadical(clean);
@@ -337,25 +344,42 @@ public sealed partial class B3OfficialMarketDataService(IHttpClientFactory httpC
             var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload));
             var url = string.Format(CultureInfo.InvariantCulture, isFii ? FundSupplementUrl : CompanySupplementUrl, b64);
 
-            var client = httpClientFactory.CreateClient("MarketUpstream");
+            // Supplement calls used MarketUpstream (8s client timeout) and a 6s cancel.
+            // Production logs showed the host accepted the socket and then stalled past that window.
+            var client = httpClientFactory.CreateClient("B3OfficialUpstream");
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(6));
+            cts.CancelAfter(timeout ?? TimeSpan.FromSeconds(12));
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36");
             req.Headers.Accept.ParseAdd("application/json");
             using var resp = await client.SendAsync(req, cts.Token);
-            if (!resp.IsSuccessStatusCode) return [];
+            if (!resp.IsSuccessStatusCode)
+            {
+                logger?.LogWarning(
+                    "B3 dividend supplement for {Ticker} returned HTTP {StatusCode}.",
+                    clean,
+                    (int)resp.StatusCode);
+                return [];
+            }
 
             var json = await resp.Content.ReadAsStringAsync(cts.Token);
             var events = isFii ? ParseFundDividendsJson(clean, json) : ParseCompanyDividendsJson(clean, json);
-            if (events.Count > 0)
+            if (events.Count == 0)
+            {
+                logger?.LogWarning(
+                    "B3 dividend supplement for {Ticker} returned HTTP {StatusCode} with no parsed cash events.",
+                    clean,
+                    (int)resp.StatusCode);
+            }
+            else
             {
                 cache.Set(cacheKey, events, TimeSpan.FromHours(6));
             }
             return events;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            logger?.LogWarning(ex, "B3 dividend supplement for {Ticker} failed.", clean);
             return [];
         }
     }

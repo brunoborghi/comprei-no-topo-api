@@ -346,19 +346,38 @@ public static class AdminEndpoints
                     await sem.WaitAsync(ct);
                     try
                     {
+                        var existing = sharedRepo.IsConfigured
+                            ? await sharedRepo.GetCachedCorporateEventsAsync(ticker, TimeSpan.FromDays(3650), ct) ?? []
+                            : [];
                         var events = MarketProxyService.IsBrazilianExchangeTicker(ticker)
-                            ? await b3Service.FetchOfficialDividendsAsync(ticker, ct)
+                            ? await b3Service.FetchOfficialDividendsAsync(ticker, ct, TimeSpan.FromSeconds(12))
                             : [];
                         if (events.Count > 0 && sharedRepo.IsConfigured)
                         {
-                            var canonical = MarketProxyService.CanonicalizeServerEvents(ticker, events);
-                            await sharedRepo.SaveCachedCorporateEventsAsync(ticker, canonical, ct);
+                            var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, events);
+                            await sharedRepo.SaveCachedCorporateEventsAsync(ticker, merged, ct);
                             Interlocked.Increment(ref dividendsTickersSynced);
+                        }
+                        else if (existing.Count == 0 || MarketProxyService.CashEventsLackPaymentDate(existing))
+                        {
+                            // Do not reuse a 24h cache whose cash events have no paymentDate.
+                            // B3 already failed for this ticker, so refresh Yahoo/Brapi/CVM only.
+                            var warmed = await marketProxy.GetCorporateEventsAsync(
+                                ticker,
+                                "10y",
+                                ct,
+                                bypassCache: true,
+                                includeOfficialDividends: false);
+                            var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, warmed);
+                            if (sharedRepo.IsConfigured && merged.Count > 0)
+                            {
+                                await sharedRepo.SaveCachedCorporateEventsAsync(ticker, merged, ct);
+                            }
+                            if (merged.Count > 0) Interlocked.Increment(ref dividendsTickersSynced);
                         }
                         else
                         {
-                            var warmed = await marketProxy.GetCorporateEventsAsync(ticker, "10y", ct);
-                            if (warmed.Count > 0) Interlocked.Increment(ref dividendsTickersSynced);
+                            Interlocked.Increment(ref dividendsTickersSynced);
                         }
                     }
                     catch

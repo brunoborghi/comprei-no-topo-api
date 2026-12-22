@@ -44,7 +44,7 @@ jobs:
           PAYLOAD="{\"tickers\":${TICKERS_JSON},\"years\":${YEARS_JSON},\"syncCotahist\":true,\"syncDividends\":true,\"syncPtax\":true}"
           echo "Calling ${API_URL}/api/v1/admin/market/sync-official with years=${YEARS_JSON}"
 
-          curl -fsS --max-time 300 \
+          curl -fsS --max-time 420 \
             -X POST "${API_URL}/api/v1/admin/market/sync-official" \
             -H "Content-Type: application/json" \
             -H "X-Sync-Secret: ${MARKET_SYNC_SECRET}" \
