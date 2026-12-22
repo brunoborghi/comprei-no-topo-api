@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using CompreiNoTopo.Application;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -53,10 +54,7 @@ public sealed class MarketCalendarService
             .ToArray();
         var tickerList = requested.Length == 0
             ? _ddm.GetDumpEventTickers().Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-            : requested
-                .Concat(_ddm.GetDumpEventTickers())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+            : requested;
 
         var cacheKey = $"calendar:{start:yyyy-MM-dd}:{end:yyyy-MM-dd}:{string.Join(',', tickerList)}:{category}";
         if (_cache.TryGetValue<List<MarketCalendarItemDto>>(cacheKey, out var cachedItems) && cachedItems is not null)
@@ -76,6 +74,7 @@ public sealed class MarketCalendarService
 
         var items = new List<MarketCalendarItemDto>();
         items.AddRange(await LoadCopomEventsAsync(ct));
+        items.AddRange(await LoadFedEventsAsync(ct));
 
         var bag = new System.Collections.Concurrent.ConcurrentBag<MarketCalendarItemDto>();
         await Parallel.ForEachAsync(tickerList, new ParallelOptions
@@ -100,6 +99,9 @@ public sealed class MarketCalendarService
                     MapCategory(ev.Kind),
                     ticker));
             }
+
+            foreach (var earnings in await LoadEarningsEventsAsync(ticker, token))
+                bag.Add(earnings);
         });
         items.AddRange(bag);
 
@@ -207,11 +209,199 @@ public sealed class MarketCalendarService
         return events;
     }
 
+    private async Task<List<MarketCalendarItemDto>> LoadFedEventsAsync(CancellationToken ct)
+    {
+        const string cacheKey = "calendar:fed";
+        if (_cache.TryGetValue<List<MarketCalendarItemDto>>(cacheKey, out var cached) && cached is not null)
+            return cached;
+
+        var events = new List<MarketCalendarItemDto>();
+        try
+        {
+            var client = _httpClientFactory.CreateClient("FedCalendarUpstream");
+            using var response = await client.GetAsync(
+                "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+                ct);
+            if (response.IsSuccessStatusCode)
+            {
+                var html = await response.Content.ReadAsStringAsync(ct);
+                events.AddRange(ParseFomcCalendar(html));
+            }
+        }
+        catch
+        {
+            // Honest empty Fed calendar when the official source is unavailable.
+        }
+
+        _cache.Set(cacheKey, events, CacheTtl);
+        return events;
+    }
+
+    public static List<MarketCalendarItemDto> ParseFomcCalendar(string html)
+    {
+        var events = new List<MarketCalendarItemDto>();
+        if (string.IsNullOrWhiteSpace(html)) return events;
+
+        var yearMatches = Regex.Matches(
+            html,
+            @"(20\d{2})\s+FOMC Meetings",
+            RegexOptions.IgnoreCase);
+        for (var i = 0; i < yearMatches.Count; i++)
+        {
+            var year = int.Parse(yearMatches[i].Groups[1].Value, CultureInfo.InvariantCulture);
+            var start = yearMatches[i].Index + yearMatches[i].Length;
+            var end = i + 1 < yearMatches.Count ? yearMatches[i + 1].Index : html.Length;
+            var block = Regex.Replace(html[start..end], "<[^>]+>", " ");
+            var meetings = Regex.Matches(
+                block,
+                @"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?",
+                RegexOptions.IgnoreCase);
+
+            foreach (Match meeting in meetings)
+            {
+                if (!TryMonth(meeting.Groups[1].Value, out var month)) continue;
+                var dayText = meeting.Groups[3].Success ? meeting.Groups[3].Value : meeting.Groups[2].Value;
+                if (!int.TryParse(dayText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var day))
+                    continue;
+                if (day < 1 || day > DateTime.DaysInMonth(year, month)) continue;
+                var date = new DateOnly(year, month, day).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                events.Add(new MarketCalendarItemDto(
+                    $"fed-{date}",
+                    date,
+                    "Reunião do FOMC — Federal Reserve",
+                    "Fed",
+                    null));
+            }
+        }
+
+        return events
+            .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .OrderBy(item => item.Date, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private async Task<List<MarketCalendarItemDto>> LoadEarningsEventsAsync(
+        string ticker,
+        CancellationToken ct)
+    {
+        var cacheKey = $"calendar:earnings:{ticker}";
+        if (_cache.TryGetValue<List<MarketCalendarItemDto>>(cacheKey, out var cached) && cached is not null)
+            return cached;
+
+        var events = new List<MarketCalendarItemDto>();
+        try
+        {
+            var client = _httpClientFactory.CreateClient("MarketUpstream");
+            foreach (var symbol in YahooSymbols(ticker))
+            {
+                var url =
+                    $"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{Uri.EscapeDataString(symbol)}?modules=calendarEvents";
+                using var response = await client.GetAsync(url, ct);
+                if (!response.IsSuccessStatusCode) continue;
+                await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+                events.AddRange(ParseYahooEarnings(ticker, doc.RootElement));
+                if (events.Count > 0) break;
+            }
+        }
+        catch
+        {
+            // Honest empty earnings calendar when the upstream source is unavailable.
+        }
+
+        _cache.Set(cacheKey, events, TimeSpan.FromHours(6));
+        return events;
+    }
+
+    public static List<MarketCalendarItemDto> ParseYahooEarnings(string ticker, JsonElement root)
+    {
+        var events = new List<MarketCalendarItemDto>();
+        if (!root.TryGetProperty("quoteSummary", out var summary) ||
+            !summary.TryGetProperty("result", out var results) ||
+            results.ValueKind != JsonValueKind.Array ||
+            results.GetArrayLength() == 0)
+        {
+            return events;
+        }
+
+        var first = results[0];
+        if (!first.TryGetProperty("calendarEvents", out var calendar) ||
+            !calendar.TryGetProperty("earnings", out var earnings) ||
+            !earnings.TryGetProperty("earningsDate", out var dates) ||
+            dates.ValueKind != JsonValueKind.Array)
+        {
+            return events;
+        }
+
+        foreach (var dateEl in dates.EnumerateArray())
+        {
+            string? iso = null;
+            if (dateEl.ValueKind == JsonValueKind.Object &&
+                dateEl.TryGetProperty("raw", out var raw) &&
+                raw.ValueKind == JsonValueKind.Number)
+            {
+                iso = DateTimeOffset.FromUnixTimeSeconds(raw.GetInt64())
+                    .UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+            else if (dateEl.ValueKind == JsonValueKind.Object &&
+                     dateEl.TryGetProperty("fmt", out var fmt))
+            {
+                iso = NormalizeEventDate(fmt.GetString());
+            }
+
+            if (iso is null) continue;
+            events.Add(new MarketCalendarItemDto(
+                $"{ticker}-earnings-{iso}",
+                iso,
+                $"Balanço {ticker}",
+                "Balanços",
+                ticker));
+        }
+
+        return events;
+    }
+
+    private static IEnumerable<string> YahooSymbols(string ticker)
+    {
+        yield return ticker;
+        if (!ticker.Contains('.', StringComparison.Ordinal) &&
+            Regex.IsMatch(ticker, "^[A-Z]{4}\\d{1,2}$"))
+        {
+            yield return $"{ticker}.SA";
+        }
+    }
+
+    private static bool TryMonth(string raw, out int month)
+    {
+        month = raw.ToLowerInvariant() switch
+        {
+            "january" => 1,
+            "february" => 2,
+            "march" => 3,
+            "april" => 4,
+            "may" => 5,
+            "june" => 6,
+            "july" => 7,
+            "august" => 8,
+            "september" => 9,
+            "october" => 10,
+            "november" => 11,
+            "december" => 12,
+            _ => 0
+        };
+        return month > 0;
+    }
+
     private static string MapCategory(string kind) =>
-        kind.Contains("split", StringComparison.OrdinalIgnoreCase) ||
-        kind.Contains("grup", StringComparison.OrdinalIgnoreCase)
-            ? "Eventos"
-            : "Datas-Com";
+        kind.Contains("earn", StringComparison.OrdinalIgnoreCase) ||
+        kind.Contains("balanç", StringComparison.OrdinalIgnoreCase) ||
+        kind.Contains("result", StringComparison.OrdinalIgnoreCase)
+            ? "Balanços"
+            : kind.Contains("split", StringComparison.OrdinalIgnoreCase) ||
+              kind.Contains("grup", StringComparison.OrdinalIgnoreCase)
+                ? "Eventos"
+                : "Datas-Com";
 
     private static DateOnly? ParseDate(string? raw) =>
         DateOnly.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null;

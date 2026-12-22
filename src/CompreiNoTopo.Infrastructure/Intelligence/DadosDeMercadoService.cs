@@ -791,12 +791,26 @@ public sealed partial class DadosDeMercadoService
         }
     }
 
+    public static FocusExpectationRow ApplyPublishedFocusYears(
+        FocusExpectationRow item,
+        IReadOnlyDictionary<string, double> map,
+        string bcbIndicator)
+    {
+        return item with
+        {
+            Y2026 = map.GetValueOrDefault($"{bcbIndicator}:2026", item.Y2026),
+            Y2027 = map.GetValueOrDefault($"{bcbIndicator}:2027", item.Y2027),
+            Y2028 = map.TryGetValue($"{bcbIndicator}:2028", out var y2028) ? y2028 : null,
+            Y2029 = map.TryGetValue($"{bcbIndicator}:2029", out var y2029) ? y2029 : null
+        };
+    }
+
     private async Task<List<FocusExpectationRow>?> FetchBcbPublicFocusAsync(CancellationToken ct)
     {
         try
         {
             var client = _httpClientFactory.CreateClient("DadosDeMercadoUpstream");
-            const string url = "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais?$top=40&$orderby=Data%20desc&$filter=Indicador%20eq%20'IPCA'%20or%20Indicador%20eq%20'Selic'%20or%20Indicador%20eq%20'PIB%20Total'%20or%20Indicador%20eq%20'C%C3%A2mbio'&$format=json";
+            const string url = "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais?$top=120&$orderby=Data%20desc&$filter=Indicador%20eq%20'IPCA'%20or%20Indicador%20eq%20'Selic'%20or%20Indicador%20eq%20'PIB%20Total'%20or%20Indicador%20eq%20'C%C3%A2mbio'&$format=json";
             using var resp = await client.GetAsync(url, ct);
             if (!resp.IsSuccessStatusCode) return null;
             using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
@@ -825,12 +839,7 @@ public sealed partial class DadosDeMercadoService
                     _ => ""
                 };
                 if (string.IsNullOrEmpty(bcb)) return item;
-                return item with
-                {
-                    Y2026 = map.GetValueOrDefault($"{bcb}:2026", item.Y2026),
-                    Y2027 = map.GetValueOrDefault($"{bcb}:2027", item.Y2027),
-                    Y2028 = map.GetValueOrDefault($"{bcb}:2028", item.Y2028)
-                };
+                return ApplyPublishedFocusYears(item, map, bcb);
             }).ToList();
         }
         catch
@@ -1152,12 +1161,12 @@ public sealed partial class DadosDeMercadoService
         DateTimeOffset.UtcNow.ToString("yyyy-MM-dd"),
         new MacroCurrentRates(14.25, 14.15, 4.82, 5.68),
         [
-            new("ipca", "IPCA", "%", 4.35, 3.95, 3.65, 0.04, "Alta"),
-            new("selic", "Selic", "%", 12.75, 10.75, 9.75, 0.0, "Estável"),
-            new("pib", "PIB Total", "%", 2.05, 1.95, 2.0, 0.03, "Alta"),
-            new("cambio", "Câmbio (USD/BRL)", "R$", 5.72, 5.65, 5.60, -0.02, "Estável"),
-            new("igpm", "IGP-M", "%", 4.45, 4.00, 3.80, -0.05, "Queda"),
-            new("divida", "Dívida Líq. / PIB", "%", 66.8, 69.2, 71.0, 0.15, "Alta")
+            new("ipca", "IPCA", "%", 4.35, 3.95, 3.65, null, 0.04, "Alta"),
+            new("selic", "Selic", "%", 12.75, 10.75, 9.75, null, 0.0, "Estável"),
+            new("pib", "PIB Total", "%", 2.05, 1.95, 2.0, null, 0.03, "Alta"),
+            new("cambio", "Câmbio (USD/BRL)", "R$", 5.72, 5.65, 5.60, null, -0.02, "Estável"),
+            new("igpm", "IGP-M", "%", 4.45, 4.00, 3.80, null, -0.05, "Queda"),
+            new("divida", "Dívida Líq. / PIB", "%", 66.8, 69.2, 71.0, null, 0.15, "Alta")
         ],
         [
             new(6, "6m", 14.35, 8.15, 5.73),
