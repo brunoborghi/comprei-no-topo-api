@@ -144,8 +144,16 @@ public static class CorporateDividendCanonicalizer
 
     private static bool SameListedPayment(HistoricalDividendEvent a, HistoricalDividendEvent b)
     {
-        if (a.IsJcp != b.IsJcp) return false;
+        if (a.IsJcp != b.IsJcp && string.Equals(a.Source, b.Source, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
         if (Math.Abs(a.ExDate.DayNumber - b.ExDate.DayNumber) > 3) return false;
+        // Same ex-date and amount can still be two installments when B3 publishes distinct payment dates.
+        if (a.PaymentDate is not null && b.PaymentDate is not null && a.PaymentDate != b.PaymentDate)
+        {
+            return false;
+        }
         return AmountsClose(a.AmountPerShare, b.AmountPerShare);
     }
 
