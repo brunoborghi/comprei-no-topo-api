@@ -67,12 +67,14 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             var saved = await doc.GetSnapshotAsync(ct);
             if (saved.Exists && saved.TryGetValue<string>("json", out var json))
                 pages = JsonSerializer.Deserialize<Pages>(json) ?? throw new InvalidDataException();
-            if (!saved.Exists || pages.RetryAt <= now)
+            bool Legacy(MarketReading row) => row.Source == "investidor10" && row.Cash == null;
+            if (!saved.Exists || pages.RetryAt <= now || pages.Readings.Any(Legacy))
             {
                 async Task<MarketReading?> Fetch(string source)
                 {
                     var old = pages.Readings.FirstOrDefault(x => x.Source == source);
-                    if (old != null && old.CollectedAt.AddDays(1) > now) return old;
+                    if (old == null && saved.Exists && pages.RetryAt > now) return null;
+                    if (old != null && !Legacy(old) && old.CollectedAt.AddDays(1) > now) return old;
                     if (cache.TryGetValue("blocked:" + source, out _)) return old;
                     var path = source == "investidor10"
                         ? $"https://investidor10.com.br/{(fund ? "fiis" : "acoes")}/{ticker.ToLowerInvariant()}/"

@@ -14,6 +14,17 @@ public class OfficialIndicatorTests
     private static readonly DateOnly End = new(2026,9,30);
 
     [Fact]
+    public void ShareScaleIsSpecificToTheVerifiedFiling()
+    {
+        const string vale = "33.592.510/0001-54";
+        Assert.Equal(1000d,Accounts.ShareScale(vale,End,4255762));
+        Assert.Equal(1d,Accounts.ShareScale(vale,End,4255762000));
+        Assert.Equal(1d,Accounts.ShareScale("other",End,4255762));
+        Assert.Null(Accounts.ShareScale(vale,End.AddMonths(3),4255762));
+        Assert.Null(Accounts.ShareScale(vale,End,4255763));
+    }
+
+    [Fact]
     public void OfficialWinsOnlyForFreshMatchingIssuerAndNeverUnlocksWithheldFields()
     {
         var now = DateTimeOffset.UtcNow;
@@ -156,6 +167,10 @@ public class OfficialIndicatorTests
             ("BBAS3","00.000.000/0001-91","roePct",5.98),
             ("BBAS3","00.000.000/0001-91","pl",7.51),
             ("VALE3","33.592.510/0001-54","roicPct",5.96),
+            ("VALE3","33.592.510/0001-54","pl",107.17),
+            ("VALE3","33.592.510/0001-54","evEbitda",7.04),
+            ("AURE3","28.594.234/0001-23","pvp",1.09),
+            ("ITSA4","61.532.644/0001-15","pvp",1.47),
             ("KLBN11","89.637.490/0001-45","roicPct",4.23)})
         {
             var report = new OfficialIndicators(ticker,"Ações BR","CVM",DateTimeOffset.UtcNow);

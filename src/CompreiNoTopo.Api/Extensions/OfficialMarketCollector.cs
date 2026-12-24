@@ -44,7 +44,8 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         var doc = await factory.GetRequiredDb().Collection("officialIndicators").Document(key).GetSnapshotAsync(ct);
         if (!doc.Exists || !doc.TryGetValue<string>("json",out var json)) return null;
         var saved = JsonSerializer.Deserialize<OfficialIndicators>(json);
-        if (saved == null || saved.Ticker != ticker || saved.AssetClass != category) return null;
+        if (saved == null || saved.Method != OfficialIndicators.CurrentMethod ||
+            saved.Ticker != ticker || saved.AssetClass != category) return null;
         cache.Set("official:"+key,saved,TimeSpan.FromMinutes(15));
         return Filter(saved);
     }
