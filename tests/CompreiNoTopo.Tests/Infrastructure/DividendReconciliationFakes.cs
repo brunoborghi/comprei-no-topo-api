@@ -7,6 +7,16 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
 {
+    internal readonly Dictionary<string, Dictionary<DateOnly,double>> Daily = [];
+    public Task<IReadOnlyDictionary<DateOnly,double>> ReadDailyClosesAsync(string symbol, CancellationToken ct)
+        => Task.FromResult<IReadOnlyDictionary<DateOnly,double>>(Daily.TryGetValue(symbol,out var saved)
+            ? new Dictionary<DateOnly,double>(saved) : new Dictionary<DateOnly,double>());
+    public Task AppendDailyClosesAsync(string symbol, IReadOnlyDictionary<DateOnly,double> closes, CancellationToken ct)
+    {
+        if (!Daily.TryGetValue(symbol,out var saved)) Daily[symbol] = saved = [];
+        foreach (var (day,value) in closes) saved.TryAdd(day,value);
+        return Task.CompletedTask;
+    }
     private readonly Dictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsConfigured => true;
