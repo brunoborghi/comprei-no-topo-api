@@ -114,8 +114,7 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
         double? Select(string key,double? alternate)
         {
             checks.TryGetValue(key,out var check);
-            if (OfficialIndicators.Restricted(ticker,key) &&
-                !(usable && key=="vacancyPct" && official!.Metrics.GetValueOrDefault(key)?.Status=="reviewed"))
+            if (OfficialIndicators.Restricted(ticker,key) && !(usable && official!.VerifiedException(key)))
             {
                 if (check != null) checks[key] = check with { Selected = "withheld" };
                 return null;

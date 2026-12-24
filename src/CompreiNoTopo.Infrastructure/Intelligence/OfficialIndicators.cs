@@ -17,7 +17,7 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
     public DateOnly? PriceDate { get; set; }
     public Dictionary<string, Indicator> Metrics { get; init; } = [];
     public List<string> Issues { get; init; } = [];
-    public const string CurrentMethod = "official.v2";
+    public const string CurrentMethod = "official.v3";
     public string Method { get; init; } = CurrentMethod;
 
     public void Add(string key, double? value, string unit, string formula, string status = "calculated")
@@ -43,7 +43,27 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
             (AssetClass == "FIIs" || e.Label != "Rendimento")).DistinctBy(e => e.Id).ToArray();
         var start = date.AddYears(-1);
         bool InWindow(DateOnly? day) => day > start && day <= date;
-        if (rows.Length == 0) { Issues.Add("no_b3_events"); return; }
+        if (rows.Length == 0)
+        {
+            Issues.Add("no_b3_events");
+            if (reference is not {Length:>0} || !reference.Any(x=>x.Payment<=start) ||
+                reference.Any(x=>x.Payment<x.Record || x.Gross<=0 || !double.IsFinite(x.Gross))) return;
+            var historyRows = reference.Distinct().ToArray();
+            // Some pages display gross and net JCP for the same entitlement.
+            if (historyRows.Any(a=>a.Jcp && (InWindow(a.Record)||InWindow(a.Payment)) &&
+                historyRows.Any(b=>b.Jcp && b.Record==a.Record && b.Payment==a.Payment &&
+                    b.Gross>a.Gross && Math.Abs(a.Gross-.85*b.Gross)<.000001)))
+            { Issues.Add("ambiguous_jcp"); return; }
+            if (historyRows.Any(x=>InWindow(x.Record)))
+                Add("dividendYieldPct",100*historyRows.Where(x=>InWindow(x.Record)).Sum(x=>x.Gross)/price,
+                "%","Investidor10 by record date / B3 close, 12m","provisional");
+            if (historyRows.Any(x=>InWindow(x.Payment)))
+                Add("paidYieldPct",100*historyRows.Where(x=>InWindow(x.Payment)).Sum(x=>x.Gross)/price,
+                "%","Investidor10 by payment date / B3 close, 12m","provisional");
+            if (Metrics.ContainsKey("dividendYieldPct") || Metrics.ContainsKey("paidYieldPct"))
+                Issues.Add("provisional_cash_history");
+            return;
+        }
         var earned = rows.Where(e => InWindow(e.RecordDate)).ToArray();
         var paid = rows.Where(e => DateOnly.TryParse(e.PaymentDate, out var pay) && InWindow(pay)).ToArray();
         // A short supplement needs independent corroboration of the complete window.
@@ -71,6 +91,13 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
         else Issues.Add("incomplete_payment_window");
     }
 
+    public bool VerifiedException(string key) => Metrics.ContainsKey(key) && key switch
+    {
+        "pl" or "lpa" or "roePct" => Metrics.GetValueOrDefault("netIncome")?.Status=="cross_checked",
+        "vacancyPct" => Metrics[key].Status=="reviewed",
+        _ => false
+    };
+
     public static bool Restricted(string ticker, string field) => (ticker, field) switch
     {
         ("KLBN11" or "KLBN4", "pl" or "lpa" or "roePct") => true,
@@ -86,6 +113,7 @@ public sealed record Accounts(string Name, string Cnpj, DateOnly End, DateOnly F
     double? Ebit, double? Depreciation, double? Capital, double? OpeningCapital, double? NetDebt,
     double? Minority, double? Common, double? Preferred)
 {
+    public bool ReconciledIncome { get; init; }
     public void Apply(OfficialIndicators report, IReadOnlyDictionary<string,double> prices)
     {
         report.Name = Name;
@@ -100,12 +128,14 @@ public sealed record Accounts(string Name, string Cnpj, DateOnly End, DateOnly F
         if (scale == 1000) report.Issues.Add("shares_reported_in_thousands");
         if (scale == null) report.Issues.Add("share_scale_unverified");
         var units = Shares > 0 && factor > 0 ? Shares * scale / factor : null;
-        report.Add("netIncome", Income, "BRL", "CVM DRE 3.11.01 TTM");
+        report.Add("netIncome", Income, "BRL", ReconciledIncome ?
+            "CVM TTM parent income, individual DRE 3.11 checked against DMPL 5.05.01 where split unavailable" :
+            "CVM DRE 3.11.01 TTM", ReconciledIncome ? "cross_checked" : "calculated");
         report.Add("equity", Equity, "BRL", "CVM equity attributable to parent");
         report.Add("revenue", Revenue, "BRL", "CVM DRE 3.01 TTM");
         report.Add("vpa", Equity / units, "BRL", "equity / units");
         if (Equity > 0) report.Add("pvp", price * units / Equity, "x", "close / book per unit");
-        if (!OfficialIndicators.Restricted(ticker, "pl"))
+        if (ReconciledIncome || !OfficialIndicators.Restricted(ticker, "pl"))
         {
             report.Add("lpa", Income / units, "BRL", "TTM parent income / end units");
             if (Income != 0) report.Add("pl", price * units / Income, "x", "close / TTM earnings per unit");

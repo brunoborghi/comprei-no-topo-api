@@ -14,6 +14,31 @@ public class OfficialIndicatorTests
     private static readonly DateOnly End = new(2026,9,30);
 
     [Fact]
+    public void AlternativeCashNeedsCoverageAndSeparatesPreviousRights()
+    {
+        var report = new OfficialIndicators("TEST","FIIs","CVM+B3",DateTimeOffset.UtcNow);
+        var payment = new CashObservation(End.AddDays(-380),End,2,false);
+        report.Distributions([],End,100,[payment]);
+        Assert.Empty(report.Metrics);
+        report.Distributions([],End,100,[payment,payment,new(End.AddYears(-2),End.AddYears(-2),1,false)]);
+        Assert.Equal(2,report.Metrics["paidYieldPct"].Value);
+        Assert.Equal("provisional",report.Metrics["paidYieldPct"].Status);
+    }
+
+    [Fact]
+    public void ParentRequiresAgreementAcrossStatements()
+    {
+        var s = new BrazilDisclosures.Statements();
+        var date = new DateOnly(2025,12,31);
+        s.Filings[("id",date)] = ("issuer",date,"x");
+        s.Values[("id",date,"individual.3.11")] = 20;
+        s.Values[("id",date,"5.05.01")] = 21;
+        Assert.Null(BrazilDisclosures.Calculate(s,s,s,"id",date).Income);
+        s.Values[("id",date,"5.05.01")] = 20;
+        Assert.Equal(20,BrazilDisclosures.Calculate(s,s,s,"id",date).Income);
+    }
+
+    [Fact]
     public void ShareScaleIsSpecificToTheVerifiedFiling()
     {
         const string vale = "33.592.510/0001-54";
@@ -54,6 +79,10 @@ public class OfficialIndicatorTests
         Assert.Equal(1000.60,data.Metrics["estimatedGrossBalance"].Value);
         Assert.Equal(first.AddDays(1),data.Period);
         Assert.Contains("verify_promotional_terms",data.Issues);
+        var deficit = OfficialMarketCollector.PrivateMetrics("RDB-X","Renda Fixa",
+            [tx,tx with { Id="2",Type="Venda",TotalBrl=1200 }],rates,End);
+        Assert.Contains("2026-09-28",deficit.Metrics["unmatchedWithdrawal"].Formula);
+        Assert.False(deficit.Metrics.ContainsKey("estimatedGrossBalance"));
         var plan = OfficialMarketCollector.PrivateMetrics("PLAN","Previdência / Outros",[tx],rates,End);
         Assert.Contains("participant_statement_required",plan.Issues);
         Assert.False(plan.Metrics.ContainsKey("estimatedGrossBalance"));
@@ -164,6 +193,10 @@ public class OfficialIndicatorTests
         var previous=BrazilDisclosures.ReadStatements(old,2025,default);
         foreach(var (ticker,id,metric,expected) in new[]{
             ("PETR4","33.000.167/0001-01","roicPct",17.23),
+            ("BBSE3","17.344.597/0001-94","netIncome",9188294000d),
+            ("VAMO3","23.373.000/0001-32","netIncome",416275000d),
+            ("KLBN4","89.637.490/0001-45","netIncome",69421000d),
+            ("KLBN11","89.637.490/0001-45","netIncome",69421000d),
             ("BBAS3","00.000.000/0001-91","roePct",5.98),
             ("BBAS3","00.000.000/0001-91","pl",7.51),
             ("VALE3","33.592.510/0001-54","roicPct",5.96),
@@ -188,8 +221,20 @@ public class OfficialIndicatorTests
             using var other = JsonDocument.Parse(File.ReadAllBytes(file));
             var issuer = new OfficialIndicators("TEST","Stocks EUA","SEC",google.CollectedAt){IssuerId=cik};
             EdgarDisclosures.ParseAnnual(other.RootElement,issuer);
+            if (cik=="0001045810") Assert.True(issuer.Metrics.ContainsKey("roePct"));
             if (cik=="0002130357") Assert.Contains("no_structured_annual_filing",issuer.Issues);
             else Assert.True(issuer.Metrics.ContainsKey("netIncome"),cik);
+        }
+        foreach (var symbol in new[]{"IRS","PAM","NU","ANT"})
+        {
+            var path = Path.Combine(folder,symbol+"-2.json");
+            if (!File.Exists(path)) continue;
+            using var json = JsonDocument.Parse(File.ReadAllBytes(path));
+            var issuer = new OfficialIndicators(symbol,"Stocks EUA","SEC",google.CollectedAt);
+            Assert.False(EdgarDisclosures.Supplement(json.RootElement,"OTHER",null,issuer));
+            Assert.True(EdgarDisclosures.Supplement(json.RootElement,symbol,null,issuer),symbol);
+            Assert.Equal("provisional",issuer.Metrics["netIncome"].Status);
+            Assert.False(EdgarDisclosures.Supplement(json.RootElement,symbol,null,issuer));
         }
     }
 }

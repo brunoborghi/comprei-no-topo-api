@@ -145,7 +145,10 @@ public sealed class BrazilDisclosures(IHttpClientFactory clients, IMemoryCache c
             var index = name.EndsWith($"aberta_{year}.csv");
             var shares = name.Contains("_composicao_capital_");
             var balance = name.Contains("_BPA_con_") || name.Contains("_BPP_con_");
-            if (!index && !shares && !balance && !name.Contains("_DRE_con_") && !name.Contains("_DVA_con_")) continue;
+            var individual = name.Contains("_DRE_ind_");
+            var changes = name.Contains("_DMPL_con_");
+            if (!index && !shares && !balance && !individual && !changes &&
+                !name.Contains("_DRE_con_") && !name.Contains("_DVA_con_")) continue;
             foreach (var r in Rows(entry,ct))
             {
                 if (r.Length < 9 || !DateOnly.TryParse(r[1],Inv,out var end) || end.Year != year) continue;
@@ -164,12 +167,14 @@ public sealed class BrazilDisclosures(IHttpClientFactory clients, IMemoryCache c
                     }
                     continue;
                 }
-                int col = balance ? 10 : 11;
-                if (r.Length != col+4 || !codes.Contains(r[col]) || r[6] != "REAL" ||
-                    !DateOnly.TryParse(r[col-1],Inv,out var period) || Number(r[col+2]) is not double n) continue;
+                int col = balance ? 10 : changes ? 12 : 11;
+                if (r.Length != col+4 || r[6] != "REAL" ||
+                    !DateOnly.TryParse(r[balance ? 9 : 10],Inv,out var period) || Number(r[col+2]) is not double n) continue;
+                if (changes ? r[11] != "Patrimônio Líquido" || r[col] != "5.05.01" :
+                    individual ? r[col] != "3.11" : !codes.Contains(r[col])) continue;
                 if (balance && period != end || !balance && r[9] != $"{period.Year}-01-01") continue;
                 // Comparative flows belong to this revision, not to the earlier filing.
-                var code = (end == period ? "" : "prior.") + r[col];
+                var code = (end == period ? "" : "prior.") + (individual ? "individual." : "") + r[col];
                 if (r[7] == "MIL") n *= 1000;
                 else if (r[7] != "UNIDADE") continue;
                 data.Values[(id,end,code)] = n;
@@ -215,12 +220,27 @@ public sealed class BrazilDisclosures(IHttpClientFactory clients, IMemoryCache c
         double? Debt(Statements s,DateOnly date) => Balance(s,date,"2.01.04")+Balance(s,date,"2.02.01")
             - Balance(s,date,"1.01.01")-Balance(s,date,"1.01.02");
         var past = end.AddYears(-1);
-        var income = Flow("3.11.01");
-        if (income == 0 && Flow("3.11.02") == 0 && Flow("3.11") != 0) income = null;
+        bool reconciled = false;
+        double? Parent(Statements s, DateOnly date, string prefix = "")
+        {
+            double? Get(string code) => s.Get(id,date,prefix+code);
+            var reported = Get("3.11.01");
+            var splitMissing = reported == 0 && (Get("3.11.02") ?? 0) == 0 && Get("3.11") != 0;
+            if (reported != null && !splitMissing) return reported;
+            // DMPL parent column excludes non-controlling interests.
+            var separate = Get("individual.3.11");
+            if (separate == null || separate != Get("5.05.01")) return null;
+            reconciled = true;
+            return separate;
+        }
+        var income = Parent(data,end);
+        if (end.Month != 12)
+            income += Parent(annual,new DateOnly(end.Year-1,12,31)) - Parent(data,end,"prior.");
         var da = Flow("7.04.01");
         return new(filing.Name,id,end,filing.Filed,filing.Doc,income,Equity(data,end),Equity(opening,past),
             Current("on")+Current("pn"),Flow("3.01"),Flow("3.05"),da.HasValue ? Math.Abs(da.Value) : null,
             Current("2.03")+Debt(data,end),opening.Get(id,past,"2.03")+Debt(opening,past),
-            Debt(data,end),Current("2.03.09"),Current("on"),Current("pn"));
+            Debt(data,end),Current("2.03.09"),Current("on"),Current("pn"))
+            { ReconciledIncome = reconciled && income.HasValue };
     }
 }
