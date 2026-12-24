@@ -20,6 +20,29 @@ public class DailyTwrTests
     });
 
     [Fact]
+    public void ReplayUsesOriginalQuoteCutoffEvenWhenCdiHasAdvancedFurther()
+    {
+        var original = Market with {
+            DailyBrlPrices=Market.DailyBrlPrices!.Where(p=>p.Key.Day<End).ToDictionary(),
+            HistoricalDailyCdiPct=new Dictionary<DateOnly,double>{{End,0.05}}
+        };
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],End,original);
+        var report = summary.Returns!;
+        var daily = report.DailyTwr!;
+        var legacy = daily with { Months=daily.Months.Select(m=>m with {ClosingBalanceBrl=null}).ToList() };
+        var later = Market with { HistoricalDailyCdiPct=new Dictionary<DateOnly,double>{{End,0.05},{End.AddDays(1),0.06}} };
+        var changed = DailyTwr.Build([Buy],End,later,Empty)!;
+        Assert.NotEqual(legacy.Months[^1].ReturnPct,changed.Months[^1].ReturnPct);
+        var context = WealthHistoryBackfill.AtOriginalCutoff(later,legacy);
+        Assert.Equal(End,context.HistoricalDailyCdiPct!.Keys.Max());
+        var replay = DailyTwr.Build([Buy],End,context,Empty)!;
+        var partial = summary with {MonthlyHistory=summary.MonthlyHistory.Take(1).ToList()};
+        Assert.Single(WealthHistoryBackfill.RecoverPoints(partial,report,legacy,changed));
+        var recovered = WealthHistoryBackfill.RecoverPoints(partial,report,legacy,replay);
+        Assert.Equal(new[] {120d,120d},recovered.Select(p=>p.WealthBrl));
+    }
+
+    [Fact]
     public void LegacyChartPreservesObservedCloseAndStopsAtFirstMismatch()
     {
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],End,Market);
