@@ -16,12 +16,34 @@ public sealed record ReturnPoint(ReturnInput Input, decimal? ChangeBrl, decimal?
     public string LinkedQuality => LinkedPct == null ? "unavailable" : LinkedEstimate ? "estimated" : "verified";
 }
 public sealed record ReturnWindow(string From, string Through);
+public sealed record ManagementPrimary(string Method, string Scope, string Series, string Month,
+    decimal? ReturnPct, decimal? LinkedPct, string Quality, bool Provisional, string? ComparisonMethod,
+    decimal? ComparisonPct, decimal? ComparisonLinkedPct);
 public sealed record ReturnSeries(string Scope, string Key, List<ReturnPoint> Points, List<ReturnWindow> Windows);
 public sealed record ReturnReport(string Version, string Revision, string Through, string Method, ReturnSeries Portfolio,
     List<ReturnSeries> Classes, List<ReturnSeries> Instruments, int QualityVersion = 0)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ManagementScope? ManagementScope { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DailyTwr? DailyTwr { get; init; }
+    // A gap in the selected method must never silently change portfolio scope.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ManagementPrimary? PrimaryManagement
+    {
+        get
+        {
+            if (DailyTwr is {} daily)
+            {
+                if (daily.Months.LastOrDefault() is not {} m || m.Month != Through[..7]) return null;
+                return new(daily.Method,daily.Scope,"dailyTwr",m.Month,m.ReturnPct,m.LinkedPct,m.Quality,
+                    m.Provisional,"modified_dietz_monthly",m.DietzPct,m.DietzLinkedPct);
+            }
+            if (ManagementScope?.Months.LastOrDefault() is not {} old || old.Month != Through[..7]) return null;
+            return new(Method,ManagementScope.Scope,"managementScope",old.Month,old.ReturnPct,old.LinkedPct,
+                old.Quality,old.Provisional,null,null,null);
+        }
+    }
     public string Quality => Portfolio.Points.LastOrDefault() is {} p && p.Input.Month == Through[..7]
         ? p.LinkedQuality : "unavailable";
 }
@@ -341,16 +363,19 @@ public static class ObservedReturns
         var byClass = series.GroupBy(s => classes[s.Key]).Select(g => Aggregate("class", g.Key, g, previous?.Classes.Find(c => c.Key == g.Key))).ToList();
         var portfolio = Aggregate("portfolio", "BRL", series, previous?.Portfolio);
         // Orphan positions must not silently disappear from the scope.
-        if (assets.Any(a => !classes.ContainsKey(a.Ticker.ToUpperInvariant())))
+        var orphan = assets.Any(a => !classes.ContainsKey(a.Ticker.ToUpperInvariant()));
+        if (orphan)
         {
             var missing = portfolio.Points.Select(p => p.Input with { Balance = null, Gap = "unsupported_book" }).ToList();
             if (missing.Count == 0) missing.Add(new(through[..7], null, null, null, null, null, null, "unsupported_book", "aggregate"));
             portfolio = Link("portfolio", "BRL", missing);
         }
         var management = ManagementScope.Build(series, portfolio, active, positions, context, income, end);
+        var daily = orphan ? null : DailyTwr.Build(active, end, context, income);
         var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management })));
+            daily == null ? JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management })
+                : JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management, daily })));
         return new("returns.v1", revision, through, "modified_dietz_monthly", portfolio, byClass, series, QualityVersion: 1)
-            { ManagementScope = management };
+            { ManagementScope = management, DailyTwr = daily };
     }
 }

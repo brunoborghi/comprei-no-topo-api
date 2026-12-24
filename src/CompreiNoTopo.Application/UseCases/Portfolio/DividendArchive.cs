@@ -12,7 +12,7 @@ public static class DividendArchive
 
     public static ConsolidationMarketContext ForMutation(IEnumerable<CompreiNoTopo.Domain.Entities.PortfolioTransaction> transactions, ConsolidationMarketContext context)
     {
-        context = ReturnPriceRelease.Attach(context);
+        context = TwrPrivateRelease.Attach(transactions, ReturnPriceRelease.Attach(context));
         if (Version == null) return context;
         var map = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
         foreach (var ticker in transactions.Select(x => x.Ticker).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))

@@ -37,6 +37,14 @@ Usar o Design System de cada cliente. No GET autenticado /api/v1/portfolio ler m
 - Não pedir comprovantes para PTAX ou fração de IRDM11 nem informes anuais para desbloquear a comparação. Não lançar a fração como novo provento. A API determina a elegibilidade.
 - Testar contrato antigo, revisão divergente, mês integral, parcial positivo, negativo, zero e nulo, motivo novo, troca de conta, erro e retomada. Validar leitor de tela, temas e larguras de 360, 390, 1200 e 1440 px. Registrar evidências sintéticas na matriz da change 24.
 
+## TWR diário principal e controle Dietz
+
+Ativação opcional após validar a referência no ambiente alvo. Manter o arquivo de preços em DIVIDEND_ARCHIVE_DIR com nome igual ao SHA-256 hexadecimal minúsculo seguido de .csv e definir DAILY_BRL_SHA256. Cabeçalho date,ticker,close, data ISO e preço BRL positivo com ponto decimal. Não repetir pares ou misturar preços já ajustados com splits aplicados pelo ledger.
+
+Para a carteira de referência, gerar em local protegido o JSON com owner, from, through, transactionDigest, balances e payments. Usar TwrPrivateRelease.Digest sobre as movimentações persistidas até through inclusive, após normalização da importação. Não calcular pelo ZIP bruto. Cada saldo traz symbol, day igual a through e balance. Cada pagamento traz id único, day, symbol e netBrl. Usar datas ISO e cobrir toda a janela de pagamentos. Guardar como <sha256>.json em montagem privada separada e somente leitura. Configurar TWR_PRIVATE_DIR absoluto e TWR_PRIVATE_SHA256. Não registrar titular, saldos ou conteúdo em logs ou Git.
+
+Validar os dois arquivos com os carregadores antes de ativar a revisão. Após reconciliação autenticada conferir returns.primaryManagement.series igual a dailyTwr, method igual a daily_twr, comparisonMethod igual a modified_dietz_monthly, sinais investidor10_balance e investidor10_payments no período, versão e corte. Sem manifesto correspondente, o cálculo continua com o livro da API e RDB pelo CDI. O manifesto precisa ser renovado quando o histórico coberto mudar. Para reverter, restaurar configuração anterior e reconciliar. Apenas trocar variáveis não reescreve revisões persistidas.
+
 ## Série integral gerencial sem RDB
 
 A partir da reconciliação com esta versão, consultar consolidatedSummary.returns.managementScope no GET autenticado. Conferir scope igual a portfolio_ex_rdb, managementOnly verdadeiro e a revisão de returns. Relatórios anteriores podem não conter a série. Não repetir o POST se a resposta for incerta. Conferir os registros e reler a carteira primeiro.

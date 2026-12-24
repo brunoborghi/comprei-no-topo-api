@@ -34,7 +34,8 @@ public sealed record ReturnPriceRelease(string Parent, DateOnly Through, PriceOb
         return index;
     }
     public static ConsolidationMarketContext Attach(ConsolidationMarketContext context) =>
-        context with { SupplementalUsdCloses=Index.Value, EstimatedMonths=MonthlyRelease.Active.Value };
+        context with { SupplementalUsdCloses=Index.Value, EstimatedMonths=MonthlyRelease.Active.Value,
+            DailyBrlPrices=context.DailyBrlPrices ?? DailyPriceRelease.Active.Value };
 }
 
 public sealed record LiquidationBreakdown(decimal CashPerUnit, decimal AssetsPerUnit,

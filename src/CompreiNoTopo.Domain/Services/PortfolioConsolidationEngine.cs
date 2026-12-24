@@ -41,7 +41,10 @@ public sealed record ConsolidationMarketContext(
     IReadOnlyDictionary<string, IReadOnlySet<string>>? IncomeMonths = null,
     IReadOnlyDictionary<DateOnly,double>? DailyPtaxSales = null,
     IReadOnlyDictionary<(string Symbol,string Month),double>? SupplementalUsdCloses = null,
-    IReadOnlyDictionary<(string Symbol,string Month),CorroboratedMonth>? EstimatedMonths = null);
+    IReadOnlyDictionary<(string Symbol,string Month),CorroboratedMonth>? EstimatedMonths = null,
+    IReadOnlyDictionary<(string Symbol,DateOnly Day),decimal>? DailyBrlPrices = null,
+    IReadOnlyDictionary<(string Owner,string Symbol,DateOnly Day),decimal>? InvestorRdbBalances = null,
+    TwrPayments? InvestorPayments = null);
 
 public static partial class PortfolioConsolidationEngine
 {

@@ -1,0 +1,112 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+
+namespace CompreiNoTopo.Application.UseCases.Portfolio;
+
+// Never put private balances or the payment reference in the shared price index.
+public sealed class TwrPrivateRelease
+{
+    private sealed record Balance(string Symbol, DateOnly Day, [property: JsonPropertyName("balance")] decimal BalanceAmount);
+    private sealed record Payment(string Id, DateOnly Day, string Symbol, decimal NetBrl);
+    private sealed record Manifest(string Owner, DateOnly From, DateOnly Through, string TransactionDigest,
+        Balance[] Balances, Payment[] Payments);
+
+    private static readonly Lazy<TwrPrivateRelease?> Active = new(() =>
+        Environment.GetEnvironmentVariable("TWR_PRIVATE_SHA256") is { Length: > 0 } hash
+            ? Load(Environment.GetEnvironmentVariable("TWR_PRIVATE_DIR") ?? throw new InvalidDataException("Missing private mount"), hash)
+            : null);
+
+    private readonly string digest;
+    private readonly TwrPayments reference;
+    private readonly IReadOnlyDictionary<(string, string, DateOnly), decimal> balances;
+
+    private TwrPrivateRelease(Manifest file)
+    {
+        if (string.IsNullOrWhiteSpace(file.Owner) || file.From == default || file.From > file.Through ||
+            file.TransactionDigest is not { Length: 64 } || !file.TransactionDigest.All(Uri.IsHexDigit) ||
+            file.Balances is not { Length: > 0 } || file.Payments is not { Length: > 0 })
+            throw new InvalidDataException("Invalid private reference");
+        digest = file.TransactionDigest;
+        var index = new Dictionary<(string, string, DateOnly), decimal>();
+        foreach (var row in file.Balances)
+        {
+            if (row == null || string.IsNullOrWhiteSpace(row.Symbol) ||
+                !(row.Symbol == "RDB" || row.Symbol.StartsWith("RDB-", StringComparison.Ordinal)) ||
+                row.Day != file.Through || row.BalanceAmount < 0 ||
+                !index.TryAdd((file.Owner,row.Symbol,row.Day),row.BalanceAmount))
+                throw new InvalidDataException("Invalid private balance");
+        }
+        balances = index.AsReadOnly();
+        var entries = new List<ConsolidatedDividendEntry>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in file.Payments)
+        {
+            if (row == null || string.IsNullOrWhiteSpace(row.Id) || !ids.Add(row.Id) ||
+                string.IsNullOrWhiteSpace(row.Symbol) || row.Day < file.From || row.Day > file.Through || row.NetBrl < 0)
+                throw new InvalidDataException("Invalid private payment");
+            entries.Add(new("inv10:" + row.Id, row.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                "", row.Symbol, "", "Rendimento", 0, 0, "BRL", 1, (double)row.NetBrl, "investidor10", ""));
+        }
+        reference = new(file.Owner,file.From,file.Through,entries.AsReadOnly());
+    }
+
+    public static TwrPrivateRelease Load(string directory, string hash)
+    {
+        if (!Path.IsPathFullyQualified(directory) || hash.Length != 64 || !hash.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Invalid private reference location");
+        var bytes = File.ReadAllBytes(Path.Combine(directory, hash + ".json"));
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != hash)
+            throw new InvalidDataException("Invalid private reference hash");
+        try
+        {
+            var options = new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                RespectRequiredConstructorParameters = true,
+                UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+                AllowDuplicateProperties = false
+            };
+            return new(JsonSerializer.Deserialize<Manifest>(bytes, options) ?? throw new InvalidDataException());
+        }
+        catch (JsonException) { throw new InvalidDataException("Invalid private reference schema"); }
+    }
+
+    // Ignore storage identifiers and insertion order. Include every economic field, including corrections.
+    public static string Digest(IEnumerable<PortfolioTransaction> rows)
+    {
+        var basis = rows.OrderBy(t => t.ExternalId, StringComparer.Ordinal).Select(t => new
+        {
+            t.ExternalId,t.Date,t.Group,t.Type,t.Ticker,t.AssetClass,t.Quantity,t.UnitPrice,t.TotalBrl,t.FeesBrl,
+            t.Status,t.Currency,t.EventFactor,t.YieldCurve,t.CustomProductId
+        });
+        return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(basis)));
+    }
+
+    public static ConsolidationMarketContext Attach(IEnumerable<PortfolioTransaction> rows, ConsolidationMarketContext context)
+        => context.DailyBrlPrices is { Count: > 0 } && Active.Value is {} release ? release.Apply(rows,context) : context;
+
+    public ConsolidationMarketContext Apply(IEnumerable<PortfolioTransaction> rows, ConsolidationMarketContext context)
+    {
+        var clean = context with { InvestorPayments = null, InvestorRdbBalances = null };
+        var through = reference.Through.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+        var history = new List<PortfolioTransaction>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (row.OwnerId != reference.OwnerId) return clean;
+            if (string.CompareOrdinal(row.Date,through) > 0) continue;
+            if (row.ExternalId?.StartsWith("inv10:",StringComparison.Ordinal) != true || !ids.Add(row.ExternalId))
+                return clean;
+            history.Add(row);
+        }
+        if (history.Count == 0 || Digest(history) != digest) return clean;
+        var symbols = history.Select(t => t.Ticker).ToHashSet(StringComparer.Ordinal);
+        if (balances.Keys.Any(k => !symbols.Contains(k.Item2)) ||
+            reference.Entries.Any(e => !symbols.Contains(e.Ticker))) return clean;
+        return clean with { InvestorPayments = reference, InvestorRdbBalances = balances };
+    }
+}
