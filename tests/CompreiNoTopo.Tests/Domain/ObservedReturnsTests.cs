@@ -65,6 +65,25 @@ public class ObservedReturnsTests
     static PortfolioConsolidatedSummary Build(PortfolioTransaction[] txs, ConsolidationMarketContext m, ReturnReport? prior = null)
         => PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, [], marketContext: m, previous: prior);
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(9)]
+    [InlineData(18)]
+    [InlineData(27)]
+    public void FreshImportsKeepMonthlyRevisionForSameDayTrades(int day)
+    {
+        var rows = new[] { 10000d, 0.01d, 0.02d, 0.07d, 0.13d, 0.29d }
+            .Select((value, i) => Tx($"first-{i}", $"2025-01-{day:D2}", "Compra", 1, value)
+                with { ExternalId = $"inv10:{i}" }).ToArray();
+        var replay = rows.Select((t, i) => t with { Id = $"second-{rows.Length - i}" }).Reverse().ToArray();
+        var first = Build(rows, Market()).Returns!;
+        var second = Build(replay, Market()).Returns!;
+        Assert.Equal(first.Revision, second.Revision);
+        Assert.Equal(first.Portfolio.Points, second.Portfolio.Points);
+    }
+
     [Fact]
     public void ConversionCarriesOriginalCostThroughPartialAndChainedExchanges()
     {

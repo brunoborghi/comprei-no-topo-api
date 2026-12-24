@@ -72,7 +72,8 @@ public sealed partial class FirestorePortfolioRepository
     }
 
     // Firestore pins every page and both projection documents to one transaction snapshot.
-    private static async Task<Book> ReadBookAsync(Transaction tx, DocumentReference user, CancellationToken ct, string? transfer = null)
+    private static async Task<Book> ReadBookAsync(Transaction tx, DocumentReference user, CancellationToken ct,
+        string? transfer = null, int? expectedTransactions = null)
     {
         var (state, summary) = await ReadProjectionAsync(tx, user, ct);
         if (state.Exists && state.TryGetValue<string>("transfer", out var active) && active != transfer)
@@ -80,7 +81,20 @@ public sealed partial class FirestorePortfolioRepository
         var profile = await tx.GetSnapshotAsync(user, ct);
         var groups = new Dictionary<string, List<DocumentSnapshot>>();
         foreach (var name in Collections)
-            groups[name] = await ReadPagesAsync(tx, user.Collection(name), ct);
+        {
+            var collection = user.Collection(name);
+            if (name == "transactions" && transfer != null && expectedTransactions is int expected)
+            {
+                // Only the final transfer check knows the exact verified size. A sentinel
+                // catches insertions, including IDs ordered after the last restored row.
+                Check(expected is >= 0 and <= MaxParts * 400);
+                var query = collection.OrderBy(FieldPath.DocumentId).Limit(expected + 1);
+                var result = await tx.GetSnapshotAsync(query, ct);
+                Check(result.Count == expected);
+                groups[name] = result.Documents.ToList();
+            }
+            else groups[name] = await ReadPagesAsync(tx, collection, ct);
+        }
         foreach (var doc in groups.Values.SelectMany(x => x).Append(profile).Append(summary).Append(state))
             if (doc.Exists && doc.TryGetValue<string>("ownerId", out var owner) && owner != user.Id)
                 throw new PortfolioConflictException("Titular divergente na carteira.");

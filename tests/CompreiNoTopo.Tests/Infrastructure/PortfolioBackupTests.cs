@@ -8,6 +8,44 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 public class PortfolioBackupTests
 {
+    // Run only against a clean loopback emulator. No application credentials are used.
+    [Fact]
+    public async Task DisposableRecoveryHost()
+    {
+        if (Environment.GetEnvironmentVariable("PHYSICAL_24") != "1" ||
+            !int.TryParse(Environment.GetEnvironmentVariable("STOP_24"), out var stop)) return;
+        Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        var size = int.Parse(Environment.GetEnvironmentVariable("SIZE_24")!);
+        var db = new FirestoreDbBuilder { ProjectId = "demo-physical-" + size, DatabaseId = "acceptance-p0",
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        var worker = new FirestorePortfolioRepository(db)
+        {
+            AfterTransferPart = (_, n) =>
+            {
+                if (n == stop) System.Diagnostics.Process.GetCurrentProcess().Kill();
+            }
+        };
+        using var factory = PortfolioOperationTests.Host(worker);
+        using var restarted = factory.WithWebHostBuilder(builder => builder.UseSetting("Portfolio:Maintenance", "recover"));
+        _ = restarted.Services; // Start the real hosted worker without an HTTP client.
+        await Task.Delay(TimeSpan.FromSeconds(45));
+        Assert.Fail("Stop checkpoint not reached");
+    }
+
+    private static async Task StopWorker(int size, int stop)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true };
+        start.ArgumentList.Add("vstest");
+        start.ArgumentList.Add(typeof(PortfolioBackupTests).Assembly.Location);
+        start.ArgumentList.Add("--Tests:DisposableRecoveryHost");
+        start.Environment["STOP_24"] = stop.ToString();
+        start.Environment["SIZE_24"] = size.ToString();
+        using var process = System.Diagnostics.Process.Start(start)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        await process.WaitForExitAsync(timeout.Token);
+        Assert.NotEqual(0, process.ExitCode);
+    }
+
     [Theory]
     [InlineData(401)]
     [InlineData(850)]
@@ -17,7 +55,8 @@ public class PortfolioBackupTests
     {
         if (Environment.GetEnvironmentVariable("TEST_BACKUP") != "1") return;
         Assert.Contains(Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"), new[] { "127.0.0.1:18585", "127.0.0.1:18586" });
-        var db = new FirestoreDbBuilder { ProjectId = "demo-reset-" + size, DatabaseId = "acceptance-p0",
+        var physical = Environment.GetEnvironmentVariable("PHYSICAL_24") == "1";
+        var db = new FirestoreDbBuilder { ProjectId = (physical ? "demo-physical-" : "demo-reset-") + size, DatabaseId = "acceptance-p0",
             EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
         var user = db.Collection("users").Document();
         var other = db.Collection("users").Document();
@@ -43,7 +82,7 @@ public class PortfolioBackupTests
         var id = basis.Coverage!.ResetPreview!;
         var manifest = user.Collection("portfolioBackups").Document(id);
         Assert.True(basis.Coverage.ResetEnabled);
-        if (size == 20000)
+        if (size == 20000 && !physical && Environment.GetEnvironmentVariable("BENCH_24") != "1")
         {
             foreach (var retention in new[] { 0, 7, 7, 0 })
             {
@@ -98,13 +137,15 @@ public class PortfolioBackupTests
         days = 0;
         await Assert.ThrowsAsync<FirestoreUnavailableException>(() => repo.ResetPortfolioCollectionsAsync(basis, default));
         days = 7;
-        var simulateCrash = size == 5001 || size == 20000 && Environment.GetEnvironmentVariable("INTERRUPT_23") == "1";
-        var checkpoint = size == 20000 ? 25 : 3;
+        var autonomous = physical || Environment.GetEnvironmentVariable("RECOVERY_24") == "1";
+        var simulateCrash = autonomous || size == 5001 || size == 20000 && Environment.GetEnvironmentVariable("INTERRUPT_23") == "1";
+        var checkpoint = physical ? 1 : size == 20000 ? 25 : size == 5001 ? 3 : 1;
         var initialAlloc = GC.GetTotalAllocatedBytes();
         var timerReset = System.Diagnostics.Stopwatch.StartNew();
         var interrupted = new FirestorePortfolioRepository(db, () => days)
         {
             BackupMeasured = (parts, bytes) => Console.WriteLine($"COPY23 {size} {parts} {bytes}"),
+            Now = () => autonomous ? DateTimeOffset.UtcNow.AddDays(-6) : DateTimeOffset.UtcNow,
             AfterTransferPart = (phase, index) =>
             {
                 if (index != checkpoint) return;
@@ -117,13 +158,28 @@ public class PortfolioBackupTests
             await Assert.ThrowsAsync<IOException>(() => interrupted.ResetPortfolioCollectionsAsync(basis, default));
             await Assert.ThrowsAsync<PortfolioConflictException>(() => repo.ReadCompleteAsync(uid, default));
             await Assert.ThrowsAsync<PortfolioConflictException>(() => repo.ResumeResetAsync(uid, id, basis.Coverage.Revision + 1, default));
+            if (autonomous)
+            {
+                days = 0;
+                await ResumeWithoutClient(new FirestorePortfolioRepository(db), "cleared");
+                Assert.True((await repo.ResetStatusAsync(uid, id, default))!.ExpiresAt > DateTimeOffset.UtcNow.AddDays(6));
+            }
             Assert.Equal("cleared", (await repo.ResumeResetAsync(uid, id, basis.Coverage.Revision, default))!.Status);
         }
         else await new ResetPortfolioUseCase(repo).ExecuteAsync(uid, new("ZERAR"), default, id, basis.Coverage.Revision);
         Console.WriteLine($"RESET23 {size} {timerReset.ElapsedMilliseconds} allocated={GC.GetTotalAllocatedBytes()-initialAlloc}");
         Assert.Equal("cleared", (await repo.ResumeResetAsync(uid, id, basis.Coverage.Revision, default))!.Status);
         int lastBatch = 0;
-        var recovery = new FirestorePortfolioRepository(db) { AfterTransferPart = (_, n) => lastBatch = n };
+        var resumed = new System.Diagnostics.Stopwatch();
+        var recovery = new FirestorePortfolioRepository(db)
+        {
+            AfterTransferPart = (_, n) =>
+            {
+                lastBatch = n;
+                if (n == (size + 2 + 399) / 400) Console.WriteLine($"LAST24 {size} {resumed.ElapsedMilliseconds}");
+            },
+            MeasureTransfer = (stage, duration) => Console.WriteLine($"PHASE24 {size} {stage} {duration.TotalMilliseconds:F1}")
+        };
         Assert.Equal("cleared", (await recovery.ResetStatusAsync(uid, id, default))!.Status);
         Assert.Empty((await ledger.GetSnapshotAsync()).Documents);
         var cleared = (await recovery.ReadCompleteAsync(uid, default)).Coverage!;
@@ -144,12 +200,16 @@ public class PortfolioBackupTests
             Assert.Equal("restoring", (await repo.ResetStatusAsync(uid, id, default))!.Status);
         }
         var restoreStart = System.Diagnostics.Stopwatch.GetTimestamp();
-        await recovery.RestoreAsync(uid, id, default);
+        resumed.Start();
+        if (autonomous) await ResumeWithoutClient(recovery, "restored");
+        else await recovery.RestoreAsync(uid, id, default);
         var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(restoreStart);
         Console.WriteLine($"RESTORE23 {size} {elapsed.TotalMilliseconds:F2} ms");
         Console.WriteLine($"FULL23 {size} {lastBatch} {recoveryTimer.ElapsedMilliseconds} allocated={GC.GetTotalAllocatedBytes()-initialAlloc}");
         Assert.Equal("restored", (await recovery.RestoreAsync(uid, id, default)).Status);
+        var readTimer = System.Diagnostics.Stopwatch.StartNew();
         var restored = (await repo.ReadCompleteAsync(uid, default)).RequireCurrent();
+        Console.WriteLine($"READ24 {size} {readTimer.ElapsedMilliseconds} peakProcessBytes={System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64}");
         Assert.NotNull(basis.ConsolidatedSummary!.Returns);
         Assert.Equal(basis.ConsolidatedSummary.Returns.Revision, restored.ConsolidatedSummary!.Returns!.Revision);
         Assert.Equal(basis.Coverage.ImportEpoch, restored.Coverage!.ImportEpoch);
@@ -158,6 +218,30 @@ public class PortfolioBackupTests
         Assert.Equal(basis.Transactions.OrderBy(t => t.Id), restored.Transactions.OrderBy(t => t.Id));
         Console.WriteLine($"VERIFIED23 {size} {restored.Coverage.Revision} {restored.ConsolidatedSummary.TotalInvestedBrl}");
         Assert.Equal(size, restored.Assets.Single().Quantity);
+        if (Environment.GetEnvironmentVariable("CROSS_24") == "1")
+        {
+            var page = LedgerQuery.Build(restored, uid, new(2025, 12, 31), new(Size: 200));
+            Assert.Equal(restored.Coverage.Revision, page.Revision);
+            Assert.Equal(size, page.KnownCount);
+            Assert.Equal(size * 10m, page.KnownAmountBrl);
+            Assert.Equal(size, Assert.Single(page.Months, m => m.Month == "2025-01").Count);
+            var csv = (await new ExportPortfolioUseCase(repo).ExecuteAsync(uid, "csv", default)).Content;
+            // The synthetic fixture contains no quoted fields or delimiter characters.
+            var lines = csv.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(size + 1, lines.Length);
+            decimal total = 0;
+            foreach (var line in lines.Skip(1))
+            {
+                var fields = line.Split(',');
+                Assert.Equal(11, fields.Length);
+                Assert.Equal("2025-01-01", fields[0]);
+                Assert.Equal("TEST3", fields[3]);
+                Assert.Equal("10.00", fields[7]);
+                total += decimal.Parse(fields[7], System.Globalization.CultureInfo.InvariantCulture);
+            }
+            Assert.Equal(page.KnownAmountBrl, total);
+            Console.WriteLine($"CROSS24 {size} revision={page.Revision} lines={lines.Length} total={total}");
+        }
         Assert.Equal((size + 2 + 399) / 400, lastBatch);
         Assert.False((await user.Collection("consolidated").Document("revision").GetSnapshotAsync()).ContainsField("transfer"));
         Assert.Equal(10 * size, restored.ConsolidatedSummary!.TotalInvestedBrl);
@@ -170,6 +254,37 @@ public class PortfolioBackupTests
         Assert.Equal("updated", profile.GetValue<string>("role"));
         Assert.Equal(3, profile.GetValue<int>("cerradoNotes.TEST3"));
         Assert.Equal("dark", profile.GetValue<string>("theme"));
+        async Task ResumeWithoutClient(FirestorePortfolioRepository worker, string target)
+        {
+            if (physical)
+            {
+                var last = (size + 2 + 399) / 400;
+                foreach (var stop in new[] { 24, 25, last - 1, last }.Distinct().Where(n => n > 1 && n <= last).Order())
+                {
+                    await StopWorker(size, stop);
+                    var state = await user.Collection("consolidated").Document("revision").GetSnapshotAsync();
+                    Assert.Equal(stop, state.GetValue<int>("cursor"));
+                    Console.WriteLine($"KILL24 {size} {target} {stop}");
+                    if (target == "restored") lastBatch = stop;
+                }
+            }
+            for (int i = 0; i < 12; i++)
+            {
+                await worker.RunMaintenanceAsync(true, false, Console.WriteLine, default);
+                if ((await repo.ResetStatusAsync(uid, id, default))!.Status == target) return;
+            }
+            Assert.Fail("Recovery did not complete");
+        }
+
+        if (autonomous)
+        {
+            var future = new FirestorePortfolioRepository(db) { Now = () => DateTimeOffset.UtcNow.AddDays(9) };
+            await Assert.ThrowsAsync<PortfolioConflictException>(() => future.RestoreAsync(uid, id, default));
+            for (var i = 0; i < 20 && (await manifest.GetSnapshotAsync()).Exists; i++)
+                await future.RunMaintenanceAsync(true, true, Console.WriteLine, default);
+            Assert.False((await manifest.GetSnapshotAsync()).Exists);
+            Assert.Empty((await manifest.Collection("parts").GetSnapshotAsync()).Documents);
+        }
         Assert.Equal(42, (await other.GetSnapshotAsync()).GetValue<int>("marker"));
     }
 }

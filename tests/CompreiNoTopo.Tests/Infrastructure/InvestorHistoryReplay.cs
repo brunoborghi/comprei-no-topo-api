@@ -266,6 +266,25 @@ public partial class InvestorHistoryReplay
         }
         Assert.Equal(beforeFx, Fiscal());
         var report = summary.Returns!;
+        var partialReport = ManagementComparison.Build(report);
+        Assert.Equal(report.Revision, partialReport.Revision);
+        Assert.Equal(report.Portfolio.Points.Count(p => !p.ReturnPct.HasValue), partialReport.Months.Count);
+        Assert.All(partialReport.Months, month =>
+        {
+            Assert.Equal(month.Included > 0, month.SubsetReturnPct.HasValue);
+            Assert.Equal(month.Excluded, month.ExclusionReasons.Values.Sum());
+            Assert.True(month.Estimated <= month.Included);
+        });
+        File.WriteAllText(Path.Combine(work, "24-partial-summary.json"), JsonSerializer.Serialize(new
+        {
+            months = partialReport.Months.Count,
+            usable = partialReport.Months.Count(x => x.SubsetReturnPct.HasValue),
+            estimated = partialReport.Months.Count(x => x.Estimated > 0),
+            included = partialReport.Months.Sum(x => x.Included),
+            excluded = partialReport.Months.Sum(x => x.Excluded),
+            reasons = partialReport.Months.SelectMany(x => x.ExclusionReasons)
+                .GroupBy(x => x.Key).ToDictionary(x => x.Key, x => x.Sum(p => p.Value))
+        }));
         if (Environment.GetEnvironmentVariable("INV14_PTAX") == "1")
         {
             using var file = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work,"market14","ptax-cost.json")));

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using CompreiNoTopo.Domain.Services;
 using System.Text;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
@@ -66,14 +67,14 @@ public static class PortfolioEndpoints
                 context.Response.Headers.CacheControl = "private, no-store";
                 var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct);
                 var revision = context.Request.Query["returnsRevision"].FirstOrDefault();
-                if (revision == null || snapshot.ConsolidatedSummary?.Returns?.Revision == revision) return Results.Ok(CompreiNoTopo.Domain.Services.FireReference.Attach(CompreiNoTopo.Domain.Services.PortfolioRisk.Attach(snapshot, RiskInputs.Value)));
+                if (revision == null || snapshot.ConsolidatedSummary?.Returns?.Revision == revision) return Results.Ok(ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot, RiskInputs.Value))));
                 if (snapshot.ConsolidatedSummary?.PriorReturns is not { } prior || prior.Revision != revision)
                     return Results.Conflict(new { code = "returns_revision_unavailable" });
-                return Results.Ok(CompreiNoTopo.Domain.Services.FireReference.Attach(CompreiNoTopo.Domain.Services.PortfolioRisk.Attach(snapshot with
+                return Results.Ok(ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot with
                 {
                     ConsolidatedSummary = CompreiNoTopo.Domain.Services.ObservedReturns.Project(
                     snapshot.ConsolidatedSummary with { PriorReturns = snapshot.ConsolidatedSummary.Returns }, prior)
-                }, RiskInputs.Value)));
+                }, RiskInputs.Value))));
             }));
 
         group.MapGet("/ledger", async (HttpContext context, IPortfolioRepository repository,
@@ -204,6 +205,7 @@ public static class PortfolioEndpoints
         group.MapGet("/export", async (string? format, ClaimsPrincipal user, ExportPortfolioUseCase useCase, HttpResponse response, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
+                response.Headers.CacheControl = "private, no-store";
                 var result = await useCase.ExecuteAsync(GetUid(user), format, ct);
                 response.Headers.ContentDisposition = $"attachment; filename=\"{result.FileName}\"";
                 return Results.File(Encoding.UTF8.GetBytes(result.Content), result.ContentType, result.FileName);

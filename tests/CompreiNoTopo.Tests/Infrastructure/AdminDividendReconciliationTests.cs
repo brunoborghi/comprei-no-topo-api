@@ -279,6 +279,24 @@ public sealed class AdminDividendReconciliationTests
         new($"e{i}", "PETR4", "dividend", date, "2025-03-20", i + 0.5, null, null, null, "BRL", "b3", "Provento");
 
     [Fact]
+    public async Task CancelledPreviewCannotStageLateProviderReply()
+    {
+        var repo = new InMemorySharedMarketRepository();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var late = new TaskCompletionSource<DividendSourceProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probes = new FakeDividendMarketProbe { Slow = _ => { started.TrySetResult(); return late.Task; } };
+        var service = CreateService(repo, probes);
+        using var cancel = new CancellationTokenSource();
+        var pending = service.PreviewAsync("PETR4", "b3", "actor", cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        late.SetResult(FakeDividendMarketProbe.Ok("b3", [Cash(3)]));
+        Assert.Empty(repo.Reviews);
+        Assert.Equal(0, repo.ReplaceCount);
+    }
+
+    [Fact]
     public async Task PartialDeadlineAndLateResponse()
     {
         var repo = new InMemorySharedMarketRepository();

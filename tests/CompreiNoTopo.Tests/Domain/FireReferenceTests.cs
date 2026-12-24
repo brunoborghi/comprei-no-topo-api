@@ -10,6 +10,17 @@ public class FireReferenceTests
     private static IncomeBook Book(params IncomeRight[] rights) => new("income.v1", "2024-12-31", "2025-12-31", true, "announced", rights.ToList());
 
     [Fact]
+    public void NonFiniteFxDoesNotHideValidPayments()
+    {
+        var result = FireReference.ReadIncome(Book(Paid, Paid with
+            { EventId = "foreign", Currency = "USD", Fx = double.PositiveInfinity, FxSource = "fixture" }))!;
+        Assert.False(result.Complete);
+        Assert.Equal(1, result.Unresolved);
+        Assert.Equal(10, result.ReceivedBrl);
+        Assert.Empty(result.FxReferences);
+    }
+
+    [Fact]
     public void LastMonthPurchaseNeverRepricesPastRights()
     {
         var book = Book(Paid, Paid with { EventId = "later", Status = "upcoming", PaymentDate = "2026-01-10", NetBrl = 7 },

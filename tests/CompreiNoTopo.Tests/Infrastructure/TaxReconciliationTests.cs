@@ -116,6 +116,45 @@ public class TaxReconciliationTests
     }
 
     [Fact]
+    public void SameIssuerCdbFullAndPartialRedemptionsRemainDocumentary()
+    {
+        const string product = "Renda Fixa";
+        var closed = A with { Product = product, Ticker = "CDB", Contract = "C1", ClosingBrl = 0,
+            OpeningUnits = null, ClosingUnits = null, IncomeBrl = 10, WithheldBrl = 2 };
+        var partial = closed with { Id = "B", PreviousDocument = "p2", Contract = "C2",
+            ClosingBrl = 60, IncomeBrl = 4, WithheldBrl = 0.8m };
+        var first = Tx("full", "Venda") with { AssetClass = product, Ticker = "CDB",
+            CustomProductId = "C1", TotalBrl = 110 };
+        var second = first with { Id = "part", CustomProductId = "C2", Quantity = 4, TotalBrl = 44 };
+        var redemption = Row("full", "Venda", 10, "investment") with { GrossBrl = 110,
+            IncomeBrl = 10, WithheldBrl = 2, Nature = "resgate", Payer = A.Issuer, Market = "banco" };
+        var file = FileA with
+        {
+            Statements = [closed, partial],
+            Entries = [redemption, redemption with { Statement = "B", Transaction = "part", Execution = "part",
+                CostBrl = 40, GrossBrl = 44, IncomeBrl = 4, WithheldBrl = 0.8m }]
+        };
+        var report = Run(file, Data(first, second));
+        Assert.Empty(report.Sections[4].Rows);
+        Assert.Equal(2, report.Sections[0].Rows.Count);
+        Assert.Contains("31/12 R$ 0,00", report.Sections[0].Rows[0].Copy);
+        Assert.Contains("31/12 R$ 60,00", report.Sections[0].Rows[1].Copy);
+        Assert.Contains("IRRF R$ 0,80", report.Sections[2].Csv);
+        Assert.Equal(2, report.Sections[5].Rows.Count);
+        Assert.All(report.Sections[5].Rows, row => Assert.Contains("sem apuração de imposto mensal", row.Copy));
+        foreach (var section in report.Sections)
+        {
+            Assert.DoesNotContain("unidades", section.Csv);
+            Assert.DoesNotContain("variação", section.Csv);
+            Assert.All(section.Rows, row => Assert.Null(row.AmountBrl));
+        }
+        var wrongCurrency = Run(file, Data(first, second with { Currency = "USD" }));
+        Assert.Equal("matched", wrongCurrency.Sections[0].Rows[0].Status);
+        Assert.Equal("incomplete", wrongCurrency.Sections[0].Rows[1].Status);
+        Assert.Single(wrongCurrency.Sections[5].Rows);
+    }
+
+    [Fact]
     public void MonthlyControlsNeverOffsetOtherModes()
     {
         var adjust = new Adjustment15("A", 1, "common", "recibo", 100, 1, 0, 0);
