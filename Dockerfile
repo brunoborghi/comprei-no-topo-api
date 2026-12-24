@@ -14,8 +14,8 @@ RUN dotnet restore src/CompreiNoTopo.Api/CompreiNoTopo.Api.csproj
 COPY src/ src/
 RUN dotnet publish src/CompreiNoTopo.Api/CompreiNoTopo.Api.csproj -c Release -o /app/publish /p:UseAppHost=false
 
-# Runtime chiseled (distroless, menor tamanho e menor superfície de ataque)
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled AS final
+# A carteira usa tzdata (America/Sao_Paulo) e ICU (pt-BR).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra AS final
 WORKDIR /app
 COPY --from=build /app/publish ./
 
