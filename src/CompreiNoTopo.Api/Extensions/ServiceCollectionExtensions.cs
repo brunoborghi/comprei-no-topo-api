@@ -19,6 +19,23 @@ public static class ServiceCollectionExtensions
     {
         services.AddMemoryCache();
         services.AddHostedService<PortfolioMaintenanceWorker>();
+        services.AddSingleton<MarketEnrichment>();
+        services.AddSingleton<PortfolioFundamentalsWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<PortfolioFundamentalsWorker>());
+        services.AddHttpClient("MarketPages", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(6);
+            client.MaxResponseContentBufferSize = 6_000_000;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
+        });
+        services.AddSingleton<FundamentalsWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<FundamentalsWorker>());
+        services.AddHttpClient("Fundamentus", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.MaxResponseContentBufferSize = 8_000_000;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
+        });
         services.AddHttpContextAccessor();
 
         var oauthService = new OAuthPkceService(config);

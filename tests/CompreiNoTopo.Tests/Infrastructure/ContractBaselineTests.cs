@@ -17,6 +17,8 @@ public class ContractBaselineTests : IClassFixture<WebApplicationFactory<Program
     public async Task RuntimeRoutesPoliciesAndPublishedShapesMatchReviewedContract()
     {
         using var http = factory.CreateClient();
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized,
+            (await http.PostAsync("/api/v1/admin/market/sync-fundamentals", null)).StatusCode);
         var spec = JsonNode.Parse(await http.GetStringAsync("/openapi/v1.json"))!.AsObject();
         var routes = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var route in factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>())

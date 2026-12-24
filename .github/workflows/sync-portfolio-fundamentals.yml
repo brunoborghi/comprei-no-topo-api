@@ -1,0 +1,26 @@
+name: Atualizar fundamentos das carteiras
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency: portfolio-fundamentals
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      API_BASE_URL: ${{ secrets.API_BASE_URL }}
+      MARKET_SYNC_SECRET: ${{ secrets.MARKET_SYNC_SECRET }}
+    steps:
+      - name: Atualizar posições ativas
+        run: |
+          set -euo pipefail
+          : "${MARKET_SYNC_SECRET:?Configure MARKET_SYNC_SECRET}"
+          api="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
+          curl --fail --silent --show-error --max-time 290 \
+            -X POST "${api%/}/api/v1/admin/market/sync-fundamentals" \
+            -H "X-Sync-Secret: ${MARKET_SYNC_SECRET}" | jq -e '.missing == 0'

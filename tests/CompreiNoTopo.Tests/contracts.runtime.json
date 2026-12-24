@@ -12,6 +12,7 @@
     "GET /api/market/dumps/status": "AllowlistedInvestor",
     "GET /api/market/events": "AllowlistedInvestor",
     "GET /api/market/financials/{ticker}": "AllowlistedInvestor",
+    "GET /api/market/fundamentals/{ticker}": "AllowlistedInvestor",
     "GET /api/market/investor-flow": "AllowlistedInvestor",
     "GET /api/market/logo/{ticker}": "AllowlistedInvestor",
     "GET /api/market/macro": "AllowlistedInvestor",
@@ -35,6 +36,7 @@
     "GET /api/v1/market/candles": "AllowlistedInvestor",
     "GET /api/v1/market/catalog": "AllowlistedInvestor",
     "GET /api/v1/market/events": "AllowlistedInvestor",
+    "GET /api/v1/market/fundamentals/{ticker}": "AllowlistedInvestor",
     "GET /api/v1/market/logo/{ticker}": "AllowlistedInvestor",
     "GET /api/v1/market/news": "AllowlistedInvestor",
     "GET /api/v1/market/profile/{ticker}": "AllowlistedInvestor",
@@ -59,6 +61,7 @@
     "POST /api/v1/admin/market/dividends/{ticker}/preview": "AdminInvestor",
     "POST /api/v1/admin/market/dumps/ingest": "AdminInvestor",
     "POST /api/v1/admin/market/snapshots/refresh": "AdminInvestor",
+    "POST /api/v1/admin/market/sync-fundamentals": "no-policy",
     "POST /api/v1/admin/market/sync-official": "no-policy",
     "POST /api/v1/ai/analyze-asset": "AllowlistedInvestor",
     "POST /api/v1/ai/analyze-import": "AllowlistedInvestor",
@@ -202,6 +205,18 @@
       "post": {
         "tags": [
           "Autentica\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/sync-fundamentals": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
         ],
         "responses": {
           "200": {
@@ -355,6 +370,28 @@
                 "string"
               ],
               "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/fundamentals/{ticker}": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ],

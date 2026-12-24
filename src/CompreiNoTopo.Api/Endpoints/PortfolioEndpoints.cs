@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Domain.Services;
 using System.Text;
 using CompreiNoTopo.Application.Abstractions;
@@ -28,7 +29,13 @@ public static class PortfolioEndpoints
         var group = app.MapGroup("/api/v1/portfolio")
             .RequireAuthorization("AllowlistedInvestor")
             .RequireRateLimiting("api")
-            .WithTags("Carteira");
+            .WithTags("Carteira")
+            .AddEndpointFilter((context, next) =>
+            {
+                var http = context.HttpContext;
+                http.RequestServices.GetRequiredService<PortfolioFundamentalsWorker>().Register(GetUid(http.User));
+                return next(context);
+            });
 
         group.MapGet("/income-evidence", async (HttpContext context, GetPortfolioUseCase useCase, CompreiNoTopo.Application.Abstractions.ITreasuryPriceProvider market, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
