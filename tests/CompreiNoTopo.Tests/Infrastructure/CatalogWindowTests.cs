@@ -24,6 +24,19 @@ public class CatalogWindowTests
     static async Task<JsonElement> Read(MarketProxyService service, int page, string? cursor = null, string? search = null, int size = 60)
         => JsonSerializer.SerializeToElement(await service.GetCatalogAsync("fiis", search, null, size, page, default, cursor), JsonSerializerOptions.Web);
     [Fact]
+    public async Task ContradictoryContinuationKeepsDataAndAllowsRetry()
+    {
+        var origin = new Origin((_, n) => new { totalCount = 1, hasNextPage = n == 1, stocks = new[] { Fund(1) } });
+        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()));
+        var result = await Read(service, 1);
+        Assert.Equal("partial", result.GetProperty("status").GetString());
+        Assert.False(result.GetProperty("hasMore").GetBoolean());
+        Assert.False(result.GetProperty("totalKnown").GetBoolean());
+        Assert.Equal(1, result.GetProperty("items").GetArrayLength());
+        Assert.Equal("end", (await Read(service, 1)).GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task RollbackKeepsLastAndStableOrder()
     {
         string? mode = null;

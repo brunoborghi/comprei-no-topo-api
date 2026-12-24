@@ -5,6 +5,7 @@ namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
 public sealed partial class FirestorePortfolioRepository
 {
+    internal Action<string, TimeSpan>? MeasureTransfer { get; init; }
     internal Action<string, int>? AfterTransferPart { get; init; }
 
     private static void StartTransfer(Transaction tx, Book book, DocumentSnapshot manifest, string phase)
@@ -53,14 +54,14 @@ public sealed partial class FirestorePortfolioRepository
         {
             var doc = await tx.GetSnapshotAsync(Manifest(user, id), ct);
             var state = ParseStatus(doc, uid);
-            if (state.Status == "restored") return (state, new List<Row>());
+            if (state.Status == "restored") return (state, new VerifiedCopy([], string.Empty, default));
             if (state.Status == "cleared")
             {
                 var book = await ReadBookAsync(tx, user, ct);
                 Check(book.Revision == checked(state.Revision + 1) && book.State.GetValue<bool>("reset") &&
                     book.State.TryGetValue<string>("restoreId", out var restoreId) && restoreId == id && !Source(book).Any());
                 var verified = await Verify(tx, doc, state, uid, ct);
-                Check(state.ExpiresAt > DateTimeOffset.UtcNow);
+                Check(state.ExpiresAt > Now());
                 StartTransfer(tx, book, doc, "restoring");
                 return (state, verified);
             }
@@ -74,19 +75,20 @@ public sealed partial class FirestorePortfolioRepository
     // Keep the old revision fenced until all regular documents match the verified backup.
     // Projections must share the final revision's commit timestamp.
     private async Task<ResetStatus> FinishTransfer(DocumentReference user, ResetStatus saved,
-        List<Row> rows, bool restore, CancellationToken ct)
+        VerifiedCopy copy, bool restore, CancellationToken ct, int budget = int.MaxValue)
     {
         var phase = restore ? "restoring" : "clearing";
         var done = restore ? "restored" : "cleared";
         var revision = checked(saved.Revision + (restore ? 1 : 0));
         var manifest = Manifest(user, saved.Id);
         var revisionRef = user.Collection("consolidated").Document("revision");
-        var normal = rows.Where(r => r.Group != "consolidated").ToList();
-        var projection = rows.Where(r => r.Group == "consolidated").ToList();
+        var normal = copy.Rows.Where(r => r.Group != "consolidated").ToList();
+        var projection = copy.Rows.Where(r => r.Group == "consolidated").ToList();
         var chunks = Split(normal).Select(p => p.Count).ToArray();
         var offsets = new int[chunks.Length + 1];
         for (var i = 0; i < chunks.Length; i++) offsets[i + 1] = offsets[i] + chunks[i];
-        var seal = Seal(saved, Split(rows).Select(p => Digest(p)));
+        // Verify already hashed every stored part in a single consistent snapshot.
+        var seal = copy.Seal;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
@@ -97,6 +99,7 @@ public sealed partial class FirestorePortfolioRepository
                 if (status.Status == done) return -1;
                 Check(saved.Counts.All(pair => status.Counts[pair.Key] == pair.Value) &&
                     saved.ExpiresAt == status.ExpiresAt);
+                Check(OriginalDeadline(doc, status).ExpiresAt == copy.AdmissionDeadline);
                 var state = await tx.GetSnapshotAsync(revisionRef, ct);
                 Check(status.Status == phase && status.Revision == saved.Revision &&
                     doc.GetValue<string>("checksum") == seal &&
@@ -128,11 +131,16 @@ public sealed partial class FirestorePortfolioRepository
                     return cursor + 1;
                 }
 
-                var book = await ReadBookAsync(tx, user, ct, saved.Id);
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                var book = await ReadBookAsync(tx, user, ct, saved.Id,
+                    restore ? saved.Counts["transactions"] : 0);
+                MeasureTransfer?.Invoke("book", System.Diagnostics.Stopwatch.GetElapsedTime(started));
+                started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var observed = Source(book).ToList();
                 var expected = restore ? normal : projection;
                 Check(observed.Count == expected.Count && observed.Zip(expected).All(pair =>
                     Digest(EncodeRow(pair.First)) == Digest(EncodeRow(pair.Second))));
+                MeasureTransfer?.Invoke("compare", System.Diagnostics.Stopwatch.GetElapsedTime(started));
                 var next = checked(revision + 1);
                 foreach (var row in projection)
                 {
@@ -146,11 +154,23 @@ public sealed partial class FirestorePortfolioRepository
                 }
                 SetRevision(tx, book, next, restore ? saved.Counts["transactions"] : 0,
                     restore ? saved.Counts["assets"] : 0, !restore, restore ? null : saved.Id, restoring: restore);
+                if (!restore)
+                {
+                    // Legacy in-flight copies lack a policy snapshot. Fail closed without an approved window.
+                    var days = doc.TryGetValue<int>("retentionDays", out var admitted) ? admitted : resetDays();
+                    Check(days is > 0 and <= 365);
+                    tx.Update(manifest, new Dictionary<string, object>
+                    {
+                        ["retentionDays"] = days, ["retentionSeal"] = PolicySeal(doc, days),
+                        ["clearedAt"] = FieldValue.ServerTimestamp
+                    });
+                }
                 tx.Update(manifest, "status", done);
                 return -1;
             }, cancellationToken: ct);
-            if (advanced < 0) return saved with { Status = done };
+            if (advanced < 0) return ParseStatus(await manifest.GetSnapshotAsync(ct), user.Id, maintenance: true);
             AfterTransferPart?.Invoke(phase, advanced);
+            if (--budget == 0) return saved;
         }
     }
 }

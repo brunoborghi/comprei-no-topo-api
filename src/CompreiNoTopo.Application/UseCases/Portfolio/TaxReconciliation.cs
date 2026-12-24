@@ -129,6 +129,7 @@ public static class TaxReconciliation
                 continue;
             }
             var foreign = s.Product is "Stocks EUA" or "REITs" or "ETFs Internacionais";
+            var fixedIncome = s.Product is "Renda Fixa" or "Tesouro";
             if (Missing(s.Broker, s.Issuer, s.PreviousDocument) || s.PreviousDocument == s.Id ||
                 !foreign && s.Product != "Cripto" && (!Identifier(s.Broker) || !Identifier(s.Issuer)))
                 errors.Add("Identificação da instituição, emissor ou documento anterior insuficiente");
@@ -177,6 +178,8 @@ public static class TaxReconciliation
                 }
                 else if ((trade || proceeds || corporate) && ledger.TryGetValue(e.Transaction ?? "", out var t))
                 {
+                    // No foreign-exchange reconciliation rule for domestic fixed income.
+                    if (fixedIncome && t.Currency != "BRL") ok = false;
                     ok &= linked[t.Id].Count() == 1 && t.Status == "Confirmado" && t.Date == day && t.Type == e.Kind &&
                         t.Ticker == s.Ticker && t.AssetClass == s.Product && (t.CustomProductId ?? "") == (s.Contract ?? "") &&
                         t.Group != "Conversão" && Missing(e.Transfer) && (decimal)t.FeesBrl == e.FeesBrl;
@@ -186,7 +189,7 @@ public static class TaxReconciliation
                         if (Market(s.Product) && (e.IncomeBrl != 0 || t.Currency != "BRL")) ok = false;
                         var sign = e.Kind == "Compra" ? 1 : -1;
                         delta = sign * e.CostBrl;
-                        qty = sign * (decimal?)t.Quantity;
+                        if (CustodyUnits(s.Product)) qty = sign * (decimal?)t.Quantity;
                         if (CustodyUnits(s.Product) && t.Quantity is not > 0) ok = false;
                         if (e.Kind == "Compra" && t.Currency == "BRL" && Market(s.Product) &&
                            e.CostBrl != (decimal)t.TotalBrl + e.FeesBrl) ok = false;
@@ -225,7 +228,7 @@ public static class TaxReconciliation
                     continue;
                 }
                 basis += delta;
-                units += qty;
+                if (CustodyUnits(s.Product)) units += qty;
                 earned += e.IncomeBrl;
                 withheld += e.WithheldBrl;
                 if (CustodyUnits(s.Product) && units == 0 && basis > 0 && e.Mode != "day_trade") errors.Add("Posição encerrada com custo residual");
@@ -264,7 +267,8 @@ public static class TaxReconciliation
                 {
                     var purchases = g.Where(e => e.Kind == "Compra").Sum(e => e.GrossBrl);
                     var sales = g.Where(e => e.Kind == "Venda").Sum(e => e.GrossBrl);
-                    Add(monthly, $"{label} · {g.Key.Month:00}/{year} · {g.Key.Mode} · {g.Key.Market}",
+                    var scope = fixedIncome ? "Conferência do informe, sem apuração de imposto mensal. " : "";
+                    Add(monthly, $"{label} · {g.Key.Month:00}/{year} · {g.Key.Mode} · {g.Key.Market}", scope +
                         $"Compras R$ {Money(purchases)} · vendas R$ {Money(sales)} · taxas R$ {Money(g.Sum(e => e.FeesBrl))} · IRRF R$ {Money(g.Sum(e => e.WithheldBrl))} · renda R$ {Money(g.Sum(e => e.IncomeBrl))} · {g.Count()} registros.");
                 }
             }

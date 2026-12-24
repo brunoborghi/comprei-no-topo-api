@@ -7,6 +7,8 @@ using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using CompreiNoTopo.Tests.Application;
 using Google.Cloud.Firestore;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +22,7 @@ public partial class PortfolioOperationTests
         "SYN3", "Ações BR", 1, 10, 10, Notes: "PRIVATE_FIXTURE");
     private const string Base = "/api/v1/portfolio/";
 
-    private static WebApplicationFactory<Program> Host(IPortfolioRepository repo) =>
+    internal static WebApplicationFactory<Program> Host(IPortfolioRepository repo) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
@@ -125,10 +127,12 @@ public partial class PortfolioOperationTests
     public async Task LocalEmulatorConcurrentCommitAndRestart()
     {
         if (Environment.GetEnvironmentVariable("TEST_OPERATIONS") != "1") return;
-        Assert.Equal("127.0.0.1:18581", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        Assert.Contains(Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"),
+            new[] { "127.0.0.1:18581", "127.0.0.1:18587" });
         var db = new FirestoreDbBuilder
         {
             ProjectId = "demo-ops-" + Guid.NewGuid().ToString("N")[..12],
+            DatabaseId = "acceptance-p0",
             EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
         }.Build();
         using var initial = Host(new FirestorePortfolioRepository(db));
@@ -169,13 +173,64 @@ public partial class PortfolioOperationTests
         Assert.Equal(4, (await repository.ReadCompleteAsync(uid, default)).Coverage!.Revision);
     }
     [Fact]
+    public async Task TransferIsolationAcrossHttpSessions()
+    {
+        if (Environment.GetEnvironmentVariable("TEST_ISOLATION_24") != "1") return;
+        Assert.Equal("127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-fence-" + Guid.NewGuid().ToString("N")[..10], DatabaseId = "acceptance-p0",
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
+        var store = new FirestorePortfolioRepository(db, () => 7);
+        var interrupted = new FirestorePortfolioRepository(db, () => 7)
+        {
+            AfterTransferPart = (_, _) => throw new IOException()
+        };
+        using var host = Host(store);
+        using var first = Client(host);
+        using var second = Client(host);
+        using var other = Client(host, "admin@test.com");
+        using var anonymous = host.CreateClient();
+        await Receipt(await Send(first, "fenced", 0));
+        var uid = (await first.GetFromJsonAsync<JsonElement>(Base)).GetProperty("ownerId").GetString()!;
+        var basis = await store.ReadCompleteAsync(uid, default);
+        var id = basis.Coverage!.ResetPreview!;
+        async Task Locked(string phase)
+        {
+            foreach (var endpoint in new[] { "", "ledger", "tax-report", "export?format=csv" })
+            {
+                using var response = await second.GetAsync(Base + endpoint);
+                Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                Assert.True(response.Headers.CacheControl is { Private: true, NoStore: true });
+                Assert.DoesNotContain("PRIVATE_FIXTURE", await response.Content.ReadAsStringAsync());
+            }
+            var path = Base + "reset/" + id;
+            Assert.Equal(phase, (await first.GetFromJsonAsync<JsonElement>(path)).GetProperty("status").GetString());
+            Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(path)).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
+            Assert.Empty((await other.GetFromJsonAsync<JsonElement>(Base)).GetProperty("transactions").EnumerateArray());
+            await store.RunMaintenanceAsync(true, false, Console.WriteLine, default);
+        }
+        await Assert.ThrowsAsync<IOException>(() => interrupted.ResetPortfolioCollectionsAsync(basis, default));
+        await Locked("clearing");
+        Assert.Empty((await second.GetFromJsonAsync<JsonElement>(Base)).GetProperty("transactions").EnumerateArray());
+        await Assert.ThrowsAsync<IOException>(() => interrupted.RestoreAsync(uid, id, default));
+        await Locked("restoring");
+        Assert.Single((await second.GetFromJsonAsync<JsonElement>(Base)).GetProperty("transactions").EnumerateArray());
+        using var export = await second.GetAsync(Base + "export?format=csv");
+        Assert.Equal(HttpStatusCode.OK, export.StatusCode);
+        Assert.True(export.Headers.CacheControl is { Private: true, NoStore: true });
+    }
+
+    [Fact]
     public async Task ResetHttpRecovery()
     {
         if (Environment.GetEnvironmentVariable("TEST_BACKUP") != "1") return;
         Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {
-            ProjectId = "demo-reset-" + Guid.NewGuid().ToString("N")[..10],
+            DatabaseId = "acceptance-p0", ProjectId = "demo-reset-" + Guid.NewGuid().ToString("N")[..10],
             EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
         }.Build();
         using var host = Host(new FirestorePortfolioRepository(db, () => 7));
@@ -232,10 +287,12 @@ public partial class PortfolioOperationTests
     public async Task ImportRecoveryHttp()
     {
         if (Environment.GetEnvironmentVariable("TEST_IMPORT") != "1") return;
-        Assert.Equal("127.0.0.1:18586", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        Assert.Contains(Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"),
+            new[] { "127.0.0.1:18586", "127.0.0.1:18587" });
         var db = new FirestoreDbBuilder
         {
             ProjectId = "demo-import-" + Guid.NewGuid().ToString("N")[..10],
+            DatabaseId = "acceptance-p0",
             EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
         }.Build();
         var repo = new FirestorePortfolioRepository(db);
@@ -255,7 +312,14 @@ public partial class PortfolioOperationTests
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(path, bad)).StatusCode);
         Assert.Equal(400, (await client.GetFromJsonAsync<ImportProgress>(path))!.Confirmed);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(path, last)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(path, second)).StatusCode);
+        using (var interrupted = host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IStartupFilter>(new DropSuccessfulReply()))))
+        {
+            interrupted.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+            using var lost = Client(interrupted);
+            Assert.True(lost.BaseAddress!.IsLoopback);
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => lost.PostAsJsonAsync(path, second));
+        }
         using var restart = Host(new FirestorePortfolioRepository(db));
         using var next = Client(restart);
         using var other = Client(restart, "admin@test.com");
@@ -264,6 +328,11 @@ public partial class PortfolioOperationTests
         Assert.Equal(800, progress.Confirmed);
         Assert.Equal(50, progress.Remaining);
         Assert.Equal(2, progress.Batches.Count);
+        // The second response was lost. Retry its exact payload through the restarted host.
+        var replay = await next.PostAsJsonAsync(path, second);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(progress.Batches[1], await replay.Content.ReadFromJsonAsync<ImportReceipt>());
+        Assert.Equal(progress.Batches, (await next.GetFromJsonAsync<ImportProgress>(path))!.Batches);
         Assert.Equal(HttpStatusCode.OK, (await next.PostAsJsonAsync(path, first)).StatusCode);
         first.Rows[0] = new(1, "include", Buy with { Quantity = 2 });
         Assert.Equal(HttpStatusCode.Conflict, (await next.PostAsJsonAsync(path, first)).StatusCode);
@@ -276,6 +345,11 @@ public partial class PortfolioOperationTests
         Assert.Equal(850, complete.Confirmed);
         Assert.Equal(0, complete.Remaining);
         Assert.Equal(3, complete.Revision);
+        Assert.Equal(progress.Batches, complete.Batches.Take(2));
+        Assert.Equal(3, complete.Batches.Select(batch => batch.Digest).Distinct().Count());
+        var delayed = await client.PostAsJsonAsync(path, last);
+        Assert.Equal(HttpStatusCode.OK, delayed.StatusCode);
+        Assert.Equal(complete.Batches[2], await delayed.Content.ReadFromJsonAsync<ImportReceipt>());
         var portfolio = await next.GetFromJsonAsync<JsonElement>(Base);
         var uid = portfolio.GetProperty("ownerId").GetString()!;
         var snapshot = await repo.ReadCompleteAsync(uid, default);
@@ -286,6 +360,33 @@ public partial class PortfolioOperationTests
         Assert.Equal(851, csv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
         var json = JsonDocument.Parse((await export.ExecuteAsync(uid, "json", default)).Content);
         Assert.Equal(8500, json.RootElement.GetProperty("transactions").EnumerateArray().Sum(x => x.GetProperty("totalBrl").GetDouble()));
+
+        await Receipt(await Send(client, "after-import", complete.Revision, Buy with { Date = "2025-01-02" }));
+        var stale = await next.PostAsJsonAsync(path, last);
+        Assert.Equal(HttpStatusCode.OK, stale.StatusCode);
+        Assert.Equal(complete.Batches[2], await stale.Content.ReadFromJsonAsync<ImportReceipt>());
+        var edited = await repo.ReadCompleteAsync(uid, default);
+        Assert.Equal(4, edited.Coverage!.Revision);
+        Assert.Equal(851, edited.Transactions.Count);
+        Assert.Equal(8510, edited.ConsolidatedSummary!.TotalInvestedBrl);
+    }
+
+    // Abort a real loopback socket only once the endpoint has committed and starts its 200 response.
+    private sealed class DropSuccessfulReply : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, invoke) =>
+            {
+                context.Response.OnStarting(() =>
+                {
+                    if (context.Response.StatusCode == 200) context.Abort();
+                    return Task.CompletedTask;
+                });
+                await invoke();
+            });
+            next(app);
+        };
     }
 
     [Fact]

@@ -37,7 +37,7 @@ public sealed record FireReference(FireGoal? Goal, FireIncome? Income)
             if (payment <= start) continue;
             if (r.NetBrl is not double value || !double.IsFinite(value) || Math.Abs(value) > 1e16 ||
                 string.IsNullOrWhiteSpace(r.Source) ||
-                (r.Currency != "BRL" && (r.Fx is not > 0 || string.IsNullOrWhiteSpace(r.FxSource))) ||
+                (r.Currency != "BRL" && (r.Fx is not > 0 || !double.IsFinite(r.Fx.Value) || string.IsNullOrWhiteSpace(r.FxSource))) ||
                 (payment <= end ? r.Status != "paid" : r.Status != "upcoming")) { missing++; continue; }
             if (payment <= end) { paid++; received += (decimal)value; }
             else { announced++; upcoming += (decimal)value; }

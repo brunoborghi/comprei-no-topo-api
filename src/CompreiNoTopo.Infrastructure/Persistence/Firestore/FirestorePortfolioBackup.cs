@@ -89,7 +89,9 @@ public sealed partial class FirestorePortfolioRepository
         if (part.Count > 0) yield return part;
     }
 
-    private static ResetStatus ParseStatus(DocumentSnapshot doc, string uid)
+    internal Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+
+    private ResetStatus ParseStatus(DocumentSnapshot doc, string uid, bool maintenance = false)
     {
         Check(doc.Exists && doc.TryGetValue<string>("ownerId", out var owner) && owner == uid &&
             doc.TryGetValue<long>("version", out var version) && version == 1 &&
@@ -102,12 +104,28 @@ public sealed partial class FirestorePortfolioRepository
         }
         Check(doc.TryGetValue<Timestamp>("expiresAt", out var expiry));
         // A transfer admitted within retention must finish even after a process restart.
-        if (expiry.ToDateTimeOffset() <= DateTimeOffset.UtcNow &&
+        var deadline = expiry.ToDateTimeOffset();
+        if (doc.ContainsField("retentionDays") || doc.ContainsField("retentionSeal"))
+        {
+            var days = doc.GetValue<int>("retentionDays");
+            Check(days is > 0 and <= 365 && doc.GetValue<string>("retentionSeal") == PolicySeal(doc, days));
+            if (doc.GetValue<string>("status") != "clearing") Check(doc.ContainsField("clearedAt"));
+        }
+        if (doc.TryGetValue<Timestamp>("clearedAt", out var cleared))
+        {
+            var days = doc.GetValue<int>("retentionDays");
+            Check(days is > 0 and <= 365);
+            var until = cleared.ToDateTimeOffset().AddDays(days);
+            if (until > deadline) deadline = until;
+        }
+        if (!maintenance && deadline <= Now() &&
             !(doc.TryGetValue<string>("status", out var phase) && phase is "clearing" or "restoring"))
             throw new PortfolioConflictException("Prazo da cópia expirado. Nenhuma alteração foi aplicada.");
         Check(doc.TryGetValue<long>("revision", out var revision));
-        Check(doc.TryGetValue<string>("status", out var status));
-        return new(doc.Id, revision, status!, expiry.ToDateTimeOffset(), ReadCounts("counts"), ReadCounts("progress"));
+        Check(doc.TryGetValue<string>("status", out var status) &&
+            (status is "preparing" or "clearing" or "cleared" or "restoring" or "restored" ||
+             maintenance && status == "purging"));
+        return new(doc.Id, revision, status!, deadline, ReadCounts("counts"), ReadCounts("progress"));
     }
 
     public async Task<ResetStatus?> ResetStatusAsync(string uid, string id, CancellationToken ct)
@@ -116,14 +134,22 @@ public sealed partial class FirestorePortfolioRepository
         return doc.Exists ? ParseStatus(doc, uid) : null;
     }
 
+    private static string PolicySeal(DocumentSnapshot doc, int days) =>
+        Digest(new object[] { doc.Reference.Path, doc.GetValue<string>("checksum"), (long)days });
+
+    private static ResetStatus OriginalDeadline(DocumentSnapshot doc, ResetStatus state) =>
+        state with { ExpiresAt = doc.GetValue<Timestamp>("expiresAt").ToDateTimeOffset() };
+
     private static string Seal(ResetStatus state, IEnumerable<string> hashes) =>
         Digest(new object[] { state.Id, state.Revision, state.ExpiresAt.ToUnixTimeMilliseconds(), hashes.ToArray() });
 
     // Rehydrate into an isolated in-memory collection. No user paths are taken from the backup.
-    private static async Task<List<Row>> Verify(Transaction tx, DocumentSnapshot doc, ResetStatus state, string uid, CancellationToken ct)
+    private sealed record VerifiedCopy(List<Row> Rows, string Seal, DateTimeOffset AdmissionDeadline);
+
+    private static async Task<VerifiedCopy> Verify(Transaction tx, DocumentSnapshot doc, ResetStatus state, string uid, CancellationToken ct)
     {
-        var parts = await tx.GetSnapshotAsync(doc.Reference.Collection("parts").OrderBy(FieldPath.DocumentId), ct);
-        Check(doc.TryGetValue<long>("parts", out var count) && count == parts.Count);
+        var parts = await tx.GetSnapshotAsync(doc.Reference.Collection("parts").OrderBy(FieldPath.DocumentId).Limit(MaxParts + 1), ct);
+        Check(doc.TryGetValue<long>("parts", out var count) && count is > 0 and <= MaxParts && count == parts.Count);
         var rows = new List<Row>();
         var hashes = new List<string>();
         var keys = new HashSet<(string, string)>();
@@ -144,9 +170,9 @@ public sealed partial class FirestorePortfolioRepository
                 rows.Add(new(group, id, data));
             }
         }
-        Check(doc.TryGetValue<string>("checksum", out var seal) && seal == Seal(state, hashes));
+        Check(doc.TryGetValue<string>("checksum", out var seal) && seal == Seal(OriginalDeadline(doc, state), hashes));
         foreach (var (name, n) in Counts(rows)) Check(state.Counts[name] == n && state.Progress[name] == n);
-        return rows;
+        return new(rows, seal!, OriginalDeadline(doc, state).ExpiresAt);
     }
 
     public async Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(PortfolioSnapshot basis, CancellationToken ct)
@@ -178,7 +204,7 @@ public sealed partial class FirestorePortfolioRepository
         BackupMeasured?.Invoke(parts.Count, serialized);
         var counts = Counts(rows);
         var state = new ResetStatus(id, book.Revision, "preparing",
-            DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.AddDays(days).ToUnixTimeMilliseconds()), counts, Counts([]));
+            DateTimeOffset.FromUnixTimeMilliseconds(Now().AddDays(days).ToUnixTimeMilliseconds()), counts, Counts([]));
         await db.RunTransactionAsync(async tx =>
         {
             var existing = await tx.GetSnapshotAsync(manifest, ct);
@@ -230,9 +256,13 @@ public sealed partial class FirestorePortfolioRepository
             var saved = ParseStatus(doc, uid);
             Check(saved.Status == "preparing" && saved.Revision == book.Revision);
             var restored = await Verify(tx, doc, saved, uid, ct);
-            Check(rows.Count == restored.Count && rows.Zip(restored).All(pair =>
+            Check(rows.Count == restored.Rows.Count && rows.Zip(restored.Rows).All(pair =>
                 Digest(EncodeRow(pair.First)) == Digest(EncodeRow(pair.Second))));
-            Check(resetDays() == days && saved.ExpiresAt > DateTimeOffset.UtcNow);
+            Check(resetDays() == days && saved.ExpiresAt > Now());
+            tx.Update(manifest, new Dictionary<string, object>
+            {
+                ["retentionDays"] = days, ["retentionSeal"] = PolicySeal(doc, days)
+            });
             StartTransfer(tx, current, doc, "clearing");
             return (saved, restored);
         }, cancellationToken: ct);

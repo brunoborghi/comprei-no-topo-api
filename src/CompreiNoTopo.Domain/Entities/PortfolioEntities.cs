@@ -226,6 +226,8 @@ public sealed record PortfolioSnapshot(
     PortfolioConsolidatedSummary? ConsolidatedSummary = null,
     PortfolioCoverage? Coverage = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CompreiNoTopo.Domain.Services.ManagementComparison? ManagementComparison { get; init; }
     public CompreiNoTopo.Domain.Services.FireReference? Fire { get; init; }
     public CompreiNoTopo.Domain.Services.RiskReport? Risk { get; init; }
 }

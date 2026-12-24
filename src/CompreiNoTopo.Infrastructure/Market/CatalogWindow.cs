@@ -157,6 +157,12 @@ public sealed partial class MarketProxyService
                    total.HasValue && (run.Read + data.Raw > total || !data.More && run.Read + data.Raw != total) ||
                    !data.More && data.Raw == 0 && total == null && page > 1)
                     return Result("interrupted");
+                // A contradictory continuation cannot extend this generation. Keep visible rows retryable.
+                if (data.More && total == run.Read + data.Raw)
+                {
+                    data.Items.RemoveAll(i => run.Seen.Contains(MarketTrace.Key(i)));
+                    return Result("partial", data);
+                }
                 data.Items.RemoveAll(i => !run.Seen.Add(MarketTrace.Key(i)));
                 run.Pages.Add(page, data);
                 run.Total = total;

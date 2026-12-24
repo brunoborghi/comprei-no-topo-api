@@ -128,6 +128,10 @@ public static class ObservedReturns
             .Where(t => string.CompareOrdinal(t.Date, through) <= 0).DistinctBy(t => t.Id)
             .OrderBy(t => t.Date, StringComparer.Ordinal)
             .ThenBy(t => t.Type is "Compra" or "Aporte" ? 0 : t.Type is "Venda" or "Retirada" ? 2 : 1)
+            // Reimports assign new document IDs. Use the stable source key for same-day
+            // cash flows so decimal sums do not depend on randomly assigned IDs.
+            .ThenBy(t => t.Type is "Compra" or "Aporte" or "Venda" or "Retirada"
+                ? t.ExternalId : null, StringComparer.Ordinal)
             .ThenBy(t => t.Id, StringComparer.Ordinal).ToList();
         static string Symbol(PortfolioTransaction t) => t.Ticker?.Trim().ToUpperInvariant() ?? "";
         var positions = assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);

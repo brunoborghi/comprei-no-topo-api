@@ -18,6 +18,7 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddCompreiNoTopoCore(this IServiceCollection services, IConfiguration config)
     {
         services.AddMemoryCache();
+        services.AddHostedService<PortfolioMaintenanceWorker>();
         services.AddHttpContextAccessor();
 
         var oauthService = new OAuthPkceService(config);
