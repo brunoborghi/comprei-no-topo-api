@@ -116,8 +116,17 @@ public static class ObservedReturns
             p.CommonPortfolioPct.HasValue && p.CommonCdiPct.HasValue)
             .Select(p => new MonthlyProfitabilityPoint(p.Input.Month, p.Input.Month,
                 (double)p.CommonPortfolioPct!.Value, (double)p.CommonCdiPct!.Value)).ToList();
-        var wealth = points.Where(p => p.Input.Balance != null && p.Input.Capital != null)
-            .Select(p => new MonthlyWealthPoint(p.Input.Month, p.Input.Month, (double)p.Input.Balance!.Value, (double)p.Input.Capital!.Value)).ToList();
+        // Prefer an observed close. Only fill a missing mark from the same
+        // revision and month, without changing the audited return inputs.
+        var daily = report.DailyTwr?.Months.ToDictionary(m => m.Month);
+        var wealth = new List<MonthlyWealthPoint>();
+        foreach (var point in points)
+        {
+            var input = point.Input;
+            var balance = input.Balance ?? daily?.GetValueOrDefault(input.Month)?.ClosingBalanceBrl;
+            if (balance is decimal value && input.Capital is decimal cost)
+                wealth.Add(new(input.Month, input.Month, (double)value, (double)cost));
+        }
         return summary with
         {
             Returns = report,
