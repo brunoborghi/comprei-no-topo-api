@@ -987,19 +987,20 @@ public sealed partial class DadosDeMercadoService
     private static List<InvestorFlowPoint> AggregateFlow(List<InvestorFlowPoint> pts, int prefixLen) =>
         pts.GroupBy(p => p.Date.Length >= prefixLen ? p.Date[..prefixLen] : p.Date)
             .OrderBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => new InvestorFlowPoint(
-                g.Key,
-                Math.Round(g.Sum(x => x.ForeignMn), 1),
-                Math.Round(g.Sum(x => x.InstitutionalMn), 1),
-                Math.Round(g.Sum(x => x.IndividualMn), 1),
-                Math.Round(g.Sum(x => x.OthersMn), 1)))
+            .Select(g =>
+            {
+                var totals = SumFlow(g);
+                return new InvestorFlowPoint(g.Key, totals.ForeignMn, totals.InstitutionalMn,
+                    totals.IndividualMn, totals.OthersMn);
+            })
             .ToList();
 
-    private static InvestorFlowTotals SumFlow(List<InvestorFlowPoint> pts) => new(
-        Math.Round(pts.Sum(p => p.ForeignMn), 1),
-        Math.Round(pts.Sum(p => p.InstitutionalMn), 1),
-        Math.Round(pts.Sum(p => p.IndividualMn), 1),
-        Math.Round(pts.Sum(p => p.OthersMn), 1));
+    // BDI amounts are in thousands of reais, represented here in millions.
+    private static InvestorFlowTotals SumFlow(IEnumerable<InvestorFlowPoint> pts) => new(
+        Math.Round(pts.Sum(p => p.ForeignMn), 3),
+        Math.Round(pts.Sum(p => p.InstitutionalMn), 3),
+        Math.Round(pts.Sum(p => p.IndividualMn), 3),
+        Math.Round(pts.Sum(p => p.OthersMn), 3));
 
     private static double ToBillions(double? v)
     {

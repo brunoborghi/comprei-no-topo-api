@@ -85,6 +85,38 @@ public class MarketFreshnessTests
     }
 
     [Fact]
+    public void FlowUsesCalendarSlotsAndDoesNotBorrowPreviousBalances()
+    {
+        var days = Enumerable.Range(0, 505).Select(i => new DateOnly(2024, 1, 1).AddDays(i)
+            .ToString("yyyy-MM-dd")).ToList();
+        var rows = days.Select((d,i) => new InvestorFlowPoint(d, i < 253 ? 10 : 1, 0, 0, 0)).ToList();
+        var gaps = days.GetRange(300, 9);
+        var current = FlowWindow("b3_bdi", "12m", Now, rows.Where(r => !gaps.Contains(r.Date)).ToList(), gaps);
+        Assert.False(current.Complete);
+        Assert.Equal(243, current.SessionCount);
+        Assert.Equal(243d, current.TotalsMn.ForeignMn);
+        Assert.Null(current.PreviousTotalsMn);
+        var previous = FlowWindow("b3_bdi", "12m", Now, rows.Where(r => r.Date != days[1]).ToList(), [days[1]]);
+        Assert.True(previous.Complete);
+        Assert.Equal(252d, previous.TotalsMn.ForeignMn);
+        Assert.Null(previous.PreviousTotalsMn);
+        var filled = FlowWindow("b3_bdi", "12m", Now, rows, gaps);
+        Assert.Equal(2520d, filled.PreviousTotalsMn!.ForeignMn);
+    }
+
+    [Theory]
+    [InlineData("5y")]
+    [InlineData("12m")]
+    public void InvestorTotalsKeepDailyThousandsAcrossBars(string range)
+    {
+        var result = FlowWindow("b3_bdi", range, Now,
+            [new("2025-12-30", .049, -.030, -.017, -.002), new("2026-01-02", .049, -.030, -.017, -.002)]);
+        Assert.Equal(new InvestorFlowTotals(.098, -.060, -.034, -.004), result.TotalsMn);
+        Assert.Equal(2, result.Series.Count);
+        Assert.All(result.Series, p => Assert.Equal(.049, p.ForeignMn));
+    }
+
+    [Fact]
     public void FlowRejectsPartialOrDifferentFrequencies()
     {
         var rows = Enumerable.Range(0, 44).Select(i => new InvestorFlowPoint(new DateOnly(2026, 1, 1).AddDays(i).ToString("yyyy-MM-dd"), 1, 2, 3, 4)).ToList();

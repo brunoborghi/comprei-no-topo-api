@@ -25,6 +25,7 @@ public sealed record FlowSession
 public sealed class FlowHistory
 {
     [FirestoreProperty] public List<FlowSession> Sessions { get; init; } = [];
+    [FirestoreProperty] public List<string> MissingSessions { get; init; } = [];
     [FirestoreProperty] public string UpdatedAt { get; init; } = "";
     [FirestoreProperty] public bool Retained { get; init; }
     public string? Latest => Sessions.LastOrDefault()?.Date;
@@ -44,6 +45,8 @@ public sealed class FlowHistory
         return new FlowHistory
         {
             Sessions = ordered,
+            MissingSessions = MissingSessions.Where(d => !rows.ContainsKey(d) &&
+                (ordered.Count < 2520 || string.CompareOrdinal(d, ordered[0].Date) >= 0)).ToList(),
             UpdatedAt = changed ? collected : UpdatedAt,
             Retained = source == "dump" && (!current || !changed) ? Retained : !current
         };

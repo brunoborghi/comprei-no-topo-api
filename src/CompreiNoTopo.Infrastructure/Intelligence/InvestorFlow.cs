@@ -62,7 +62,11 @@ public sealed partial class DadosDeMercadoService
             }
             if (_flowStore?.IsConfigured == true && history.Sessions.Count == 0 &&
                 _cache.TryGetValue(HistoryKey + ":last", out FlowHistory? prior) && prior != null)
-                history = new FlowHistory { Sessions = prior.Sessions, UpdatedAt = prior.UpdatedAt, Retained = true };
+                history = new FlowHistory
+                {
+                    Sessions = prior.Sessions, MissingSessions = prior.MissingSessions,
+                    UpdatedAt = prior.UpdatedAt, Retained = true
+                };
             if (history.Sessions.Count == 0 && _dumpFlowSeries.Count > 0)
                 history = history.Merge("dump", _dumpFlowSeries, _flowCollectedAt);
             if (history.Sessions.Count == 0 && IsConfigured && !Disabled("flow"))
@@ -83,12 +87,13 @@ public sealed partial class DadosDeMercadoService
         var clean = range is "30d" or "5y" ? range : "12m";
         if (history.Sessions.Count == 0)
             return FlowWindow("unavailable", clean, DateTimeOffset.UtcNow.ToString("O"), []);
-        var origins = history.Sessions.TakeLast(FlowWidth(clean)).Select(p => p.Source).Distinct().ToArray();
-        var source = origins.Length == 1 ? origins[0] : "mixed";
+        var window = FlowWindow("unavailable", clean, history.UpdatedAt,
+            history.Sessions.Select(p => p.Point()).ToList(), history.MissingSessions);
+        var origins = history.Sessions.TakeLast(window.SessionCount).Select(p => p.Source).Distinct().ToArray();
+        var source = origins.Length switch { 0 => "unavailable", 1 => origins[0], _ => "mixed" };
         var stale = !DateOnly.TryParseExact(history.Latest, "yyyy-MM-dd", out var last) ||
             last < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-7);
-        return FlowWindow(source, clean, history.UpdatedAt, history.Sessions.Select(p => p.Point()).ToList())
-            with { Retained = history.Retained || stale };
+        return window with { Source = source, Retained = history.Retained || stale };
     }
 
     public async Task<FlowHistory> SyncInvestorFlowAsync(CancellationToken ct)
