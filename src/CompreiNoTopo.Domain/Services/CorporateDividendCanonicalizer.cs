@@ -51,6 +51,14 @@ public static class CorporateDividendCanonicalizer
         string? ticker = null)
     {
         if (events.Count <= 1) return events.ToList();
+        if (events.Any(e => !string.IsNullOrWhiteSpace(e.EventId)))
+        {
+            var identified = events.Where(e => !string.IsNullOrWhiteSpace(e.EventId))
+                .GroupBy(e => (e.EventId,e.Installment,e.IsJcp))
+                .Select(g => g.OrderByDescending(e => e.Revision).First());
+            return identified.Concat(Canonicalize(events.Where(e => string.IsNullOrWhiteSpace(e.EventId)).ToList(),assetClass,ticker))
+                .OrderBy(e => e.ExDate).ThenBy(e => e.PaymentDate).ToList();
+        }
 
         var indexed = events
             .Select((ev, index) => (Event: ev, Index: index))

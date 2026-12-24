@@ -149,7 +149,8 @@ public sealed class PortfolioConsolidationEngineTests
         var withoutManual = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
         var prev = Assert.Single(withoutManual);
         Assert.Equal(3136.62, prev.InvestedBrl, precision: 2);
-        Assert.Equal(3136.62, prev.BalanceBrl, precision: 2);
+        Assert.Null(prev.Pricing!.ValueBrl);
+        Assert.Equal("missing_curve",prev.Pricing.Reason);
 
         var existingWithManual = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
         {
@@ -169,7 +170,7 @@ public sealed class PortfolioConsolidationEngineTests
         };
 
         var ctx = new ConsolidationMarketContext(
-            CdiAnnualPct: 12.0,
+            CdiAnnualPct: 12.0, HistoricalDailyCdiPct: PricingTests.Series(12),
             IpcaAnnualPct: 4.5,
             TreasuryUnitPrices: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
             {
@@ -200,8 +201,8 @@ public sealed class PortfolioConsolidationEngineTests
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, assets, new DateOnly(2026, 12, 20));
 
         Assert.Equal("2020-04-01", summary.FirstTransactionDate);
-        Assert.Equal("2020-04", summary.MonthlyHistory.First().Month);
-        Assert.Equal("2026-12", summary.MonthlyHistory.Last().Month);
-        Assert.True(summary.MonthlyHistory.Count >= 81);
+        Assert.Empty(summary.MonthlyHistory);
+        Assert.Equal(81,summary.Returns!.Portfolio.Points.Count);
+        Assert.All(summary.Returns.Portfolio.Points,p=>Assert.Null(p.Input.Balance));
     }
 }

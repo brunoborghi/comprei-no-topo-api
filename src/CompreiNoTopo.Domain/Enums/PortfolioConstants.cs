@@ -40,7 +40,8 @@ public static class PortfolioConstants
         "Fluxo externo",
         "Renda",
         "Custo",
-        "Evento corporativo"
+        "Evento corporativo",
+        "Conversão"
     };
 
     public static string NormalizeAssetClass(string? raw)

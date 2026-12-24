@@ -29,7 +29,9 @@ public sealed class PortfolioUseCasesTests
         repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2026-01-10", "Negociação", "Compra", "ITUB4", "Ações BR", 10, 30, 300, 0, "Confirmado", ""));
         var useCase = new ResetPortfolioUseCase(repo);
 
-        var (ok, error, data) = await useCase.ExecuteAsync("uid-1", new ResetPortfolioRequest("ZERAR"), CancellationToken.None);
+        await Assert.ThrowsAsync<PortfolioConflictException>(() => useCase.ExecuteAsync("uid-1", new("ZERAR"), default));
+        var preview = (await repo.ReadCompleteAsync("uid-1", default)).Coverage!;
+        var (ok, error, data) = await useCase.ExecuteAsync("uid-1", new("ZERAR"), default, preview.ResetPreview, preview.Revision);
 
         Assert.True(ok);
         Assert.Null(error);
@@ -139,9 +141,11 @@ public sealed class PortfolioUseCasesTests
         var recResult = await reconcile.ExecuteAsync("uid-1", CancellationToken.None);
 
         Assert.Equal(1, recResult.ConsolidatedAssetsCount);
-        Assert.Equal(3136.62, recResult.TotalBalanceBrl, precision: 2);
+        Assert.Equal(0,recResult.TotalBalanceBrl);
+        Assert.Null(Assert.Single(repo.Assets).Pricing!.ValueBrl);
         Assert.NotNull(repo.Summary);
-        Assert.Equal("2020-09", repo.Summary!.MonthlyHistory.First().Month);
+        Assert.Equal("2020-09", repo.Summary!.Returns!.Portfolio.Points.First().Input.Month);
+        Assert.Empty(repo.Summary.MonthlyHistory);
 
         var updateVal = new UpdateAssetValuationUseCase(repo);
         var (ok, err, updated) = await updateVal.ExecuteAsync(
@@ -165,7 +169,8 @@ public sealed class PortfolioUseCasesTests
 
         Assert.True(okClear, errClear);
         Assert.Null(cleared!.ManualBalanceBrl);
-        Assert.True(cleared.BalanceBrl > cleared.InvestedBrl);
+        Assert.Null(cleared.Pricing!.ValueBrl);
+        Assert.Equal("missing_rate",cleared.Pricing.Reason);
         Assert.NotEqual(82058.66, cleared.BalanceBrl);
     }
 
@@ -178,9 +183,9 @@ public sealed class PortfolioUseCasesTests
 
         var quoteProvider = new FakeLiveQuoteProvider(new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase)
         {
-            ["BTC"] = new("BTC", 50000.0, -2.0, "USD", "yahoo", "2026-12-20T00:00:00Z"),
-            ["ROXO34"] = new("ROXO34", 12.22, 1.5, "BRL", "yahoo", "2026-12-20T00:00:00Z"),
-            ["USDBRL=X"] = new("USDBRL=X", 5.50, 0.1, "BRL", "yahoo", "2026-12-20T00:00:00Z")
+            ["BTC"] = new("BTC", 50000.0, -2.0, "USD", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)},
+            ["ROXO34"] = new("ROXO34", 12.22, 1.5, "BRL", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)},
+            ["USDBRL=X"] = new("USDBRL=X", 5.50, 0.1, "BRL", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)}
         });
 
         var reconcile = new ReconcilePortfolioUseCase(repo, null, quoteProvider);
@@ -202,7 +207,7 @@ public sealed class PortfolioUseCasesTests
             Task.FromResult(quotes);
     }
 
-    private sealed class FakePortfolioRepository : IPortfolioRepository
+    internal sealed class FakePortfolioRepository : IPortfolioRepository
     {
         public bool IsConfigured => true;
         public List<PortfolioAsset> Assets { get; } = [];
@@ -211,8 +216,12 @@ public sealed class PortfolioUseCasesTests
         public PortfolioConsolidatedSummary? Summary { get; private set; }
         public bool ResetCalled { get; private set; }
 
-        public Task<PortfolioSnapshot> GetSnapshotAsync(string uid, CancellationToken ct) =>
-            Task.FromResult(new PortfolioSnapshot(
+        public int SnapshotCalls { get; private set; }
+
+        public Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct)
+        {
+            SnapshotCalls++;
+            return Task.FromResult(new PortfolioSnapshot(
                 uid,
                 [.. Assets],
                 [.. Transactions],
@@ -221,51 +230,48 @@ public sealed class PortfolioUseCasesTests
                 [],
                 new Dictionary<string, double>(Targets),
                 DateTimeOffset.UtcNow.ToString("O"),
-                Summary));
-
-        public Task SaveTransactionAndAssetsAsync(string uid, PortfolioTransaction transaction, IReadOnlyList<PortfolioAsset> consolidatedAssets, CancellationToken ct)
-        {
-            Transactions.Add(transaction);
-            Assets.Clear();
-            Assets.AddRange(consolidatedAssets);
-            return Task.CompletedTask;
+                Summary, CoverageOverride ?? new PortfolioCoverage(Revision, Revision, Transactions.Count, Assets.Count, 0, true, "current") { ReadToken = "fake" }));
         }
 
-        public Task<bool> DeleteTransactionAndReconcileAsync(
-            string uid,
-            string transactionId,
-            Func<IReadOnlyList<PortfolioTransaction>, IReadOnlyDictionary<string, PortfolioAsset>, IReadOnlyList<PortfolioAsset>> consolidator,
-            CancellationToken ct)
-        {
-            var removed = Transactions.RemoveAll(t => t.Id == transactionId) > 0;
-            if (!removed) return Task.FromResult(false);
-            var updated = consolidator(Transactions, Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase));
-            Assets.Clear();
-            Assets.AddRange(updated);
-            return Task.FromResult(true);
-        }
+        public long Revision { get; set; } = 17;
+        public PortfolioCoverage? CoverageOverride { get; set; }
 
-        public Task SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, CancellationToken ct)
-        {
-            Targets.Clear();
-            foreach (var kv in targets) Targets[kv.Key] = kv.Value;
-            return Task.CompletedTask;
-        }
+        private readonly Dictionary<(string, string), OperationReceipt> receipts = [];
+        public Task<OperationReceipt?> FindOperationAsync(string uid, string id, CancellationToken ct) =>
+            Task.FromResult(receipts.GetValueOrDefault((uid, id)));
 
-        public Task SaveImportedTransactionsAndAssetsAsync(string uid, IReadOnlyList<PortfolioTransaction> newTransactions, IReadOnlyList<PortfolioAsset> consolidatedAssets, CancellationToken ct)
-        {
-            Transactions.AddRange(newTransactions);
-            Assets.Clear();
-            Assets.AddRange(consolidatedAssets);
-            return Task.CompletedTask;
-        }
+        public Task<OperationReceipt> CancelOperationAsync(string uid, string id, CancellationToken ct) =>
+            Task.FromResult(receipts.TryGetValue((uid, id), out var found) ? found :
+                receipts[(uid, id)] = new(id, "cancel", "cancelled", null, null, null, DateTimeOffset.UtcNow, ""));
 
-        public Task SaveConsolidatedPortfolioAsync(string uid, IReadOnlyList<PortfolioAsset> consolidatedAssets, PortfolioConsolidatedSummary summary, CancellationToken ct)
+        private readonly Dictionary<(string, string), ImportProgress> imports = [];
+        public Task<ImportProgress?> ReadImportAsync(string uid, string id, CancellationToken ct) =>
+            Task.FromResult(imports.GetValueOrDefault((uid, id)));
+
+        public Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions, string? deleteId,
+            IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt = null, ImportPublication? publication = null)
         {
+            if (basis.Coverage!.Revision != Revision) throw new PortfolioConflictException("Conflito");
+            if (receipt != null) receipts.Add((basis.OwnerId, receipt.OperationId), receipt);
+            if (publication != null) imports[(basis.OwnerId, publication.Progress.Id)] = publication.Progress;
+            Transactions.AddRange(additions);
+            if (deleteId != null) Transactions.RemoveAll(t => t.Id == deleteId);
             Assets.Clear();
-            Assets.AddRange(consolidatedAssets);
+            Assets.AddRange(assets);
             Summary = summary;
+            Revision++;
             return Task.CompletedTask;
+        }
+
+        public long TargetVersion;
+        public Task<TargetResult> SaveClassTargetsAsync(string uid, Dictionary<string, double> targets,long expected, CancellationToken ct)
+        {
+            lock(Targets){
+                if(expected!=TargetVersion)return Task.FromResult(new TargetResult(false,TargetVersion,new(Targets),"conflict"));
+                Targets.Clear();
+                foreach(var kv in targets)Targets[kv.Key]=kv.Value;
+                return Task.FromResult(new TargetResult(true,++TargetVersion,new(Targets)));
+            }
         }
 
         public Task SaveConsolidatedSummaryAsync(string uid, PortfolioConsolidatedSummary summary, CancellationToken ct)
@@ -274,9 +280,11 @@ public sealed class PortfolioUseCasesTests
             return Task.CompletedTask;
         }
 
-        public Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(string uid, CancellationToken ct)
+        public Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(PortfolioSnapshot basis, CancellationToken ct)
         {
             ResetCalled = true;
+            Summary = null;
+            Revision++;
             var counts = new Dictionary<string, int>
             {
                 ["assets"] = Assets.Count,

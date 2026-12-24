@@ -13,9 +13,19 @@ public sealed class GetPortfolioUseCase(IPortfolioRepository repository)
 {
     public async Task<PortfolioSnapshot> ExecuteAsync(string uid, CancellationToken ct)
     {
-        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        snapshot.RequireCurrent();
         if (snapshot.ConsolidatedSummary is null && snapshot.Transactions.Count > 0)
         {
+            if (snapshot.Coverage!.Status == "legacy")
+            {
+                var existing = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
+                snapshot = snapshot with
+                {
+                    Assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existing)
+                };
+                snapshot = snapshot with { Coverage = snapshot.Coverage with { AssetCount = snapshot.Assets.Count } };
+            }
             var computed = PortfolioConsolidationEngine.BuildConsolidatedSummary(
                 snapshot.Transactions,
                 snapshot.Assets);
@@ -51,6 +61,7 @@ internal static class ConsolidationContextHelper
             HistoricalDailyCdiPct: dailyCdiTask.Result,
             HistoricalMonthlyIpcaPct: monthlyIpcaTask.Result,
             HistoricalMonthlyTreasuryPu: treasuryHistoryTask.Result,
+            DailyPtaxSales: monthlyPtaxTask.Result.Count > 0 ? await provider.GetDailyPtaxSalesAsync(ct) : null,
             MonthlyUsdBrl: monthlyPtaxTask.Result is { Count: > 0 } ? monthlyPtaxTask.Result : null);
     }
 }
@@ -62,8 +73,9 @@ public sealed class AddTransactionUseCase(
     public async Task<(bool Ok, string? Error, AddTransactionResponse? Data)> ExecuteAsync(
         string uid,
         AddTransactionRequest req,
-        CancellationToken ct)
+        CancellationToken ct, PortfolioAttempt? attempt = null)
     {
+        if (attempt != null) attempt.Check(await repository.FindOperationAsync(uid, attempt.Id, ct));
         if (string.IsNullOrWhiteSpace(req.Date) || req.Date.Trim().Length != 10)
             return (false, "Data da transação deve estar no formato YYYY-MM-DD.", null);
 
@@ -102,16 +114,31 @@ public sealed class AddTransactionUseCase(
             ExternalId: string.IsNullOrWhiteSpace(req.ExternalId) ? null : req.ExternalId.Trim(),
             EventFactor: req.EventFactor);
 
-        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        if (attempt != null)
+        {
+            attempt.Check(await repository.FindOperationAsync(uid, attempt.Id, ct));
+            if (attempt.ExpectedRevision is long expected && snapshot.Coverage!.Revision != expected)
+                throw new PortfolioConflictException("Revisão desatualizada. Atualize a carteira.");
+        }
+        if (transaction.Type == "Venda" && transaction.Quantity is > 0)
+        {
+            var held = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions)
+                .Where(a => string.Equals(a.Ticker, cleanTicker, StringComparison.OrdinalIgnoreCase)
+                    && a.AssetClass == normalizedAssetClass).Sum(a => a.Quantity);
+            if (held + 1e-8 < transaction.Quantity)
+                throw new PortfolioConflictException("Quantidade disponível insuficiente para a venda.");
+        }
         var allTransactions = snapshot.Transactions.Concat([transaction]).ToList();
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        marketCtx = DividendArchive.ForMutation(allTransactions, marketCtx);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker, marketCtx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated, marketContext: marketCtx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated, marketContext: marketCtx) with { DividendRelease = DividendArchive.Version };
 
-        await repository.SaveTransactionAndAssetsAsync(uid, transaction, consolidated, ct);
-        await repository.SaveConsolidatedSummaryAsync(uid, summary, ct);
-        return (true, null, new AddTransactionResponse(transaction, consolidated.Count, now));
+        var receipt = attempt?.Confirm(transaction.Id, checked(snapshot.Coverage!.Revision + 1), consolidated.Count);
+        await repository.CommitAsync(snapshot, [transaction], null, consolidated, summary, ct, receipt);
+        return (true, null, new AddTransactionResponse(transaction, consolidated.Count, now, receipt));
     }
 
     internal static string InferGroup(string type) => type switch
@@ -129,47 +156,57 @@ public sealed class DeleteTransactionUseCase(IPortfolioRepository repository)
     public async Task<(bool Found, DeleteTransactionResponse? Data)> ExecuteAsync(
         string uid,
         string transactionId,
-        CancellationToken ct)
+        CancellationToken ct, PortfolioAttempt? attempt = null)
     {
-        var remainingAssets = 0;
-        var deleted = await repository.DeleteTransactionAndReconcileAsync(
-            uid,
-            transactionId,
-            (remainingTxs, existingAssets) =>
-            {
-                var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, remainingTxs, existingAssets);
-                remainingAssets = consolidated.Count;
-                return consolidated;
-            },
-            ct);
-
-        if (!deleted)
-            return (false, null);
-
-        return (true, new DeleteTransactionResponse(transactionId, remainingAssets, DateTimeOffset.UtcNow.ToString("O")));
+        if (attempt != null) attempt.Check(await repository.FindOperationAsync(uid, attempt.Id, ct));
+        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        if (attempt != null)
+        {
+            attempt.Check(await repository.FindOperationAsync(uid, attempt.Id, ct));
+            if (attempt.ExpectedRevision is long expected && snapshot.Coverage!.Revision != expected)
+                throw new PortfolioConflictException("Revisão desatualizada. Atualize a carteira.");
+        }
+        var remaining = snapshot.Transactions.Where(t => t.Id != transactionId).ToList();
+        if (remaining.Count == snapshot.Transactions.Count) return (false, null);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, remaining,
+            snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase));
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(remaining, assets, marketContext: DividendArchive.Version == null ? null : DividendArchive.ForMutation(remaining, new())) with { DividendRelease = DividendArchive.Version };
+        var receipt = attempt?.Confirm(transactionId, checked(snapshot.Coverage!.Revision + 1), assets.Count);
+        await repository.CommitAsync(snapshot, [], transactionId, assets, summary, ct, receipt);
+        var remainingAssets = assets.Count;
+        return (true, new DeleteTransactionResponse(transactionId, remainingAssets, DateTimeOffset.UtcNow.ToString("O"), receipt));
     }
 }
 
+public sealed record TargetResult(bool Updated, long TargetRevision, Dictionary<string,double> ClassTargets, string? Error=null);
+
 public sealed class UpdateClassTargetsUseCase(IPortfolioRepository repository)
 {
-    public async Task<(bool Ok, string? Error)> ExecuteAsync(
-        string uid,
-        UpdateTargetsRequest req,
-        CancellationToken ct)
+    public static readonly IReadOnlyList<string> Classes = Array.AsReadOnly(new[]{"Ações BR","FIIs","ETFs","BDRs","Stocks EUA","Cripto","Tesouro","Renda Fixa","Previdência / Outros"});
+
+    public static Dictionary<string,double>? Normalize(Dictionary<string,double>? input)
     {
-        if (req.ClassTargets is null || req.ClassTargets.Count == 0)
-            return (false, "Informe ao menos uma meta por classe de ativo.");
-
-        var sanitized = new Dictionary<string, double>(StringComparer.Ordinal);
-        foreach (var (key, value) in req.ClassTargets)
+        if(input==null || input.Count==0)return null;
+        var units=Classes.ToDictionary(k=>k,_=>0,StringComparer.Ordinal);
+        foreach(var (key,value) in input)
         {
-            if (value < 0 || value > 100 || double.IsNaN(value) || double.IsInfinity(value))
-                return (false, $"Percentual inválido para {key}: deve estar entre 0 e 100.");
-            sanitized[key.Trim()] = Math.Round(value, 2);
+            if(!units.ContainsKey(key)||!double.IsFinite(value)||value<0||value>100)return null;
+            // Parse the shortest round-trip decimal representation before half-up rounding.
+            var amount=decimal.Parse(value.ToString("R",CultureInfo.InvariantCulture),NumberStyles.Float,CultureInfo.InvariantCulture);
+            units[key]=(int)Math.Round(amount*100m,MidpointRounding.AwayFromZero);
         }
+        var residue=10000-units.Values.Sum();
+        if(Math.Abs(residue)>5)return null;
+        var largest=Classes.OrderByDescending(k=>units[k]).First();
+        units[largest]+=residue;
+        return units.ToDictionary(p=>p.Key,p=>p.Value/100d,StringComparer.Ordinal);
+    }
 
-        await repository.SaveClassTargetsAsync(uid, sanitized, ct);
-        return (true, null);
+    public async Task<TargetResult> ExecuteAsync(string uid, UpdateTargetsRequest req,long expected,CancellationToken ct)
+    {
+        var targets=Normalize(req.ClassTargets);
+        if(targets==null)return new(false,-1,[],"Verifique as classes e os percentuais. Após arredondar, a soma deve ficar entre 99,95% e 100,05%.");
+        return await repository.SaveClassTargetsAsync(uid,targets,expected,ct);
     }
 }
 
@@ -177,6 +214,35 @@ public sealed class ImportPortfolioUseCase(
     IPortfolioRepository repository,
     ITreasuryPriceProvider? treasuryProvider = null)
 {
+    internal static PortfolioTransaction Map(string uid, AddTransactionRequest item, string now, string txId)
+    {
+        var normalizedClass = PortfolioConstants.NormalizeAssetClass(item.AssetClass);
+        var normalizedCurrency = PortfolioConstants.NormalizeCurrency(item.Currency, item.AssetClass);
+        return new PortfolioTransaction(
+            Id: txId,
+            OwnerId: uid,
+            Date: item.Date.Trim(),
+            Group: string.IsNullOrWhiteSpace(item.Group) ? AddTransactionUseCase.InferGroup(item.Type.Trim()) : item.Group.Trim(),
+            Type: item.Type.Trim(),
+            Ticker: string.IsNullOrWhiteSpace(item.Ticker) ? null : item.Ticker.Trim().ToUpperInvariant(),
+            AssetClass: normalizedClass,
+            Quantity: item.Quantity,
+            UnitPrice: item.UnitPrice,
+            // Investidor10 supplies the native USD total, including fractional cents.
+            TotalBrl: normalizedCurrency == "USD" && item.ExternalId?.StartsWith("inv10:", StringComparison.Ordinal) == true
+                ? item.TotalBrl : Math.Round(item.TotalBrl, 2),
+            FeesBrl: Math.Round(item.FeesBrl ?? 0, 2),
+            Status: string.IsNullOrWhiteSpace(item.Status) ? "Confirmado" : item.Status.Trim(),
+            Notes: (item.Notes ?? string.Empty).Trim(),
+            CustomProductId: item.CustomProductId,
+            YieldCurve: item.YieldCurve,
+            CreatedAt: now,
+            UpdatedAt: now,
+            Currency: normalizedCurrency,
+            ExternalId: string.IsNullOrWhiteSpace(item.ExternalId) ? null : item.ExternalId.Trim(),
+            EventFactor: item.EventFactor);
+    }
+
     public async Task<(bool Ok, string? Error, ImportPortfolioResult? Data)> ExecuteAsync(
         string uid,
         ImportPortfolioRequest req,
@@ -198,46 +264,24 @@ public sealed class ImportPortfolioUseCase(
             if (string.IsNullOrWhiteSpace(item.Type) || !PortfolioConstants.ValidTransactionTypes.Contains(item.Type.Trim()))
                 return (false, $"Transação #{idx + 1} com tipo inválido: {item.Type}.", null);
 
-            var normalizedClass = PortfolioConstants.NormalizeAssetClass(item.AssetClass);
-            var normalizedCurrency = PortfolioConstants.NormalizeCurrency(item.Currency, item.AssetClass);
-            var txId = PortfolioConsolidationEngine.SanitizeDocId($"imp_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{idx}_{Guid.NewGuid().ToString("N")[..4]}");
-            incoming.Add(new PortfolioTransaction(
-                Id: txId,
-                OwnerId: uid,
-                Date: item.Date.Trim(),
-                Group: string.IsNullOrWhiteSpace(item.Group) ? AddTransactionUseCase.InferGroup(item.Type.Trim()) : item.Group.Trim(),
-                Type: item.Type.Trim(),
-                Ticker: string.IsNullOrWhiteSpace(item.Ticker) ? null : item.Ticker.Trim().ToUpperInvariant(),
-                AssetClass: normalizedClass,
-                Quantity: item.Quantity,
-                UnitPrice: item.UnitPrice,
-                TotalBrl: Math.Round(item.TotalBrl, 2),
-                FeesBrl: Math.Round(item.FeesBrl ?? 0, 2),
-                Status: string.IsNullOrWhiteSpace(item.Status) ? "Confirmado" : item.Status.Trim(),
-                Notes: (item.Notes ?? string.Empty).Trim(),
-                CustomProductId: item.CustomProductId,
-                YieldCurve: item.YieldCurve,
-                CreatedAt: now,
-                UpdatedAt: now,
-                Currency: normalizedCurrency,
-                ExternalId: string.IsNullOrWhiteSpace(item.ExternalId) ? null : item.ExternalId.Trim(),
-                EventFactor: item.EventFactor));
+            var txId = $"imp_{Guid.NewGuid():N}";
+            incoming.Add(Map(uid, item, now, txId));
             idx++;
         }
 
-        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
         var (newItems, skipped) = PortfolioConsolidationEngine.DeduplicateTransactions(snapshot.Transactions, incoming);
 
         var allTransactions = snapshot.Transactions.Concat(newItems).ToList();
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        marketCtx = DividendArchive.ForMutation(allTransactions, marketCtx);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker, marketCtx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated, marketContext: marketCtx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated, marketContext: marketCtx) with { DividendRelease = DividendArchive.Version };
 
         if (newItems.Count > 0)
         {
-            await repository.SaveImportedTransactionsAndAssetsAsync(uid, newItems, consolidated, ct);
-            await repository.SaveConsolidatedSummaryAsync(uid, summary, ct);
+            await repository.CommitAsync(snapshot, newItems, null, consolidated, summary, ct);
         }
 
         return (true, null, new ImportPortfolioResult(newItems.Count, skipped, consolidated.Count, now));
@@ -253,7 +297,7 @@ public sealed class ExportPortfolioUseCase(IPortfolioRepository repository)
 
     public async Task<PortfolioExportResult> ExecuteAsync(string uid, string? format, CancellationToken ct)
     {
-        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
         var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
         var cleanFormat = string.Equals(format?.Trim(), "csv", StringComparison.OrdinalIgnoreCase) ? "csv" : "json";
 
@@ -306,7 +350,7 @@ public sealed class ResetPortfolioUseCase(IPortfolioRepository repository)
     public async Task<(bool Ok, string? Error, ResetPortfolioResult? Data)> ExecuteAsync(
         string uid,
         ResetPortfolioRequest req,
-        CancellationToken ct)
+        CancellationToken ct, string? preview = null, long? expected = null)
     {
         if (!string.Equals(req.ConfirmPhrase?.Trim(), PortfolioConstants.ResetConfirmPhrase, StringComparison.Ordinal))
         {
@@ -314,8 +358,10 @@ public sealed class ResetPortfolioUseCase(IPortfolioRepository repository)
         }
 
         // Captura snapshot completo de backup ANTES de apagar qualquer coleção
-        var backup = await repository.GetSnapshotAsync(uid, ct);
-        var deletedCounts = await repository.ResetPortfolioCollectionsAsync(uid, ct);
+        var backup = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        if (preview == null || preview != backup.Coverage!.ResetPreview || expected != backup.Coverage.Revision)
+            throw new PortfolioConflictException("Prévia ausente ou desatualizada. Atualize a carteira e confira a revisão.");
+        var deletedCounts = await repository.ResetPortfolioCollectionsAsync(backup.RequireCurrent(), ct);
 
         return (true, null, new ResetPortfolioResult(
             Cleared: true,
@@ -339,7 +385,7 @@ public sealed class ReconcilePortfolioUseCase(
 
     public async Task<ReconcilePortfolioResult> ExecuteAsync(string uid, CancellationToken ct)
     {
-        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
 
@@ -395,7 +441,7 @@ public sealed class ReconcilePortfolioUseCase(
                                     isJcp,
                                     payDate,
                                     ev.Source,
-                                    ev.Label));
+                                    ev.Label, ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate));
                             }
                             else if ((ev.Kind.Equals("split", StringComparison.OrdinalIgnoreCase) ||
                                       ev.Kind.Equals("bonus", StringComparison.OrdinalIgnoreCase)) &&
@@ -408,11 +454,20 @@ public sealed class ReconcilePortfolioUseCase(
                                 }
                             }
                         }
-                        if (divs.Count > 0)
+                        if (DividendArchive.Supplement(ticker, divs)) marketCtx = marketCtx with { IncomeUnavailable = true };
+                        if (evList.Count > 0 || divs.Count > 0)
                         {
                             divByTicker[ticker] = CorporateDividendCanonicalizer.Canonicalize(divs, ticker: ticker);
                         }
                         if (splits.Count > 0) splitsByTicker[ticker] = splits;
+                    }
+
+                    foreach (var ticker in listedTickers.Where(t => !eventsTask.Result.ContainsKey(t)))
+                    {
+                        var partial = new List<HistoricalDividendEvent>();
+                        if (!DividendArchive.Supplement(ticker, partial)) continue;
+                        divByTicker[ticker] = partial;
+                        marketCtx = marketCtx with { IncomeUnavailable = true };
                     }
 
                     IReadOnlyDictionary<string, double>? resolvedUsdBrl = hasPtax
@@ -423,12 +478,15 @@ public sealed class ReconcilePortfolioUseCase(
                         CorporateDividendsByTicker = divByTicker,
                         CorporateSplitsByTicker = splitsByTicker,
                         MonthlyClosesByTicker = closesTask.Result,
-                        MonthlyUsdBrl = resolvedUsdBrl
+                        MonthlyUsdBrl = resolvedUsdBrl,
+                        IncomeOverrides = snapshot.CorporateEventOverrides,
+                        FxSource = hasPtax ? "sgs1.monthly" : "yahoo.monthly"
                     };
                 }
                 catch
                 {
-                    // Never fail reconciliation if upstream historical batch times out
+                    ct.ThrowIfCancellationRequested();
+                    marketCtx = marketCtx with { IncomeUnavailable = true };
                 }
             }
         }
@@ -440,9 +498,15 @@ public sealed class ReconcilePortfolioUseCase(
             consolidated = await EnrichWithLiveQuotesAsync(consolidated, snapshot.Transactions, marketCtx, liveQuoteProvider, ct);
         }
 
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx);
+        var version = DividendArchive.Version;
+        if (version != null && snapshot.Transactions.Any(t => t.Ticker != null && DividendArchive.Applies(t.Ticker) &&
+            marketCtx.CorporateDividendsByTicker?.ContainsKey(t.Ticker) != true))
+            throw new PortfolioConflictException("Base de proventos incompleta. Reconciliação não publicada.");
+        var previous = snapshot.ConsolidatedSummary?.DividendRelease == version ? snapshot.ConsolidatedSummary?.Returns : null;
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: ReturnPriceRelease.Attach(marketCtx), previous: previous)
+            with { DividendRelease = version };
 
-        await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, CancellationToken.None);
+        await repository.CommitAsync(snapshot, [], null, consolidated, summary, ct);
 
         return new ReconcilePortfolioResult(
             ConsolidatedAssetsCount: consolidated.Count,
@@ -476,7 +540,7 @@ public sealed class ReconcilePortfolioUseCase(
                 var batch = await provider.GetQuotesAsync(chunk, ct);
                 foreach (var kv in batch)
                 {
-                    quotes[kv.Key] = kv.Value;
+                    if(kv.Value.Clock?.Operational==true)quotes[kv.Key] = kv.Value;
                 }
             }
         }
@@ -487,7 +551,7 @@ public sealed class ReconcilePortfolioUseCase(
 
         var usdBrl = quotes.TryGetValue("USDBRL=X", out var fxQuote) && fxQuote.Price > 0
             ? fxQuote.Price
-            : 5.72;
+            : 0;
 
         var txsByTicker = allTransactions
             .Where(t => !string.IsNullOrWhiteSpace(t.Ticker))
@@ -517,14 +581,12 @@ public sealed class ReconcilePortfolioUseCase(
             var balanceNative = Math.Round(asset.Quantity * unitPrice, 2);
             var balanceBrl = Math.Round(balanceNative * fxRate, 2);
             var investedBrl = asset.InvestedBrl;
-            if (isUsdAsset && asset.InvestedNative is > 0 && asset.FxRate > 1.0 && Math.Abs(asset.FxRate - usdBrl) > 0.001)
+            if ((!isCryptoInBrl && !q.Currency.Equals(asset.Currency,StringComparison.OrdinalIgnoreCase)) ||
+                ((isCryptoInBrl || isUsdAsset) && usdBrl<=0))
             {
-                if (Math.Abs(asset.InvestedBrl - asset.InvestedNative.Value * asset.FxRate) < 1.0)
-                {
-                    investedBrl = Math.Round(asset.InvestedNative.Value * usdBrl, 2);
-                }
+                enriched.Add(asset);
+                continue;
             }
-
             var assetTxs = txsByTicker.GetValueOrDefault(asset.Ticker) ?? [];
             List<HistoricalDividendEvent>? corpDivs = null;
             marketCtx.CorporateDividendsByTicker?.TryGetValue(asset.Ticker, out corpDivs);
@@ -553,10 +615,12 @@ public sealed class ReconcilePortfolioUseCase(
                 BalanceBrl = balanceBrl,
                 InvestedBrl = investedBrl,
                 DailyChangePct = q.ChangePct.HasValue ? Math.Round(q.ChangePct.Value, 2) : asset.DailyChangePct,
-                VariationPct = prof.VariationPct,
-                ProfitabilityPct = prof.ProfitabilityPct,
+                Pricing = asset.Pricing! with {Method="market",AsOf=q.UpdatedAt, ValueBrl=balanceBrl,
+                    Reason=asset.Pricing.CostBrl==null?"missing_cost_fx":null},
+                VariationPct = asset.Pricing.CostBrl==null?null:prof.VariationPct,
+                ProfitabilityPct = asset.Pricing.CostBrl==null?null:prof.ProfitabilityPct,
                 TotalDividendsBrl = prof.TotalDividendsBrl,
-                ProfitabilityMethod = prof.ProfitabilityMethod
+                ProfitabilityMethod = asset.Pricing.CostBrl==null?"unavailable":prof.ProfitabilityMethod
             });
         }
 
@@ -572,7 +636,7 @@ public sealed class UpdateAssetValuationUseCase(
         string uid,
         string ticker,
         UpdateAssetValuationRequest req,
-        CancellationToken ct)
+        CancellationToken ct, bool preview=false, long? restore=null, long? expected=null, string? maturity=null)
     {
         if (string.IsNullOrWhiteSpace(ticker))
             return (false, "Ticker obrigatório.", null);
@@ -581,25 +645,54 @@ public sealed class UpdateAssetValuationUseCase(
             return (false, "Saldo manual não pode ser negativo.", null);
 
         var cleanTicker = ticker.Trim().ToUpperInvariant();
-        var snapshot = await repository.GetSnapshotAsync(uid, ct);
+        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
 
         if (!existingByTicker.TryGetValue(cleanTicker, out var current))
             return (false, $"Ativo '{cleanTicker}' não encontrado na carteira.", null);
 
+        if(snapshot.Transactions.Where(t=>string.Equals(t.Ticker?.Trim(),cleanTicker,StringComparison.OrdinalIgnoreCase))
+            .Select(t=>t.CustomProductId).Where(id=>!string.IsNullOrWhiteSpace(id)).Distinct().Take(2).Count()>1)
+            return(false,"Código associado a mais de um contrato. Separe os lançamentos.",null);
+        if(current.OwnerId!=uid || current.AssetClass is not ("Renda Fixa" or "Previdência / Outros" or "Tesouro"))
+            return (false,"A classe não permite ajustes manuais.",null);
+        var version=current.Pricing?.Version??0;
+        if(expected.HasValue && expected!=version) throw new PortfolioConflictException("Avaliação alterada. Recarregue.");
+        var history=current.Pricing?.History.ToList()??[];
+        if(restore is {} wanted)
+        {
+            var prior=history.SingleOrDefault(x=>x.Version==wanted && x.ProductId==current.CustomProductId);
+            if(prior==null) return (false,"Versão inexistente.",null);
+            req=new(prior.ManualBrl,prior.Curve,prior.Name,prior.ManualBrl==null);
+            maturity=prior.Maturity;
+        }
+        if(req.ClearManualBalance && req.ManualBalanceBrl.HasValue ||
+            req.YieldCurve is {} curve && (!AssetPricing.Valid(curve) || current.AssetClass=="Tesouro") ||
+            maturity!=null && !DateOnly.TryParseExact(maturity,"yyyy-MM-dd",out _))
+            return (false,"Parâmetros de avaliação inválidos.",null);
+        if(history.Count>=200) return (false,"Histórico cheio. Preserve as versões antes de continuar.",null);
+        history.Add(AssetPricing.Capture(current));
+        var date=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow,"America/Sao_Paulo")).ToString("yyyy-MM-dd");
+        var basis=new PricingBasis("manual",restore.HasValue?history.Single(x=>x.Version==restore).AsOf:
+            req.ManualBalanceBrl.HasValue?date:current.Pricing?.AsOf??date,null,null,null,
+            version+1,restore.HasValue?maturity:maturity??current.Pricing?.Maturity,history);
         existingByTicker[cleanTicker] = current with
         {
             ManualBalanceBrl = req.ClearManualBalance ? null : (req.ManualBalanceBrl ?? current.ManualBalanceBrl),
-            YieldCurve = req.YieldCurve ?? current.YieldCurve,
+            Pricing=basis,
+            YieldCurve = restore.HasValue?req.YieldCurve:req.YieldCurve ?? current.YieldCurve,
             Name = string.IsNullOrWhiteSpace(req.Name) ? current.Name : req.Name.Trim()
         };
 
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx);
-
-        await repository.SaveConsolidatedPortfolioAsync(uid, consolidated, summary, CancellationToken.None);
         var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));
+        if(updated==null || updated.CustomProductId!=current.CustomProductId) return(false,"Contrato divergente ou encerrado.",null);
+        if(preview) return(true,null,updated);
+        marketCtx = DividendArchive.ForMutation(snapshot.Transactions, marketCtx);
+        consolidated=snapshot.Assets.Select(a=>a.Id==current.Id?updated:a).ToList();
+        var summary=PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx) with { DividendRelease = DividendArchive.Version };
+        await repository.CommitAsync(snapshot, [], null, consolidated, summary, ct);
         return (true, null, updated);
     }
 }

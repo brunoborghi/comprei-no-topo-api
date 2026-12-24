@@ -41,6 +41,7 @@ public sealed partial class DadosDeMercadoService
     private readonly ConcurrentDictionary<string, List<ServerCorporateEvent>> _dumpEvents = new(StringComparer.OrdinalIgnoreCase);
     private MacroSnapshotPayload? _dumpMacro;
     private List<InvestorFlowPoint> _dumpFlowSeries = [];
+    private string _flowCollectedAt = "";
     private string _manifestUpdatedAt = DateTimeOffset.UtcNow.ToString("O");
 
     [GeneratedRegex(@"^[A-Z][A-Z0-9]{3,7}$", RegexOptions.Compiled)]
@@ -107,22 +108,24 @@ public sealed partial class DadosDeMercadoService
 
     public async Task<MacroSnapshotPayload> GetMacroAsync(CancellationToken ct)
     {
-        if (_dumpMacro is not null) return _dumpMacro;
-        if (_cache.TryGetValue("ddm:macro", out MacroSnapshotPayload? cached) && cached is not null)
+        var dump = _dumpMacro;
+        var macroKey = $"ddm:macro:{Disabled("rates")}:{Disabled("focus")}:{Disabled("curve")}";
+        if (_cache.TryGetValue(macroKey, out MacroSnapshotPayload? cached) && cached is not null)
             return cached;
 
-        var bcbFocusTask = FetchBcbPublicFocusAsync(ct);
-        var bcbRatesTask = FetchBcbPublicRatesAsync(ct);
+        var bcbFocusTask = Disabled("focus") ? Task.FromResult<List<FocusExpectationRow>?>(null) : FetchBcbPublicFocusAsync(ct);
+        var bcbRatesTask = Disabled("rates") ? Task.FromResult<BcbRatesResult?>(null) : FetchBcbPublicRatesAsync(ct);
         await Task.WhenAll(bcbFocusTask, bcbRatesTask);
 
-        var payload = BuildReferenceMacro();
+        var payload = EmptyMacro();
         if (bcbRatesTask.Result is { } liveRates)
         {
             payload = payload with
             {
                 Source = "bcb_public",
                 ReferenceDate = liveRates.ReferenceDate,
-                CurrentRates = liveRates.Rates
+                CurrentRates = liveRates.Rates,
+                RateSources = liveRates.Sources
             };
         }
         if (bcbFocusTask.Result is { } bcbFocus)
@@ -130,35 +133,36 @@ public sealed partial class DadosDeMercadoService
             payload = payload with { Source = "bcb_public", Focus = bcbFocus };
         }
 
-        if (IsConfigured)
+        if (IsConfigured && !Disabled("curve"))
         {
             var preCurve = await FetchDadosApiAsync<List<JsonElement>>("/macro/yield_curves/ettj_pre", ct);
             var ipcaCurve = await FetchDadosApiAsync<List<JsonElement>>("/macro/yield_curves/ettj_ipca", ct);
-            if (preCurve is { Count: >= 3 })
+            if (preCurve is { Count: > 0 } && !Disabled("curve"))
             {
-                var ipcaByMonth = new Dictionary<int, double>();
+                var ipcaByMonth = new Dictionary<(int, string?), double>();
                 if (ipcaCurve is not null)
                 {
                     foreach (var row in ipcaCurve)
                     {
                         var m = PickDouble(row, "months", "maturity_months", "du");
                         var r = PickDouble(row, "rate", "value", "taxa");
-                        if (m.HasValue && r.HasValue) ipcaByMonth[(int)Math.Round(m.Value)] = r.Value;
+                        if (m.HasValue && r.HasValue) ipcaByMonth[((int)Math.Round(m.Value), PickString(row, "date", "reference_date"))] = r.Value;
                     }
                 }
                 var pts = new List<YieldCurvePoint>();
-                foreach (var row in preCurve.Take(10))
+                foreach (var row in preCurve)
                 {
                     var m = PickDouble(row, "months", "maturity_months", "du");
                     var pre = PickDouble(row, "rate", "value", "taxa");
                     if (!m.HasValue || !pre.HasValue) continue;
                     var months = m.Value > 600 ? (int)Math.Round(m.Value / 21d) : (int)Math.Round(m.Value);
-                    var real = ipcaByMonth.GetValueOrDefault((int)Math.Round(m.Value), 7.25);
+                    var day = PickString(row, "date", "reference_date");
+                    if (day == null || !ipcaByMonth.TryGetValue(((int)Math.Round(m.Value), day), out var real) || real <= -100) continue;
                     var implied = Math.Round((((1 + pre.Value / 100d) / (1 + real / 100d)) - 1) * 100d, 2);
                     var label = months >= 12 ? $"{(months / 12d).ToString(months % 12 == 0 ? "0" : "0.0", CultureInfo.InvariantCulture)}a" : $"{months}m";
-                    pts.Add(new YieldCurvePoint(months, label, Math.Round(pre.Value, 2), Math.Round(real, 2), implied));
+                    pts.Add(new YieldCurvePoint(months, label, Math.Round(pre.Value, 2), Math.Round(real, 2), implied) { Provenance = RateStamp("dadosdemercado_api", "daily", day, DateTimeOffset.UtcNow.ToString("O"), PickString(row, "revision")) });
                 }
-                if (pts.Count >= 3)
+                if (pts.Count > 0)
                 {
                     payload = payload with
                     {
@@ -169,8 +173,9 @@ public sealed partial class DadosDeMercadoService
             }
         }
 
+        payload = MergeMacro(payload, dump);
         payload = payload with { UpdatedAt = DateTimeOffset.UtcNow.ToString("O") };
-        _cache.Set("ddm:macro", payload, TimeSpan.FromMinutes(15));
+        _cache.Set(macroKey, payload, TimeSpan.FromMinutes(15));
         return payload;
     }
 
@@ -180,15 +185,15 @@ public sealed partial class DadosDeMercadoService
             return cached;
 
         // Tier 2: Free Official Public Tesouro Transparente CKAN CSV (zero token required)
-        var govPublic = await FetchTesouroTransparentePublicAsync(ct);
+        var govPublic = Disabled("treasury") ? null : await FetchTesouroTransparentePublicAsync(ct);
         if (govPublic is not null)
         {
-            _cache.Set("ddm:treasury", govPublic, TimeSpan.FromMinutes(20));
+            _cache.Set("ddm:treasury:last", govPublic, TimeSpan.FromDays(2)); _cache.Set("ddm:treasury", govPublic, TimeSpan.FromMinutes(20));
             return govPublic;
         }
 
         // Tier 3: Optional Dados de Mercado API (when token is configured)
-        if (IsConfigured)
+        if (IsConfigured && !Disabled("treasury"))
         {
             var remote = await FetchDadosApiAsync<List<JsonElement>>("/treasury", ct);
             if (remote is { Count: > 0 })
@@ -199,8 +204,9 @@ public sealed partial class DadosDeMercadoService
                     var row = remote[i];
                     var name = PickString(row, "name", "title", "bond_name");
                     if (string.IsNullOrWhiteSpace(name)) continue;
-                    var rate = PickDouble(row, "rate", "annual_rate", "buy_rate") ?? 0;
-                    var pu = PickDouble(row, "price", "unit_price", "buy_price") ?? 0;
+                    var maturity = NormalizeIsoDate(PickString(row, "maturity_date", "maturity"));
+                    if (maturity == null || PickDouble(row, "buy_rate", "annual_rate", "rate") is not double rate) continue;
+                    if (PickDouble(row, "buy_price", "price", "unit_price") is not double pu || pu <= 0) continue;
                     var lower = name.ToLowerInvariant();
                     var cat = lower.Contains("selic") ? "Selic"
                         : lower.Contains("renda") ? "Renda+"
@@ -215,23 +221,26 @@ public sealed partial class DadosDeMercadoService
                         $"ddm-td-{i}",
                         name,
                         cat,
-                        NormalizeIsoDate(PickString(row, "maturity_date", "maturity")) ?? "2030-01-01",
+                        maturity,
                         rateLabel,
                         Math.Round(rate, 2),
                         Math.Round(pu, 2),
                         Math.Round(Math.Max(30, pu * 0.01), 2),
                         cat == "Selic" ? "D+0" : "D+1",
-                        cat == "Selic" ? "SELIC" : cat == "Prefixado" ? "PRE" : "IPCA"));
+                        cat == "Selic" ? "SELIC" : cat == "Prefixado" ? "PRE" : "IPCA")
+                    { PriceKind = PickDouble(row, "buy_price") != null ? "buy" : "unspecified", Provenance = RateStamp("dadosdemercado_api", "daily", PickString(row, "date", "reference_date"), DateTimeOffset.UtcNow.ToString("O")) });
                 }
                 if (bonds.Count > 0)
                 {
                     var apiPayload = new TreasurySnapshotPayload("dadosdemercado_api", DateTimeOffset.UtcNow.ToString("O"), bonds);
-                    _cache.Set("ddm:treasury", apiPayload, TimeSpan.FromMinutes(20));
+                    _cache.Set("ddm:treasury:last", apiPayload, TimeSpan.FromDays(2)); _cache.Set("ddm:treasury", apiPayload, TimeSpan.FromMinutes(20));
                     return apiPayload;
                 }
             }
         }
 
+        if (_cache.TryGetValue("ddm:treasury:last", out TreasurySnapshotPayload? last) && last != null)
+            return last with { Bonds = last.Bonds.Select(b => b with { Provenance = b.Provenance is null ? null : b.Provenance with { State = "retained" } }).ToList() };
         var fallback = BuildReferenceTreasury();
         _cache.Set("ddm:treasury", fallback, TimeSpan.FromMinutes(10));
         return fallback;
@@ -242,19 +251,14 @@ public sealed partial class DadosDeMercadoService
         var cleanRange = range is "30d" or "5y" ? range : "12m";
         if (_dumpFlowSeries.Count > 0)
         {
-            var sliceLen = cleanRange == "30d" ? 22 : cleanRange == "12m" ? 252 : 1260;
-            var subset = _dumpFlowSeries.TakeLast(sliceLen).ToList();
-            var series = cleanRange == "30d"
-                ? subset.TakeLast(15).ToList()
-                : AggregateFlow(subset, cleanRange == "12m" ? 7 : 4);
-            return new InvestorFlowPayload("dump", cleanRange, _manifestUpdatedAt, SumFlow(subset), series);
+            return FlowWindow("dump", cleanRange, _flowCollectedAt, _dumpFlowSeries);
         }
 
         var cacheKey = $"ddm:flow:{cleanRange}";
         if (_cache.TryGetValue(cacheKey, out InvestorFlowPayload? cached) && cached is not null)
             return cached;
 
-        if (IsConfigured)
+        if (IsConfigured && !Disabled("flow"))
         {
             var remote = await FetchDadosApiAsync<List<JsonElement>>("/investors", ct);
             if (remote is { Count: > 0 })
@@ -264,34 +268,36 @@ public sealed partial class DadosDeMercadoService
                 {
                     var dt = NormalizeIsoDate(PickString(r, "date", "reference_date"));
                     if (dt is null) continue;
-                    parsed.Add(new InvestorFlowPoint(
-                        dt,
-                        Math.Round(PickDouble(r, "foreign", "foreign_investors") ?? 0, 2),
-                        Math.Round(PickDouble(r, "institutional") ?? 0, 2),
-                        Math.Round(PickDouble(r, "individual") ?? 0, 2),
-                        Math.Round(PickDouble(r, "others") ?? 0, 2)));
+                    if (PickDouble(r, "foreign", "foreign_investors") is not double v0 ||
+                    PickDouble(r, "institutional") is not double v1 ||
+                    PickDouble(r, "individual") is not double v2 ||
+                    PickDouble(r, "others") is not double v3) continue;
+                    parsed.Add(new InvestorFlowPoint(dt, Math.Round(v0, 2), Math.Round(v1, 2), Math.Round(v2, 2), Math.Round(v3, 2)));
                 }
                 parsed.Sort((a, b) => string.CompareOrdinal(a.Date, b.Date));
                 if (parsed.Count > 0)
                 {
-                    var sliceLen = cleanRange == "30d" ? 22 : cleanRange == "12m" ? 252 : 1260;
-                    var subset = parsed.TakeLast(sliceLen).ToList();
-                    var series = cleanRange == "30d"
-                        ? subset.TakeLast(15).ToList()
-                        : AggregateFlow(subset, cleanRange == "12m" ? 7 : 4);
-                    var apiRes = new InvestorFlowPayload("dadosdemercado_api", cleanRange, DateTimeOffset.UtcNow.ToString("O"), SumFlow(subset), series);
-                    _cache.Set(cacheKey, apiRes, TimeSpan.FromMinutes(15));
+                    var apiRes = FlowWindow("dadosdemercado_api", cleanRange, DateTimeOffset.UtcNow.ToString("O"), parsed);
+                    _cache.Set(cacheKey + ":last", apiRes, TimeSpan.FromDays(2)); _cache.Set(cacheKey, apiRes, TimeSpan.FromMinutes(15));
                     return apiRes;
                 }
             }
         }
 
-        var refFlow = BuildReferenceInvestorFlow(cleanRange);
+        if (_cache.TryGetValue(cacheKey + ":last", out InvestorFlowPayload? prior) && prior != null)
+            return prior with { Retained = true };
+        var refFlow = FlowWindow("unavailable", cleanRange, DateTimeOffset.UtcNow.ToString("O"), []);
         _cache.Set(cacheKey, refFlow, TimeSpan.FromMinutes(10));
         return refFlow;
     }
 
     public async Task<CvmFinancialsPayload?> GetCvmFinancialsAsync(string rawTicker, CancellationToken ct)
+    {
+        var report = await ReadFinancials(rawTicker, ct);
+        return report == null ? null : Publish(report, Environment.GetEnvironmentVariable("DISABLED_FUNDAMENTALS"));
+    }
+
+    private async Task<CvmFinancialsPayload?> ReadFinancials(string rawTicker, CancellationToken ct)
     {
         var ticker = rawTicker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
         if (!IsValidB3Ticker(ticker)) return null;
@@ -526,8 +532,6 @@ public sealed partial class DadosDeMercadoService
             }
             foreach (var (tk, rows) in grouped)
             {
-                var incomes = new Dictionary<int, CvmIncomeRow>();
-                var balances = new Dictionary<int, CvmBalanceRow>();
                 var cfs = new Dictionary<int, CvmCashFlowRow>();
                 var companyName = tk;
                 int? cvmCode = null;
@@ -541,25 +545,6 @@ public sealed partial class DadosDeMercadoService
                     var yr = (int)(PickDouble(r, "year", "ano") ?? (dateStr.Length >= 4 && int.TryParse(dateStr[..4], out var parsedYr) ? parsedYr : 0));
                     if (yr < 2005 || yr > 2035) continue;
 
-                    var rev = PickDouble(r, "revenue", "net_revenue", "receita_liquida");
-                    var ni = PickDouble(r, "net_income", "lucro_liquido");
-                    if (rev.HasValue || ni.HasValue)
-                    {
-                        var revBn = ToBillions(rev);
-                        var niBn = ToBillions(ni);
-                        var ebitda = PickDouble(r, "ebitda");
-                        var ebit = PickDouble(r, "ebit", "operating_income");
-                        var gross = PickDouble(r, "gross_profit", "lucro_bruto");
-                        incomes[yr] = new CvmIncomeRow(yr, "Anual", revBn, gross.HasValue ? ToBillions(gross) : null, ebitda.HasValue ? ToBillions(ebitda) : null, ebit.HasValue ? ToBillions(ebit) : null, niBn, revBn > 0 ? Math.Round(niBn / revBn * 100, 1) : 0);
-                    }
-                    var ta = PickDouble(r, "total_assets", "ativo_total");
-                    var eq = PickDouble(r, "equity", "shareholders_equity", "patrimonio_liquido");
-                    if (ta.HasValue || eq.HasValue)
-                    {
-                        var cashBn = ToBillions(PickDouble(r, "cash", "cash_and_equivalents", "caixa"));
-                        var debtBn = ToBillions(PickDouble(r, "gross_debt", "divida_bruta"));
-                        balances[yr] = new CvmBalanceRow(yr, ToBillions(ta), cashBn, debtBn, Math.Round(debtBn - cashBn, 3), ToBillions(eq));
-                    }
                     var op = PickDouble(r, "operating_cash_flow", "fco");
                     if (op.HasValue)
                     {
@@ -569,19 +554,8 @@ public sealed partial class DadosDeMercadoService
                         cfs[yr] = new CvmCashFlowRow(yr, opBn, invBn, finBn, Math.Round(opBn + invBn, 3));
                     }
                 }
-                var incList = incomes.Values.OrderBy(x => x.Year).TakeLast(10).ToList();
-                var balList = balances.Values.OrderBy(x => x.Year).TakeLast(10).ToList();
-                var cfList = cfs.Values.OrderBy(x => x.Year).TakeLast(10).ToList();
-                var lastInc = incList.LastOrDefault();
-                var lastBal = balList.LastOrDefault();
-                double? roe = lastInc is not null && lastBal is { EquityBn: > 0 } ? Math.Round(lastInc.NetIncomeBn / lastBal.EquityBn * 100, 1) : null;
-                double? ebitdaMargin = lastInc is { EbitdaBn: not null, RevenueBn: > 0 } ? Math.Round(lastInc.EbitdaBn.Value / lastInc.RevenueBn * 100, 1) : null;
-                double? ndEbitda = lastInc is { EbitdaBn: > 0 } && lastBal is not null ? Math.Round(lastBal.NetDebtBn / lastInc.EbitdaBn.Value, 2) : null;
-
-                _dumpFinancials[tk] = new CvmFinancialsPayload(
-                    tk, companyName, cvmCode, "dump", nowIso,
-                    new CvmRatios(roe, roe.HasValue ? Math.Round(roe.Value * 0.78, 1) : null, lastInc?.NetMarginPct, ebitdaMargin, ndEbitda, null, ComputeCagr(incList.Select(i => i.RevenueBn)), ComputeCagr(incList.Select(i => i.NetIncomeBn))),
-                    incList, balList, cfList, []);
+                _dumpFinancials[tk] = Annual(new CvmFinancialsPayload(tk, companyName, cvmCode, "dump", nowIso,
+                    MissingRatios, [], [], cfs.Values.OrderBy(x => x.Year).TakeLast(10).ToList(), []), rows, rows);
             }
             tickersIndexed = _dumpFinancials.Count;
             bytesStored = PersistSnapshot("financials.json", _dumpFinancials);
@@ -634,21 +608,21 @@ public sealed partial class DadosDeMercadoService
             {
                 var dt = NormalizeIsoDate(PickString(r, "date", "data", "reference_date"));
                 if (dt is null) continue;
-                parsed.Add(new InvestorFlowPoint(
-                    dt,
-                    Math.Round(PickDouble(r, "foreign", "estrangeiro", "foreign_mn") ?? 0, 2),
-                    Math.Round(PickDouble(r, "institutional", "institucional", "institutional_mn") ?? 0, 2),
-                    Math.Round(PickDouble(r, "individual", "pessoa_fisica", "pf", "individual_mn") ?? 0, 2),
-                    Math.Round(PickDouble(r, "others", "outros", "others_mn") ?? 0, 2)));
+                if (PickDouble(r, "foreign", "estrangeiro", "foreign_mn") is not double v0 ||
+                    PickDouble(r, "institutional", "institucional", "institutional_mn") is not double v1 ||
+                    PickDouble(r, "individual", "pessoa_fisica", "pf", "individual_mn") is not double v2 ||
+                    PickDouble(r, "others", "outros", "others_mn") is not double v3) continue;
+                parsed.Add(new InvestorFlowPoint(dt, Math.Round(v0, 2), Math.Round(v1, 2), Math.Round(v2, 2), Math.Round(v3, 2)));
             }
             parsed.Sort((a, b) => string.CompareOrdinal(a.Date, b.Date));
-            _dumpFlowSeries = parsed.TakeLast(1300).ToList();
+            _flowCollectedAt = nowIso; _dumpFlowSeries = parsed.TakeLast(2520).ToList();
             tickersIndexed = _dumpFlowSeries.Count;
             bytesStored = PersistSnapshot("investor-flow.json", _dumpFlowSeries);
         }
         else if (datasetKey is "macro-indicators-10y" or "yield-curves-10y")
         {
-            var current = _dumpMacro ?? BuildReferenceMacro();
+            var current = _dumpMacro ?? EmptyMacro();
+            var sources = new Dictionary<string, Observation>(current.RateSources ?? []);
             var rates = current.CurrentRates;
             var curves = current.YieldCurves;
             if (datasetKey == "yield-curves-10y")
@@ -661,28 +635,33 @@ public sealed partial class DadosDeMercadoService
                     var ipca = PickDouble(r, "ipca_rate", "ettj_ipca", "taxa_ipca");
                     if (!m.HasValue || (!pre.HasValue && !ipca.HasValue)) continue;
                     var months = m.Value > 600 ? (int)Math.Round(m.Value / 21d) : (int)Math.Round(m.Value);
-                    var pVal = pre ?? 13.5;
-                    var iVal = ipca ?? 7.1;
+                    if (pre == null || ipca == null || ipca <= -100) continue;
+                    var pVal = pre.Value;
+                    var iVal = ipca.Value;
                     var implied = Math.Round((((1 + pVal / 100d) / (1 + iVal / 100d)) - 1) * 100d, 2);
                     var label = months >= 12 ? $"{(months / 12d).ToString(months % 12 == 0 ? "0" : "0.0", CultureInfo.InvariantCulture)}a" : $"{months}m";
-                    pts.Add(new YieldCurvePoint(months, label, Math.Round(pVal, 2), Math.Round(iVal, 2), implied));
+                    pts.Add(new YieldCurvePoint(months, label, Math.Round(pVal, 2), Math.Round(iVal, 2), implied) { Provenance = RateStamp("dump", "daily", PickString(r, "date", "reference_date"), nowIso, PickString(r, "revision")) });
                 }
-                if (pts.Count >= 3) curves = pts.OrderBy(p => p.MaturityMonths).Take(12).ToList();
+                if (pts.Count > 0) curves = pts.OrderBy(p => p.MaturityMonths).Take(12).ToList();
             }
             else
             {
                 foreach (var r in records.TakeLast(120))
                 {
-                    rates = rates with
+                    double? Field(string key, double? value, double? old)
                     {
-                        SelicPct = Math.Round(PickDouble(r, "selic") ?? rates.SelicPct, 2),
-                        CdiPct = Math.Round(PickDouble(r, "cdi") ?? rates.CdiPct, 2),
-                        Ipca12mPct = Math.Round(PickDouble(r, "ipca_12m", "ipca") ?? rates.Ipca12mPct, 2),
-                        UsdBrl = Math.Round(PickDouble(r, "usd_brl", "ptax", "cambio") ?? rates.UsdBrl, 2)
-                    };
+                        if (!value.HasValue) return old;
+                        var stamp = RateStamp("dump", key == "ipca12mPct" ? "monthly" : "daily", PickString(r, "date", "reference_date"), nowIso, PickString(r, "revision"));
+                        if (sources.TryGetValue(key, out var prior) && string.CompareOrdinal(prior.ReferenceDate, stamp.ReferenceDate) > 0) return old;
+                        sources[key] = stamp;
+                        return value;
+                    }
+                    rates = new(Field("selicPct", PickDouble(r, "selic"), rates.SelicPct), Field("cdiPct", PickDouble(r, "cdi"), rates.CdiPct),
+                        Field("ipca12mPct", PickDouble(r, "ipca_12m", "ipca"), rates.Ipca12mPct), Field("usdBrl", PickDouble(r, "usd_brl", "ptax", "cambio"), rates.UsdBrl));
                 }
             }
-            _dumpMacro = current with { Source = "dump", UpdatedAt = nowIso, CurrentRates = rates, YieldCurves = curves };
+            _dumpMacro = current with { Source = "dump", UpdatedAt = nowIso, CurrentRates = rates, YieldCurves = curves, RateSources = sources };
+            _cache.Remove($"ddm:macro:{Disabled("rates")}:{Disabled("focus")}:{Disabled("curve")}");
             tickersIndexed = curves.Count;
             bytesStored = PersistSnapshot("macro.json", _dumpMacro);
         }
@@ -798,8 +777,8 @@ public sealed partial class DadosDeMercadoService
     {
         return item with
         {
-            Y2026 = map.GetValueOrDefault($"{bcbIndicator}:2026", item.Y2026),
-            Y2027 = map.GetValueOrDefault($"{bcbIndicator}:2027", item.Y2027),
+            Y2026 = map.TryGetValue($"{bcbIndicator}:2026", out var v26) ? v26 : null,
+            Y2027 = map.TryGetValue($"{bcbIndicator}:2027", out var v27) ? v27 : null,
             Y2028 = map.TryGetValue($"{bcbIndicator}:2028", out var y2028) ? y2028 : null,
             Y2029 = map.TryGetValue($"{bcbIndicator}:2029", out var y2029) ? y2029 : null
         };
@@ -810,37 +789,14 @@ public sealed partial class DadosDeMercadoService
         try
         {
             var client = _httpClientFactory.CreateClient("DadosDeMercadoUpstream");
-            const string url = "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais?$top=120&$orderby=Data%20desc&$filter=Indicador%20eq%20'IPCA'%20or%20Indicador%20eq%20'Selic'%20or%20Indicador%20eq%20'PIB%20Total'%20or%20Indicador%20eq%20'C%C3%A2mbio'&$format=json";
+            const string url = "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais?$top=4000&$orderby=Data%20desc&$filter=Indicador%20eq%20'IPCA'%20or%20Indicador%20eq%20'Selic'%20or%20Indicador%20eq%20'PIB%20Total'%20or%20Indicador%20eq%20'C%C3%A2mbio'&$format=json";
             using var resp = await client.GetAsync(url, ct);
             if (!resp.IsSuccessStatusCode) return null;
             using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             if (!doc.RootElement.TryGetProperty("value", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
 
-            var map = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            foreach (var row in arr.EnumerateArray())
-            {
-                var ind = PickString(row, "Indicador");
-                var yr = PickString(row, "DataReferencia");
-                var med = PickDouble(row, "Mediana");
-                if (ind is null || yr is null || !med.HasValue) continue;
-                var key = $"{ind}:{yr}";
-                map.TryAdd(key, Math.Round(med.Value, 2));
-            }
-
-            var baseRows = BuildReferenceMacro().Focus;
-            return baseRows.Select(item =>
-            {
-                var bcb = item.Id switch
-                {
-                    "ipca" => "IPCA",
-                    "selic" => "Selic",
-                    "pib" => "PIB Total",
-                    "cambio" => "Câmbio",
-                    _ => ""
-                };
-                if (string.IsNullOrEmpty(bcb)) return item;
-                return ApplyPublishedFocusYears(item, map, bcb);
-            }).ToList();
+            var published = PublishedWeeks(arr, DateTimeOffset.UtcNow.ToString("O"));
+            return published.Count > 0 ? published : null;
         }
         catch
         {
@@ -848,7 +804,7 @@ public sealed partial class DadosDeMercadoService
         }
     }
 
-    private sealed record BcbRatesResult(MacroCurrentRates Rates, string ReferenceDate);
+    private sealed record BcbRatesResult(MacroCurrentRates Rates, string ReferenceDate, Dictionary<string, Observation> Sources);
 
     private async Task<(double Value, string Date)?> FetchSingleBcbSgsAsync(int seriesCode, CancellationToken ct)
     {
@@ -887,15 +843,16 @@ public sealed partial class DadosDeMercadoService
         if (tSelic.Result is null && tCdi.Result is null && tIpca.Result is null && tPtax.Result is null)
             return null;
 
-        var rawDate = tPtax.Result?.Date ?? tCdi.Result?.Date ?? tSelic.Result?.Date ?? "";
-        var refDate = TryParseBrDateToIso(rawDate) ?? DateTimeOffset.UtcNow.ToString("yyyy-MM-dd");
-        var res = new BcbRatesResult(
-            new MacroCurrentRates(
-                Math.Round(tSelic.Result?.Value ?? 13.75, 2),
-                Math.Round(tCdi.Result?.Value ?? 13.65, 2),
-                Math.Round(tIpca.Result?.Value ?? 4.82, 2),
-                Math.Round(tPtax.Result?.Value ?? 5.68, 4)),
-            refDate);
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var stamps = new Dictionary<string, Observation>();
+        double? Read(string name, int code, (double Value, string Date)? sample, int digits = 2)
+        {
+            stamps[name] = RateStamp($"sgs:{code}", code == 13522 ? "monthly" : "daily", sample?.Date, now);
+            return sample.HasValue ? Math.Round(sample.Value.Value, digits) : null;
+        }
+        var rates = new MacroCurrentRates(Read("selicPct", 432, tSelic.Result), Read("cdiPct", 4389, tCdi.Result),
+            Read("ipca12mPct", 13522, tIpca.Result), Read("usdBrl", 1, tPtax.Result, 4));
+        var res = new BcbRatesResult(rates, stamps.Values.Max(s => s.ReferenceDate) ?? "", stamps);
         _cache.Set("bcb:sgs_rates", res, TimeSpan.FromMinutes(30));
         return res;
     }
@@ -980,7 +937,7 @@ public sealed partial class DadosDeMercadoService
                 var baseIso = TryParseBrDateToIso(cols[2]);
                 var buyRate = TryParseBrDecimal(cols[3]);
                 var buyPu = TryParseBrDecimal(cols[5]);
-                if (string.IsNullOrEmpty(tipo) || maturityIso is null || baseIso is null || !buyRate.HasValue || !buyPu.HasValue || buyPu <= 0)
+                if (string.IsNullOrEmpty(tipo) || maturityIso is null || baseIso is null || string.CompareOrdinal(maturityIso, baseIso) <= 0 || !buyRate.HasValue || !buyPu.HasValue || buyPu <= 0)
                     continue;
                 if (string.IsNullOrEmpty(latestBaseIso) || string.CompareOrdinal(baseIso, latestBaseIso) > 0)
                     latestBaseIso = baseIso;
@@ -1018,7 +975,8 @@ public sealed partial class DadosDeMercadoService
                     Math.Round(row.BuyPu, 2),
                     Math.Round(Math.Max(30, row.BuyPu * 0.01), 2),
                     cat == "Selic" ? "D+0" : "D+1",
-                    cat == "Selic" ? "SELIC" : cat == "Prefixado" ? "PRE" : "IPCA"));
+                    cat == "Selic" ? "SELIC" : cat == "Prefixado" ? "PRE" : "IPCA")
+                { PriceKind = "buy", Provenance = RateStamp("tesouro_transparente", "daily", latestBaseIso, DateTimeOffset.UtcNow.ToString("O")) });
             }
 
             if (bonds.Count == 0) return null;
@@ -1028,7 +986,7 @@ public sealed partial class DadosDeMercadoService
                 return c != 0 ? c : string.CompareOrdinal(a.MaturityDate, b.MaturityDate);
             });
 
-            var payload = new TreasurySnapshotPayload("bcb_public", $"{latestBaseIso}T12:00:00.000Z", bonds);
+            var payload = new TreasurySnapshotPayload("tesouro_transparente", DateTimeOffset.UtcNow.ToString("O"), bonds);
             _cache.Set("gov:tesouro_transparente", payload, TimeSpan.FromMinutes(30));
             return payload;
         }
@@ -1042,25 +1000,6 @@ public sealed partial class DadosDeMercadoService
         string ticker, string companyName, int cvmCode,
         List<JsonElement> incRaw, List<JsonElement>? balRaw, List<JsonElement>? cfRaw, List<JsonElement>? docsRaw)
     {
-        var incomes = incRaw.Select(r =>
-        {
-            var dt = PickString(r, "period_end", "reference_date", "date") ?? "";
-            var yr = (int)(PickDouble(r, "year") ?? (dt.Length >= 4 && int.TryParse(dt[..4], out var y) ? y : 0));
-            var rev = ToBillions(PickDouble(r, "revenue", "net_revenue"));
-            var ni = ToBillions(PickDouble(r, "net_income"));
-            var eb = PickDouble(r, "ebitda");
-            return yr > 0 ? new CvmIncomeRow(yr, PickString(r, "period_type") ?? "Anual", rev, null, eb.HasValue ? ToBillions(eb) : null, null, ni, rev > 0 ? Math.Round(ni / rev * 100, 1) : 0) : null;
-        }).Where(x => x is not null).Cast<CvmIncomeRow>().TakeLast(10).ToList();
-
-        var balances = (balRaw ?? []).Select(r =>
-        {
-            var dt = PickString(r, "period_end", "reference_date", "date") ?? "";
-            var yr = (int)(PickDouble(r, "year") ?? (dt.Length >= 4 && int.TryParse(dt[..4], out var y) ? y : 0));
-            var cash = ToBillions(PickDouble(r, "cash", "cash_and_equivalents"));
-            var debt = ToBillions(PickDouble(r, "gross_debt", "total_debt"));
-            return yr > 0 ? new CvmBalanceRow(yr, ToBillions(PickDouble(r, "total_assets")), cash, debt, Math.Round(debt - cash, 3), ToBillions(PickDouble(r, "equity", "shareholders_equity"))) : null;
-        }).Where(x => x is not null).Cast<CvmBalanceRow>().TakeLast(10).ToList();
-
         var cfs = (cfRaw ?? []).Select(r =>
         {
             var dt = PickString(r, "period_end", "reference_date", "date") ?? "";
@@ -1078,16 +1017,8 @@ public sealed partial class DadosDeMercadoService
             PickString(d, "title", "subject", "description") ?? "Documento CVM",
             PickString(d, "url", "link"))).ToList();
 
-        var lastInc = incomes.LastOrDefault();
-        var lastBal = balances.LastOrDefault();
-        double? roe = lastInc is not null && lastBal is { EquityBn: > 0 } ? Math.Round(lastInc.NetIncomeBn / lastBal.EquityBn * 100, 1) : null;
-        double? ebMargin = lastInc is { EbitdaBn: not null, RevenueBn: > 0 } ? Math.Round(lastInc.EbitdaBn.Value / lastInc.RevenueBn * 100, 1) : null;
-        double? ndEb = lastInc is { EbitdaBn: > 0 } && lastBal is not null ? Math.Round(lastBal.NetDebtBn / lastInc.EbitdaBn.Value, 2) : null;
-
-        return new CvmFinancialsPayload(
-            ticker, companyName, cvmCode, "dadosdemercado_api", DateTimeOffset.UtcNow.ToString("O"),
-            new CvmRatios(roe, null, lastInc?.NetMarginPct, ebMargin, ndEb, null, ComputeCagr(incomes.Select(i => i.RevenueBn)), ComputeCagr(incomes.Select(i => i.NetIncomeBn))),
-            incomes, balances, cfs, docs);
+        return Annual(new CvmFinancialsPayload(ticker, companyName, cvmCode, "dadosdemercado_api",
+            DateTimeOffset.UtcNow.ToString("O"), MissingRatios, [], [], cfs, docs), incRaw, balRaw ?? []);
     }
 
     private static List<InvestorFlowPoint> AggregateFlow(List<InvestorFlowPoint> pts, int prefixLen) =>
@@ -1106,13 +1037,6 @@ public sealed partial class DadosDeMercadoService
         Math.Round(pts.Sum(p => p.InstitutionalMn), 1),
         Math.Round(pts.Sum(p => p.IndividualMn), 1),
         Math.Round(pts.Sum(p => p.OthersMn), 1));
-
-    private static double? ComputeCagr(IEnumerable<double> vals)
-    {
-        var pos = vals.Where(v => v > 0).TakeLast(6).ToList();
-        if (pos.Count < 2) return null;
-        return Math.Round((Math.Pow(pos[^1] / pos[0], 1d / (pos.Count - 1)) - 1) * 100, 1);
-    }
 
     private static double ToBillions(double? v)
     {
@@ -1155,39 +1079,17 @@ public sealed partial class DadosDeMercadoService
         return DateOnly.TryParseExact(iso, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ? iso : null;
     }
 
-    private static MacroSnapshotPayload BuildReferenceMacro() => new(
-        "reference",
-        DateTimeOffset.UtcNow.ToString("O"),
-        DateTimeOffset.UtcNow.ToString("yyyy-MM-dd"),
-        new MacroCurrentRates(14.25, 14.15, 4.82, 5.68),
-        [
-            new("ipca", "IPCA", "%", 4.35, 3.95, 3.65, null, 0.04, "Alta"),
-            new("selic", "Selic", "%", 12.75, 10.75, 9.75, null, 0.0, "Estável"),
-            new("pib", "PIB Total", "%", 2.05, 1.95, 2.0, null, 0.03, "Alta"),
-            new("cambio", "Câmbio (USD/BRL)", "R$", 5.72, 5.65, 5.60, null, -0.02, "Estável"),
-            new("igpm", "IGP-M", "%", 4.45, 4.00, 3.80, null, -0.05, "Queda"),
-            new("divida", "Dívida Líq. / PIB", "%", 66.8, 69.2, 71.0, null, 0.15, "Alta")
-        ],
-        [
-            new(6, "6m", 14.35, 8.15, 5.73),
-            new(12, "1a", 14.52, 7.92, 6.12),
-            new(24, "2a", 14.18, 7.64, 6.08),
-            new(36, "3a", 13.86, 7.45, 5.97),
-            new(60, "5a", 13.55, 7.28, 5.84),
-            new(84, "7a", 13.38, 7.18, 5.78),
-            new(120, "10a", 13.22, 7.12, 5.70)
-        ],
-        [
-            new("S-7", 4.18, 3.82, 12.25, 10.25, 1.92, 1.88, 5.62, 5.58),
-            new("S-6", 4.21, 3.85, 12.50, 10.50, 1.95, 1.90, 5.65, 5.60),
-            new("S-5", 4.24, 3.88, 12.50, 10.50, 1.98, 1.90, 5.68, 5.62),
-            new("S-4", 4.27, 3.90, 12.75, 10.50, 2.00, 1.92, 5.70, 5.63),
-            new("S-3", 4.29, 3.91, 12.75, 10.75, 2.01, 1.93, 5.74, 5.65),
-            new("S-2", 4.31, 3.93, 12.75, 10.75, 2.02, 1.94, 5.73, 5.65),
-            new("S-1", 4.33, 3.94, 12.75, 10.75, 2.04, 1.95, 5.74, 5.65),
-            new("Atual", 4.35, 3.95, 12.75, 10.75, 2.05, 1.95, 5.72, 5.65)
-        ]);
+    private static MacroSnapshotPayload EmptyMacro() => new(
+        "unavailable", DateTimeOffset.UtcNow.ToString("O"), "",
+        new MacroCurrentRates(null, null, null, null), [], [], []) { RateSources = new() };
 
+    private static readonly FocusExpectationRow[] FocusDefinitions =
+    [
+        new("ipca", "IPCA", "%", null, null, null, null, null, "N/D"),
+        new("selic", "Selic", "%", null, null, null, null, null, "N/D"),
+        new("pib", "PIB Total", "%", null, null, null, null, null, "N/D"),
+        new("cambio", "Câmbio (USD/BRL)", "R$", null, null, null, null, null, "N/D")
+    ];
     private static TreasurySnapshotPayload BuildReferenceTreasury() => new(
         "reference",
         DateTimeOffset.UtcNow.ToString("O"),
@@ -1202,50 +1104,6 @@ public sealed partial class DadosDeMercadoService
             new("td-renda-2045", "Tesouro RendA+ 2045", "Renda+", "2064-12-15", "IPCA + 7,08%", 7.08, 824.10, 32.96, "D+1", "IPCA"),
             new("td-educa-2034", "Tesouro Educa+ 2034", "Educa+", "2038-12-15", "IPCA + 7,19%", 7.19, 2110.45, 42.20, "D+1", "IPCA")
         ]);
-
-    private static InvestorFlowPayload BuildReferenceInvestorFlow(string range)
-    {
-        List<InvestorFlowPoint> series = range switch
-        {
-            "30d" =>
-            [
-                new("2026-11-24", 612, -380, -145, -87),
-                new("2026-11-26", 428, -290, -92, -46),
-                new("2026-11-28", -315, 210, 140, -35),
-                new("2026-12-02", 845, -520, -210, -115),
-                new("2026-12-04", 520, -340, -128, -52),
-                new("2026-12-08", -410, 265, 185, -40),
-                new("2026-12-10", 735, -490, -160, -85),
-                new("2026-12-12", 295, -175, -82, -38),
-                new("2026-12-15", 910, -610, -205, -95),
-                new("2026-12-17", 465, -305, -112, -48)
-            ],
-            "5y" =>
-            [
-                new("2022", 100750, -82400, -12600, -5750),
-                new("2023", 44850, -39200, -2150, -3500),
-                new("2024", -24120, 6450, 21380, -3710),
-                new("2025", 18420, -14950, -1240, -2230),
-                new("2026", 15555, -10755, -1829, -2971)
-            ],
-            _ =>
-            [
-                new("2026-01", -4210, 2850, 1620, -260),
-                new("2026-02", -1850, 1120, 940, -210),
-                new("2026-03", 1420, -980, -290, -150),
-                new("2026-04", 3180, -2140, -780, -260),
-                new("2026-05", 2450, -1690, -520, -240),
-                new("2026-06", -1120, 740, 490, -110),
-                new("2026-07", 4120, -2980, -840, -300),
-                new("2026-08", 3650, -2410, -920, -320),
-                new("2026-09", -890, 610, 390, -110),
-                new("2026-10", 2740, -1890, -640, -210),
-                new("2026-11", 1980, -1350, -470, -160),
-                new("2026-12", 4085, -2635, -809, -641)
-            ]
-        };
-        return new InvestorFlowPayload("reference", range, DateTimeOffset.UtcNow.ToString("O"), SumFlow(series), series);
-    }
 
     private static CvmFinancialsPayload? BuildReferenceCvm(string ticker)
     {
@@ -1288,12 +1146,8 @@ public sealed partial class DadosDeMercadoService
             cfs.Add(new CvmCashFlowRow(yr, op, inv, Math.Round(-ni * 0.58, 2), Math.Round(op + inv, 2)));
         }
 
-        var lastInc = incomes[^1];
-        var lastBal = balances[^1];
-        var roe = Math.Round(lastInc.NetIncomeBn / Math.Max(0.01, lastBal.EquityBn) * 100, 1);
         return new CvmFinancialsPayload(
-            ticker, p.Name, p.Cvm, "reference", DateTimeOffset.UtcNow.ToString("O"),
-            new CvmRatios(roe, Math.Round(roe * 0.78, 1), lastInc.NetMarginPct, p.EbMargin, lastInc.EbitdaBn > 0 ? Math.Round(lastBal.NetDebtBn / lastInc.EbitdaBn.Value, 2) : null, 1.62, ComputeCagr(incomes.Select(i => i.RevenueBn)), ComputeCagr(incomes.Select(i => i.NetIncomeBn))),
+            ticker, p.Name, p.Cvm, "reference", DateTimeOffset.UtcNow.ToString("O"), MissingRatios,
             incomes, balances, cfs,
             [
                 new($"cvm-{ticker}-1", "2026-12-12", "Fato Relevante", $"{p.Name} — Aviso aos Acionistas sobre distribuição de proventos e JCP", $"https://www.dadosdemercado.com.br/acoes/{ticker}"),

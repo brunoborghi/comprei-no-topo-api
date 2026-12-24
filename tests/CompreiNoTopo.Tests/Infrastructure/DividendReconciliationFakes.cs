@@ -10,6 +10,24 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     private readonly Dictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsConfigured => true;
+    internal readonly Dictionary<string, DividendReview> Reviews = [];
+    public Task StageDividendAsync(DividendReview review, CancellationToken ct)
+    {
+        Reviews.Add(review.Preview.Version!, review);
+        return Task.CompletedTask;
+    }
+    public async Task<DividendReconciliationConfirmResult> PublishDividendAsync(string ticker, string source, string actor,
+        string version, string key, Func<DateTimeOffset> clock, CancellationToken ct)
+    {
+        if (!Reviews.TryGetValue(version, out var review)) throw new DividendReconciliationException("Prévia ausente.", 409);
+        var result = review.Validate(ticker, source, actor, version, key, Peek(ticker)?.UpdatedAt ?? "absent", clock());
+        if (!result.Replayed)
+        {
+            await ReplaceCorporateEventsCacheDocumentAsync(ticker, result.Cache.Events, new(source, actor, result.Cache.ChosenAt), ct);
+            Reviews[version] = review with { Key = key, AppliedAt = result.Cache.ChosenAt };
+        }
+        return result;
+    }
     public int SaveCount { get; private set; }
     public int ReplaceCount { get; private set; }
 
@@ -101,12 +119,13 @@ internal sealed class FakeDividendMarketProbe : IDividendMarketProbe
     public DividendSourceProbeResult Brapi { get; set; } = Empty("brapi");
     public DividendSourceProbeResult Cvm { get; set; } = Empty("cvm", applicable: false, status: "not_applicable");
     public DividendSourceProbeResult Dump { get; set; } = Empty("dump");
+    public Func<CancellationToken, Task<DividendSourceProbeResult>>? Slow { get; init; }
     public int ProbeCalls { get; private set; }
 
     public Task<DividendSourceProbeResult> ProbeB3Async(string ticker, CancellationToken ct)
     {
         ProbeCalls++;
-        return Task.FromResult(B3);
+        return Slow?.Invoke(ct) ?? Task.FromResult(B3);
     }
 
     public Task<DividendSourceProbeResult> ProbeYahooAsync(string ticker, CancellationToken ct)

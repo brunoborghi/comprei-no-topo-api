@@ -1,0 +1,93 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Enums;
+using CompreiNoTopo.Domain.Services;
+
+namespace CompreiNoTopo.Application.UseCases.Portfolio;
+
+public sealed record ImportLine(int Position, string Decision, AddTransactionRequest Transaction);
+public sealed record ImportBatch(int Version, int Total, int Index, long Revision, List<ImportLine> Rows);
+public sealed record ImportReceipt(int Index, int Start, string Outcomes, int Imported, int Ignored,
+    long Revision, string Digest, int Assets);
+public sealed record ImportProgress(string Id, int Version, int Total, long Revision, List<ImportReceipt> Batches)
+{
+    public int Processed => Batches.Sum(b => b.Outcomes.Length);
+    public int Confirmed => Batches.Sum(b => b.Imported);
+    public int Ignored => Batches.Sum(b => b.Ignored);
+    public int Remaining => Total - Processed;
+}
+public sealed record ImportPublication(ImportProgress Progress, int ExpectedIndex);
+
+public sealed class ImportBatchUseCase(IPortfolioRepository repository, ITreasuryPriceProvider? treasury = null)
+{
+    public async Task<ImportReceipt> ExecuteAsync(string uid, string id, ImportBatch batch, CancellationToken ct)
+    {
+        if (!PortfolioAttempt.Valid(id) || batch.Version != 1 || batch.Total is < 1 or > 100000 ||
+            batch.Index is < 0 or >= 250 || batch.Revision < 0 || batch.Rows is not { Count: > 0 and <= 400 } ||
+            batch.Rows.Count != Math.Min(400, batch.Total - batch.Index * 400))
+            throw new PortfolioConflictException("Manifesto, versão ou tamanho do lote inválido.");
+
+        var progress = await repository.ReadImportAsync(uid, id, ct) ?? new(id, 1, batch.Total, batch.Revision, []);
+        if (progress.Total != batch.Total || progress.Version != batch.Version || batch.Index > progress.Batches.Count)
+            throw new PortfolioConflictException("Arquivo divergente ou lote fora de sequência.");
+        var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(batch)));
+        if (batch.Index < progress.Batches.Count)
+        {
+            var previous = progress.Batches[batch.Index];
+            if (digest != previous.Digest)
+                throw new PortfolioConflictException($"Lote {batch.Index + 1} já confirmado com outras linhas ou decisões.");
+            return previous;
+        }
+        var basis = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+        if (progress.Revision != batch.Revision || basis.Coverage!.Revision != batch.Revision)
+            throw new PortfolioConflictException("Revisão alterada. Atualize o extrato e revise as linhas restantes.");
+        var external = basis.Transactions.Select(x => x.ExternalId).Where(x => !string.IsNullOrWhiteSpace(x))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var existing = basis.Transactions.Select(PortfolioConsolidationEngine.BuildDeduplicationKey)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var additions = new List<PortfolioTransaction>();
+        var outcomes = new char[batch.Rows.Count];
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        for (int i = 0; i < batch.Rows.Count; i++)
+        {
+            int position = batch.Index * 400 + i + 1;
+            var row = batch.Rows[i];
+            PortfolioConflictException Reject(string message) => new($"Linha {position} rejeitada. {message} Lote sem gravação.");
+            if (row == null || row.Position != position || row.Transaction == null ||
+                row.Decision is not ("include" or "ignore" or "distinct"))
+                throw Reject("Posição ou decisão inválida.");
+            if (row.Decision == "ignore") { outcomes[i] = 'I'; continue; }
+            var x = row.Transaction;
+            if (!DateOnly.TryParseExact(x.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
+                string.IsNullOrWhiteSpace(x.Type) || !PortfolioConstants.ValidTransactionTypes.Contains(x.Type) ||
+                string.IsNullOrWhiteSpace(x.AssetClass) || x.Currency is not ("BRL" or "USD") ||
+                x.Quantity < 0 || x.UnitPrice < 0 || x.FeesBrl < 0 || x.TotalBrl < 0 ||
+                (x.TotalBrl == 0 && x.Type is not ("Desdobramento" or "Grupamento" or "Bonificação")) ||
+                (x.Type is "Compra" or "Venda" && (x.Quantity is not > 0 || string.IsNullOrWhiteSpace(x.Ticker))))
+                throw Reject("Confira data, tipo, moeda, quantidade, valor e taxas.");
+            var item = ImportPortfolioUseCase.Map(uid, x, now, $"imp_{Guid.NewGuid():N}");
+            if (item.ExternalId != null && !external.Add(item.ExternalId))
+                throw Reject("Identificador externo repetido. Ignore a repetição ou corrija a origem.");
+            if (!existing.Add(PortfolioConsolidationEngine.BuildDeduplicationKey(item)) && row.Decision != "distinct")
+                throw Reject("Possível duplicidade. Escolha importar como distinta ou ignorar.");
+            additions.Add(item);
+            outcomes[i] = 'C';
+        }
+
+        var all = basis.Transactions.Concat(additions).ToList();
+        var context = DividendArchive.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, ct));
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, all,
+            basis.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(all, assets, marketContext: context) with { DividendRelease = DividendArchive.Version };
+        var receipt = new ImportReceipt(batch.Index, progress.Processed + 1, new string(outcomes), additions.Count,
+            outcomes.Length - additions.Count, checked(batch.Revision + 1), digest, assets.Count);
+        var updated = progress with { Revision = receipt.Revision, Batches = [..progress.Batches, receipt] };
+        await repository.CommitAsync(basis, additions, null, assets, summary, ct,
+            publication: new ImportPublication(updated, batch.Index));
+        return receipt;
+    }
+}

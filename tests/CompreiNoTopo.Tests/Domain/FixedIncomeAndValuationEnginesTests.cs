@@ -85,7 +85,7 @@ public sealed class FixedIncomeAndValuationEnginesTests
             "uid-1",
             txs,
             existing,
-            new ConsolidationMarketContext(CdiAnnualPct: 12.0, AsOfDate: new DateOnly(2025, 1, 10)));
+            new ConsolidationMarketContext(CdiAnnualPct: 12.0, HistoricalDailyCdiPct: PricingTests.Series(12), AsOfDate: new DateOnly(2025, 1, 10)));
 
         var prev = Assert.Single(assets);
         Assert.Equal("fixed_income", prev.DisplayProfile!.ProfileKind);
@@ -169,7 +169,7 @@ public sealed class FixedIncomeAndValuationEnginesTests
             "uid-1",
             txs,
             existing,
-            new ConsolidationMarketContext(UsdBrlRate: 5.65));
+            new ConsolidationMarketContext(UsdBrlRate: 5.65, MonthlyUsdBrl: new Dictionary<string,double>{{"2024-05",5.65}}));
 
         var irs = Assert.Single(consolidated);
         Assert.Equal("USD", irs.Currency);
@@ -179,11 +179,10 @@ public sealed class FixedIncomeAndValuationEnginesTests
         Assert.Equal(3.52, irs.DailyChangePct);
         Assert.Equal(1532.91, irs.InvestedNative!.Value, precision: 2);
         Assert.Equal(Math.Round(184.39 * 11.76, 2), irs.BalanceNative!.Value, precision: 2);
-        Assert.Equal(Math.Round(184.39 * 8.3134 * 5.65, 2), irs.InvestedBrl, precision: 2);
+        Assert.Null(irs.Pricing!.CostBrl);
+        Assert.Equal("missing_cost_fx",irs.Pricing.Reason);
         Assert.Equal(Math.Round(irs.BalanceNative.Value * 5.65, 2), irs.BalanceBrl, precision: 2);
 
-        // Return should be ~+41.45%, NOT +699.57%!
-        var profitPct = ((irs.BalanceBrl - irs.InvestedBrl) / irs.InvestedBrl) * 100.0;
-        Assert.InRange(profitPct, 40.0, 43.0);
+        Assert.Null(irs.ProfitabilityPct);
     }
 }

@@ -1,0 +1,1942 @@
+{
+  "routes": {
+    "DELETE /api/v1/portfolio/operations/{operationId}": "AllowlistedInvestor",
+    "DELETE /api/v1/portfolio/transactions/{id}": "AllowlistedInvestor",
+    "GET /.well-known/oauth-authorization-server": "no-policy",
+    "GET /api/ai/status": "AllowlistedInvestor",
+    "GET /api/auth/me": "AllowlistedInvestor",
+    "GET /api/health": "no-policy",
+    "GET /api/market/calendar": "AllowlistedInvestor",
+    "GET /api/market/candles": "AllowlistedInvestor",
+    "GET /api/market/catalog": "AllowlistedInvestor",
+    "GET /api/market/dumps/status": "AllowlistedInvestor",
+    "GET /api/market/events": "AllowlistedInvestor",
+    "GET /api/market/financials/{ticker}": "AllowlistedInvestor",
+    "GET /api/market/investor-flow": "AllowlistedInvestor",
+    "GET /api/market/logo/{ticker}": "AllowlistedInvestor",
+    "GET /api/market/macro": "AllowlistedInvestor",
+    "GET /api/market/news": "AllowlistedInvestor",
+    "GET /api/market/profile/{ticker}": "AllowlistedInvestor",
+    "GET /api/market/quotes": "AllowlistedInvestor",
+    "GET /api/market/search": "AllowlistedInvestor",
+    "GET /api/market/treasury": "AllowlistedInvestor",
+    "GET /api/oauth/authorize": "no-policy",
+    "GET /api/v1/admin/market/dividends/{ticker}/sources": "AdminInvestor",
+    "GET /api/v1/admin/system/status": "AdminInvestor",
+    "GET /api/v1/ai/status": "AllowlistedInvestor",
+    "GET /api/v1/auth/me": "AllowlistedInvestor",
+    "GET /api/v1/health": "no-policy",
+    "GET /api/v1/intelligence/dumps/status": "AllowlistedInvestor",
+    "GET /api/v1/intelligence/financials/{ticker}": "AllowlistedInvestor",
+    "GET /api/v1/intelligence/investor-flow": "AllowlistedInvestor",
+    "GET /api/v1/intelligence/macro": "AllowlistedInvestor",
+    "GET /api/v1/intelligence/treasury": "AllowlistedInvestor",
+    "GET /api/v1/market/calendar": "AllowlistedInvestor",
+    "GET /api/v1/market/candles": "AllowlistedInvestor",
+    "GET /api/v1/market/catalog": "AllowlistedInvestor",
+    "GET /api/v1/market/events": "AllowlistedInvestor",
+    "GET /api/v1/market/logo/{ticker}": "AllowlistedInvestor",
+    "GET /api/v1/market/news": "AllowlistedInvestor",
+    "GET /api/v1/market/profile/{ticker}": "AllowlistedInvestor",
+    "GET /api/v1/market/quotes": "AllowlistedInvestor",
+    "GET /api/v1/market/search": "AllowlistedInvestor",
+    "GET /api/v1/oauth/authorize": "no-policy",
+    "GET /api/v1/portfolio": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/export": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/imports/{id}": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/income-evidence": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/ledger": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/operations/{operationId}": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/reset/{id}": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/tax-report": "AllowlistedInvestor",
+    "POST /api/ai/analyze-asset": "AllowlistedInvestor",
+    "POST /api/ai/analyze-import": "AllowlistedInvestor",
+    "POST /api/ai/market-briefing": "AllowlistedInvestor",
+    "POST /api/market/dumps/ingest": "AdminInvestor",
+    "POST /api/oauth/authorize/issue": "AllowlistedInvestor",
+    "POST /api/oauth/token": "no-policy",
+    "POST /api/v1/admin/market/dividends/{ticker}/confirm": "AdminInvestor",
+    "POST /api/v1/admin/market/dividends/{ticker}/preview": "AdminInvestor",
+    "POST /api/v1/admin/market/dumps/ingest": "AdminInvestor",
+    "POST /api/v1/admin/market/snapshots/refresh": "AdminInvestor",
+    "POST /api/v1/admin/market/sync-official": "no-policy",
+    "POST /api/v1/ai/analyze-asset": "AllowlistedInvestor",
+    "POST /api/v1/ai/analyze-import": "AllowlistedInvestor",
+    "POST /api/v1/ai/market-briefing": "AllowlistedInvestor",
+    "POST /api/v1/oauth/authorize/issue": "AllowlistedInvestor",
+    "POST /api/v1/oauth/token": "no-policy",
+    "POST /api/v1/portfolio/import": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/imports/{id}": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/reconcile": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/reset": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/reset/{id}/restore": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/tax-report/reconcile": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/transactions": "AllowlistedInvestor",
+    "PUT /api/v1/admin/market/catalog/{ticker}": "AdminInvestor",
+    "PUT /api/v1/portfolio/assets/{ticker}/valuation": "AllowlistedInvestor",
+    "PUT /api/v1/portfolio/targets": "AllowlistedInvestor"
+  },
+  "paths": {
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "tags": [
+          "Autentica\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Sistema"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "Autentica\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/oauth/authorize": {
+      "get": {
+        "tags": [
+          "Autentica\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "response_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/oauth/authorize/issue": {
+      "post": {
+        "tags": [
+          "Autentica\u00E7\u00E3o"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/oauth/token": {
+      "post": {
+        "tags": [
+          "Autentica\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/sync-official": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/quotes": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "tickers",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/candles": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/search": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "market",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/catalog": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "market",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/profile/{ticker}": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/events": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "tickers",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/news": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "tickers",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "feedVersion",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/calendar": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tickers",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "feedVersion",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/market/logo/{ticker}": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/intelligence/macro": {
+      "get": {
+        "tags": [
+          "Intelig\u00EAncia"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/intelligence/treasury": {
+      "get": {
+        "tags": [
+          "Intelig\u00EAncia"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/intelligence/investor-flow": {
+      "get": {
+        "tags": [
+          "Intelig\u00EAncia"
+        ],
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/intelligence/financials/{ticker}": {
+      "get": {
+        "tags": [
+          "Intelig\u00EAncia"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/intelligence/dumps/status": {
+      "get": {
+        "tags": [
+          "Intelig\u00EAncia"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/income-evidence": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/ledger": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/tax-report": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/tax-report/reconcile": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/operations/{operationId}": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/transactions": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddTransactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/transactions/{id}": {
+      "delete": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/targets": {
+      "put": {
+        "tags": [
+          "Carteira"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTargetsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/imports/{id}": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/import": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPortfolioRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/export": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/reset/{id}": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/reset/{id}/restore": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPortfolioRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/reset": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPortfolioRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/reconcile": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/assets/{ticker}/valuation": {
+      "put": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAssetValuationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/status": {
+      "get": {
+        "tags": [
+          "IA"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/analyze-asset": {
+      "post": {
+        "tags": [
+          "IA"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzeAssetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/market-briefing": {
+      "post": {
+        "tags": [
+          "IA"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketBriefingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/analyze-import": {
+      "post": {
+        "tags": [
+          "IA"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzeImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/dumps/ingest": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/snapshots/refresh": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/catalog/{ticker}": {
+      "put": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCatalogEntryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/system/status": {
+      "get": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/dividends/{ticker}/sources": {
+      "get": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/dividends/{ticker}/preview": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DividendReconciliationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/dividends/{ticker}/confirm": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DividendReconciliationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "AddTransactionRequest": {
+      "required": [
+        "date",
+        "group",
+        "type",
+        "ticker",
+        "assetClass",
+        "quantity",
+        "unitPrice",
+        "totalBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "group": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "ticker": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "unitPrice": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "feesBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "default": 0
+        },
+        "status": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "default": "Confirmado"
+        },
+        "notes": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "default": ""
+        },
+        "customProductId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "yieldCurve": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/YieldCurveConfig"
+            }
+          ]
+        },
+        "currency": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "default": "BRL"
+        },
+        "externalId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "eventFactor": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "AnalyzeAssetRequest": {
+      "required": [
+        "ticker",
+        "name",
+        "assetClass",
+        "sector",
+        "price",
+        "currency",
+        "fundamentals",
+        "valuation",
+        "score",
+        "dreSummary",
+        "forceRefresh"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "name": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "assetClass": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "sector": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "price": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "currency": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "fundamentals": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/JsonElement"
+            }
+          ]
+        },
+        "valuation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/JsonElement"
+            }
+          ]
+        },
+        "score": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "dreSummary": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/JsonElement"
+            }
+          ]
+        },
+        "forceRefresh": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        }
+      }
+    },
+    "AnalyzeImportRequest": {
+      "required": [
+        "fileName",
+        "fileType",
+        "sheets",
+        "forceRefresh"
+      ],
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "fileType": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "sheets": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/ImportSheetSample"
+          }
+        },
+        "forceRefresh": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        }
+      }
+    },
+    "DividendReconciliationRequest": {
+      "required": [
+        "chosenSource"
+      ],
+      "type": "object",
+      "properties": {
+        "chosenSource": {
+          "type": "string"
+        },
+        "acceptEventCap": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "ImportBatch": {
+      "required": [
+        "version",
+        "total",
+        "index",
+        "revision",
+        "rows"
+      ],
+      "type": "object",
+      "properties": {
+        "version": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "total": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "index": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ImportLine"
+          }
+        }
+      }
+    },
+    "ImportLine": {
+      "required": [
+        "position",
+        "decision",
+        "transaction"
+      ],
+      "type": "object",
+      "properties": {
+        "position": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "transaction": {
+          "$ref": "#/components/schemas/AddTransactionRequest"
+        }
+      }
+    },
+    "ImportPortfolioRequest": {
+      "required": [
+        "transactions"
+      ],
+      "type": "object",
+      "properties": {
+        "transactions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AddTransactionRequest"
+          }
+        }
+      }
+    },
+    "ImportSheetSample": {
+      "required": [
+        "sheetName",
+        "headers",
+        "rowCount",
+        "sampleRows"
+      ],
+      "type": "object",
+      "properties": {
+        "sheetName": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "headers": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "rowCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "sampleRows": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "IssueCodeRequest": {
+      "required": [
+        "clientId",
+        "redirectUri",
+        "codeChallenge",
+        "state",
+        "scope"
+      ],
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "redirectUri": {
+          "type": "string"
+        },
+        "codeChallenge": {
+          "type": "string"
+        },
+        "state": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "scope": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "JsonElement": {},
+    "MarketBriefingRequest": {
+      "required": [
+        "headlines",
+        "indices",
+        "focus",
+        "focusSummary",
+        "portfolioTickers",
+        "allocationSummary",
+        "forceRefresh"
+      ],
+      "type": "object",
+      "properties": {
+        "headlines": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/JsonElement"
+            }
+          ]
+        },
+        "indices": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/JsonElement"
+            }
+          ]
+        },
+        "focus": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/JsonElement"
+            }
+          ]
+        },
+        "focusSummary": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/JsonElement"
+            }
+          ]
+        },
+        "portfolioTickers": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "allocationSummary": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/JsonElement"
+            }
+          ]
+        },
+        "forceRefresh": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        }
+      }
+    },
+    "ResetPortfolioRequest": {
+      "required": [
+        "confirmPhrase"
+      ],
+      "type": "object",
+      "properties": {
+        "confirmPhrase": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "UpdateAssetValuationRequest": {
+      "type": "object",
+      "properties": {
+        "manualBalanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "yieldCurve": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/YieldCurveConfig"
+            }
+          ]
+        },
+        "name": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "clearManualBalance": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "UpdateTargetsRequest": {
+      "required": [
+        "classTargets"
+      ],
+      "type": "object",
+      "properties": {
+        "classTargets": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      }
+    },
+    "UpsertCatalogEntryRequest": {
+      "required": [
+        "name",
+        "assetClass",
+        "sector",
+        "currency"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "sector": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        }
+      }
+    },
+    "YieldCurveConfig": {
+      "required": [
+        "curveType",
+        "rateValue"
+      ],
+      "type": "object",
+      "properties": {
+        "curveType": {
+          "type": "string"
+        },
+        "rateValue": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "benchmark": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,121 @@
+using System.Globalization;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Domain.Entities;
+
+namespace CompreiNoTopo.Application.UseCases.Portfolio;
+
+public sealed record TaxLine(string Title, string Status, string Detail, string Copy, decimal? AmountBrl = null);
+public sealed record TaxSection(string Title, string Empty, List<TaxLine> Rows, string Csv);
+public sealed record TaxReport(int Year, int Exercise, int[] Years, string Version, string Notice,
+    long Revision, TaxSection[] Sections)
+{
+    public string? ReconciliationTemplate { get; init; }
+    internal static string Field(string value)
+    {
+        var text = value.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+        if (text.TrimStart() is [ ('=' or '+' or '-' or '@'), .. ]) text = "'" + text;
+        return "\"" + text.Replace("\"", "\"\"") + "\"";
+    }
+
+    public static TaxReport Build(PortfolioSnapshot data, string uid, int year, DateOnly today)
+    {
+        data.RequireComplete(uid).RequireCurrent();
+        if (data.Assets.Any(a => a.OwnerId != uid) || data.CustomProducts.Any(p => p.OwnerId != uid)
+            || data.Transactions.Any(t => t.OwnerId != uid))
+            throw new PortfolioConflictException("Carteira inconsistente.");
+        const string version = "IRPF-08.v1";
+        var monthly = new List<TaxLine>();
+        var annual = new List<TaxLine>();
+        var income = new List<TaxLine>();
+        var earliest = Math.Min(year, today.Year - 5);
+        var known = data.Transactions.Select(t => (t.AssetClass, t.Ticker, t.CustomProductId)).ToHashSet();
+        var history = new List<(PortfolioTransaction Tx, DateOnly Day)>();
+        foreach (var tx in data.Transactions)
+        {
+            if (!DateOnly.TryParseExact(tx.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+                throw new PortfolioConflictException("Data de lançamento inválida. Revise o extrato.");
+            if (day > today) continue;
+            earliest = Math.Min(earliest, day.Year);
+            if (day.Year <= year) history.Add((tx, day));
+        }
+        var products = data.CustomProducts.ToLookup(p => p.Id);
+        var unsupported = year != 2025 ? "Exercício sem regra homologada. " : "";
+        foreach (var group in history.GroupBy(x => (x.Tx.AssetClass, x.Tx.Ticker, x.Tx.CustomProductId))
+                     .OrderBy(g => g.Key.Ticker, StringComparer.Ordinal).ThenBy(g => g.Key.CustomProductId, StringComparer.Ordinal))
+        {
+            var (kind, ticker, contract) = group.Key;
+            var product = contract == null ? null : products[contract].FirstOrDefault();
+            var title = string.Join(" · ", new[] { kind, ticker, product?.Name, product?.Institution, contract }
+                .Where(s => !string.IsNullOrWhiteSpace(s)));
+            var missingContract = kind == "Renda Fixa" && (string.IsNullOrWhiteSpace(contract) || product == null || products[contract].Count() != 1);
+            var current = group.Where(x => x.Day.Year == year).ToList();
+            var trades = group.Where(x => x.Tx.Type is "Compra" or "Venda").OrderBy(x => x.Day).ToList();
+            var fixedIncome = kind is "Renda Fixa" or "Tesouro";
+            var uncertain = missingContract || group.Any(x => x.Tx.Status != "Confirmado" || x.Tx.Type is not
+                ("Compra" or "Venda" or "Dividendo" or "JCP" or "Rendimento"));
+            decimal units = 0;
+            foreach (var (tx, _) in trades)
+            {
+                if (tx.Quantity is not > 0 || !double.IsFinite(tx.Quantity.Value) || tx.Quantity >= (double)decimal.MaxValue)
+                {
+                    uncertain = true;
+                    continue;
+                }
+                if ((decimal)tx.Quantity.Value == 0) { uncertain = true; continue; }
+                try { units += (tx.Type == "Compra" ? 1 : -1) * (decimal)tx.Quantity.Value; }
+                catch (OverflowException) { uncertain = true; break; }
+                if (units < 0) uncertain = true;
+            }
+            var redeemed = trades.Any(x => x.Tx.Type == "Venda" && x.Day.Year == year);
+            var situation = uncertain || trades.Count == 0 ? "Histórico insuficiente"
+                : units == 0 ? "Posição zerada nos lançamentos"
+                : redeemed ? "Saída parcial registrada" : "Posição nos lançamentos";
+            var instruction = fixedIncome
+                ? "Confira contrato, emissor, CNPJ da instituição, saldos e retenções no informe. Sem saldo declaratório."
+                : "Confira modalidade, custódia e custo de aquisição. Sem saldo declaratório.";
+            var detail = unsupported + situation + ". " + instruction;
+            if (missingContract) detail += " Contrato não identificado de forma unívoca. Não consolide por emissor.";
+            if (fixedIncome && units == 0 && !uncertain && trades.Count > 0)
+                detail += " Confirme vencimento ou resgate total no informe. Não equivale a imposto zero.";
+            if (current.Count > 0 || units != 0 || uncertain)
+                annual.Add(new(title, year != 2025 ? "unapproved" : "incomplete", detail, title + " — " + detail));
+
+            foreach (var (tx, day) in current.Where(x => x.Tx.Type is "Dividendo" or "JCP" or "Rendimento"
+                         || fixedIncome && x.Tx.Type == "Venda"))
+            {
+                var label = $"{day:dd/MM/yyyy} · {title} · {tx.Type}";
+                var note = unsupported + "Confira natureza, rendimento e IRRF com a fonte pagadora. Valor da operação não comprova rendimento.";
+                income.Add(new(label, "incomplete", note, label + " — " + note));
+            }
+            // Only an inventory of sales. No product has an approved assessment rule in v1.
+            if (kind is not ("Ações BR" or "FIIs" or "ETFs" or "BDRs")) continue;
+            foreach (var month in current.Where(x => x.Tx.Type == "Venda").GroupBy(x => x.Day.Month).OrderBy(g => g.Key))
+            {
+                var label = $"{month.Key:00}/{year} · {title}";
+                var note = $"{month.Count()} venda(s) registrada(s). " + unsupported +
+                    "Apuração não homologada. Confira notas, modalidade, custos, perdas e IRRF. Sem conclusão de imposto.";
+                monthly.Add(new(label, "unapproved", note, label + " — " + note));
+            }
+        }
+        foreach (var asset in data.Assets.Where(a => !known.Contains((a.AssetClass, a.Ticker, a.CustomProductId))))
+        {
+            var title = asset.AssetClass + " · " + asset.Ticker;
+            var note = unsupported + "Posição atual sem histórico anual. Confira o informe.";
+            annual.Add(new(title, "incomplete", note, title + " — " + note));
+        }
+
+        TaxSection Section(string name, string empty, List<TaxLine> lines)
+        {
+            var csv = "Ano;Exercício;Versão;Seção;Item;Estado;Detalhe;Quantidade;Valor fiscal BRL\r\n" +
+                string.Concat(lines.Select(l => $"{year};{year + 1};{version};{Field(name)};{Field(l.Title)};{l.Status};{Field(l.Detail)};;\r\n"));
+            return new(name, empty, lines, csv);
+        }
+        return new(year, year + 1, Enumerable.Range(earliest, today.Year - earliest + 1).Reverse().ToArray(), version,
+            unsupported + "Revisão necessária. Roteiro de conferência, sem apuração homologada. Campos em branco não significam zero, isenção ou quitação. Use os informes oficiais.",
+            data.Coverage!.Revision, [
+                Section("Renda variável", "Sem vendas identificadas nas classes monitoradas. Confira o extrato.", monthly),
+                Section("Bens e Direitos", "Sem posições identificadas para conferência.", annual),
+                Section("Rendimentos", "Sem eventos identificados. Confira os informes.", income)
+            ]);
+    }
+}

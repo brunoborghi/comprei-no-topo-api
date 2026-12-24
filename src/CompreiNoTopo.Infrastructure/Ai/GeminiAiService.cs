@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -29,24 +28,18 @@ public sealed record GeminiJsonResult(
 public sealed partial class GeminiAiService
 {
     private const long PrimaryCooldownMs = 5 * 60 * 1000;
-    private const int MaxCacheEntries = 120;
-
-    private sealed record AiCacheEntry(
-        JsonElement Data,
-        string Model,
-        bool UsedFallback,
-        string GeneratedAt,
-        long ExpiresAtMs);
-
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly ConcurrentDictionary<string, AiCacheEntry> _cache = new(StringComparer.Ordinal);
+    private readonly Func<string?> _key;
     private long _primaryCooldownUntilMs;
 
     public string PrimaryModel { get; }
     public string FallbackModel { get; }
 
-    public GeminiAiService(IHttpClientFactory httpClientFactory)
+    public GeminiAiService(IHttpClientFactory httpClientFactory) : this(httpClientFactory, GetApiKey) { }
+
+    internal GeminiAiService(IHttpClientFactory httpClientFactory, Func<string?> key)
     {
+        _key = key;
         _httpClientFactory = httpClientFactory;
         PrimaryModel = Environment.GetEnvironmentVariable("GEMINI_PRIMARY_MODEL")?.Trim() is { Length: > 0 } p
             ? p
@@ -62,14 +55,13 @@ public sealed partial class GeminiAiService
         return string.IsNullOrWhiteSpace(key) || key == "MY_GEMINI_API_KEY" ? null : key;
     }
 
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(GetApiKey());
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_key());
 
     public bool IsPrimaryInCooldown =>
         Interlocked.Read(ref _primaryCooldownUntilMs) > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     public object GetStatus()
     {
-        PruneExpiredCache();
         return new
         {
             configured = IsConfigured,
@@ -77,7 +69,7 @@ public sealed partial class GeminiAiService
             fallbackModel = FallbackModel,
             primaryInCooldown = IsPrimaryInCooldown,
             tier = "free",
-            cacheEntries = _cache.Count
+            cacheEntries = 0
         };
     }
 
@@ -118,15 +110,12 @@ public sealed partial class GeminiAiService
             $"Analise os indicadores fundamentalistas do ativo {ticker} ({name}, classe {assetClass}, setor {sector}).",
             $"Cotação atual: {currency} {priceText}.",
             $"Score do checklist local: {scoreText}/100.",
+            "Não estime indicadores ausentes nem atribua pontuação. Separe dados do emissor por exercício da cotação informada pelo usuário.",
             $"Indicadores fundamentalistas: {fundamentalsJson}.",
             $"Valuation (Graham e Bazin): {valuationJson}.",
             $"Resumo DRE 5 anos: {dreJson}.",
             "Responda em português brasileiro claro, objetivo e técnico, sem recomendação direta de compra ou venda, focando em leitura de múltiplos, qualidade operacional, sustentabilidade de proventos e principais riscos."
         ]);
-
-        var priceTag = body.Price.HasValue && double.IsFinite(body.Price.Value)
-            ? body.Price.Value.ToString("F1", CultureInfo.InvariantCulture)
-            : "na";
 
         var schema = new
         {
@@ -147,14 +136,12 @@ public sealed partial class GeminiAiService
             prompt,
             "Você é um analista CNPI educacional de uma plataforma financeira brasileira. Produza análises concisas, rigorosas e imparciais baseadas estritamente nos indicadores fornecidos. Nunca invente números que não foram informados; quando um indicador for null/N/D, reconheça a ausência.",
             schema,
-            cacheKey: $"analyze-asset:{ticker}:{priceTag}",
-            cacheTtl: TimeSpan.FromMinutes(15),
-            forceRefresh: body.ForceRefresh == true,
             ct);
 
         return new
         {
             analysis = result.Data,
+            insufficientData = body.DreSummary is not { ValueKind: JsonValueKind.Array } dre || dre.GetArrayLength() == 0,
             generatedAt = result.GeneratedAt,
             model = result.Model,
             usedFallback = result.UsedFallback,
@@ -214,9 +201,6 @@ public sealed partial class GeminiAiService
             "Responda em português brasileiro claro, analítico, direto e educacional, sem recomendações diretas de compra ou venda. Conecte o cenário macro (juros, inflação, câmbio, bolsa global) com o perfil da carteira informada."
         ]);
 
-        var firstHeadline = headlines.Count > 0 ? (headlines[0].Length > 40 ? headlines[0][..40] : headlines[0]) : string.Empty;
-        var cacheSig = $"{string.Join(',', portfolioTickers.Take(6))}|{firstHeadline}";
-
         var schema = new
         {
             type = "OBJECT",
@@ -241,9 +225,6 @@ public sealed partial class GeminiAiService
             prompt,
             "Você é o estrategista-chefe educacional de uma plataforma brasileira de investimentos. Produza um briefing diário conciso, realista e objetivo baseado exclusivamente nos dados recebidos.",
             schema,
-            cacheKey: $"market-briefing:{cacheSig}",
-            cacheTtl: TimeSpan.FromMinutes(10),
-            forceRefresh: body.ForceRefresh == true,
             ct);
 
         // Merge result.Data properties + metadata under "briefing" to match Node.js 1:1
@@ -272,56 +253,24 @@ public sealed partial class GeminiAiService
                 "Envie ao menos uma aba ou tabela com amostras para análise.");
         }
 
-        var fileName = string.IsNullOrWhiteSpace(body.FileName) ? "arquivo" : body.FileName.Trim();
-        if (fileName.Length > 120) fileName = fileName[..120];
-        var fileType = string.IsNullOrWhiteSpace(body.FileType) ? "csv" : body.FileType.Trim();
-        if (fileType.Length > 20) fileType = fileType[..20];
-
-        var sanitizedSheets = body.Sheets.Take(8).Select((s, idx) =>
+        // Schema only. Never forward filenames, sheet names or row values.
+        var sanitizedSheets = body.Sheets.Take(8).Select((sheet, index) => new
         {
-            var sheetName = string.IsNullOrWhiteSpace(s.SheetName) ? $"Planilha {idx + 1}" : s.SheetName.Trim();
-            if (sheetName.Length > 60) sheetName = sheetName[..60];
-
-            var headers = (s.Headers ?? [])
-                .Take(40)
-                .Select(h => (h ?? string.Empty).Trim())
-                .Select(h => h.Length > 80 ? h[..80] : h)
-                .ToList();
-
-            var rowCount = Math.Max(0, s.RowCount ?? 0);
-            var sampleRows = (s.SampleRows ?? [])
-                .Take(12)
-                .Select(row =>
-                {
-                    var outRow = new Dictionary<string, string>(StringComparer.Ordinal);
-                    if (row is null) return outRow;
-                    foreach (var h in headers.Take(24))
-                    {
-                        if (row.TryGetValue(h, out var val) && val.ValueKind != JsonValueKind.Null && val.ValueKind != JsonValueKind.Undefined)
-                        {
-                            var str = val.ValueKind == JsonValueKind.String ? val.GetString() ?? string.Empty : val.ToString();
-                            str = str.Trim();
-                            if (!string.IsNullOrEmpty(str))
-                            {
-                                outRow[h] = str.Length > 100 ? str[..100] : str;
-                            }
-                        }
-                    }
-                    return outRow;
-                })
-                .ToList();
-
-            return new { sheetName, headers, rowCount, sampleRows };
-        }).ToList();
+            sheetName = $"Planilha {index + 1}",
+            headers = (sheet.Headers ?? []).Take(40).Select(value => (value ?? "").Trim())
+                .Where(value => value.Length is > 0 and <= 80 && !value.Any(char.IsControl)
+                    && !value.Contains('@') && !Regex.IsMatch(value, @"\d{5}")).ToArray(),
+            rowCount = Math.Max(0, sheet.RowCount ?? 0)
+        }).ToArray();
 
         var prompt = string.Join('\n',
         [
-            $"Você recebeu a estrutura e amostras do arquivo \"{fileName}\" (tipo: {fileType}) exportado pelo investidor.",
+            "Analise apenas o esquema de colunas. Não há valores de linhas. Preserve os identificadores Planilha N. Marque como incerto o que não puder inferir.",
             $"Abas / tabelas encontradas: {JsonSerializer.Serialize(sanitizedSheets)}",
             "Identifique a provável origem do arquivo (ex: B3 / Área do Investidor, Investidor10, Kinvo, StatusInvest, nota de corretora ou planilha pessoal) e, para CADA aba, determine:",
             "1) category: \"transactions\" (negociações/compras/vendas/aportes), \"positions\" (posição consolidada de carteira/saldos), \"dividends\" (proventos/dividendos/JCP/rendimentos), \"custom_products\" (previdência privada VGBL/PGBL, fundos ou renda fixa customizada com curva de juros), ou \"ignore\" (se for capa/resumo vazio/metadados).",
             "2) columnMap: mapeie cada campo normalizado para o NOME EXATO de uma das colunas presentes em \"headers\" daquela aba, ou null se a coluna não existir. Nunca invente nomes de colunas que não estejam em headers.",
-            "3) defaultAssetClass, defaultTransactionType e currency (\"BRL\" ou \"USD\") conforme o conteúdo das amostras.",
+            "3) defaultAssetClass, defaultTransactionType e currency (\"BRL\" ou \"USD\") somente quando explícito nas colunas.",
             "4) notes: observação curta e prática em português explicando o mapeamento proposto."
         ]);
 
@@ -397,30 +346,40 @@ public sealed partial class GeminiAiService
             prompt,
             "Você é um especialista em integração de dados financeiros brasileiros (B3, CEI/Área do Investidor, Investidor10, StatusInvest, Kinvo, corretoras e previdência privada). Mapeie colunas rigorosamente usando apenas os nomes exatos existentes em headers.",
             schema,
-            cacheKey: null,
-            cacheTtl: null,
-            forceRefresh: true,
             ct);
 
         return new
         {
-            proposal = result.Data,
+            proposal = RestoreSheetNames(result.Data, body.Sheets),
+            coverage = new { sheets = sanitizedSheets.Length, sampleRows = 0, schemaOnly = true },
             model = result.Model,
             usedFallback = result.UsedFallback,
             generatedAt = result.GeneratedAt
         };
     }
 
+    private static System.Text.Json.Nodes.JsonNode RestoreSheetNames(JsonElement data, List<ImportSheetSample> sheets)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(data.GetRawText());
+        if (root?["sheets"] is not System.Text.Json.Nodes.JsonArray mappings)
+            throw new GeminiApiException(502, "Proposta de importação inválida.");
+        foreach (var mapping in mappings)
+        {
+            var name = mapping?["sheetName"]?.ToString();
+            var index = Enumerable.Range(0, Math.Min(8, sheets.Count)).FirstOrDefault(i => name == $"Planilha {i + 1}", -1);
+            if (index < 0) throw new GeminiApiException(502, "Aba desconhecida na proposta.");
+            mapping!["sheetName"] = sheets[index].SheetName ?? name;
+        }
+        return root;
+    }
+
     private async Task<GeminiJsonResult> RunResilientGeminiJsonAsync(
         string prompt,
         string systemInstruction,
         object responseSchema,
-        string? cacheKey,
-        TimeSpan? cacheTtl,
-        bool forceRefresh,
         CancellationToken ct)
     {
-        var apiKey = GetApiKey();
+        var apiKey = _key();
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             throw new GeminiApiException(
@@ -429,15 +388,6 @@ public sealed partial class GeminiAiService
         }
 
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (!string.IsNullOrWhiteSpace(cacheKey) && !forceRefresh && _cache.TryGetValue(cacheKey, out var hit))
-        {
-            if (hit.ExpiresAtMs > nowMs)
-            {
-                return new GeminiJsonResult(hit.Data.Clone(), hit.Model, hit.UsedFallback, true, hit.GeneratedAt);
-            }
-            _cache.TryRemove(cacheKey, out _);
-        }
-
         var skipPrimary = Interlocked.Read(ref _primaryCooldownUntilMs) > nowMs;
         var steps = new List<(string Model, int Retries, TimeSpan Timeout, bool IsPrimary)>();
         if (!skipPrimary)
@@ -493,7 +443,7 @@ public sealed partial class GeminiAiService
 
                     if (!res.IsSuccessStatusCode)
                     {
-                        throw new HttpRequestException($"HTTP {(int)res.StatusCode}: {rawBody[..Math.Min(rawBody.Length, 400)]}", null, res.StatusCode);
+                        throw new HttpRequestException($"HTTP {(int)res.StatusCode}", null, res.StatusCode);
                     }
 
                     using var doc = JsonDocument.Parse(rawBody);
@@ -512,22 +462,7 @@ public sealed partial class GeminiAiService
                         Interlocked.Exchange(ref _primaryCooldownUntilMs, 0);
                     }
 
-                    if (!string.IsNullOrWhiteSpace(cacheKey) && cacheTtl.HasValue && cacheTtl.Value > TimeSpan.Zero)
-                    {
-                        PruneExpiredCache();
-                        if (_cache.Count >= MaxCacheEntries)
-                        {
-                            var oldest = _cache.OrderBy(kv => kv.Value.ExpiresAtMs).FirstOrDefault().Key;
-                            if (oldest is not null) _cache.TryRemove(oldest, out _);
-                        }
-                        _cache[cacheKey] = new AiCacheEntry(
-                            parsed.Clone(),
-                            step.Model,
-                            usedFallback,
-                            generatedAt,
-                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + (long)cacheTtl.Value.TotalMilliseconds);
-                    }
-
+                    ct.ThrowIfCancellationRequested();
                     return new GeminiJsonResult(parsed, step.Model, usedFallback, false, generatedAt);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -603,18 +538,6 @@ public sealed partial class GeminiAiService
         return doc.RootElement.Clone();
     }
 
-    private void PruneExpiredCache()
-    {
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        foreach (var kv in _cache)
-        {
-            if (kv.Value.ExpiresAtMs <= nowMs)
-            {
-                _cache.TryRemove(kv.Key, out _);
-            }
-        }
-    }
-
     private static GeminiApiException MapFriendlyException(Exception ex)
     {
         if (ex is GeminiApiException gex) return gex;
@@ -622,7 +545,7 @@ public sealed partial class GeminiAiService
         var raw = ex.Message ?? string.Empty;
         if (raw.Contains("GEMINI_API_KEY", StringComparison.OrdinalIgnoreCase))
         {
-            return new GeminiApiException(503, raw);
+            return new GeminiApiException(503, "IA indisponível no momento.");
         }
 
         if (raw.Contains("PERMISSION_DENIED", StringComparison.OrdinalIgnoreCase) ||
@@ -654,10 +577,7 @@ public sealed partial class GeminiAiService
                 "Os modelos gratuitos da IA estão com pico momentâneo de demanda (503). Tente novamente em alguns instantes.");
         }
 
-        var clipped = raw.Length > 260 ? raw[..260] : raw;
-        return new GeminiApiException(
-            502,
-            string.IsNullOrWhiteSpace(clipped) ? "Erro ao processar resposta da IA no servidor." : clipped);
+        return new GeminiApiException(502, "Não foi possível processar a resposta da IA.");
     }
 }
 

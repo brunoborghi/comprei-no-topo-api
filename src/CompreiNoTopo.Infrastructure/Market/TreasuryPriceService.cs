@@ -26,9 +26,14 @@ public sealed partial class TreasuryPriceService(
 
     private const string BcbSgsPtaxDailyUrl =
         "https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
-    private const string PtaxCacheKey = "bcb_sgs1_monthly_ptax_v1";
-    private const string TreasuryCacheKey = "treasury_secondary_pu_v2";
-    private const string TreasuryHistoryCacheKey = "treasury_monthly_pu_history_v1";
+    private const string PtaxCacheKey = "bcb_sgs1_monthly_ptax_v2";
+    public async Task<IReadOnlyDictionary<DateOnly,double>> GetDailyPtaxSalesAsync(CancellationToken ct)
+    {
+        await GetHistoricalMonthlyPtaxUsdBrlAsync(ct);
+        return cache.Get<Dictionary<DateOnly,double>>(PtaxCacheKey + ".daily") ?? new();
+    }
+    private const string TreasuryCacheKey = "treasury_secondary_pu_v3";
+    private const string TreasuryHistoryCacheKey = "treasury_monthly_pu_history_v2";
     private const string DailyCdiCacheKey = "bcb_sgs12_daily_cdi_v1";
     private const string MonthlyIpcaCacheKey = "bcb_sgs433_monthly_ipca_v1";
 
@@ -51,6 +56,7 @@ public sealed partial class TreasuryPriceService(
                 if (snap is not null &&
                     DateTimeOffset.TryParse(snap.UpdatedAt, out var updatedAt) &&
                     DateTimeOffset.UtcNow - updatedAt < TimeSpan.FromHours(12) &&
+                    snap.Summary.GetValueOrDefault("basis")?.ToString()=="redemption.v1" &&
                     snap.Summary.TryGetValue("unitPrices", out var rawPrices) &&
                     rawPrices is Dictionary<string, object> priceObjMap &&
                     priceObjMap.Count > 0)
@@ -130,8 +136,7 @@ public sealed partial class TreasuryPriceService(
                         if (!item.TryGetProperty("TrsrBd", out var bd)) continue;
                         var name = bd.TryGetProperty("nm", out var nmEl) ? nmEl.GetString() ?? string.Empty : string.Empty;
                         var redVal = bd.TryGetProperty("untrRedVal", out var rv) && rv.ValueKind == JsonValueKind.Number ? rv.GetDouble() : 0.0;
-                        var invVal = bd.TryGetProperty("untrInvVal", out var iv) && iv.ValueKind == JsonValueKind.Number ? iv.GetDouble() : 0.0;
-                        var pu = redVal > 0 ? redVal : invVal;
+                        var pu = redVal;
                         if (string.IsNullOrWhiteSpace(name) || pu <= 0) continue;
 
                         foreach (var alias in BuildTickerAliases(name))
@@ -158,7 +163,7 @@ public sealed partial class TreasuryPriceService(
                     new SharedMarketSnapshot(
                         SnapshotKey: "treasury",
                         Source: "tesouro_transparente_ckan",
-                        Summary: new Dictionary<string, object?> { ["unitPrices"] = summaryObj },
+                        Summary: new Dictionary<string, object?> { ["basis"]="redemption.v1", ["unitPrices"] = summaryObj },
                         RecordCount: map.Count,
                         UpdatedBy: "system",
                         UpdatedAt: DateTimeOffset.UtcNow.ToString("O")),
@@ -178,8 +183,8 @@ public sealed partial class TreasuryPriceService(
         try
         {
             var macro = await dadosDeMercadoService.GetMacroAsync(ct);
-            var cdi = macro.CurrentRates.CdiPct > 0 ? macro.CurrentRates.CdiPct : FixedIncomeYieldEngine.DefaultCdiAnnualPct;
-            var ipca = macro.CurrentRates.Ipca12mPct > 0 ? macro.CurrentRates.Ipca12mPct : FixedIncomeYieldEngine.DefaultIpcaAnnualPct;
+            var cdi = macro.CurrentRates.CdiPct > 0 ? macro.CurrentRates.CdiPct.Value : FixedIncomeYieldEngine.DefaultCdiAnnualPct;
+            var ipca = macro.CurrentRates.Ipca12mPct > 0 ? macro.CurrentRates.Ipca12mPct.Value : FixedIncomeYieldEngine.DefaultIpcaAnnualPct;
             return (cdi, ipca);
         }
         catch
@@ -277,6 +282,7 @@ public sealed partial class TreasuryPriceService(
                 var parsed = ParseBcbMonthlyLastValueSeries(json);
                 if (parsed.Count > 0)
                 {
+                    cache.Set(PtaxCacheKey + ".daily", ParseBcbDailySeries(json), TimeSpan.FromHours(12));
                     cache.Set(PtaxCacheKey, parsed, TimeSpan.FromHours(12));
                     return parsed;
                 }
@@ -421,9 +427,8 @@ public sealed partial class TreasuryPriceService(
                 continue;
 
             var puVenda = ParsePtBrDouble(parts[6]);
-            var puBase = ParsePtBrDouble(parts[7]);
-            var pu = puVenda > 0 ? puVenda : puBase;
-            if (pu <= 0) continue;
+            if (!DateOnly.TryParseExact(maturityRaw,"dd/MM/yyyy",CultureInfo.InvariantCulture,DateTimeStyles.None,out var maturity)) continue;
+            var pu = baseDate>=maturity ? 0 : puVenda;
 
             var roundedPu = Math.Round(pu, 2);
             var key = $"{bondType} {maturityRaw}";
@@ -432,6 +437,7 @@ public sealed partial class TreasuryPriceService(
                 latestByBond[key] = (baseDate, roundedPu);
             }
 
+            if (pu <= 0) continue;
             if (!monthlyByBond.TryGetValue(key, out var monthMap))
             {
                 monthMap = new Dictionary<string, (DateOnly BaseDate, double Pu)>(StringComparer.Ordinal);
@@ -448,6 +454,7 @@ public sealed partial class TreasuryPriceService(
         var historyResult = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (bondDescriptor, (_, pu)) in latestByBond)
         {
+            if (pu <= 0) continue;
             IReadOnlyDictionary<string, double>? bondMonthSeries = null;
             if (monthlyByBond.TryGetValue(bondDescriptor, out var mm))
             {

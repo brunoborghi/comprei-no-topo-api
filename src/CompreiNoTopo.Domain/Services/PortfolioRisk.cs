@@ -1,0 +1,138 @@
+using System.Globalization;
+using CompreiNoTopo.Domain.Entities;
+
+namespace CompreiNoTopo.Domain.Services;
+
+public sealed record RiskMetric(double? Value, int N, string? Reason = null);
+public sealed record RiskRow(string Scope, string Key, RiskMetric Volatility, RiskMetric Sharpe, RiskMetric Beta);
+public sealed record RiskPair(string Scope, string Left, string Right, RiskMetric Correlation);
+public sealed record RateExposure(string Key, string? Indexer, string? Maturity, double Balance,
+    double? Duration = null, string? Vertex = null, string? Source = null)
+{
+    public double? Impact200Bp => Duration is >= 0 and <= 100 && !string.IsNullOrWhiteSpace(Source)
+        ? -0.02 * Duration * Balance : null;
+}
+public sealed record RiskReport(string Revision, string From, string Through, int Minimum, string Source,
+    string? BenchmarkSource, RiskRow Portfolio, List<RiskRow> Rows, List<RiskPair> Pairs,
+    List<RateExposure> Rates, int OmittedInstruments);
+public sealed record MonthlyIbov(string Source, IReadOnlyDictionary<string, decimal> ReturnsPct);
+
+public sealed record DurationObservation(string Ticker, string Indexer, string Maturity, string AsOf,
+    double ModifiedYears, string Vertex, string Source);
+public sealed record RiskInputs(MonthlyIbov? Ibov, List<DurationObservation>? Durations)
+{
+    public RateExposure Exposure(PortfolioAsset asset)
+    {
+        var indexer = asset.YieldCurve?.Benchmark ?? asset.YieldCurve?.CurveType;
+        var rate = new RateExposure(asset.Ticker, indexer, asset.Pricing?.Maturity, asset.BalanceBrl);
+        if (asset.Pricing is not { Reason: null, Maturity: not null } basis ||
+            string.IsNullOrWhiteSpace(indexer) || asset.CustomProductId != null ||
+            !DateOnly.TryParseExact(basis.AsOf, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ||
+            !DateOnly.TryParseExact(basis.Maturity, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var maturity) ||
+            maturity <= day) return rate;
+        var matches = Durations?.Where(d => d != null && d.Ticker == asset.Ticker && d.Indexer == indexer &&
+            d.Maturity == basis.Maturity && d.AsOf == basis.AsOf).Take(2).ToArray();
+        if (matches is not [var observation] || observation.ModifiedYears is not (>= 0 and <= 100) ||
+            string.IsNullOrWhiteSpace(observation.Source) || string.IsNullOrWhiteSpace(observation.Vertex)) return rate;
+        return rate with { Duration = observation.ModifiedYears, Vertex = observation.Vertex, Source = observation.Source };
+    }
+}
+
+public static class PortfolioRisk
+{
+    public const int Window = 36, Minimum = 12, InstrumentLimit = 20;
+    private sealed record Sample(string Scope, string Key, decimal?[] Values, decimal?[] Cdi);
+
+    public static PortfolioSnapshot Attach(PortfolioSnapshot snapshot, RiskInputs? inputs = null, bool enabled = true)
+    {
+        if (!enabled || snapshot.ConsolidatedSummary?.Returns is not { } report ||
+            snapshot.Coverage is { Status: not "current" } ||
+            Environment.GetEnvironmentVariable("CNT_DISABLE_RISK") == "1") return snapshot with { Risk = null };
+        inputs ??= new(null, null);
+        var rates = snapshot.Assets.Where(a => a.AssetClass is "Renda Fixa" or "Tesouro")
+            .Where(a => a.BalanceBrl > 0 && double.IsFinite(a.BalanceBrl))
+            .Select(inputs.Exposure).ToList();
+        return snapshot with { Risk = Build(report, rates, inputs.Ibov) };
+    }
+
+    public static RiskReport? Build(ReturnReport report, List<RateExposure> rates, MonthlyIbov? ibov = null)
+    {
+        if (report.Method != "modified_dietz_monthly" || report.QualityVersion < 1 ||
+            string.IsNullOrWhiteSpace(report.Revision) ||
+            !DateOnly.TryParseExact(report.Through, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end) ||
+            end.Year < 5) return null;
+        var last = new DateOnly(end.Year, end.Month, 1);
+        if (end.Day != DateTime.DaysInMonth(end.Year, end.Month)) last = last.AddMonths(-1);
+        var months = Enumerable.Range(1 - Window, Window).Select(i => last.AddMonths(i).ToString("yyyy-MM", CultureInfo.InvariantCulture)).ToArray();
+        var index = months.Select((m, i) => (m, i)).ToDictionary(x => x.m, x => x.i);
+        var benchmark = new decimal?[Window];
+        if (ibov?.ReturnsPct != null && !string.IsNullOrWhiteSpace(ibov.Source))
+            for (int i = 0; i < Window; i++)
+                if (ibov.ReturnsPct.TryGetValue(months[i], out var pct) && pct >= -100 && pct <= 1000000) benchmark[i] = pct;
+
+        Sample Read(ReturnSeries series)
+        {
+            var values = new decimal?[Window];
+            var cdi = new decimal?[Window];
+            var seen = new bool[Window];
+            // A verified close cannot certify a return based on an estimated opening.
+            var estimated = series.Points.Where(p => p.Input.Estimate != null).Select(p => p.Input.Month).ToHashSet();
+            var opening = last.AddMonths(-Window).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            foreach (var p in series.Points)
+            {
+                if (!index.TryGetValue(p.Input.Month, out int i)) continue;
+                if (seen[i]) { values[i] = cdi[i] = null; continue; }
+                seen[i] = true;
+                if (estimated.Contains(i == 0 ? opening : months[i - 1]) || p.Quality != "verified" || p.Gap != null || p.Input.Gap != null || string.IsNullOrWhiteSpace(p.Input.Source)) continue;
+                values[i] = p.ReturnPct;
+                cdi[i] = p.Input.CdiPct;
+            }
+            return new(series.Scope, series.Key, values, cdi);
+        }
+        RiskRow Row(Sample s) => new(s.Scope, s.Key, Measure(s.Values, s.Values, Kind.Volatility),
+            Measure(s.Values, s.Cdi, Kind.Sharpe), Measure(s.Values, benchmark, Kind.Beta));
+        var rows = new List<RiskRow>();
+        var pairs = new List<RiskPair>();
+        void Append(IEnumerable<ReturnSeries> series)
+        {
+            var samples = series.Select(Read).ToArray();
+            for (int i = 0; i < samples.Length; i++)
+            {
+                var left = samples[i];
+                rows.Add(Row(left));
+                for (int j = i; j < samples.Length; j++)
+                    pairs.Add(new(left.Scope, left.Key, samples[j].Key, Measure(left.Values, samples[j].Values, Kind.Correlation)));
+            }
+        }
+        Append(report.Classes);
+        Append(report.Instruments.OrderBy(s => s.Key, StringComparer.Ordinal).Take(InstrumentLimit));
+        return new(report.Revision, months[0], months[^1], Minimum, "modified_dietz_monthly/verified/BRL + CDI",
+            ibov?.Source, Row(Read(report.Portfolio)), rows, pairs, rates, Math.Max(0, report.Instruments.Count - InstrumentLimit));
+    }
+
+    private enum Kind { Volatility, Sharpe, Beta, Correlation }
+    private static RiskMetric Measure(decimal?[] left, decimal?[] right, Kind kind)
+    {
+        int n = 0;
+        double mx = 0, my = 0, xx = 0, yy = 0, xy = 0;
+        for (int i = 0; i < Window; i++)
+        {
+            if (left[i] is not decimal a || right[i] is not decimal b) continue;
+            double x = kind == Kind.Sharpe ? (double)(a - b) : (double)a, y = (double)b;
+            n++;
+            var dx = x - mx;
+            mx += dx / n;
+            var dy = y - my;
+            my += dy / n;
+            xx += dx * (x - mx);
+            yy += dy * (y - my);
+            xy += dx * (y - my);
+        }
+        if (n < Minimum) return new(null, n, "insufficient_overlap");
+        if (kind == Kind.Volatility) return new(Math.Sqrt(xx * 12 / (n - 1)), n);
+        if (kind == Kind.Sharpe) return xx <= 0 ? new(null, n, "constant_excess") : new(mx * Math.Sqrt(12 * (n - 1) / xx), n);
+        if (yy <= 0) return new(null, n, kind == Kind.Beta ? "constant_benchmark" : "constant_series");
+        if (kind == Kind.Beta) return new(xy / yy, n);
+        return xx <= 0 ? new(null, n, "constant_series") : new(Math.Clamp(xy / Math.Sqrt(xx * yy), -1, 1), n);
+    }
+}

@@ -214,12 +214,13 @@ public static class AdminEndpoints
         });
 
         adminGroup.MapGet("/market/dividends/{ticker}/sources", async (
-            string ticker,
+            string ticker, HttpContext context,
             IDividendSourceReconciliationService reconciliation,
             CancellationToken ct) =>
         {
             try
             {
+                context.Response.Headers.CacheControl = "private, no-store";
                 var payload = await reconciliation.DiagnoseAsync(ticker, ct);
                 return Results.Ok(payload);
             }
@@ -233,11 +234,14 @@ public static class AdminEndpoints
             string ticker,
             DividendReconciliationRequest body,
             IDividendSourceReconciliationService reconciliation,
+            HttpContext context,
             CancellationToken ct) =>
         {
+            context.Response.Headers.CacheControl = "private, no-store";
             try
             {
-                var preview = await reconciliation.PreviewAsync(ticker, body.ChosenSource, ct);
+                var author = context.User.FindFirstValue(ClaimTypes.Email) ?? context.User.FindFirstValue("email") ?? "";
+                var preview = await reconciliation.PreviewAsync(ticker, body.ChosenSource, author, ct);
                 return Results.Ok(preview);
             }
             catch (DividendReconciliationException ex)
@@ -249,18 +253,22 @@ public static class AdminEndpoints
         adminGroup.MapPost("/market/dividends/{ticker}/confirm", async (
             string ticker,
             DividendReconciliationRequest body,
-            ClaimsPrincipal user,
+            ClaimsPrincipal user, HttpContext context, IConfiguration config,
             IDividendSourceReconciliationService reconciliation,
             CancellationToken ct) =>
         {
             try
             {
                 var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email");
+                context.Response.Headers.CacheControl = "private, no-store";
+                if (config.GetValue<bool>("Market:PauseDividendConfirm"))
+                    return Results.Json(new { error = "Confirmação pausada." }, statusCode: 503);
                 var result = await reconciliation.ConfirmAsync(
                     ticker,
                     body.ChosenSource,
-                    adminEmail,
-                    body.AcceptEventCap,
+                    adminEmail ?? "",
+                    context.Request.Headers["If-Match"].ToString().Trim('"'),
+                    context.Request.Headers["Idempotency-Key"].ToString(),
                     ct);
                 return Results.Ok(result);
             }
@@ -314,90 +322,80 @@ public static class AdminEndpoints
                 .OrderBy(y => y)
                 .ToList();
 
-            var tickerSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var t in body?.Tickers ?? [])
+            var config = httpContext.RequestServices.GetRequiredService<IConfiguration>();
+            if (config.GetValue<bool>("Market:PauseOfficialPublication"))
+                return Results.Json(new { synced = false, pending = new[] { "publication_paused" } }, statusCode:503);
+            if (years.Count == 0 || body?.Years?.Any(y => y < 2015 || y > currentYear) == true)
+                return Results.BadRequest(new { error = "Ano inválido." });
+            var started = DateTimeOffset.UtcNow;
+            var pending = new System.Collections.Concurrent.ConcurrentBag<string>();
+            var partitions = new List<object>();
+            var tickerSet = new HashSet<string>(StringComparer.Ordinal);
+            try
             {
-                if (!string.IsNullOrWhiteSpace(t))
-                {
-                    tickerSet.Add(t.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase));
-                }
+                foreach (var raw in body?.Tickers ?? []) tickerSet.Add(OfficialSeries.Symbol(raw ?? ""));
             }
-
-            // Auto-discover ALL historical tickers (including closed/sold positions) from user transactions
-            if (includePortfolioTickers && firestoreFactory.IsConfigured)
+            catch (InvalidDataException) { return Results.BadRequest(new { error = "Símbolo inválido." }); }
+            if (includePortfolioTickers)
             {
                 try
                 {
-                    var db = firestoreFactory.GetRequiredDb();
-                    var usersSnap = await db.Collection("users").Limit(20).GetSnapshotAsync(ct);
-                    foreach (var userDoc in usersSnap.Documents)
-                    {
-                        var txSnap = await userDoc.Reference.Collection("transactions").Limit(2000).GetSnapshotAsync(ct);
-                        foreach (var txDoc in txSnap.Documents)
-                        {
-                            if (txDoc.TryGetValue<string>("ticker", out var rawTicker) &&
-                                !string.IsNullOrWhiteSpace(rawTicker))
-                            {
-                                var clean = rawTicker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
-                                if (MarketProxyService.IsSafeSymbol(clean) && !MarketProxyService.IsNonExchangeTicker(clean))
-                                {
-                                    tickerSet.Add(clean);
-                                }
-                            }
-                        }
-                    }
+                    var scope = (config["Market:OfficialOwners"] ?? "").Split(',',StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    tickerSet.UnionWith(await OfficialSeries.Discover(firestoreFactory.GetRequiredDb(),scope,ct));
                 }
-                catch
+                catch when (!ct.IsCancellationRequested)
                 {
-                    // Best-effort discovery
+                    return Results.Json(new { synced = false, pending = new[] { "discovery" } },statusCode:503);
                 }
             }
-
-            var tickers = tickerSet.OrderBy(t => t, StringComparer.Ordinal).ToList();
-            var filterSet = tickerSet.Count > 0 ? tickerSet : null;
-
+            var tickers = tickerSet.Order(StringComparer.Ordinal).ToList();
+            var filterSet = tickerSet;
+            if (syncCotahist || syncCvmFii || syncDividends || syncUsCloses)
+            {
+                if (tickers.Count == 0 || !sharedRepo.IsConfigured)
+                    return Results.Json(new { synced = false, pending = new[] { "universe_or_storage" } },statusCode:503);
+            }
             var ptaxMonthsCount = 0;
             if (syncPtax)
             {
                 var ptax = await treasuryProvider.GetHistoricalMonthlyPtaxUsdBrlAsync(ct);
                 ptaxMonthsCount = ptax.Count;
+                foreach (var y in years)
+                {
+                    var expected = y == currentYear ? DateTime.UtcNow.Month - 1 : 12;
+                    var gaps = Enumerable.Range(1,expected).Where(m => !ptax.TryGetValue($"{y:D4}-{m:D2}",out var p) || p <= 0).ToArray();
+                    if (ptax.Count == 0 || gaps.Length > 0) pending.Add($"sgs1/{y}");
+                    partitions.Add(new { source = "sgs1", year = y, gaps });
+                }
             }
 
-            var cotahistTickersSynced = 0;
-            if (syncCotahist && sharedRepo.IsConfigured && years.Count > 0)
+            var published = new HashSet<string>();
+            if (syncCotahist)
             {
-                var mergedByTicker = new Dictionary<string, Dictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
+                var domestic = tickerSet.Where(MarketProxyService.IsBrazilianExchangeTicker).ToHashSet();
                 foreach (var year in years)
                 {
-                    var yearCloses = await b3Service.FetchCotahistYearAsync(year, filterSet, ct);
-                    foreach (var (ticker, months) in yearCloses)
+                    if (domestic.Count == 0) break;
+                    var downloadStarted = DateTimeOffset.UtcNow;
+                    var rows = await b3Service.FetchCotahistYearAsync(year, domestic, ct);
+                    var changed = 0;
+                    var accepted = 0;
+                    foreach (var (ticker, months) in rows)
                     {
-                        if (!mergedByTicker.TryGetValue(ticker, out var acc))
+                        try
                         {
-                            acc = new Dictionary<string, double>(StringComparer.Ordinal);
-                            mergedByTicker[ticker] = acc;
+                            changed += await OfficialSeries.Publish(firestoreFactory.GetRequiredDb(),ticker,"b3.raw",months,downloadStarted,ct);
+                            published.Add(ticker);
+                            accepted++;
                         }
-                        foreach (var (ym, close) in months)
-                        {
-                            acc[ym] = close;
-                        }
+                        catch when (!ct.IsCancellationRequested) { /* gap counted below */ }
                     }
-                }
-
-                foreach (var (ticker, months) in mergedByTicker)
-                {
-                    var existing = await sharedRepo.GetCachedMonthlyClosesAsync(ticker, TimeSpan.FromDays(3650), ct);
-                    var combined = existing is not null
-                        ? new Dictionary<string, double>(existing, StringComparer.Ordinal)
-                        : new Dictionary<string, double>(StringComparer.Ordinal);
-                    foreach (var (ym, close) in months)
-                    {
-                        combined[ym] = close;
-                    }
-                    await sharedRepo.SaveCachedMonthlyClosesAsync(ticker, combined, ct);
-                    cotahistTickersSynced++;
+                    var gaps = domestic.Count - accepted;
+                    if (gaps > 0) pending.Add($"cotahist/{year}");
+                    partitions.Add(new { source = "cotahist",year,accepted,changed,gaps, partialYear = year == currentYear });
                 }
             }
+            var cotahistTickersSynced = published.Count;
 
             var dividendsTickersSynced = 0;
             if (syncDividends && tickers.Count > 0)
@@ -410,10 +408,11 @@ public static class AdminEndpoints
                     {
                         var synced = await dividendSync.SyncTickerAsync(ticker, ct);
                         if (synced) Interlocked.Increment(ref dividendsTickersSynced);
+                        else pending.Add("dividends");
                     }
                     catch
                     {
-                        // Best effort per ticker
+                        pending.Add("dividends");
                     }
                     finally
                     {
@@ -424,12 +423,15 @@ public static class AdminEndpoints
             }
 
             var cvmFiiTickersSynced = 0;
-            if (syncCvmFii && sharedRepo.IsConfigured && years.Count > 0)
+            if (syncCvmFii && sharedRepo.IsConfigured && tickers.Any(B3OfficialMarketDataService.IsFiiTicker))
             {
                 var cvmMergedByTicker = new Dictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase);
                 foreach (var year in years)
                 {
-                    var yearDivs = await cvmFiiService.FetchYearFiiDividendsAsync(year, filterSet, ct);
+                    Dictionary<string,List<ServerCorporateEvent>> yearDivs;
+                    try { yearDivs = await cvmFiiService.FetchYearFiiDividendsAsync(year, filterSet, ct, throwOnError:true); }
+                    catch when (!ct.IsCancellationRequested) { pending.Add($"cvm/{year}"); continue; }
+                    if (yearDivs.Count == 0) pending.Add($"cvm/{year}");
                     foreach (var (ticker, evs) in yearDivs)
                     {
                         if (!cvmMergedByTicker.TryGetValue(ticker, out var acc))
@@ -443,12 +445,16 @@ public static class AdminEndpoints
 
                 foreach (var (ticker, cvmEvents) in cvmMergedByTicker)
                 {
+                    try
+                    {
                     if (await dividendSync.HasAdminChoiceAsync(ticker, ct))
                     {
                         continue;
                     }
 
-                    var existing = await sharedRepo.GetCachedCorporateEventsAsync(ticker, TimeSpan.FromDays(3650), ct) ?? [];
+                    var baseline = await sharedRepo.ReadDividendBaseAsync(ticker,ct);
+                    if (!string.IsNullOrWhiteSpace(baseline?.ChosenSource)) continue;
+                    var existing = baseline?.Events ?? [];
                     // Keep non-CVM events intact, and only add CVM dividend for months that do NOT already have a dividend
                     var nonCvm = existing.Where(e => !e.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase)).ToList();
                     var coveredMonths = nonCvm
@@ -456,7 +462,8 @@ public static class AdminEndpoints
                         .Select(e => e.ExDate[..7])
                         .ToHashSet(StringComparer.Ordinal);
 
-                    var mergedList = new List<ServerCorporateEvent>(nonCvm);
+                    var replaced = cvmEvents.Select(e => e.ExDate[..7]).ToHashSet();
+                    var mergedList = existing.Where(e => e.Source != "cvm" || !replaced.Contains(e.ExDate[..7])).ToList();
                     foreach (var e in cvmEvents)
                     {
                         var ym = e.ExDate.Length >= 7 ? e.ExDate[..7] : e.ExDate;
@@ -470,8 +477,15 @@ public static class AdminEndpoints
                     var ordered = MarketProxyService.CanonicalizeServerEvents(
                         ticker,
                         mergedList.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
-                    await sharedRepo.SaveCachedCorporateEventsAsync(ticker, ordered, ct);
+                    if (ordered.Count > 250) { pending.Add("cvm/event_cap"); continue; }
+                    if (!existing.SequenceEqual(ordered))
+                    {
+                        await FirestoreSharedMarketRepository.PublishEventsAsync(firestoreFactory.GetRequiredDb(),ticker,ordered,baseline?.Revision,ct);
+                        marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
+                    }
                     cvmFiiTickersSynced++;
+                    }
+                    catch when (!ct.IsCancellationRequested) { pending.Add("cvm/publication"); }
                 }
             }
 
@@ -497,14 +511,14 @@ public static class AdminEndpoints
                             }
                             if (monthly.Count > 0)
                             {
-                                await sharedRepo.SaveCachedMonthlyClosesAsync(ticker, monthly, ct);
+                                await OfficialSeries.Publish(firestoreFactory.GetRequiredDb(),ticker,"yahoo.monthly",monthly,started,ct);
                                 Interlocked.Increment(ref usClosesTickersSynced);
                             }
                         }
                     }
                     catch
                     {
-                        // Best effort per US ticker
+                        // Missing partitions counted after all tasks finish.
                     }
                     finally
                     {
@@ -512,11 +526,15 @@ public static class AdminEndpoints
                     }
                 });
                 await Task.WhenAll(usTasks);
+                if (usClosesTickersSynced != nonB3Tickers.Count) pending.Add("yahoo/monthly");
             }
 
+            ct.ThrowIfCancellationRequested();
             return Results.Ok(new
             {
-                synced = true,
+                synced = pending.IsEmpty,
+                pending = pending.Distinct().Order().ToArray(),
+                partitions,
                 discoveredTickersCount = tickers.Count,
                 ptaxMonthsCount,
                 cotahistYears = years,

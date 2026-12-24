@@ -35,7 +35,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var doc = await MonthlyClosesCollection(db)
                 .Document(PortfolioConsolidationEngine.SanitizeDocId(ticker.Trim().ToUpperInvariant()))
                 .GetSnapshotAsync(ct);
-            if (!doc.Exists) return null;
+            if (!doc.Exists || !doc.TryGetValue<string>("ticker",out var saved) || saved != ticker.Trim().ToUpperInvariant()) return null;
 
             var data = doc.ToDictionary();
             if (data.TryGetValue("updatedAt", out var tsObj) && tsObj is Timestamp ts &&
@@ -70,14 +70,14 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var db = factory.GetRequiredDb();
             var clean = ticker.Trim().ToUpperInvariant();
             var docRef = MonthlyClosesCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
-            var closes = monthlyCloses.ToDictionary(kv => kv.Key, kv => (object)kv.Value, StringComparer.Ordinal);
-            await docRef.SetAsync(new Dictionary<string, object>
+            // Interactive fallback never overwrites a verified partition.
+            await db.RunTransactionAsync(async tx =>
             {
-                ["ticker"] = clean,
-                ["monthsCount"] = closes.Count,
-                ["closes"] = closes,
-                ["updatedAt"] = FieldValue.ServerTimestamp
-            }, SetOptions.MergeAll, ct);
+                var current = await tx.GetSnapshotAsync(docRef,ct);
+                if (current.Exists && (current.ContainsField("revision") || current.GetValue<string>("ticker") != clean)) return;
+                tx.Set(docRef,new { ticker = clean, monthsCount = monthlyCloses.Count,
+                    closes = monthlyCloses.ToDictionary(x => x.Key,x => x.Value), updatedAt = FieldValue.ServerTimestamp },SetOptions.MergeAll);
+            },cancellationToken:ct);
         }
         catch
         {
@@ -222,7 +222,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var db = factory.GetRequiredDb();
             var clean = ticker.Trim().ToUpperInvariant();
             var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
-            var serialized = events.Take(250).Select(e =>
+            var serialized = events.Select(e =>
             {
                 var d = new Dictionary<string, object>
                 {
@@ -236,6 +236,11 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 };
                 if (!string.IsNullOrWhiteSpace(e.PaymentDate)) d["paymentDate"] = e.PaymentDate;
                 if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
+            if (e.PublicEventId != null) d["publicEventId"] = e.PublicEventId;
+            d["installment"] = e.Installment;
+            d["revision"] = e.Revision;
+            if (e.Announcement != null) d["announcement"] = e.Announcement.Value.ToString("yyyy-MM-dd");
+            if (e.RecordDate != null) d["recordDate"] = e.RecordDate.Value.ToString("yyyy-MM-dd");
                 if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
                 if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
                 if (!string.IsNullOrWhiteSpace(e.SplitRatio)) d["splitRatio"] = e.SplitRatio;
@@ -283,6 +288,110 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         var db = factory.GetRequiredDb();
         var clean = ticker.Trim().ToUpperInvariant();
         var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
+        await docRef.SetAsync(DividendPayload(clean, events, meta), SetOptions.MergeAll, ct);
+    }
+
+    public async Task<CorporateEventsCacheDocument?> ReadDividendBaseAsync(string ticker, CancellationToken ct)
+    {
+        var snapshot = await CorporateEventsCollection(factory.GetRequiredDb()).Document(ticker).GetSnapshotAsync(ct);
+        if (!snapshot.Exists) return null;
+        var data = snapshot.ToDictionary();
+        var events = ParseCorporateEvents(ticker, data);
+        if (data.GetValueOrDefault("events") is not IEnumerable<object> raw || raw.Count() != events.Count ||
+            snapshot.TryGetValue<int>("eventsCount", out var count) && events.Count != count ||
+            events.Any(e => e.Ticker != ticker || !DateOnly.TryParseExact(e.ExDate, "yyyy-MM-dd", out _)))
+            throw new DividendReconciliationException("Cache incompleto.", 409);
+        return new(ticker, events, snapshot.UpdateTime!.Value.ToDateTimeOffset().ToString("O"),
+            data.GetValueOrDefault("chosenSource")?.ToString(), null, data.GetValueOrDefault("chosenAt")?.ToString(),
+            snapshot.UpdateTime.ToString());
+    }
+
+    private DocumentReference ReviewRef(string ticker, string version) =>
+        CorporateEventsCollection(factory.GetRequiredDb()).Document(ticker).Collection("reviews").Document(version);
+
+    public async Task StageDividendAsync(DividendReview review, CancellationToken ct)
+    {
+        var serialized = System.Text.Json.JsonSerializer.Serialize(review);
+        if (System.Text.Encoding.UTF8.GetByteCount(serialized) > 850000)
+            throw new DividendReconciliationException("Prévia acima do tamanho seguro.", 409);
+        await ReviewRef(review.Preview.Ticker, review.Preview.Version!).CreateAsync(new { review = serialized }, ct);
+    }
+
+    public Task<DividendReconciliationConfirmResult> PublishDividendAsync(string ticker, string source, string actor,
+        string version, string key, Func<DateTimeOffset> clock, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var reference = ReviewRef(ticker, version);
+        var cache = CorporateEventsCollection(db).Document(ticker);
+        var operation = cache.Collection("confirmations").Document(key);
+        return db.RunTransactionAsync(async tx =>
+        {
+            var stored = await tx.GetSnapshotAsync(reference, ct);
+            if (!stored.Exists) throw new DividendReconciliationException("Prévia inexistente.", 409);
+            var review = System.Text.Json.JsonSerializer.Deserialize<DividendReview>(stored.GetValue<string>("review"))!;
+            var current = await tx.GetSnapshotAsync(cache, ct);
+            var prior = await tx.GetSnapshotAsync(operation, ct);
+            var result = review.Validate(ticker, source, actor, version, key,
+                current.Exists ? current.UpdateTime.ToString()! : "absent", clock());
+            if (prior.Exists && prior.GetValue<string>("version") != version)
+                throw new DividendReconciliationException("Chave já utilizada.", 409);
+            if (result.Replayed) return result;
+            var stamp = result.Cache.ChosenAt!;
+            if (current.Exists && current.TryGetValue<string>("chosenBy", out var previousActor))
+                tx.Update(reference, "previousActor", previousActor);
+            tx.Create(operation, new { version, actor, source, stamp });
+            tx.Update(reference, "review", System.Text.Json.JsonSerializer.Serialize(review with { Key = key, AppliedAt = stamp }));
+            tx.Set(cache, DividendPayload(ticker, result.Cache.Events, new(source, actor, stamp)), SetOptions.MergeAll);
+            return result;
+        }, cancellationToken: ct);
+    }
+
+    // Operator-only recovery. Never expose an unconditional cache replacement.
+    internal Task RestoreDividendWindowAsync(string ticker, string version, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var cache = CorporateEventsCollection(db).Document(ticker);
+        var reference = ReviewRef(ticker, version);
+        return db.RunTransactionAsync(async tx =>
+        {
+            var stored = await tx.GetSnapshotAsync(reference, ct);
+            var current = await tx.GetSnapshotAsync(cache, ct);
+            if (!stored.Exists || !current.Exists) throw new DividendReconciliationException("Versão ausente.", 409);
+            var review = System.Text.Json.JsonSerializer.Deserialize<DividendReview>(stored.GetValue<string>("review"))!;
+            var preview = review.Preview;
+            bool Inside(ServerCorporateEvent e) => e.Kind.ToLowerInvariant() is "dividend" or "jcp" &&
+                string.CompareOrdinal(e.ExDate, preview.WindowStart) >= 0 && string.CompareOrdinal(e.ExDate, preview.WindowEnd) <= 0;
+            var events = ParseCorporateEvents(ticker, current.ToDictionary());
+            if (review.AppliedAt == null || stored.ContainsField("restoredAt") ||
+                !current.TryGetValue<string>("chosenAt", out var applied) || applied != review.AppliedAt ||
+                events.Count != current.GetValue<int>("eventsCount") ||
+                !events.Where(Inside).SequenceEqual(preview.ProposedEvents.Where(Inside)))
+                throw new DividendReconciliationException("Janela alterada. Restauração recusada.", 409);
+            var before = review.Before;
+            var restored = events.Where(e => !Inside(e)).Concat((before?.Events ?? []).Where(Inside))
+                .OrderByDescending(e => e.ExDate, StringComparer.Ordinal).ToList();
+            tx.Set(cache, DividendPayload(ticker, restored, new(before?.ChosenSource, stored.TryGetValue<string>("previousActor", out var previousActor) ? previousActor : null, before?.ChosenAt)), SetOptions.MergeAll);
+            tx.Update(reference, "restoredAt", FieldValue.ServerTimestamp);
+        }, cancellationToken: ct);
+    }
+
+    public Task PublishOfficialEventsAsync(string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,CorporateEventsCacheWriteMeta? meta,CancellationToken ct) =>
+        PublishEventsAsync(factory.GetRequiredDb(),ticker,events,revision,ct,meta);
+
+    public static Task PublishEventsAsync(FirestoreDb db,string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,CancellationToken ct,CorporateEventsCacheWriteMeta? meta = null)
+    {
+        var reference = db.Collection("market").Document("shared").Collection("corporateEvents").Document(ticker);
+        return db.RunTransactionAsync(async tx =>
+        {
+            var current = await tx.GetSnapshotAsync(reference,ct);
+            if ((current.Exists ? current.UpdateTime.ToString() : null) != revision)
+                throw new InvalidOperationException("Cache alterado.");
+            tx.Set(reference,DividendPayload(ticker,events,meta),SetOptions.MergeAll);
+        },cancellationToken:ct);
+    }
+
+    private static Dictionary<string, object> DividendPayload(string clean, IReadOnlyList<ServerCorporateEvent> events, CorporateEventsCacheWriteMeta? meta)
+    {
         var serialized = events.Select(e =>
         {
             var d = new Dictionary<string, object>
@@ -297,6 +406,11 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             };
             if (!string.IsNullOrWhiteSpace(e.PaymentDate)) d["paymentDate"] = e.PaymentDate;
             if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
+            if (e.PublicEventId != null) d["publicEventId"] = e.PublicEventId;
+            d["installment"] = e.Installment;
+            d["revision"] = e.Revision;
+            if (e.Announcement != null) d["announcement"] = e.Announcement.Value.ToString("yyyy-MM-dd");
+            if (e.RecordDate != null) d["recordDate"] = e.RecordDate.Value.ToString("yyyy-MM-dd");
             if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
             if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
             if (!string.IsNullOrWhiteSpace(e.SplitRatio)) d["splitRatio"] = e.SplitRatio;
@@ -317,7 +431,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             payload["chosenAt"] = meta.ChosenAt ?? string.Empty;
         }
 
-        await docRef.SetAsync(payload, SetOptions.MergeAll, ct);
+        return payload;
     }
 
     private static List<ServerCorporateEvent> ParseCorporateEvents(string ticker, Dictionary<string, object> data)
@@ -347,7 +461,12 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 SplitRatio: m.TryGetValue("splitRatio", out var rv) ? rv?.ToString() : null,
                 Currency: m.TryGetValue("currency", out var cv) ? cv?.ToString() ?? "BRL" : "BRL",
                 Source: m.TryGetValue("source", out var sv) ? sv?.ToString() ?? "firestore_cache" : "firestore_cache",
-                Label: m.TryGetValue("label", out var lv) ? lv?.ToString() ?? "Provento" : "Provento"));
+                Label: m.TryGetValue("label", out var lv) ? lv?.ToString() ?? "Provento" : "Provento",
+                PublicEventId: m.GetValueOrDefault("publicEventId")?.ToString(),
+                Installment: m.GetValueOrDefault("installment")?.ToString() ?? "1",
+                Revision: Convert.ToInt32(m.GetValueOrDefault("revision") ?? 1),
+                Announcement: DateOnly.TryParseExact(m.GetValueOrDefault("announcement")?.ToString(),"yyyy-MM-dd",out var announced) ? announced : null,
+                RecordDate: DateOnly.TryParseExact(m.GetValueOrDefault("recordDate")?.ToString(),"yyyy-MM-dd",out var recordDay) ? recordDay : null));
         }
 
         return list;

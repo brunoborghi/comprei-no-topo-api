@@ -1,5 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Json;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
@@ -88,6 +90,7 @@ public sealed class AdminDividendReconciliationTests
         var cacheEvents = new List<ServerCorporateEvent>
         {
             new("trxf-sep", "TRXF11", "dividend", "2026-09-30", "2026-10-15", 0.93, null, null, null, "BRL", "cvm", "Rendimento"),
+            new("extra", "TRXF11", "dividend", "2026-09-29", "2026-10-14", 0.1, null, null, null, "BRL", "b3", "Rendimento"),
             new("trxf-oct", "TRXF11", "dividend", "2026-10-31", "2026-11-14", 0.94, null, null, null, "BRL", "b3", "Rendimento"),
             new("trxf-nov", "TRXF11", "dividend", "2026-11-28", "2026-12-15", 1.02, null, null, null, "BRL", "b3", "Rendimento"),
             new("trxf-dec", "TRXF11", "dividend", "2026-12-15", "2026-12-22", 1.01, null, null, null, "BRL", "b3", "Rendimento"),
@@ -104,14 +107,16 @@ public sealed class AdminDividendReconciliationTests
         probes.Cvm = probes.Cvm with { Applicable = true, Note = "Datas CVM são aproximadas (fim do mês / dia 15)." };
         var service = CreateService(repo, probes);
 
-        var preview = await service.PreviewAsync("TRXF11", "cvm", CancellationToken.None);
+        var preview = await service.PreviewAsync("TRXF11", "cvm", "admin@test.com", CancellationToken.None);
 
+        Assert.Null(preview.Version);
+        Assert.Single(preview.UnreplacedExits, e => e.ExDate.StartsWith("2026-09", StringComparison.Ordinal));
         Assert.Contains(preview.UnreplacedExits, e => e.ExDate.StartsWith("2026-10", StringComparison.Ordinal));
         Assert.Contains(preview.UnreplacedExits, e => e.ExDate.StartsWith("2026-11", StringComparison.Ordinal));
         Assert.Contains(preview.UnreplacedExits, e => e.ExDate.StartsWith("2026-12", StringComparison.Ordinal));
         Assert.Contains(preview.ProposedEvents, e => e.Kind == "split");
         Assert.Equal(0, repo.ReplaceCount);
-        Assert.Equal(5, repo.Peek("TRXF11")!.Events.Count);
+        Assert.Equal(cacheEvents.Count, repo.Peek("TRXF11")!.Events.Count);
     }
 
     [Fact]
@@ -137,14 +142,15 @@ public sealed class AdminDividendReconciliationTests
         var service = CreateService(repo, probes);
 
         var empty = await Assert.ThrowsAsync<DividendReconciliationException>(
-            () => service.ConfirmAsync("PETR4", "yahoo", "admin@test.com", false, CancellationToken.None));
+            () => service.PreviewAsync("PETR4", "yahoo", "admin@test.com", CancellationToken.None));
         Assert.Contains("vazia", empty.Message, StringComparison.OrdinalIgnoreCase);
 
-        var result = await service.ConfirmAsync("PETR4", "b3", "admin@test.com", false, CancellationToken.None);
+        var version = (await service.PreviewAsync("PETR4", "b3", "admin@test.com", default)).Version!;
+        var result = await service.ConfirmAsync("PETR4", "b3", "admin@test.com", version, "key", default);
 
         Assert.Contains(result.Cache.Events, e => e.ExDate == "2018-05-22");
         Assert.Equal("b3", result.Cache.ChosenSource);
-        Assert.Equal("admin@test.com", result.Cache.ChosenBy);
+        Assert.Equal(64, result.Cache.ChosenBy!.Length);
         Assert.False(string.IsNullOrWhiteSpace(result.Cache.ChosenAt));
         Assert.Equal(1, repo.ReplaceCount);
     }
@@ -171,7 +177,8 @@ public sealed class AdminDividendReconciliationTests
             ])
         };
         var service = new DividendSourceReconciliationService(repo, probes, market);
-        await service.ConfirmAsync("PETR4", "b3", "admin@test.com", false, CancellationToken.None);
+        var version = (await service.PreviewAsync("PETR4", "b3", "admin@test.com", default)).Version!;
+        await service.ConfirmAsync("PETR4", "b3", "admin@test.com", version, "key", default);
 
         var second = await market.GetCorporateEventsAsync("PETR4", "10y", CancellationToken.None);
         Assert.Contains(second, e => e.Source == "b3" && e.PaymentDate == "2026-05-20");
@@ -260,12 +267,118 @@ public sealed class AdminDividendReconciliationTests
         var probes = new FakeDividendMarketProbe { B3 = FakeDividendMarketProbe.Ok("b3", incoming) };
         var service = CreateService(repo, probes);
 
-        var preview = await service.PreviewAsync("PETR4", "b3", CancellationToken.None);
+        var preview = await service.PreviewAsync("PETR4", "b3", "admin@test.com", CancellationToken.None);
         Assert.True(preview.ExceedsEventCap);
         var ex = await Assert.ThrowsAsync<DividendReconciliationException>(
-            () => service.ConfirmAsync("PETR4", "b3", "admin@test.com", false, CancellationToken.None));
+            () => service.ConfirmAsync("PETR4", "b3", "admin@test.com", preview.Version ?? "", "key", default));
         Assert.Equal(409, ex.StatusCode);
         Assert.Equal(0, repo.ReplaceCount);
+    }
+
+    private static ServerCorporateEvent Cash(int i, string date = "2025-03-01") =>
+        new($"e{i}", "PETR4", "dividend", date, "2025-03-20", i + 0.5, null, null, null, "BRL", "b3", "Provento");
+
+    [Fact]
+    public async Task PartialDeadlineAndLateResponse()
+    {
+        var repo = new InMemorySharedMarketRepository();
+        var late = new TaskCompletionSource<DividendSourceProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probes = new FakeDividendMarketProbe { Slow = _ => late.Task, Brapi = FakeDividendMarketProbe.Ok("brapi", [Cash(1)]) };
+        var market = new MarketProxyService(new StubHttpClientFactory(new DelayHandler(TimeSpan.Zero)), new MemoryCache(new MemoryCacheOptions()), repo);
+        var service = new DividendSourceReconciliationService(repo, probes, market)
+            { ProbeBudget = TimeSpan.FromMilliseconds(120), TotalBudget = TimeSpan.FromMilliseconds(300) };
+        var result = await service.DiagnoseAsync("PETR4", default).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("empty", result.CacheStatus);
+        Assert.Equal("timeout", result.Sources[0].Status);
+        Assert.Equal("empty", result.Sources[1].Status);
+        Assert.Equal("ok", result.Sources[2].Status);
+        using var cancel = new CancellationTokenSource(20);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.DiagnoseAsync("PETR4", cancel.Token));
+        late.SetResult(FakeDividendMarketProbe.Ok("b3", [Cash(2)]));
+        Assert.Empty(result.Sources[0].Events);
+        Assert.Equal(0, repo.ReplaceCount);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(result.Sources.Append(result.Dump)
+            .Select(x => new { x.Source, x.Status, x.ElapsedMs }).Append(new { Source = "cache", Status = result.CacheStatus, ElapsedMs = result.CacheElapsedMs })));
+    }
+
+    [Theory]
+    [InlineData(249)]
+    [InlineData(250)]
+    [InlineData(251)]
+    public async Task CoverageBoundary(int size)
+    {
+        var repo = new InMemorySharedMarketRepository();
+        var rows = Enumerable.Range(0, size).Select(i => Cash(i)).ToList();
+        repo.Seed(new("PETR4", rows.Take(250).ToList(), "v1", null, null, null));
+        var service = CreateService(repo, new() { B3 = FakeDividendMarketProbe.Ok("b3", rows) });
+        var diagnosis = await service.DiagnoseAsync("PETR4", default);
+        Assert.Equal(size, diagnosis.Sources[0].EventCount);
+        Assert.Equal(Math.Min(size, 250), diagnosis.Sources[0].Events.Count);
+        Assert.Equal(size > 250, diagnosis.Sources[0].Truncated);
+        if (size > 250)
+        {
+            await Assert.ThrowsAsync<DividendReconciliationException>(() => service.PreviewAsync("PETR4", "b3", "a", default));
+            Assert.Empty(repo.Reviews);
+            Assert.Equal(250, repo.Peek("PETR4")!.Events.Count);
+        }
+        else Assert.NotNull((await service.PreviewAsync("PETR4", "b3", "a", default)).Version);
+    }
+
+    [Fact]
+    public async Task VersionBindingExpiryAndReplay()
+    {
+        var repo = new InMemorySharedMarketRepository();
+        var probes = new FakeDividendMarketProbe { B3 = FakeDividendMarketProbe.Ok("b3", [Cash(1)]) };
+        var now = DateTimeOffset.UtcNow;
+        var market = new MarketProxyService(new StubHttpClientFactory(new DelayHandler(TimeSpan.Zero)), new MemoryCache(new MemoryCacheOptions()), repo);
+        var service = new DividendSourceReconciliationService(repo, probes, market) { Clock = () => now };
+        var first = await service.PreviewAsync("PETR4", "b3", "a", default);
+        var other = await service.PreviewAsync("PETR4", "b3", "b", default);
+        var calls = probes.ProbeCalls;
+        probes.B3 = FakeDividendMarketProbe.Ok("b3", [Cash(5)]);
+        Task<DividendReconciliationConfirmResult> Apply(string actor, string version, string key = "one") =>
+            service.ConfirmAsync("PETR4", "b3", actor, version, key, default);
+        Assert.Equal(403, (await Assert.ThrowsAsync<DividendReconciliationException>(() => Apply("b", first.Version!))).StatusCode);
+        var result = await Apply("a", first.Version!);
+        Assert.Equal(1.5, result.Cache.Events.Single().AmountPerShare);
+        Assert.True((await Apply("a", first.Version!)).Replayed);
+        await Assert.ThrowsAsync<DividendReconciliationException>(() => Apply("a", first.Version!, "changed"));
+        await Assert.ThrowsAsync<DividendReconciliationException>(() => Apply("b", other.Version!, "other"));
+        Assert.Equal(calls, probes.ProbeCalls);
+        var expired = await service.PreviewAsync("PETR4", "b3", "a", default);
+        now = now.AddMinutes(6);
+        await Assert.ThrowsAsync<DividendReconciliationException>(() => Apply("a", expired.Version!, "two"));
+        Assert.Equal(1, repo.ReplaceCount);
+    }
+
+    [Fact]
+    public async Task LocalDividendWindow()
+    {
+        if (Environment.GetEnvironmentVariable("TEST_DIVIDENDS") != "1") return;
+        Assert.Equal("127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        var db = new Google.Cloud.Firestore.FirestoreDbBuilder {
+            ProjectId = "demo-div-" + Guid.NewGuid().ToString("N")[..10],
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        var repo = new FirestoreSharedMarketRepository(new FirestoreDbFactory(db));
+        await repo.ReplaceCorporateEventsCacheDocumentAsync("PETR4", [Cash(0,"2019-01-01"),Cash(1),Cash(2,"2099-01-01")], null, default);
+        var probes = new FakeDividendMarketProbe { B3 = FakeDividendMarketProbe.Ok("b3", [Cash(4)]) };
+        var market = new MarketProxyService(new StubHttpClientFactory(new DelayHandler(TimeSpan.Zero)), new MemoryCache(new MemoryCacheOptions()), repo);
+        var service = new DividendSourceReconciliationService(repo, probes, market);
+        async Task<string> Stage(string actor) => (await service.PreviewAsync("PETR4","b3",actor,default)).Version!;
+        var versions = await Task.WhenAll(Stage("a"),Stage("b"));
+        async Task<bool> Apply(int i)
+        {
+            try { await service.ConfirmAsync("PETR4","b3",i==0?"a":"b",versions[i],"key"+i,default); return true; }
+            catch (DividendReconciliationException ex) when (ex.StatusCode == 409) { return false; }
+        }
+        var results = await Task.WhenAll(Apply(0),Apply(1));
+        Assert.Single(results, x => x);
+        int winner = Array.IndexOf(results,true);
+        Assert.True(await Apply(winner));
+        Assert.Equal(new[] {"e2","e4","e0"},(await repo.ReadDividendBaseAsync("PETR4",default))!.Events.Select(x=>x.Id));
+        await repo.RestoreDividendWindowAsync("PETR4",versions[winner],default);
+        Assert.Equal(new[] {"e2","e1","e0"},(await repo.ReadDividendBaseAsync("PETR4",default))!.Events.Select(x=>x.Id));
+        await Assert.ThrowsAsync<DividendReconciliationException>(()=>repo.RestoreDividendWindowAsync("PETR4",versions[winner],default));
     }
 
     private static DividendSourceReconciliationService CreateService(
@@ -280,7 +393,7 @@ public sealed class AdminDividendReconciliationTests
 
 public sealed class AdminDividendHttpTests
 {
-    private const string JwtSecret = "comprei-no-topo-test-secret-key-32b";
+    internal const string JwtSecret = "comprei-no-topo-test-secret-key-32b";
 
     [Fact]
     public async Task Sources_Unauthenticated_Returns401()
@@ -342,6 +455,27 @@ public sealed class AdminDividendHttpTests
         Assert.Equal(0, repo.SaveCount);
     }
 
+    [Fact]
+    public async Task ConfirmRequiresAdminAndVersionAndSupportsPause()
+    {
+        var repo = new InMemorySharedMarketRepository();
+        var probes = new FakeDividendMarketProbe();
+        await using var host = CreateFactory(probes, repo);
+        const string path = "/api/v1/admin/market/dividends/PETR4/";
+        var body = new { chosenSource = "b3", acceptEventCap = true };
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", MintToken("user@test.com", false));
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(path+"confirm", body)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", MintToken("admin@test.com", true));
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(path+"confirm", body)).StatusCode);
+        await using var paused = host.WithWebHostBuilder(b => b.UseSetting("Market:PauseDividendConfirm", "true"));
+        using var read = paused.CreateClient();
+        read.DefaultRequestHeaders.Authorization = client.DefaultRequestHeaders.Authorization;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await read.PostAsJsonAsync(path+"confirm",body)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await read.GetAsync(path+"sources")).StatusCode);
+        Assert.Equal(0, repo.ReplaceCount);
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(
         FakeDividendMarketProbe? probes = null,
         InMemorySharedMarketRepository? repo = null)
@@ -368,7 +502,7 @@ public sealed class AdminDividendHttpTests
         });
     }
 
-    private static string MintToken(string email, bool admin)
+    internal static string MintToken(string email, bool admin)
     {
         var claims = new List<Claim>
         {

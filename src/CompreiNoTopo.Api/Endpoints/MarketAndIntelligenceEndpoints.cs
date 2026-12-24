@@ -33,13 +33,15 @@ public static class MarketAndIntelligenceEndpoints
                 .Select(t => t.ToUpperInvariant())
                 .Where(MarketProxyService.IsSafeSymbol)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(35)
                 .ToArray();
 
             if (list.Length == 0)
                 return Results.BadRequest(new { error = "Informe ao menos um ticker válido." });
 
-            var quotes = await market.GetQuotesAsync(list, ct);
+            if (list.Length > 105) return Results.BadRequest(new { error = "Máximo de 105 símbolos por requisição." });
+            var quotes = new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var batch in list.Chunk(35))
+                foreach (var quote in await market.GetQuotesAsync(batch, ct)) quotes[quote.Key] = quote.Value;
             return Results.Ok(new
             {
                 quotes,
@@ -94,7 +96,7 @@ public static class MarketAndIntelligenceEndpoints
             });
         });
 
-        group.MapGet("/catalog", async (string? market, string? search, string? sector, int? limit, int? page, MarketProxyService marketService, CancellationToken ct) =>
+        group.MapGet("/catalog", async (HttpContext context, string? market, string? search, string? sector, int? limit, int? page, MarketProxyService marketService, CancellationToken ct) =>
         {
             var cleanMarket = string.IsNullOrWhiteSpace(market) ? "todos" : market.Trim().ToLowerInvariant();
             if (cleanMarket.Length > 20) cleanMarket = cleanMarket[..20];
@@ -111,7 +113,7 @@ public static class MarketAndIntelligenceEndpoints
                 string.IsNullOrWhiteSpace(cleanSector) ? null : cleanSector,
                 limit ?? 40,
                 page ?? 1,
-                ct);
+                ct, context.Request.Query["cursor"].FirstOrDefault());
 
             return Results.Ok(result);
         });
@@ -192,12 +194,16 @@ public static class MarketAndIntelligenceEndpoints
             });
         });
 
-        group.MapGet("/news", async (string? tickers, int? page, int? limit, NewsAndLogoService newsAndLogo, CancellationToken ct) =>
+        group.MapGet("/news", async (string? tickers, DateOnly? from, DateOnly? to, int? feedVersion, int? page, int? limit, NewsAndLogoService newsAndLogo, CancellationToken ct) =>
         {
             var list = (tickers ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-            var (items, cached) = await newsAndLogo.GetNewsAsync(list, ct);
+            if (from > to) return Results.BadRequest(new { error = "Intervalo inválido." });
+            var window = new FeedWindow(list, from, to);
+            var (items, cached) = await newsAndLogo.GetNewsAsync(window, ct);
+            if (feedVersion != 2) items = items.Where(n => n.Link != null).ToList();
+            var dates = items.Select(n => DateTimeOffset.TryParse(n.PublishedAt, out var d) ? DateOnly.FromDateTime(d.UtcDateTime) : (DateOnly?)null).ToList();
             var (safePage, safeLimit) = MarketFeedPaging.Normalize(page, limit);
             var slice = MarketFeedPaging.Slice(items, safePage, safeLimit);
             return Results.Ok(new
@@ -207,6 +213,7 @@ public static class MarketAndIntelligenceEndpoints
                 limit = safeLimit,
                 total = items.Count,
                 cached,
+                coverage = window.Coverage(true, dates.Min(), dates.Max()),
                 fetchedAt = DateTimeOffset.UtcNow.ToString("O")
             });
         });
@@ -218,10 +225,13 @@ public static class MarketAndIntelligenceEndpoints
             string? category,
             int? page,
             int? limit,
+            int? feedVersion,
             MarketCalendarService calendar,
             CancellationToken ct) =>
         {
-            var payload = await calendar.GetCalendarAsync(from, to, tickers, category, page, limit, ct);
+            if ((from != null && !DateOnly.TryParseExact(from, "yyyy-MM-dd", out _)) || (to != null && !DateOnly.TryParseExact(to, "yyyy-MM-dd", out _)) ||
+                (from != null && to != null && string.CompareOrdinal(from, to) > 0)) return Results.BadRequest(new { error = "Intervalo inválido." });
+            var payload = await calendar.GetCalendarAsync(from, to, tickers, category, page, limit, ct, feedVersion == 2);
             return Results.Ok(payload);
         });
 

@@ -1,0 +1,242 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Domain.Entities;
+using Google.Cloud.Firestore;
+
+namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
+
+public sealed partial class FirestorePortfolioRepository
+{
+    private readonly Func<int> resetDays;
+    internal Action<int, long>? BackupMeasured { get; init; }
+    internal Action<int>? AfterBackupPart { get; init; }
+    private static readonly string[] ResetGroups = ["transactions", "assets", "customProducts", "corporateEventOverrides", "consolidated"];
+    private static DocumentReference Manifest(DocumentReference user, string id) => user.Collection("portfolioBackups").Document(id);
+
+    private static PortfolioConflictException InvalidCopy() =>
+        new("Cópia incompleta, inválida ou de outra revisão. Nenhum dado foi substituído. Atualize a carteira.");
+
+    private static void Check(bool valid)
+    {
+        if (!valid) throw InvalidCopy();
+    }
+
+    // Canonical typed representation for hashing only. Firestore retains the original field types.
+    private static object Canonical(object? value) => value switch
+    {
+        null => new object[] { "null" },
+        IDictionary<string, object> map => new object[] { "map", map.OrderBy(x => x.Key, StringComparer.Ordinal)
+            .Select(x => new object[] { x.Key, Canonical(x.Value) }).ToArray() },
+        byte[] bytes => new object[] { "bytes", Convert.ToBase64String(bytes) },
+        System.Collections.IEnumerable list when value is not string =>
+            new object[] { "list", list.Cast<object?>().Select(Canonical).ToArray() },
+        Timestamp time => new object[] { "timestamp", time.ToString() },
+        double number when double.IsFinite(number) => new object[] { "double", number },
+        string or long or bool => new object[] { value.GetType().Name, value },
+        _ => throw InvalidCopy()
+    };
+
+    private static byte[] Bytes(object value) => JsonSerializer.SerializeToUtf8Bytes(Canonical(value));
+    private static string Digest(object value) => Convert.ToHexString(SHA256.HashData(Bytes(value)));
+
+    private sealed record Row(string Group, string Id, Dictionary<string, object> Data);
+    private static Dictionary<string, object> EncodeRow(Row row) =>
+        new() { ["group"] = row.Group, ["id"] = row.Id, ["data"] = row.Data };
+
+    private static IEnumerable<Row> Source(Book book)
+    {
+        foreach (var name in ResetGroups)
+        {
+            if (name == "consolidated") continue;
+            foreach (var doc in book.Groups[name])
+                yield return new(name, doc.Id, doc.ToDictionary());
+        }
+        if (book.History != null) yield return new("consolidated", "returns", book.History.ToDictionary());
+        if (book.Summary.Exists) yield return new("consolidated", "summary", book.Summary.ToDictionary());
+    }
+
+    private static Dictionary<string, int> Counts(IEnumerable<Row> rows) =>
+        ResetGroups.ToDictionary(name => name, name => rows.Count(r => r.Group == name));
+
+    private const int MaxParts = 128;
+
+    private static bool CanBackUp(Book book)
+    {
+        try { return Split(Source(book)).Take(MaxParts + 1).Count() is > 0 and <= MaxParts; }
+        catch (PortfolioConflictException) { return false; }
+    }
+
+    private static IEnumerable<List<Dictionary<string, object>>> Split(IEnumerable<Row> rows)
+    {
+        var part = new List<Dictionary<string, object>>();
+        var size = 0;
+        foreach (var row in rows)
+        {
+            var item = EncodeRow(row);
+            var length = Bytes(item).Length;
+            Check(length <= 600_000);
+            if (part.Count == 400 || size + length > 600_000)
+            {
+                yield return part;
+                part = [];
+                size = 0;
+            }
+            part.Add(item);
+            size += length;
+        }
+        if (part.Count > 0) yield return part;
+    }
+
+    private static ResetStatus ParseStatus(DocumentSnapshot doc, string uid)
+    {
+        Check(doc.Exists && doc.TryGetValue<string>("ownerId", out var owner) && owner == uid &&
+            doc.TryGetValue<long>("version", out var version) && version == 1 &&
+            doc.TryGetValue<string>("id", out var id) && id == doc.Id);
+        Dictionary<string, int> ReadCounts(string field)
+        {
+            Check(doc.TryGetValue<Dictionary<string, int>>(field, out var counts) &&
+                counts.Count == ResetGroups.Length && ResetGroups.All(k => counts.TryGetValue(k, out var n) && n >= 0));
+            return counts!;
+        }
+        Check(doc.TryGetValue<Timestamp>("expiresAt", out var expiry));
+        // A transfer admitted within retention must finish even after a process restart.
+        if (expiry.ToDateTimeOffset() <= DateTimeOffset.UtcNow &&
+            !(doc.TryGetValue<string>("status", out var phase) && phase is "clearing" or "restoring"))
+            throw new PortfolioConflictException("Prazo da cópia expirado. Nenhuma alteração foi aplicada.");
+        Check(doc.TryGetValue<long>("revision", out var revision));
+        Check(doc.TryGetValue<string>("status", out var status));
+        return new(doc.Id, revision, status!, expiry.ToDateTimeOffset(), ReadCounts("counts"), ReadCounts("progress"));
+    }
+
+    public async Task<ResetStatus?> ResetStatusAsync(string uid, string id, CancellationToken ct)
+    {
+        var doc = await Manifest(UserDoc(database(), uid), id).GetSnapshotAsync(ct);
+        return doc.Exists ? ParseStatus(doc, uid) : null;
+    }
+
+    private static string Seal(ResetStatus state, IEnumerable<string> hashes) =>
+        Digest(new object[] { state.Id, state.Revision, state.ExpiresAt.ToUnixTimeMilliseconds(), hashes.ToArray() });
+
+    // Rehydrate into an isolated in-memory collection. No user paths are taken from the backup.
+    private static async Task<List<Row>> Verify(Transaction tx, DocumentSnapshot doc, ResetStatus state, string uid, CancellationToken ct)
+    {
+        var parts = await tx.GetSnapshotAsync(doc.Reference.Collection("parts").OrderBy(FieldPath.DocumentId), ct);
+        Check(doc.TryGetValue<long>("parts", out var count) && count == parts.Count);
+        var rows = new List<Row>();
+        var hashes = new List<string>();
+        var keys = new HashSet<(string, string)>();
+        foreach (var part in parts.Documents)
+        {
+            Check(part.Id == $"{hashes.Count:D6}" && part.TryGetValue<string>("ownerId", out var owner) && owner == uid);
+            Check(part.TryGetValue<List<Dictionary<string, object>>>("items", out var items) && items.Count is > 0 and <= 400);
+            var hash = Digest(items!);
+            Check(part.TryGetValue<string>("checksum", out var expected) && hash == expected);
+            hashes.Add(hash);
+            foreach (var item in items!)
+            {
+                if (item.GetValueOrDefault("group") is not string group || !ResetGroups.Contains(group) ||
+                    item.GetValueOrDefault("id") is not string id || id.Length == 0 || id.Contains('/') ||
+                    group == "consolidated" && id is not ("summary" or "returns") || !keys.Add((group, id)) ||
+                    item.GetValueOrDefault("data") is not Dictionary<string, object> data ||
+                    data.TryGetValue("ownerId", out var ownerId) && !Equals(ownerId, uid)) throw InvalidCopy();
+                rows.Add(new(group, id, data));
+            }
+        }
+        Check(doc.TryGetValue<string>("checksum", out var seal) && seal == Seal(state, hashes));
+        foreach (var (name, n) in Counts(rows)) Check(state.Counts[name] == n && state.Progress[name] == n);
+        return rows;
+    }
+
+    public async Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(PortfolioSnapshot basis, CancellationToken ct)
+    {
+        basis.RequireComplete(basis.OwnerId).RequireCurrent();
+        var days = resetDays();
+        if (days <= 0 || days > 365)
+            throw new FirestoreUnavailableException("Reset pausado até a aprovação da retenção e da recuperação da cópia.");
+        var db = database();
+        var uid = basis.OwnerId;
+        var user = UserDoc(db, uid);
+        var id = basis.Coverage!.ResetPreview ?? throw InvalidCopy();
+        var manifest = Manifest(user, id);
+        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct), cancellationToken: ct);
+        Check(book.Token == basis.Coverage.ReadToken && book.Revision == basis.Coverage.Revision);
+        var rows = Source(book).ToList();
+        if (!book.Current || rows.Count == 0)
+            throw new PortfolioConflictException("Reconcilie a carteira antes de zerar.");
+        var parts = Split(rows).ToList();
+        if (parts.Count > MaxParts)
+            throw new PortfolioConflictException("Cópia acima do limite segmentado. Carteira preservada.");
+        long serialized = 0;
+        var hashes = parts.Select(p =>
+        {
+            var bytes = Bytes(p);
+            serialized += bytes.Length;
+            return Convert.ToHexString(SHA256.HashData(bytes));
+        }).ToArray();
+        BackupMeasured?.Invoke(parts.Count, serialized);
+        var counts = Counts(rows);
+        var state = new ResetStatus(id, book.Revision, "preparing",
+            DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.AddDays(days).ToUnixTimeMilliseconds()), counts, Counts([]));
+        await db.RunTransactionAsync(async tx =>
+        {
+            var existing = await tx.GetSnapshotAsync(manifest, ct);
+            if (!existing.Exists)
+                tx.Create(manifest, new { ownerId = uid, version = 1, id, revision = book.Revision,
+                    status = state.Status, counts, progress = state.Progress, parts = parts.Count,
+                    expiresAt = state.ExpiresAt, checksum = Seal(state, hashes) });
+        }, cancellationToken: ct);
+
+        int offset = 0;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var index = i;
+            var next = offset + parts[i].Count;
+            await db.RunTransactionAsync(async tx =>
+            {
+                var doc = await tx.GetSnapshotAsync(manifest, ct);
+                var saved = ParseStatus(doc, uid);
+                Check(saved.Status == "preparing" && saved.Revision == book.Revision &&
+                    doc.TryGetValue<long>("parts", out var partCount) && partCount == parts.Count &&
+                    counts.All(pair => saved.Counts[pair.Key] == pair.Value) &&
+                    doc.TryGetValue<string>("checksum", out var seal) && seal == Seal(saved, hashes));
+                var completed = saved.Progress.Values.Sum(n => (long)n);
+                Check(completed <= rows.Count && Counts(rows.Take((int)completed))
+                    .All(pair => saved.Progress[pair.Key] == pair.Value));
+                var target = manifest.Collection("parts").Document($"{index:D6}");
+                var existing = await tx.GetSnapshotAsync(target, ct);
+                if (completed >= next)
+                {
+                    Check(existing.Exists && existing.TryGetValue<string>("ownerId", out var owner) && owner == uid &&
+                        existing.TryGetValue<string>("checksum", out var hash) && hash == hashes[index] &&
+                        existing.TryGetValue<List<Dictionary<string, object>>>("items", out var items) && Digest(items) == hash);
+                    return;
+                }
+                Check(completed == offset && !existing.Exists);
+                tx.Create(target,
+                    new { ownerId = uid, checksum = hashes[index], items = parts[index] });
+                tx.Update(manifest, "progress", Counts(rows.Take(next)));
+            }, cancellationToken: ct);
+            offset = next;
+            AfterBackupPart?.Invoke(offset);
+        }
+
+        var ready = await db.RunTransactionAsync(async tx =>
+        {
+            var current = await ReadBookAsync(tx, user, ct);
+            Check(current.Token == book.Token && current.Revision == book.Revision);
+            var doc = await tx.GetSnapshotAsync(manifest, ct);
+            var saved = ParseStatus(doc, uid);
+            Check(saved.Status == "preparing" && saved.Revision == book.Revision);
+            var restored = await Verify(tx, doc, saved, uid, ct);
+            Check(rows.Count == restored.Count && rows.Zip(restored).All(pair =>
+                Digest(EncodeRow(pair.First)) == Digest(EncodeRow(pair.Second))));
+            Check(resetDays() == days && saved.ExpiresAt > DateTimeOffset.UtcNow);
+            StartTransfer(tx, current, doc, "clearing");
+            return (saved, restored);
+        }, cancellationToken: ct);
+        await FinishTransfer(user, ready.saved, ready.restored, false, ct);
+        return counts;
+    }
+}

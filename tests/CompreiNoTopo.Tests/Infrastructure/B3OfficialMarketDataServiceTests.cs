@@ -5,6 +5,21 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 public sealed class B3OfficialMarketDataServiceTests
 {
+    [Fact]
+    public void SeparateFundUnitsFromReceiptsAndUnconfirmedDates()
+    {
+        var json = """
+        {"cashDividends":[
+            {"isinCode":"BRDEMOCTF001","rate":"0,8123456789","lastDatePrior":"30/04/2025","paymentDate":"14/05/2025","label":"RENDIMENTO"},
+            {"isinCode":"BRDEMOR01M11","rate":"0,3","lastDatePrior":"30/04/2025","paymentDate":"14/05/2025","label":"RENDIMENTO"},
+            {"rate":"0,22","approvedOn":"30/04/2025","paymentDate":"14/05/2025"},
+            {"rate":"0,33","lastDatePrior":"30/04/2025","label":"AMORTIZAÇÃO"}]}
+        """;
+        var item = Assert.Single(B3OfficialMarketDataService.ParseFundDividendsJson("DEMO11",json));
+        Assert.Equal(new DateOnly(2025,4,30),item.RecordDate);
+        Assert.Equal(0.8123456789,item.AmountPerShare);
+    }
+
     private static string BuildCotahistLine(string dateYyyyMmDd, string bdi, string ticker, decimal closePrice)
     {
         var chars = new string(' ', 245).ToCharArray();
@@ -16,6 +31,23 @@ public sealed class B3OfficialMarketDataServiceTests
         var rawClose = ((long)Math.Round(closePrice * 100m, MidpointRounding.AwayFromZero)).ToString("D13");
         rawClose.CopyTo(0, chars, 108, 13);
         return new string(chars);
+    }
+
+    [Fact]
+    public void SpotReceiptsRequireUnitFactorCurrencyAndIsin()
+    {
+        var row = BuildCotahistLine("20250130", "34", "TEST34", 27.25m).ToCharArray();
+        "010".CopyTo(0, row, 24, 3);
+        "R$".CopyTo(0, row, 52, 2);
+        "0000001".CopyTo(0, row, 210, 7);
+        "BRTESTBDR007".CopyTo(0, row, 230, 12);
+        var valid = new string(row);
+        var bad = valid.Replace("20250130", "20250131").Replace("2725", "9999");
+        using var input = new StringReader(string.Join("\n", valid, bad.Replace("BDR", "CTF"),
+            bad.Remove(24, 3).Insert(24, "020"),
+            bad.Replace("R$", "US"), bad.Remove(210, 7).Insert(210, "0001000"), bad[..121]));
+        var result = B3OfficialMarketDataService.ParseCotahistStream(input);
+        Assert.Equal(27.25, result["TEST34"]["2025-01"]);
     }
 
     [Fact]
@@ -91,6 +123,21 @@ public sealed class B3OfficialMarketDataServiceTests
 
         Assert.Equal("2025-02-28", events[1].ExDate);
         Assert.Equal(0.95, events[1].AmountPerShare!.Value, precision: 4);
+    }
+
+    [Fact]
+    public void CompanyIncomeKeepsSourceLabelSeparateFromDividend()
+    {
+        const string json = """
+        {"cashDividends":[
+          {"typeStock":"ON","valueCash":"1,20","lastDatePriorEx":"15/03/2025","paymentDate":"30/03/2025","corporateAction":"DIVIDENDO"},
+          {"typeStock":"ON","valueCash":"0,05","lastDatePriorEx":"15/03/2025","paymentDate":"30/03/2025","corporateAction":"RENDIMENTO"}
+        ]}
+        """;
+        var items = B3OfficialMarketDataService.ParseCompanyDividendsJson("TEST3", json);
+        Assert.Equal(2, items.Count);
+        Assert.Single(items, x => x.Label == "Rendimento" && x.AmountPerShare == 0.05);
+        Assert.Single(items, x => x.Label == "Dividendo" && x.AmountPerShare == 1.20);
     }
 
     [Fact]
