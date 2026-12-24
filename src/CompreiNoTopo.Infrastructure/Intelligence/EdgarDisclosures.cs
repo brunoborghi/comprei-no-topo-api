@@ -85,9 +85,70 @@ public sealed class EdgarDisclosures(IHttpClientFactory clients, IConfiguration 
         }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         { result.Issues.Add("no_structured_annual_filing"); }
+        if (!result.Issues.Any(x => x is "no_structured_annual_filing" or "newer_annual_filing_not_structured" or "old_fiscal_year")) return;
+        var forms = recent.GetProperty("form").EnumerateArray().ToArray();
+        var indexAnnual = Array.FindIndex(forms,x=>x.GetString() is "10-K" or "20-F");
+        DateOnly? target = indexAnnual >= 0 && DateOnly.TryParse(recent.GetProperty("reportDate")[indexAnnual].GetString(),out var end)
+            ? end : null;
+        try
+        {
+            using var client = clients.CreateClient("MarketPages");
+            var symbol = Uri.EscapeDataString(ticker);
+            var from = result.CollectedAt.AddYears(-3).ToUnixTimeSeconds();
+            var to = result.CollectedAt.ToUnixTimeSeconds();
+            var url = $"https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{symbol}?symbol={symbol}" +
+                $"&type=annualNetIncome,annualOperatingRevenue,annualStockholdersEquity,annualTotalAssets&period1={from}&period2={to}";
+            using var data = JsonDocument.Parse(await client.GetByteArrayAsync(url,ct));
+            if (!Supplement(data.RootElement,ticker,target,result)) result.Issues.Add("annual_alternative_incomplete");
+        }
+        catch when (!ct.IsCancellationRequested) { result.Issues.Add("annual_alternative_unavailable"); }
     }
 
-    private sealed record Fact(string Tag, string Unit, DateOnly End, DateOnly Filed, string Accession, double Value);
+    internal static bool Supplement(JsonElement json,string symbol,DateOnly? target,OfficialIndicators result)
+    {
+        var values = new Dictionary<(string,DateOnly,string),double>();
+        var today = DateOnly.FromDateTime(result.CollectedAt.UtcDateTime);
+        foreach (var series in json.GetProperty("timeseries").GetProperty("result").EnumerateArray())
+        {
+            var meta = series.GetProperty("meta");
+            if (meta.GetProperty("symbol")[0].GetString()!=symbol) return false;
+            var key = meta.GetProperty("type")[0].GetString()!;
+            if (!series.TryGetProperty(key,out var points)) continue;
+            foreach (var p in points.EnumerateArray())
+            {
+                if (p.ValueKind != JsonValueKind.Object || p.GetProperty("periodType").GetString()!="12M" ||
+                    !DateOnly.TryParse(p.GetProperty("asOfDate").GetString(),out var date) || date>today ||
+                    p.GetProperty("currencyCode").GetString() is not {Length:3} currency ||
+                    !p.GetProperty("reportedValue").GetProperty("raw").TryGetDouble(out var raw) || !double.IsFinite(raw)) continue;
+                if (!values.TryAdd((key,date,currency),raw)) return false;
+            }
+        }
+        var candidates = values.Keys.Where(k=>k.Item1=="annualNetIncome" && k.Item2.AddMonths(18)>=today &&
+            (target==null || k.Item2==target) && (result.Period==null || k.Item2>result.Period))
+            .OrderByDescending(k=>k.Item2).ToArray();
+        if (candidates.Length==0 || candidates.Count(k=>k.Item2==candidates[0].Item2)!=1) return false;
+        var (_,period,unit) = candidates[0];
+        if (!values.TryGetValue(("annualStockholdersEquity",period,unit),out var equity) ||
+            !values.TryGetValue(("annualTotalAssets",period,unit),out var assets) || assets<=0 || equity>assets) return false;
+        var income = values[("annualNetIncome",period,unit)];
+        result.Metrics.Clear();
+        result.Period = period;
+        result.Published = null;
+        result.Filing = null;
+        result.Issues.Remove("old_fiscal_year");
+        result.Issues.Add("provisional_yahoo_annual");
+        void Put(string key,double n,string tag) => result.Add(key,n,unit,"Yahoo Finance "+tag,"provisional");
+        Put("netIncome",income,"annualNetIncome");
+        Put("equity",equity,"annualStockholdersEquity");
+        Put("assets",assets,"annualTotalAssets");
+        if (values.TryGetValue(("annualOperatingRevenue",period,unit),out var revenue))
+            Put("operatingRevenue",revenue,"annualOperatingRevenue");
+        if (equity>0 && values.TryGetValue(("annualStockholdersEquity",period.AddYears(-1),unit),out var opening) && opening>0)
+            result.Add("roePct",200*income/(equity+opening),"%","Yahoo Finance annual income / mean equity","provisional");
+        return true;
+    }
+
+    private sealed record Fact(string Tag, string Unit, DateOnly End, DateOnly Filed, string Accession, double Value, DateOnly? Start);
     internal static void ParseAnnual(JsonElement json, OfficialIndicators result)
     {
         if (json.GetProperty("cik").ToString().PadLeft(10,'0') != result.IssuerId)
@@ -110,7 +171,8 @@ public sealed class EdgarDisclosures(IHttpClientFactory clients, IConfiguration 
                 if (filed > DateOnly.FromDateTime(result.CollectedAt.UtcDateTime) || end > filed) continue;
                 if (!instant && (!item.TryGetProperty("start", out var from) ||
                     end.DayNumber-DateOnly.Parse(from.GetString()!).DayNumber is < 350 or > 380)) continue;
-                facts.Add(new(field.Name,unit.Name,end,filed,item.GetProperty("accn").GetString()!,item.GetProperty("val").GetDouble()));
+                facts.Add(new(field.Name,unit.Name,end,filed,item.GetProperty("accn").GetString()!,item.GetProperty("val").GetDouble(),
+                    instant ? null : DateOnly.Parse(item.GetProperty("start").GetString()!)));
             }
         }
         var latest = facts.Where(f=>profit.Contains(f.Tag)).OrderByDescending(x=>x.End)
@@ -127,7 +189,7 @@ public sealed class EdgarDisclosures(IHttpClientFactory clients, IConfiguration 
         var income = Read(latest.End,profit);
         var sales = Read(latest.End,revenue);
         var closing = Read(latest.End,equity);
-        var opening = Read(latest.End.AddYears(-1),equity);
+        var opening = Read(latest.Start!.Value.AddDays(-1),equity);
         result.Add("netIncome",income,latest.Unit,"SEC annual income");
         result.Add("revenue",sales,latest.Unit,"SEC annual revenue");
         result.Add("equity",closing,latest.Unit,"SEC equity");

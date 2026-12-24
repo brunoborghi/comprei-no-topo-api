@@ -74,10 +74,14 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
                 case "Ações BR":
                 case "FIIs":
                     await Brazilian(report,cnpj,today,reference,ct);
+                    if (report.Issues.Contains("provisional_cash_history") || report.Issues.Contains("external_firm_value"))
+                        report = report with { Source = report.Source + "+Investidor10" };
                     break;
                 case "Stocks EUA":
                 case "BDRs":
                     await sec.Collect(report,ct);
+                    if (report.Issues.Contains("provisional_yahoo_annual"))
+                        report = report with { Source = report.Source + "+Yahoo Finance" };
                     if (category == "BDRs") await Price(report,today,ct);
                     else
                     {
@@ -192,10 +196,22 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
                 report.Issues.Add("external_firm_value");
             }
         }
-        if (report.PriceDate is { } date && (report.AssetClass=="FIIs" || !ticker.EndsWith("11")))
+        if (report.PriceDate is { } date)
         {
-            try { report.Distributions(await b3.FetchOfficialDividendsAsync(ticker,ct,TimeSpan.FromSeconds(8)),date,prices[ticker],reference?.Cash); }
-            catch when (!ct.IsCancellationRequested) { report.Issues.Add("dividends_unavailable"); }
+            var cash = reference?.Source=="investidor10" && reference.Cnpj==report.IssuerId &&
+                reference.CollectedAt.AddDays(1)>report.CollectedAt ? reference.Cash : null;
+            try
+            {
+                // Company-level events cannot be treated as payments per unit.
+                if (report.AssetClass=="Ações BR" && ticker.EndsWith("11"))
+                    report.Distributions([],date,prices[ticker],cash);
+                else report.Distributions(await b3.FetchOfficialDividendsAsync(ticker,ct,TimeSpan.FromSeconds(8)),date,prices[ticker],cash);
+            }
+            catch when (!ct.IsCancellationRequested)
+            {
+                report.Issues.Add("dividends_unavailable");
+                report.Distributions([],date,prices[ticker],cash);
+            }
         }
     }
 
@@ -237,6 +253,13 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
                 var rows = snapshot.Transactions.Where(t=>t.OwnerId==uid && t.Ticker?.Trim().ToUpperInvariant()==ticker &&
                     t.Status=="Confirmado").OrderBy(t=>t.Date).ThenBy(t=>t.CreatedAt).ToArray();
                 value = PrivateMetrics(ticker,asset.AssetClass,rows,rates ?? new Dictionary<DateOnly,double>(),today);
+                if (asset.ManualBalanceBrl is >=0 and double manual &&
+                    DateOnly.TryParse(asset.Pricing?.AsOf,out var asOf) && asOf<=today)
+                {
+                    value.Add("manualBalance",manual,"BRL",$"User balance as of {asOf:yyyy-MM-dd}","reported");
+                    value.Issues.Remove("participant_statement_required");
+                    if (asOf<today) value.Issues.Add("historical_manual_balance");
+                }
                 cache.Set(key,value,TimeSpan.FromMinutes(30));
             }
             output[(ticker,asset.AssetClass)] = value;
@@ -290,9 +313,16 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
             rates.Keys.Where(d=>d>=first && d<=last).Order().Zip(rates.Keys.Where(d=>d>=first && d<=last).Order().Skip(1))
                 .Any(pair=>pair.Second.DayNumber-pair.First.DayNumber>7))
         { result.Issues.Add("cdi_coverage_incomplete"); return result; }
-        var estimate = FixedIncomeYieldEngine.ComputeDetailedAccrual(rows,curve,last,historicalDailyCdiPct:rates,ticker:ticker);
+        DateOnly? firstGap = null;
+        var estimate = FixedIncomeYieldEngine.ComputeDetailedAccrual(rows,curve,last,historicalDailyCdiPct:rates,ticker:ticker,
+            onWithdrawal: w => { if (w.Unmatched>0.01) firstGap ??= w.Date; });
         result.Period = last;
-        if (estimate.UnmatchedWithdrawalBrl > 0.01) result.Issues.Add("unmatched_withdrawal");
+        if (estimate.UnmatchedWithdrawalBrl > 0.01)
+        {
+            result.Issues.Add("unmatched_withdrawal");
+            result.Add("unmatchedWithdrawal",estimate.UnmatchedWithdrawalBrl,"BRL",
+                $"Unmatched portion of withdrawals, FIFO. First gap {firstGap:yyyy-MM-dd}","diagnostic");
+        }
         else result.Add("estimatedGrossBalance",estimate.GrossBalanceBrl,"BRL","FIFO lots, daily CDI","estimate");
         return result;
     }
