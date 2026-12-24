@@ -20,6 +20,20 @@ public class DailyTwrTests
     });
 
     [Fact]
+    public void OpenMonthUsesOverviewTotalsWithoutChangingPerformanceOrClosedMonths()
+    {
+        var position = PortfolioConsolidationEngine.ConsolidatePositions("owner",[Buy]).Single()
+            with { BalanceBrl=81.25, InvestedBrl=95 };
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[position],End,Market);
+        Assert.Equal(new[] {120d,81.25},summary.MonthlyHistory.Select(p=>p.WealthBrl));
+        Assert.Equal(summary.TotalInvestedBrl,summary.MonthlyHistory[^1].InvestedBrl);
+        Assert.Equal(90m,summary.Returns!.DailyTwr!.Months[^1].ClosingBalanceBrl);
+        Assert.Equal(-25m,summary.Returns.DailyTwr.Months[^1].ReturnPct);
+        var closed = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[position],End.AddDays(-1),Market);
+        Assert.Equal(120,closed.MonthlyHistory.Single().WealthBrl);
+    }
+
+    [Fact]
     public void ReplayUsesOriginalQuoteCutoffEvenWhenCdiHasAdvancedFurther()
     {
         var original = Market with {

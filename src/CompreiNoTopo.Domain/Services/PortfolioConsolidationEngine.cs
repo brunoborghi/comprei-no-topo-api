@@ -611,11 +611,19 @@ public static partial class PortfolioConsolidationEngine
         var dividendsSummary=full with {Entries=full.Entries.Take(500).ToList(),
             IncomeBook=book with {Rights=book.Rights.Take(500).ToList(),Complete=book.Complete && full.Entries.Count<=500 && book.Rights.Count<=500}};
         var report=ObservedReturns.Build(txList,consolidatedAssets,effectiveAsOf,marketContext,full,previous);
-        return ObservedReturns.Project(new PortfolioConsolidatedSummary(
+        var summary = ObservedReturns.Project(new PortfolioConsolidatedSummary(
             totalBalance,totalInvested,totalProfit,totalProfitPct,
             txList.Where(t=>t.Status is not ("Cancelado" or "Cancelada" or "A Receber") &&
                 string.CompareOrdinal(t.Date,report.Through)<=0).Select(t=>t.Date).Min(StringComparer.Ordinal),
             [],now,partial?null:totalProfitPct,null,classSummaries,null,dividendsSummary),report);
+        // The open month is a snapshot of the positions shown in the overview.
+        // TWR marks remain independent inputs for performance and closed months.
+        if (consolidatedAssets.Count > 0 && report.DailyTwr?.Months.LastOrDefault() is { Provisional:true } current &&
+            current.Month == report.Through[..7] && summary.MonthlyHistory.LastOrDefault()?.Month == current.Month &&
+            double.IsFinite(totalBalance) && double.IsFinite(totalInvested) && totalBalance > 0)
+            summary.MonthlyHistory[^1] = summary.MonthlyHistory[^1] with
+                { WealthBrl=totalBalance, InvestedBrl=totalInvested };
+        return summary;
     }
 
     private static bool TryResolveTreasuryPu(
