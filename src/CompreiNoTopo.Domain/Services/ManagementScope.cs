@@ -1,0 +1,99 @@
+using CompreiNoTopo.Domain.Entities;
+
+namespace CompreiNoTopo.Domain.Services;
+
+public sealed record ManagementMonth(string Month, decimal? ReturnPct, decimal? LinkedPct,
+    string Quality, bool Provisional, int Instruments, int DeferredRdb,
+    Dictionary<string, int> Estimates, Dictionary<string, int> Blockers,
+    decimal? CommonPortfolioPct, decimal? CommonCdiPct, string LinkedQuality);
+
+/// Separate analytical series. Neither fiscal projections nor observed portfolio returns consume it.
+public sealed record ManagementScope(List<ManagementMonth> Months)
+{
+    public string Scope => "portfolio_ex_rdb";
+    public bool ManagementOnly => true;
+
+    internal static bool Deferred(string? key) =>
+        string.Equals(key, "RDB", StringComparison.OrdinalIgnoreCase) ||
+        key?.StartsWith("RDB-", StringComparison.OrdinalIgnoreCase) == true;
+
+    private sealed class Bucket
+    {
+        public int Included, DeferredCount;
+        public decimal? Balance = 0, Flow = 0, Weighted = 0, Income = 0;
+        public Dictionary<string, int> Estimates { get; } = new();
+        public Dictionary<string, int> Blockers { get; } = new();
+        public bool EstimatedClose;
+        public void Block(string reason) => Blockers[reason] = Blockers.GetValueOrDefault(reason) + 1;
+        public void Estimate(string? reason)
+        {
+            if (reason != null) Estimates[reason] = Estimates.GetValueOrDefault(reason) + 1;
+        }
+    }
+
+    internal static ManagementScope Build(List<ReturnSeries> series, ReturnSeries portfolio,
+        IReadOnlyList<PortfolioTransaction> rows, Dictionary<string, PortfolioAsset> positions,
+        ConsolidationMarketContext? context, DividendsConsolidatedSummary income, DateOnly end)
+    {
+        var buckets = portfolio.Points.ToDictionary(p => p.Input.Month, _ => new Bucket());
+        var keys = series.Select(s => s.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var orphan = positions.Keys.Any(k => !Deferred(k) && !keys.Contains(k));
+        var payments = new ManagementIncome(income, context, end);
+        foreach (var instrument in series)
+        {
+            var key = instrument.Key;
+            if (Deferred(key))
+            {
+                foreach (var p in instrument.Points) buckets[p.Input.Month].DeferredCount++;
+                continue;
+            }
+            var closes = ManagementBalances.Resolve(instrument, rows, context, positions.GetValueOrDefault(key));
+            foreach (var point in instrument.Points)
+            {
+                var input = point.Input;
+                var b = buckets[input.Month];
+                b.Included++;
+                var close = closes[input.Month];
+                var (amount, reason) = payments.Resolve(key, input);
+                if (close.Balance is null or < 0) b.Block(input.Gap ?? "missing_close");
+                if (amount == null) b.Block(reason ?? "income_coverage");
+                if (input.Flow == null || input.WeightedFlow == null) b.Block("missing_flow");
+                b.Balance += close.Balance;
+                b.Income += amount;
+                b.Flow += input.Flow;
+                b.Weighted += input.WeightedFlow;
+                b.EstimatedClose |= close.Estimate != null || input.Estimate != null;
+                b.Estimate(close.Estimate);
+                if (amount != null && reason != close.Estimate) b.Estimate(reason);
+                if (input.Estimate != close.Estimate && input.Estimate != reason) b.Estimate(input.Estimate);
+            }
+        }
+
+        // Aggregate amounts first. Individual Dietz denominators may be zero on disposal.
+        var inputs = new List<ReturnInput>();
+        var partialMonth = end.Day < DateTime.DaysInMonth(end.Year, end.Month)
+            ? end.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture) : null;
+        Bucket? previous = null;
+        foreach (var total in portfolio.Points)
+        {
+            var month = total.Input.Month;
+            var b = buckets[month];
+            if (orphan) b.Block("orphan_position");
+            if (b.Included == 0) b.Block("empty_scope");
+            if (previous?.EstimatedClose == true) b.Estimate("estimated_opening");
+            if (month == partialMonth) b.Estimate("month_to_date");
+            inputs.Add(new(month, b.Balance, null, b.Flow, b.Weighted, b.Income, total.Input.CdiPct,
+                b.Blockers.Keys.FirstOrDefault(), "management", b.Estimates.Keys.FirstOrDefault()));
+            previous = b;
+        }
+        var aggregate = ObservedReturns.Link("management", "portfolio_ex_rdb", inputs);
+        return new(aggregate.Points.Select(p =>
+        {
+            var b = buckets[p.Input.Month];
+            if (p.Gap != null && b.Blockers.Count == 0) b.Block(p.Gap);
+            return new ManagementMonth(p.Input.Month, p.ReturnPct, p.LinkedPct, p.Quality,
+                p.Input.Month == partialMonth, b.Included, b.DeferredCount, b.Estimates, b.Blockers,
+                p.CommonPortfolioPct, p.CommonCdiPct, p.LinkedQuality);
+        }).ToList());
+    }
+}

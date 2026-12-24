@@ -266,6 +266,47 @@ public partial class InvestorHistoryReplay
         }
         Assert.Equal(beforeFx, Fiscal());
         var report = summary.Returns!;
+        var scope = Assert.IsType<ManagementScope>(report.ManagementScope);
+        Assert.True(scope.ManagementOnly);
+        Assert.Equal("portfolio_ex_rdb", scope.Scope);
+        var managementMonths = scope.Months;
+        Assert.Equal(82, managementMonths.Count);
+        Assert.Equal(report.Portfolio.Points.Select(point => point.Input.Month), managementMonths.Select(month => month.Month));
+        var scopeMembers = report.Instruments.SelectMany(series => series.Points.Select(point => (
+            point.Input.Month, IsRdb: string.Equals(series.Key, "RDB", StringComparison.OrdinalIgnoreCase) ||
+                series.Key.StartsWith("RDB-", StringComparison.OrdinalIgnoreCase)))).ToLookup(row => row.Month);
+        decimal? accumulated = 0m;
+        var linkedEstimate = false;
+        for (var i = 0; i < managementMonths.Count; ++i)
+        {
+            var m = managementMonths[i];
+            Assert.Equal(new DateOnly(2020, 3, 1).AddMonths(i).ToString("yyyy-MM", Inv), m.Month);
+            Assert.Equal(scopeMembers[m.Month].Count(row => row.IsRdb), m.DeferredRdb);
+            Assert.Equal(scopeMembers[m.Month].Count(row => !row.IsRdb), m.Instruments);
+            Assert.Equal(m.Month == Cut.ToString("yyyy-MM", Inv), m.Provisional);
+            Assert.Equal(m.CommonCdiPct.HasValue, m.CommonPortfolioPct.HasValue);
+            Assert.True(m.ReturnPct.HasValue || m.CommonPortfolioPct == null);
+            Assert.All(m.Estimates.Values.Concat(m.Blockers.Values), count => Assert.True(count > 0));
+            Assert.Equal(m.ReturnPct.HasValue, m.Blockers.Count == 0);
+            Assert.Equal(m.ReturnPct == null ? "unavailable" : m.Estimates.Count == 0 ? "verified" : "estimated", m.Quality);
+            accumulated = accumulated == null || m.ReturnPct == null
+                ? null : accumulated + m.ReturnPct + accumulated * m.ReturnPct / 100m;
+            Assert.Equal(accumulated.HasValue, m.LinkedPct.HasValue);
+            linkedEstimate |= m.Quality == "estimated";
+            Assert.Equal(accumulated == null ? "unavailable" : linkedEstimate ? "estimated" : "verified", m.LinkedQuality);
+            if (accumulated.HasValue)
+                Assert.True(Math.Abs(accumulated.Value - m.LinkedPct!.Value) < 0.000000000001m, $"Invalid chain at {m.Month}");
+        }
+        var scopeJson = JsonSerializer.SerializeToElement(report.ManagementScope, JsonSerializerOptions.Web);
+        if (Environment.GetEnvironmentVariable("INV24_REQUIRE_FULL_SCOPE") == "1")
+        {
+            Assert.All(managementMonths, month =>
+            {
+                Assert.True(month.ReturnPct.HasValue && month.LinkedPct.HasValue, month.Month);
+                Assert.Empty(month.Blockers);
+            });
+            Assert.Contains(managementMonths, month => month.DeferredRdb > 0);
+        }
         var partialReport = ManagementComparison.Build(report);
         Assert.Equal(report.Revision, partialReport.Revision);
         Assert.Equal(report.Portfolio.Points.Count(p => !p.ReturnPct.HasValue), partialReport.Months.Count);
@@ -326,6 +367,7 @@ public partial class InvestorHistoryReplay
         var fullIncome = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(basis.Transactions, assets, Cut, ctx, int.MaxValue);
         var again = PortfolioConsolidationEngine.BuildConsolidatedSummary(basis.Transactions, assets, Cut, ctx, report);
         Assert.Equal(report.Revision, again.Returns!.Revision);
+        Assert.True(JsonElement.DeepEquals(scopeJson, JsonSerializer.SerializeToElement(again.Returns.ManagementScope, JsonSerializerOptions.Web)));
         watch.Restart();
         await repo.CommitAsync(basis, [], null, assets, summary, ct);
         var commitMs = watch.ElapsedMilliseconds;
@@ -333,6 +375,7 @@ public partial class InvestorHistoryReplay
         var stored = (await repo.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
         var reloadMs = watch.ElapsedMilliseconds;
         Assert.Equal(report.Revision, stored.ConsolidatedSummary!.Returns!.Revision);
+        Assert.True(JsonElement.DeepEquals(scopeJson, JsonSerializer.SerializeToElement(stored.ConsolidatedSummary.Returns.ManagementScope, JsonSerializerOptions.Web)));
         Assert.Equal(1682, stored.Transactions.Count);
         if (DividendArchive.Version != null)
         {
@@ -550,6 +593,22 @@ public partial class InvestorHistoryReplay
         using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(1682, payload.RootElement.GetProperty("transactions").GetArrayLength());
         Assert.Equal(report.Revision, payload.RootElement.GetProperty("consolidatedSummary").GetProperty("returns").GetProperty("revision").GetString());
+        Assert.True(JsonElement.DeepEquals(scopeJson, payload.RootElement.GetProperty("consolidatedSummary")
+            .GetProperty("returns").GetProperty("managementScope")));
+        File.WriteAllText(Path.Combine(work, "24-management-summary.json"), JsonSerializer.Serialize(new
+        {
+            months = managementMonths.Count,
+            available = managementMonths.Count(m => m.ReturnPct.HasValue),
+            linked = managementMonths.Count(m => m.LinkedPct.HasValue),
+            commonCdi = managementMonths.Count(m => m.CommonCdiPct.HasValue),
+            provisional = managementMonths.Count(m => m.Provisional),
+            deferredRdb = managementMonths.Sum(m => m.DeferredRdb),
+            instrumentMonths = managementMonths.Sum(m => m.Instruments),
+            quality = managementMonths.GroupBy(m => m.Quality).ToDictionary(g => g.Key, g => g.Count()),
+            estimates = managementMonths.SelectMany(m => m.Estimates).GroupBy(e => e.Key).ToDictionary(g => g.Key, g => g.Sum(e => e.Value)),
+            blockers = managementMonths.SelectMany(m => m.Blockers).GroupBy(e => e.Key).ToDictionary(g => g.Key, g => g.Sum(e => e.Value)),
+            unavailable = managementMonths.Where(m => !m.ReturnPct.HasValue).Select(m => new { m.Month, m.Blockers })
+        }));
         if (Environment.GetEnvironmentVariable("INV14_UI") == "1")
         {
             var path = Path.Combine(work, "inv14-session.json");

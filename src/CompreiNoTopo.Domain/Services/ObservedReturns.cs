@@ -20,6 +20,8 @@ public sealed record ReturnSeries(string Scope, string Key, List<ReturnPoint> Po
 public sealed record ReturnReport(string Version, string Revision, string Through, string Method, ReturnSeries Portfolio,
     List<ReturnSeries> Classes, List<ReturnSeries> Instruments, int QualityVersion = 0)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ManagementScope? ManagementScope { get; init; }
     public string Quality => Portfolio.Points.LastOrDefault() is {} p && p.Input.Month == Through[..7]
         ? p.LinkedQuality : "unavailable";
 }
@@ -345,8 +347,10 @@ public static class ObservedReturns
             if (missing.Count == 0) missing.Add(new(through[..7], null, null, null, null, null, null, "unsupported_book", "aggregate"));
             portfolio = Link("portfolio", "BRL", missing);
         }
+        var management = ManagementScope.Build(series, portfolio, active, positions, context, income, end);
         var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio })));
-        return new("returns.v1", revision, through, "modified_dietz_monthly", portfolio, byClass, series, QualityVersion: 1);
+            JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management })));
+        return new("returns.v1", revision, through, "modified_dietz_monthly", portfolio, byClass, series, QualityVersion: 1)
+            { ManagementScope = management };
     }
 }

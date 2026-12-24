@@ -36,3 +36,11 @@ Usar o Design System de cada cliente. No GET autenticado /api/v1/portfolio ler m
 - Para revisão anterior usar ?returnsRevision= com valor codificado. Em 409 returns_revision_unavailable, informar a indisponibilidade e oferecer a revisão atual. Descartar respostas antigas na troca de conta ou revisão. Respeitar máscara de valores, sessão e no-store. Não enviar dados da carteira à telemetria.
 - Não pedir comprovantes para PTAX ou fração de IRDM11 nem informes anuais para desbloquear a comparação. Não lançar a fração como novo provento. A API determina a elegibilidade.
 - Testar contrato antigo, revisão divergente, mês integral, parcial positivo, negativo, zero e nulo, motivo novo, troca de conta, erro e retomada. Validar leitor de tela, temas e larguras de 360, 390, 1200 e 1440 px. Registrar evidências sintéticas na matriz da change 24.
+
+## Série integral gerencial sem RDB
+
+A partir da reconciliação com esta versão, consultar consolidatedSummary.returns.managementScope no GET autenticado. Conferir scope igual a portfolio_ex_rdb, managementOnly verdadeiro e a revisão de returns. Relatórios anteriores podem não conter a série. Não repetir o POST se a resposta for incerta. Conferir os registros e reler a carteira primeiro.
+
+Cada competência em months fornece returnPct, linkedPct, quality, linkedQuality, provisional, instruments, deferredRdb, estimates e blockers. Os campos commonPortfolioPct e commonCdiPct só são comparáveis na mesma janela. Usar a identificação “Integral estimada sem RDB” para a série completa estimada. Mostrar uso de custo e de pagamentos conhecidos. Não usar para apuração fiscal. A série parcial da raiz e o percentual observado continuam independentes.
+
+Antes e depois do deploy, verificar os cinco hashes, o volume financeiro somente leitura, o modo recover e a escala a zero. Após reconciliação, conferir os meses consecutivos, a composição sem RDB, o encadeamento, a estabilidade por revisão, os movimentos preservados e a projeção no Firestore. A validação do cenário no emulador não substitui o teste na conta autorizada.
