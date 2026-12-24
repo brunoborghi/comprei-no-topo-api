@@ -151,7 +151,7 @@ public sealed class AddTransactionUseCase(
     };
 }
 
-public sealed class DeleteTransactionUseCase(IPortfolioRepository repository)
+public sealed class DeleteTransactionUseCase(IPortfolioRepository repository, ITreasuryPriceProvider? treasuryProvider = null)
 {
     public async Task<(bool Found, DeleteTransactionResponse? Data)> ExecuteAsync(
         string uid,
@@ -168,9 +168,13 @@ public sealed class DeleteTransactionUseCase(IPortfolioRepository repository)
         }
         var remaining = snapshot.Transactions.Where(t => t.Id != transactionId).ToList();
         if (remaining.Count == snapshot.Transactions.Count) return (false, null);
+        var context = DailyPriceRelease.Active.Value != null
+            ? DividendArchive.ForMutation(remaining, await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct))
+            : DividendArchive.Version == null ? null : DividendArchive.ForMutation(remaining, new());
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, remaining,
-            snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase));
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(remaining, assets, marketContext: DividendArchive.Version == null ? null : DividendArchive.ForMutation(remaining, new())) with { DividendRelease = DividendArchive.Version };
+            snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(remaining, assets, marketContext: context)
+            with { DividendRelease = DividendArchive.Version };
         var receipt = attempt?.Confirm(transactionId, checked(snapshot.Coverage!.Revision + 1), assets.Count);
         await repository.CommitAsync(snapshot, [], transactionId, assets, summary, ct, receipt);
         var remainingAssets = assets.Count;
@@ -503,7 +507,8 @@ public sealed class ReconcilePortfolioUseCase(
             marketCtx.CorporateDividendsByTicker?.ContainsKey(t.Ticker) != true))
             throw new PortfolioConflictException("Base de proventos incompleta. Reconciliação não publicada.");
         var previous = snapshot.ConsolidatedSummary?.DividendRelease == version ? snapshot.ConsolidatedSummary?.Returns : null;
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: ReturnPriceRelease.Attach(marketCtx), previous: previous)
+        var attached = TwrPrivateRelease.Attach(snapshot.Transactions, ReturnPriceRelease.Attach(marketCtx));
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: attached, previous: previous)
             with { DividendRelease = version };
 
         await repository.CommitAsync(snapshot, [], null, consolidated, summary, ct);
