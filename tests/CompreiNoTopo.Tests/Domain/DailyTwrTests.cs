@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
@@ -19,6 +20,41 @@ public class DailyTwrTests
     });
 
     [Fact]
+    public void LegacyChartPreservesObservedCloseAndStopsAtFirstMismatch()
+    {
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],End,Market);
+        var report = summary.Returns!;
+        var replay = report.DailyTwr!;
+        var legacy = replay with { Months=replay.Months.Select(m=>m with {ClosingBalanceBrl=null}).ToList() };
+        var original = summary with {MonthlyHistory=[new("2024-02","2024-02",95,100)]};
+        var recovered = WealthHistoryBackfill.RecoverPoints(original,report,legacy,replay);
+        Assert.Equal(new[] {120d,95d},recovered.Select(p=>p.WealthBrl));
+        legacy.Months[0] = legacy.Months[0] with { ReturnPct=-25 };
+        Assert.Single(WealthHistoryBackfill.RecoverPoints(original,report,legacy,replay));
+    }
+
+    [Fact]
+    public void ProjectPrefersObservedBalancesAndUsesOnlyMatchingValidDailyMonths()
+    {
+        var end = new DateOnly(2024,3,1);
+        var market = Market with { HistoricalMonthlyIpcaPct = new Dictionary<(int,int),double>
+            { [(2024,1)] = 1, [(2024,2)] = -0.4, [(2024,3)] = 2 } };
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],end,market);
+        var report = summary.Returns!;
+        var months = report.DailyTwr!.Months;
+        Assert.Null(months[0].IpcaPct);
+        Assert.Equal(-0.4,months[1].IpcaPct);
+        Assert.Null(months[2].IpcaPct);
+        var points = report.Portfolio.Points;
+        points[0] = points[0] with { Input = points[0].Input with { Balance = 123m } };
+        points[1] = points[1] with { Input = points[1].Input with { Balance = null } };
+        points[2] = points[2] with { Input = points[2].Input with { Balance = null, Capital = null } };
+        var projected = ObservedReturns.Project(summary,report);
+        Assert.Equal(new[] {123d,90d},projected.MonthlyHistory.Select(p=>p.WealthBrl));
+        Assert.Null(points[1].Input.Balance);
+        Assert.Single(ObservedReturns.Project(summary,report with { DailyTwr = null }).MonthlyHistory);
+    }
+    [Fact]
     public void AddsIndependentReportPreservingLegacyAndFirstDay()
     {
         var old = ObservedReturns.Build([Buy],[],End,null,Empty);
@@ -27,6 +63,10 @@ public class DailyTwrTests
         Assert.NotEqual(old.Revision,report.Revision);
         Assert.Equal(JsonSerializer.Serialize(old.ManagementScope),JsonSerializer.Serialize(report.ManagementScope));
         var months = report.DailyTwr!.Months;
+        Assert.Equal(120m,months[0].ClosingBalanceBrl);
+        Assert.Equal(90m,months[1].ClosingBalanceBrl);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],End,Market);
+        Assert.Equal(new[] {120d,90d},summary.MonthlyHistory.Select(p=>p.WealthBrl));
         Assert.Equal(20m,months[0].ReturnPct!.Value,8);
         Assert.Equal(310m,months[0].DietzPct!.Value,8);
         Assert.Equal(-25m,months[1].ReturnPct);
@@ -109,6 +149,7 @@ public class DailyTwrTests
     public void DoesNotChainPastUnknownBasis()
     {
         var report = DailyTwr.Build([Buy with {Type="Venda"}],End,Market,Empty)!;
+        Assert.Null(report.Months[0].ClosingBalanceBrl);
         Assert.Contains("oversold",report.Months[0].Blockers.Keys);
         Assert.All(report.Months,x=>Assert.Null(x.LinkedPct));
         Assert.Contains("invalid_opening",report.Months[1].Blockers.Keys);
