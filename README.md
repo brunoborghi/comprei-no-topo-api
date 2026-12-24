@@ -200,3 +200,34 @@ service cloud.firestore {
   }
 }
 ```
+
+### Indicadores do Fundamentus
+
+Com o Firestore configurado, a API coleta as tabelas públicas de [ações](https://www.fundamentus.com.br/resultado.php) e [fundos](https://www.fundamentus.com.br/fii_resultado.php) na inicialização e reutiliza cada tabela por 24 horas. O worker verifica a validade a cada 30 minutos enquanto estiver em execução. Consultas também acionam a verificação, inclusive em instâncias que ficam suspensas. Use `Fundamentals__Enabled=false` para desligar.
+
+Os documentos `marketFundamentals/resultado` e `marketFundamentals/fii_resultado` contêm a fonte, horário de coleta UTC, contagem e mapa JSON por ticker. A coleta independe das carteiras. Nenhum ticker de investidor é enviado ao site. Uma tabela com menos de 50 registros ou menos de 80% da cobertura anterior é rejeitada. Em falha, a instância tenta novamente após 30 minutos.
+
+- `GET /api/v1/market/fundamentals/PETR4` retorna indicadores, classe, fonte e horário de coleta. `stale` indica coleta com 24 horas ou mais. O horário não identifica a data do balanço. Percentuais usam pontos percentuais. A resposta é 404 quando não há registro disponível.
+- `GET /api/v1/market/profile/{ticker}` usa somente dados recentes para completar P/L, P/VP e ROE ausentes na mesma classe. O dividend yield do site fica separado do cálculo de 365 dias da API.
+- A cobertura depende dos papéis publicados com cotação positiva. Ativos novos na bolsa podem aparecer apenas após uma coleta posterior. A compra não aguarda a coleta.
+
+#### Complemento e comparação por ticker
+
+Ao consultar o perfil de uma ação brasileira ou FII, ou consultar indicadores de um ticker identificado nas tabelas do Fundamentus, a API consulta também as páginas do Investidor10 e do Status Invest. Esses sites recebem apenas o ticker na URL da classe. Não recebem quantidades, preços de compra nem identificação do usuário. A coleta complementar também funciona em segundo plano e não bloqueia a gravação de uma transação.
+
+Os documentos `marketFundamentals/stock-{ticker}` e `marketFundamentals/fii-{ticker}` armazenam no campo JSON as leituras por fonte e seus horários, incluindo nome, razão social, CNPJ numérico com dígitos verificados, LPA e VPA, quando publicados. O resultado consolidado é calculado na leitura. Cada página vale 24 h. Falhas permitem nova tentativa após 6 h. HTTP 403 ou 429 suspende as consultas ao provedor naquela instância durante 6 h. Uma falha não apaga o registro anterior.
+
+Em `GET /api/v1/market/fundamentals/{ticker}`:
+
+- `sources` traz as leituras usadas e `unavailable` lista provedores complementares sem leitura recente. Se todas estiverem vencidas, só a mais recente é exibida com `stale=true`.
+- `checks` informa o valor por fonte, a fonte escolhida e o estado por indicador. `single` indica uma única leitura. `consistent` indica diferença entre máximo e mínimo de até 0,5 ponto percentual para taxas ou 5% do maior módulo para os demais indicadores (mínimo de 0,01). Diferenças maiores recebem `divergent`. Datas e metodologias podem variar, especialmente no dividend yield.
+- A prioridade é Fundamentus, Investidor10 e Status Invest. Não se calcula média entre fontes. Com CNPJs válidos conflitantes, `identityStatus=conflict` e apenas dados do Fundamentus podem preencher o resultado consolidado. O perfil conserva valores próprios e pode completar P/L, P/VP, ROE, LPA e VPA.
+
+#### Coleta automática das posições
+
+A API acompanha `users/{uid}/assets` no Firestore. A primeira leitura inclui as posições existentes. Alterações posteriores incluem compras, importações e restaurações. A API considera somente posições com quantidade positiva, titular correspondente e classe `Ações BR` ou `FIIs`. Uma posição encerrada sai da atualização automática, preservando o histórico compartilhado. A API reavalia a lista a cada 30 minutos enquanto a instância roda e reutiliza as leituras válidas por ticker.
+
+- Cada sessão autenticada que acessa uma rota de carteira registra o próprio titular para monitoramento na instância. O registro em memória termina quando a instância encerra.
+- Para iniciar sem acesso à carteira, configure `Market__OfficialOwners` com UIDs Firebase separados por vírgula. O deploy aceita o secret de repositório `MARKET_OFFICIAL_OWNERS`. Essa lista também define o escopo de descoberta de posições na sincronização oficial. Nenhum UID é enviado aos sites de mercado.
+- O workflow `sync-portfolio-fundamentals.yml` chama `POST /api/v1/admin/market/sync-fundamentals` a cada seis horas e permite execução manual. Requer titulares configurados no servidor e o secret `MARKET_SYNC_SECRET` correspondente ao do Cloud Run. O endpoint também aceita um token de administrador. Retorna as contagens `total` e `missing` (sem leitura recente de nenhuma fonte). Sem escopo configurado, retorna 503. O agendamento cobre os períodos em que o Cloud Run suspende o processamento de fundo.
+- Para testar a carga inicial e as alterações em tempo real, execute os testes com um emulador Firestore descartável em `FIRESTORE_EMULATOR_HOST=127.0.0.1:18631`. O teste usa fontes HTTP simuladas.

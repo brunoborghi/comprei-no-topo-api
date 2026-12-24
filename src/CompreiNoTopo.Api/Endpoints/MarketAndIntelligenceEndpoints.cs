@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application;
+using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
@@ -118,13 +119,30 @@ public static class MarketAndIntelligenceEndpoints
             return Results.Ok(result);
         });
 
-        group.MapGet("/profile/{ticker}", async (string ticker, MarketProxyService marketService, CancellationToken ct) =>
+        group.MapGet("/fundamentals/{ticker}", async (string ticker, MarketEnrichment store, CancellationToken ct) =>
+        {
+            var symbol = ticker.Trim().ToUpperInvariant();
+            if (symbol.EndsWith(".SA")) symbol = symbol[..^3];
+            if (!Regex.IsMatch(symbol, @"^[A-Z0-9]{4}[0-9]{1,2}$")) return Results.BadRequest();
+            var result = await store.Find(symbol, null, ct);
+            return result is { } item
+                ? Results.Ok(new { ticker = symbol, source = string.Join("+", item.Sources.Select(x => x.Source)), item.AssetClass,
+                    item.Name, item.LegalName, item.Cnpj, item.IdentityStatus, item.Checks,
+                    item.Sources, item.Unavailable, item.CollectedAt,
+                    stale = item.CollectedAt.AddDays(1) <= DateTimeOffset.UtcNow, fundamentals = item.Data })
+                : Results.NotFound();
+        });
+
+        group.MapGet("/profile/{ticker}", async (string ticker, MarketProxyService marketService, MarketEnrichment store, CancellationToken ct) =>
         {
             var cleanTicker = (ticker ?? string.Empty).Trim().ToUpperInvariant();
             if (!MarketProxyService.IsSafeSymbol(cleanTicker))
                 return Results.BadRequest(new { error = "Ticker inválido para consulta de perfil." });
 
             var profile = await marketService.GetDynamicAssetProfileAsync(cleanTicker, ct);
+            if (profile != null && await store.Find(profile.Ticker, profile.AssetClass, ct) is { } item &&
+                item.CollectedAt.AddDays(1) > DateTimeOffset.UtcNow)
+                profile = item.Data.Fill(profile, string.Join("+", item.Sources.Select(x => x.Source)));
             return profile is null
                 ? Results.NotFound(new { error = $"Não foi possível localizar dados de mercado para {cleanTicker}." })
                 : Results.Ok(profile);
