@@ -17,7 +17,8 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
     public DateOnly? PriceDate { get; set; }
     public Dictionary<string, Indicator> Metrics { get; init; } = [];
     public List<string> Issues { get; init; } = [];
-    public string Method => "official.v1";
+    public const string CurrentMethod = "official.v2";
+    public string Method { get; init; } = CurrentMethod;
 
     public void Add(string key, double? value, string unit, string formula, string status = "calculated")
     {
@@ -95,7 +96,10 @@ public sealed record Accounts(string Name, string Cnpj, DateOnly End, DateOnly F
         var ticker = report.Ticker;
         double? price = prices.TryGetValue(ticker, out var p) && p > 0 ? p : null;
         var factor = ticker == "KLBN11" ? 5 : ticker.EndsWith("11") ? (int?)null : 1;
-        var units = Shares > 0 && factor > 0 ? Shares / factor : null;
+        var scale = ShareScale(Cnpj, End, Shares);
+        if (scale == 1000) report.Issues.Add("shares_reported_in_thousands");
+        if (scale == null) report.Issues.Add("share_scale_unverified");
+        var units = Shares > 0 && factor > 0 ? Shares * scale / factor : null;
         report.Add("netIncome", Income, "BRL", "CVM DRE 3.11.01 TTM");
         report.Add("equity", Equity, "BRL", "CVM equity attributable to parent");
         report.Add("revenue", Revenue, "BRL", "CVM DRE 3.01 TTM");
@@ -127,12 +131,27 @@ public sealed record Accounts(string Name, string Cnpj, DateOnly End, DateOnly F
         var root = ticker[..4];
         double? ClassValue(double? shares, string suffix) => shares == 0 ? 0 :
             prices.TryGetValue(root + suffix, out var close) ? shares * close : null;
-        var marketCap = ClassValue(Common, "3") + ClassValue(Preferred, "4");
+        var marketCap = (ClassValue(Common, "3") + ClassValue(Preferred, "4")) * scale;
         if (ticker == "UNIP6" || ticker == "UNIP5") marketCap = null;
         var ev = marketCap + NetDebt + Minority;
         report.Add("enterpriseValue", ev, "BRL", "ON + PN market cap + net debt + noncontrolling interests", "provisional");
         if (Ebit + Depreciation > 0)
             report.Add("evEbitda", ev / (Ebit + Depreciation), "x", "enterprise value / TTM EBITDA", "provisional");
         if (!report.Metrics.ContainsKey("evEbitda")) report.Issues.Add("ev_inputs_incomplete");
+    }
+
+    // CVM composição do capital has no scale column. Pin exceptions to verified
+    // ITR totals. Withhold ambiguous revisions until their units are confirmed.
+    internal static double? ShareScale(string id, DateOnly end, double? total)
+    {
+        var verified = id switch
+        {
+            "28.594.234/0001-23" => 1050378,
+            "61.532.644/0001-15" => 11213687,
+            "33.592.510/0001-54" => 4255762,
+            _ => 0
+        };
+        if (verified == 0 || total >= verified * 500d) return 1;
+        return end == new DateOnly(2026,9,30) && total == verified ? 1000 : null;
     }
 }
