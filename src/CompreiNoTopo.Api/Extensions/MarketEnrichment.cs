@@ -7,7 +7,7 @@ using Microsoft.Extensions.Caching.Memory;
 namespace CompreiNoTopo.Api.Extensions;
 
 internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFactory factory, IHttpClientFactory clients,
-    IMemoryCache cache, IConfiguration config, ILogger<MarketEnrichment> logger)
+    IMemoryCache cache, IConfiguration config, ILogger<MarketEnrichment> logger, OfficialMarketCollector? collector = null)
 {
     private sealed record Pages(MarketReading[] Readings, string[] Unavailable, DateTimeOffset RetryAt);
     private readonly SemaphoreSlim[] locks = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1)).ToArray();
@@ -19,6 +19,18 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             !factory.IsConfigured) return null;
         var baseline = await worker.Find(ticker, category, ct);
         category ??= baseline?.AssetClass;
+        OfficialIndicators? primary = null;
+        if (collector != null)
+        {
+            try
+            {
+                primary = await collector.Read(ticker,category ?? "Ações BR",ct);
+                if (primary == null && category == null) primary = await collector.Read(ticker,"FIIs",ct);
+                category ??= primary?.AssetClass;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { logger.LogWarning("Indicators read failed: {Kind}",ex.GetType().Name); }
+        }
         if (category == null) return null;
         var fund = category == "FIIs";
         var key = (fund ? "fii-" : "stock-") + ticker;
@@ -30,8 +42,15 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             var readings = new List<MarketReading>();
             if (baseline is { } b) readings.Add(new("fundamentus", b.CollectedAt, b.Data));
             readings.AddRange(pages.Readings);
-            return readings.Count == 0 ? null : ConsolidatedMarket.Merge(category, readings.ToArray(),
-                pages.Unavailable, DateTimeOffset.UtcNow, config["DISABLED_FUNDAMENTALS"]);
+            var now = DateTimeOffset.UtcNow;
+            if (readings.Count == 0)
+            {
+                if (primary == null || primary.CollectedAt.AddDays(1)<=now) return null;
+                return new ConsolidatedMarket(category,primary.CollectedAt,new(null,null,null,null,null,null,null,null),
+                    primary.Name,primary.IssuerId,primary.Name,"single",[],[],pages.Unavailable).Prefer(ticker,primary,now);
+            }
+            return ConsolidatedMarket.Merge(category,readings.ToArray(),pages.Unavailable,now,
+                config["DISABLED_FUNDAMENTALS"]).Prefer(ticker,primary,now);
         }
         finally { gate.Release(); }
     }

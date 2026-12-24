@@ -5,7 +5,10 @@ using System.Text.RegularExpressions;
 namespace CompreiNoTopo.Infrastructure.Intelligence;
 
 public sealed record MarketReading(string Source, DateTimeOffset CollectedAt, FundamentusRow Values,
-    string? Name = null, string? Cnpj = null, string? LegalName = null);
+    string? Name = null, string? Cnpj = null, string? LegalName = null, CashObservation[]? Cash = null,
+    double? FirmValue = null);
+
+public sealed record CashObservation(DateOnly Record, DateOnly Payment, double Gross, bool Jcp);
 
 public static class MarketPage
 {
@@ -70,8 +73,28 @@ public static class MarketPage
             throw new InvalidDataException("No recognized indicators");
         var id = Capture(@"\bCNPJ:? (\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})\b");
         var legal = Capture(@"(?:Nome da Empresa|Razão Social):? (.{2,180}?) CNPJ");
+        var firm = i10 && !fund ? Capture(@"Valor de firma \? R\$ [^?]{1,50}?R\$ (\d{1,3}(?:\.\d{3})+)(?: |$)") : null;
         return new(source, now, values, title.Length is > 0 and <= 180 ? title : null,
-            id != null && ValidCnpj(id) ? id : null, legal);
+            id != null && ValidCnpj(id) ? id : null, legal, i10 ? CashTable(text) : null,
+            long.TryParse(firm?.Replace(".",""),out var value) && value > 0 ? value : null);
+    }
+
+    private static CashObservation[] CashTable(string text)
+    {
+        var start = text.IndexOf("tipo data com pagamento valor",StringComparison.OrdinalIgnoreCase);
+        if (start < 0) return [];
+        var rows = new List<CashObservation>();
+        foreach (Match m in Regex.Matches(text.Substring(start,Math.Min(12000,text.Length-start)),
+            @"\b(Dividendos?|JSCP|JCP) (\d{2}/\d{2}/\d{4}) (\d{2}/\d{2}/\d{4}) (\d+,\d+)",Options,Limit))
+        {
+            if (!DateOnly.TryParseExact(m.Groups[2].Value,"dd/MM/yyyy",CultureInfo.InvariantCulture,DateTimeStyles.None,out var record) ||
+                !DateOnly.TryParseExact(m.Groups[3].Value,"dd/MM/yyyy",CultureInfo.InvariantCulture,DateTimeStyles.None,out var payment) ||
+                payment < record || !double.TryParse(m.Groups[4].Value,NumberStyles.Number,CultureInfo.GetCultureInfo("pt-BR"),out var amount) ||
+                !double.IsFinite(amount) || amount<=0) continue;
+            rows.Add(new(record,payment,amount,m.Groups[1].Value.StartsWith("J",StringComparison.OrdinalIgnoreCase)));
+            if (rows.Count >= 80) break;
+        }
+        return rows.Distinct().ToArray();
     }
 }
 
@@ -80,6 +103,45 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
     string? Name, string? Cnpj, string? LegalName, string IdentityStatus,
     Dictionary<string, IndicatorCheck> Checks, MarketReading[] Sources, string[] Unavailable)
 {
+    public OfficialIndicators? Official { get; init; }
+
+    public ConsolidatedMarket Prefer(string ticker, OfficialIndicators? official, DateTimeOffset now)
+    {
+        var usable = official != null && official.Ticker == ticker && official.AssetClass == AssetClass &&
+            official.CollectedAt.AddDays(1) > now && IdentityStatus != "conflict" &&
+            (Cnpj == null || official.IssuerId == Cnpj);
+        var checks = new Dictionary<string,IndicatorCheck>(Checks);
+        double? Select(string key,double? alternate)
+        {
+            checks.TryGetValue(key,out var check);
+            if (OfficialIndicators.Restricted(ticker,key) &&
+                !(usable && key=="vacancyPct" && official!.Metrics.GetValueOrDefault(key)?.Status=="reviewed"))
+            {
+                if (check != null) checks[key] = check with { Selected = "withheld" };
+                return null;
+            }
+            if (!usable || !official!.Metrics.TryGetValue(key,out var metric) || metric.Value is not double chosen)
+                return usable && CollectedAt.AddDays(1)<=now ? null : alternate;
+            var values = new Dictionary<string,double>(check?.Values ?? []) { [official.Source] = chosen };
+            var tolerance = key.EndsWith("Pct") ? .5 : Math.Max(.01,values.Values.Max(Math.Abs)*.05);
+            checks[key] = new(official.Source,values.Count==1 ? "single" :
+                values.Values.Max()-values.Values.Min() <= tolerance ? "consistent" : "divergent",values);
+            return chosen;
+        }
+        var data = Data with
+        {
+            Pl = Select("pl",Data.Pl), Pvp = Select("pvp",Data.Pvp), Lpa = Select("lpa",Data.Lpa),
+            Vpa = Select("vpa",Data.Vpa), RoePct = Select("roePct",Data.RoePct),
+            DividendYieldPct = Select("dividendYieldPct",Data.DividendYieldPct),
+            EvEbitda = Select("evEbitda",Data.EvEbitda), RoicPct = Select("roicPct",Data.RoicPct),
+            VacancyPct = Select("vacancyPct",Data.VacancyPct)
+        };
+        return this with { Data=data, Checks=checks, Official=usable ? official : null,
+            LegalName=usable ? official!.Name ?? LegalName : LegalName,
+            Cnpj=usable ? official!.IssuerId ?? Cnpj : Cnpj,
+            CollectedAt=usable && official!.CollectedAt>CollectedAt ? official.CollectedAt : CollectedAt };
+    }
+
     public static ConsolidatedMarket Merge(string category, MarketReading[] readings, string[] unavailable,
         DateTimeOffset now, string? disabled)
     {

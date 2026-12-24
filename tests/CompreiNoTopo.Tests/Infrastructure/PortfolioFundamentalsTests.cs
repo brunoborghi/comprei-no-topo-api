@@ -1,4 +1,6 @@
 using CompreiNoTopo.Api.Extensions;
+using CompreiNoTopo.Infrastructure.Intelligence;
+using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Google.Cloud.Firestore;
 using Microsoft.Extensions.Caching.Memory;
@@ -29,6 +31,16 @@ public class PortfolioFundamentalsTests
         public HttpClient CreateClient(string name) => new(this, false);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri!.Host=="api.mercadobitcoin.net")
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent(
+                    """[{"pair":"BTC-BRL","last":"123456.78"}]""") });
+            if (request.RequestUri.Host=="data.sec.gov")
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent(
+                    request.RequestUri.AbsolutePath.Contains("submissions")
+                    ? """{"cik":"0001652044","name":"Alphabet","tickers":["GOOG"],"filings":{"recent":{"form":[]}}}"""
+                    : """{"cik":1652044,"facts":{}}""") });
+            if (request.RequestUri.Host!="investidor10.com.br" && request.RequestUri.Host!="statusinvest.com.br")
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
             if (request.RequestUri!.Host.Contains("fundamentus"))
                 return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
             Interlocked.Increment(ref Calls);
@@ -54,7 +66,12 @@ public class PortfolioFundamentalsTests
         using var pages = new Pages();
         using var tables = new FundamentalsWorker(factory,pages,config,NullLogger<FundamentalsWorker>.Instance);
         var market = new MarketEnrichment(tables,factory,pages,cache,config,NullLogger<MarketEnrichment>.Instance);
-        using var worker = new PortfolioFundamentalsWorker(factory,market,config,NullLogger<PortfolioFundamentalsWorker>.Instance);
+        var official = new OfficialMarketCollector(factory,new BrazilDisclosures(pages,cache),
+            new EdgarDisclosures(pages,config,cache),new B3OfficialMarketDataService(pages,cache),
+            new TreasuryPriceService(pages,cache,new DadosDeMercadoService(pages,cache)),
+            new MarketProxyService(pages,cache),pages,new FirestorePortfolioRepository(db),cache,
+            config,NullLogger<OfficialMarketCollector>.Instance);
+        using var worker = new PortfolioFundamentalsWorker(factory,market,config,NullLogger<PortfolioFundamentalsWorker>.Instance,official);
         var assets = db.Collection("users").Document("owner").Collection("assets");
         await assets.Document("stock").SetAsync(Asset("PETR4"), cancellationToken: ct);
         async Task Check(string key)
@@ -76,6 +93,15 @@ public class PortfolioFundamentalsTests
             await assets.Document("duplicate").DeleteAsync(cancellationToken: ct);
             Assert.Equal((1,0), await worker.Sweep(ct));
             Assert.Equal(4,pages.Calls);
+            await assets.Document("crypto").SetAsync(Asset("BTC","Cripto"), cancellationToken: ct);
+            await assets.Document("us").SetAsync(Asset("GOOG","Stocks EUA"), cancellationToken: ct);
+            var shared = db.Collection("officialIndicators");
+            while (!(await shared.Document("us-GOOG").GetSnapshotAsync(ct)).Exists) await Task.Delay(100,ct);
+            Assert.Equal((3,0),await worker.Sweep(ct));
+            Assert.Equal(123456.78,(await official.Read("BTC","Cripto",ct))!.Metrics["price"].Value);
+            Assert.Equal("0001652044",(await official.Read("GOOG","Stocks EUA",ct))!.IssuerId);
+            Assert.Null(await official.Read("RDB-PRIVATE","Renda Fixa",ct));
+            Assert.DoesNotContain("owner",(await shared.Document("crypto-BTC").GetSnapshotAsync(ct)).GetValue<string>("json"));
         }
         finally { await worker.StopAsync(ct); }
     }

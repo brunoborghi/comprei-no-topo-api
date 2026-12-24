@@ -209,7 +209,7 @@ Os documentos `marketFundamentals/resultado` e `marketFundamentals/fii_resultado
 
 - `GET /api/v1/market/fundamentals/PETR4` retorna indicadores, classe, fonte e horário de coleta. `stale` indica coleta com 24 horas ou mais. O horário não identifica a data do balanço. Percentuais usam pontos percentuais. A resposta é 404 quando não há registro disponível.
 - `GET /api/v1/market/profile/{ticker}` usa somente dados recentes para completar P/L, P/VP e ROE ausentes na mesma classe. O dividend yield do site fica separado do cálculo de 365 dias da API.
-- A cobertura depende dos papéis publicados com cotação positiva. Ativos novos na bolsa podem aparecer apenas após uma coleta posterior. A compra não aguarda a coleta.
+- A cobertura da tabela do Fundamentus depende dos papéis publicados com cotação positiva. Ativos novos na bolsa podem aparecer apenas após uma coleta posterior. A compra não aguarda a coleta.
 
 #### Complemento e comparação por ticker
 
@@ -221,13 +221,41 @@ Em `GET /api/v1/market/fundamentals/{ticker}`:
 
 - `sources` traz as leituras usadas e `unavailable` lista provedores complementares sem leitura recente. Se todas estiverem vencidas, só a mais recente é exibida com `stale=true`.
 - `checks` informa o valor por fonte, a fonte escolhida e o estado por indicador. `single` indica uma única leitura. `consistent` indica diferença entre máximo e mínimo de até 0,5 ponto percentual para taxas ou 5% do maior módulo para os demais indicadores (mínimo de 0,01). Diferenças maiores recebem `divergent`. Datas e metodologias podem variar, especialmente no dividend yield.
-- A prioridade é Fundamentus, Investidor10 e Status Invest. Não se calcula média entre fontes. Com CNPJs válidos conflitantes, `identityStatus=conflict` e apenas dados do Fundamentus podem preencher o resultado consolidado. O perfil conserva valores próprios e pode completar P/L, P/VP, ROE, LPA e VPA.
+- Para métricas compatíveis, a prioridade é o cálculo da API com fontes primárias. As fontes complementares seguem a ordem Fundamentus, Investidor10 e Status Invest. Não se calcula média entre fontes. Com CNPJs válidos conflitantes, `identityStatus=conflict` e apenas dados do Fundamentus podem preencher o resultado consolidado. O perfil usa o cálculo primário recente e pode complementar lacunas com P/L, P/VP, ROE, LPA e VPA da coleta secundária.
 
 #### Coleta automática das posições
 
-A API acompanha `users/{uid}/assets` no Firestore. A primeira leitura inclui as posições existentes. Alterações posteriores incluem compras, importações e restaurações. A API considera somente posições com quantidade positiva, titular correspondente e classe `Ações BR` ou `FIIs`. Uma posição encerrada sai da atualização automática, preservando o histórico compartilhado. A API reavalia a lista a cada 30 minutos enquanto a instância roda e reutiliza as leituras válidas por ticker.
+A API acompanha `users/{uid}/assets` no Firestore. A primeira leitura inclui as posições existentes. Alterações posteriores incluem compras, importações e restaurações. A API considera posições ativas do titular nas classes descritas abaixo. Uma posição encerrada sai da atualização automática, preservando o histórico compartilhado. A API reavalia a lista a cada 30 minutos enquanto a instância roda e reutiliza as leituras válidas por ticker.
 
 - Cada sessão autenticada que acessa uma rota de carteira registra o próprio titular para monitoramento na instância. O registro em memória termina quando a instância encerra.
 - Para iniciar sem acesso à carteira, configure `Market__OfficialOwners` com UIDs Firebase separados por vírgula. O deploy aceita o secret de repositório `MARKET_OFFICIAL_OWNERS`. Essa lista também define o escopo de descoberta de posições na sincronização oficial. Nenhum UID é enviado aos sites de mercado.
 - O workflow `sync-portfolio-fundamentals.yml` chama `POST /api/v1/admin/market/sync-fundamentals` a cada seis horas e permite execução manual. Requer titulares configurados no servidor e o secret `MARKET_SYNC_SECRET` correspondente ao do Cloud Run. O endpoint também aceita um token de administrador. Retorna as contagens `total` e `missing` (sem leitura recente de nenhuma fonte). Sem escopo configurado, retorna 503. O agendamento cobre os períodos em que o Cloud Run suspende o processamento de fundo.
 - Para testar a carga inicial e as alterações em tempo real, execute os testes com um emulador Firestore descartável em `FIRESTORE_EMULATOR_HOST=127.0.0.1:18631`. O teste usa fontes HTTP simuladas.
+
+### Indicadores oficiais e estimativas da carteira
+
+`GET /api/v1/portfolio/fundamentals` exige autenticação e retorna a lista de posições suportadas do titular, incluindo o estado de coleta e as pendências. Não recebe UID pela URL. A resposta é privada e usa `Cache-Control: private, no-store`. As estimativas da carteira usam a mesma revisão dos lançamentos. Uma posição recém-incluída pode aparecer como `pending_collection` enquanto o worker processa a primeira leitura.
+
+`GET /api/v1/market/fundamentals/{ticker}` oferece a visão pública do instrumento para investidores autorizados. Em ações brasileiras e FIIs, `fundamentals` combina cálculos e leituras auxiliares, `checks` identifica a origem por indicador e `official` detalha o cálculo. Valores retidos aparecem como `withheld`. Para os instrumentos internacionais, BDR, BTC e Tesouro, a rota lê a coleta registrada. RDBs e planos individuais ficam restritos à rota da carteira.
+
+A coleção `officialIndicators` guarda a última leitura pública por classe e símbolo. O worker reaproveita dados por seis horas e sinaliza dados com mais de 24 horas. Cada relatório traz o método, competência, data de publicação e fechamento quando disponíveis. `metrics` detalha valor, unidade, fórmula e estado. `issues` informa limitações. O horário de coleta não indica a competência do dado. O campo `missing` da sincronização conta posições sem cobertura recente, incluindo as fontes secundárias. Uma posição com cadastro recente ainda pode ter campos faltantes.
+
+| Classe | Fonte e regra |
+|---|---|
+| Ações BR | [CVM ITR](https://dados.cvm.gov.br/dataset/cia_aberta-doc-itr), [DFP](https://dados.cvm.gov.br/dataset/cia_aberta-doc-dfp), composição de capital e fechamento diário da B3. Fluxos de 12 meses usam exercício anterior mais acumulado atual menos comparativo anterior. A leitura pressupõe exercício de janeiro a dezembro. |
+| FIIs | [CVM Informe Mensal](https://dados.cvm.gov.br/dataset/fii-doc-inf_mensal) com CNPJ, competência e versão coincidentes, P/VP pelo preço B3. Relatório gerencial revisto em `Fundamentals:ManagerReports` só vale com o mesmo CNPJ e mês. O dado de vacância do BTLG11 precisa ser renovado manualmente a cada informe. |
+| Stocks EUA e BDRs | [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) por CIK, símbolo verificado e fatos anuais do mesmo formulário e moeda. A última publicação e o exercício processado podem divergir. Não converter LPA ou moeda de recibos sem paridade. A cotação dos EUA vem do provedor de mercado e a do BDR da B3. |
+| Cripto | BTC-BRL no Mercado Bitcoin, última negociação consultada. |
+| Tesouro | Preço unitário de resgate do Tesouro Transparente ou do Tesouro Direto. |
+| Renda Fixa | Contrato percentual do CDI nos lançamentos e série diária 12 do BCB, por lote até o último dia disponível. A estimativa não confirma regras promocionais. Curvas ausentes ou distintas no mesmo título exigem revisão. |
+| Previdência / Outros | Soma dos aportes confirmados. Cotas, saldo adquirido e participação patronal dependem do extrato individual. |
+
+Os dados privados de renda fixa e previdência permanecem no livro do titular. A projeção é recalculada em memória com cache de 30 minutos por titular, revisão, classe e ticker. Não há cópia dos saldos em coleções compartilhadas.
+
+- P/L usa lucro atribuível aos controladores e quantidade de ações ao final do período. ROE usa patrimônio médio atribuível. KLBN4 e KLBN11 ficam sem P/L, LPA e ROE até conciliar a atribuição de lucro.
+- ROIC é um modelo com 66% do EBIT e capital médio. Capital corresponde ao PL consolidado mais empréstimos e financiamentos menos caixa e aplicações circulantes. Excluem-se bancos, holdings e infraestrutura de mercado com restrições registradas no código.
+- EV/EBITDA é provisório. O denominador soma depreciação, amortização e exaustão da DVA ao EBIT. O numerador prioriza ações ON e PN por classe, dívida líquida e parcela dos não controladores. Quando indisponível, o valor da firma do Investidor10 só é aceito com CNPJ compatível e sinalização `external_firm_value`.
+- `dividendYieldPct` mede direito adquirido, `paidYieldPct` mede pagamento bruto. A janela de 12 meses termina na data do preço. Quando o suplemento da B3 é curto, a conferência usa eventos do Investidor10. Pagamentos de direitos anteriores complementados recebem `cross_checked`. As taxas não substituem o fluxo líquido pessoal.
+- Configure `Fundamentals__SecContact` para identificação do responsável pela aplicação à SEC, `Fundamentals__Cik__SIMBOLO` para um CIK com dez dígitos, `Fundamentals__Underlying__BDR` para o papel de origem e `Fundamentals__Cnpj__TICKER` para o CNPJ formatado de uma ação. Os identificadores são conferidos antes de usar os demonstrativos.
+
+Para a regressão opcional de 23/12/2026, `OFFICIAL_FIXTURES` aponta para uma pasta local com ZIPs públicos `itr.bin`, `old.bin`, `dfp.bin`, `fii.bin`, `b3.bin` (ITR 2026, ITR 2025, DFP 2025, informe mensal 2026 e COTAHIST diário), `PETR.json` e `VGIP.json` da B3, páginas `iPETR4.html`, `iVGIP11.html`, `iUNIP6.html` do Investidor10 e Company Facts da Alphabet em `sec.bin`. Os arquivos opcionais `sec{CIK}.bin` ampliam a checagem. Sem essa variável os testes determinísticos usam dados sintéticos.

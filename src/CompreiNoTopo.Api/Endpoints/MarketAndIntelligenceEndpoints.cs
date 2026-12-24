@@ -119,30 +119,65 @@ public static class MarketAndIntelligenceEndpoints
             return Results.Ok(result);
         });
 
-        group.MapGet("/fundamentals/{ticker}", async (string ticker, MarketEnrichment store, CancellationToken ct) =>
+        group.MapGet("/fundamentals/{ticker}", async (string ticker, MarketEnrichment store, OfficialMarketCollector official, CancellationToken ct) =>
         {
             var symbol = ticker.Trim().ToUpperInvariant();
             if (symbol.EndsWith(".SA")) symbol = symbol[..^3];
+            var category = symbol switch
+            {
+                "BTC" => "Cripto",
+                _ when Regex.IsMatch(symbol, @"^TESOURO-[A-Z0-9-]{2,32}$") => "Tesouro",
+                _ when Regex.IsMatch(symbol, @"^[A-Z]{1,6}(-[A-Z])?$") => "Stocks EUA",
+                _ when Regex.IsMatch(symbol, @"^[A-Z0-9]{4}3[245]$") => "BDRs",
+                _ => null
+            };
+            if (category != null)
+            {
+                var report = await official.Read(symbol,category,ct);
+                return report == null ? Results.NotFound() : Results.Ok(new { ticker=symbol,report.Source,
+                    report.AssetClass,report.Name,report.CollectedAt,stale=report.CollectedAt.AddDays(1)<=DateTimeOffset.UtcNow,
+                    official=report, fundamentals=report.Metrics.ToDictionary(x=>x.Key,x=>x.Value.Value) });
+            }
             if (!Regex.IsMatch(symbol, @"^[A-Z0-9]{4}[0-9]{1,2}$")) return Results.BadRequest();
             var result = await store.Find(symbol, null, ct);
             return result is { } item
-                ? Results.Ok(new { ticker = symbol, source = string.Join("+", item.Sources.Select(x => x.Source)), item.AssetClass,
+                ? Results.Ok(new { ticker = symbol, source = item.Official?.Source ?? string.Join("+", item.Sources.Select(x => x.Source)), item.AssetClass,
+                    item.Official,
                     item.Name, item.LegalName, item.Cnpj, item.IdentityStatus, item.Checks,
                     item.Sources, item.Unavailable, item.CollectedAt,
                     stale = item.CollectedAt.AddDays(1) <= DateTimeOffset.UtcNow, fundamentals = item.Data })
                 : Results.NotFound();
         });
 
-        group.MapGet("/profile/{ticker}", async (string ticker, MarketProxyService marketService, MarketEnrichment store, CancellationToken ct) =>
+        group.MapGet("/profile/{ticker}", async (string ticker, MarketProxyService marketService, MarketEnrichment store,
+            OfficialMarketCollector official, CancellationToken ct) =>
         {
             var cleanTicker = (ticker ?? string.Empty).Trim().ToUpperInvariant();
             if (!MarketProxyService.IsSafeSymbol(cleanTicker))
                 return Results.BadRequest(new { error = "Ticker inválido para consulta de perfil." });
 
             var profile = await marketService.GetDynamicAssetProfileAsync(cleanTicker, ct);
+            if (profile != null && profile.AssetClass is "Stocks EUA" or "BDRs" &&
+                await official.Read(profile.Ticker,profile.AssetClass,ct) is { } issuer &&
+                issuer.CollectedAt.AddDays(1)>DateTimeOffset.UtcNow && !issuer.Issues.Contains("old_fiscal_year") &&
+                !issuer.Issues.Contains("newer_annual_filing_not_structured") &&
+                issuer.Metrics.TryGetValue("roePct",out var roe))
+                profile = profile with { Fundamentals=profile.Fundamentals with { RoePct=roe.Value },
+                    Source=profile.Source+"+SEC" };
             if (profile != null && await store.Find(profile.Ticker, profile.AssetClass, ct) is { } item &&
                 item.CollectedAt.AddDays(1) > DateTimeOffset.UtcNow)
+            {
                 profile = item.Data.Fill(profile, string.Join("+", item.Sources.Select(x => x.Source)));
+                var f = profile.Fundamentals;
+                double? Resolve(string key,double? old) => OfficialIndicators.Restricted(profile.Ticker,key) ? null :
+                    item.Official?.Metrics.GetValueOrDefault(key)?.Value ?? old;
+                var dy = Resolve("dividendYieldPct",profile.Dy12m);
+                profile = profile with { Dy12m=dy, Fundamentals=f with
+                {
+                    Pl=Resolve("pl",f.Pl),Pvp=Resolve("pvp",f.Pvp),Lpa=Resolve("lpa",f.Lpa),
+                    Vpa=Resolve("vpa",f.Vpa),RoePct=Resolve("roePct",f.RoePct),DividendYieldPct=dy
+                }, Source=item.Official == null ? profile.Source : profile.Source+"+"+item.Official.Source };
+            }
             return profile is null
                 ? Results.NotFound(new { error = $"Não foi possível localizar dados de mercado para {cleanTicker}." })
                 : Results.Ok(profile);
