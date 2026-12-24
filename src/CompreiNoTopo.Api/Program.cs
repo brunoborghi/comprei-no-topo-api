@@ -10,6 +10,7 @@ _ = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddCompreiNoTopoCore(builder.Configuration);
+builder.Services.AddHostedService<WealthHistoryBackfill>();
 
 var app = builder.Build();
 

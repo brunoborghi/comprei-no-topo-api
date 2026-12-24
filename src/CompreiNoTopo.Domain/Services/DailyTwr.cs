@@ -7,6 +7,10 @@ public sealed record DailyTwrMonth(string Month, decimal? ReturnPct, decimal? Li
     bool Provisional, Dictionary<string,int> Estimates, Dictionary<string,int> Blockers)
 {
     public string Quality => ReturnPct.HasValue ? "estimated" : "unavailable";
+    // End-of-day position value after external flows. Cash distributions are
+    // included in performance, never reinvested in the closing holdings.
+    public decimal? ClosingBalanceBrl { get; init; }
+    public double? IpcaPct { get; init; }
     public decimal? DietzLinkedPct { get; init; }
     public DateOnly[] MissingCdiDates { get; init; } = [];
     public PaymentComparison? PaymentComparison { get; init; }
@@ -237,6 +241,10 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             dietzLinked *= 1 + dietz/100;
             months.Add(new(start.ToString("yyyy-MM",inv), invalid || !exposed ? null : (factor-1)*100, (linked-1)*100,
                 dietz, through < last, estimates, blockers) {
+                    ClosingBalanceBrl = invalid || !exposed ? null : previous,
+                    IpcaPct = start >= first && through == last &&
+                        market.HistoricalMonthlyIpcaPct?.TryGetValue((start.Year,start.Month),out var ipca) == true &&
+                        double.IsFinite(ipca) && ipca > -100 ? ipca : null,
                     DietzLinkedPct = (dietzLinked-1)*100, MissingCdiDates = missingDates.ToArray(),
                     PaymentComparison = comparisons?.GetValueOrDefault(start.ToString("yyyy-MM",inv)) });
         }
