@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: investor-flow-b3
@@ -18,18 +19,33 @@ concurrency:
 
 jobs:
   sync:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.ref == 'refs/heads/main' && vars.BDI_ENABLED != 'false' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Atualizar histórico no Firestore
-        env:
-          API_BASE_URL: ${{ secrets.API_BASE_URL }}
-          MARKET_SYNC_SECRET: ${{ secrets.MARKET_SYNC_SECRET }}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Executar a imagem publicada em São Paulo e atualizar o Firestore
         run: |
           set -euo pipefail
-          : "${MARKET_SYNC_SECRET:?Configure MARKET_SYNC_SECRET}"
-          api="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
-          curl --silent --show-error --fail-with-body --max-time 240 \
-            -X POST "${api%/}/api/v1/admin/market/sync-investor-flow" \
-            -H "X-Sync-Secret: $MARKET_SYNC_SECRET" | jq -e 'select(.synced == true and .count > 0)'
+          project=comprei-no-topo-api
+          service=comprei-no-topo-api-dotnet10
+          # Copia somente a referência imutável e opções públicas da revisão ativa.
+          gcloud run services describe "$service" --region=us-west2 --project="$project" --format=json |
+            jq -e '
+              select(.status.latestReadyRevisionName == .status.latestCreatedRevisionName) |
+              .spec.template.spec.containers[0] |
+              select(.image | test("^us-west2-docker[.]pkg[.]dev/comprei-no-topo-api/cloud-run-source-deploy/comprei-no-topo-api-dotnet10@sha256:[a-f0-9]{64}$")) |
+              [.env[] | select(.name | IN("Market__BdiEnabled", "Market__PauseOfficialPublication", "DISABLED_MARKET_ADAPTERS", "FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID")) | .name + "=" + .value] as $envs |
+              select($envs | index("Market__BdiEnabled=true")) |
+              {steps:[{name:.image, entrypoint:"dotnet", args:["/app/CompreiNoTopo.Api.dll","--sync-bdi"], env:$envs}],
+               timeout:"330s", options:{logging:"CLOUD_LOGGING_ONLY"}}
+            ' > "$RUNNER_TEMP/bdi.json"
+          gcloud builds submit --project="$project" --region=southamerica-east1 \
+            --no-source --config="$RUNNER_TEMP/bdi.json" --suppress-logs --polling-interval=5

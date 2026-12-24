@@ -1,11 +1,37 @@
 using CompreiNoTopo.Api.Endpoints;
 using CompreiNoTopo.Api.Extensions;
+using CompreiNoTopo.Infrastructure.Intelligence;
 using Microsoft.AspNetCore.HttpOverrides;
 using Scalar.AspNetCore;
 
 // Fail before opening the Cloud Run port if the runtime lacks tzdata or ICU.
 _ = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
 _ = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+
+// One-shot cloud collector. Do not start Kestrel or the portfolio workers.
+if (args is ["--sync-bdi"])
+{
+    var job = Host.CreateApplicationBuilder();
+    if (!job.Configuration.GetValue<bool>("Market:BdiEnabled") ||
+        job.Configuration.GetValue<bool>("Market:PauseOfficialPublication"))
+    {
+        Console.Error.WriteLine("Coleta do BDI desativada.");
+        Environment.ExitCode = 2;
+        return;
+    }
+    job.Services.AddInvestorFlow(job.Configuration);
+    using var host = job.Build();
+    using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+    var result = await host.Services.GetRequiredService<DadosDeMercadoService>()
+        .SyncInvestorFlowAsync(deadline.Token);
+    var source = result.Sessions.LastOrDefault()?.Source;
+    Console.WriteLine($"BDI source={source} count={result.Sessions.Count} latest={result.Latest} retained={result.Retained}");
+    if (source != "b3_bdi" || result.Retained ||
+        !DateOnly.TryParseExact(result.Latest, "yyyy-MM-dd", out var last) ||
+        last < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-7))
+        Environment.ExitCode = 1;
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 

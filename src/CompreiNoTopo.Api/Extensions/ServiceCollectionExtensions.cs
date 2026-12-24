@@ -15,9 +15,27 @@ namespace CompreiNoTopo.Api.Extensions;
 
 public static class ServiceCollectionExtensions
 {
-    public static IServiceCollection AddCompreiNoTopoCore(this IServiceCollection services, IConfiguration config)
+    public static IServiceCollection AddInvestorFlow(this IServiceCollection services, IConfiguration config)
     {
         services.AddMemoryCache();
+        services.AddSingleton<FirestoreDbFactory>();
+        services.AddSingleton<FirestoreInvestorFlowStore>();
+        if (config.GetValue<bool>("Market:BdiEnabled"))
+            services.AddSingleton<B3InvestorFlow>();
+        services.AddHttpClient("B3InvestorFlow", client =>
+        {
+            client.BaseAddress = new Uri("https://arquivos.b3.com.br/bdi/table/");
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.MaxResponseContentBufferSize = 512_000;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
+        });
+        services.AddSingleton<DadosDeMercadoService>();
+        return services;
+    }
+
+    public static IServiceCollection AddCompreiNoTopoCore(this IServiceCollection services, IConfiguration config)
+    {
+        services.AddInvestorFlow(config);
         services.AddHostedService<PortfolioMaintenanceWorker>();
         services.AddSingleton<MarketEnrichment>();
         services.AddSingleton<OfficialMarketCollector>();
@@ -59,21 +77,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<NewsAndLogoService>();
         services.AddSingleton<MarketCalendarService>();
         services.AddSingleton<GeminiAiService>();
-        services.AddSingleton<FirestoreInvestorFlowStore>();
-        if (config.GetValue<bool>("Market:BdiEnabled"))
-            services.AddSingleton<B3InvestorFlow>();
-        services.AddHttpClient("B3InvestorFlow", client =>
-        {
-            client.BaseAddress = new Uri("https://arquivos.b3.com.br/bdi/table/");
-            client.Timeout = TimeSpan.FromSeconds(15);
-            client.MaxResponseContentBufferSize = 512_000;
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
-        });
-        services.AddSingleton<DadosDeMercadoService>();
         services.AddSingleton<ITreasuryPriceProvider, TreasuryPriceService>();
 
         // Firestore Persistence (Named Database via ADC)
-        services.AddSingleton<FirestoreDbFactory>();
         services.AddSingleton<IPortfolioRepository, FirestorePortfolioRepository>();
         services.AddSingleton<ISharedMarketRepository, FirestoreSharedMarketRepository>();
 
