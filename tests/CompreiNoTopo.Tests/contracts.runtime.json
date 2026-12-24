@@ -45,6 +45,7 @@
     "GET /api/v1/oauth/authorize": "no-policy",
     "GET /api/v1/portfolio": "AllowlistedInvestor",
     "GET /api/v1/portfolio/export": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/fundamentals": "AllowlistedInvestor",
     "GET /api/v1/portfolio/imports/{id}": "AllowlistedInvestor",
     "GET /api/v1/portfolio/income-evidence": "AllowlistedInvestor",
     "GET /api/v1/portfolio/ledger": "AllowlistedInvestor",
@@ -696,6 +697,18 @@
       "get": {
         "tags": [
           "Intelig\u00EAncia"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/fundamentals": {
+      "get": {
+        "tags": [
+          "Carteira"
         ],
         "responses": {
           "200": {

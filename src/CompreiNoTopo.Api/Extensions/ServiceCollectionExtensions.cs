@@ -20,6 +20,15 @@ public static class ServiceCollectionExtensions
         services.AddMemoryCache();
         services.AddHostedService<PortfolioMaintenanceWorker>();
         services.AddSingleton<MarketEnrichment>();
+        services.AddSingleton<OfficialMarketCollector>();
+        services.AddSingleton<BrazilDisclosures>();
+        services.AddSingleton<EdgarDisclosures>();
+        services.AddHttpClient("OfficialDisclosures", client =>
+        {
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
+            client.Timeout = TimeSpan.FromSeconds(45);
+            client.MaxResponseContentBufferSize = 64_000_000;
+        });
         services.AddSingleton<PortfolioFundamentalsWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<PortfolioFundamentalsWorker>());
         services.AddHttpClient("MarketPages", client =>

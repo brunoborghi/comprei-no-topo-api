@@ -37,6 +37,14 @@ public static class PortfolioEndpoints
                 return next(context);
             });
 
+        group.MapGet("/fundamentals", async (HttpContext context, GetPortfolioUseCase useCase,
+            OfficialMarketCollector official, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            var snapshot = await useCase.ExecuteAsync(GetUid(context.User),ct);
+            return Results.Ok(await official.Portfolio(snapshot,ct));
+        }));
+
         group.MapGet("/income-evidence", async (HttpContext context, GetPortfolioUseCase useCase, CompreiNoTopo.Application.Abstractions.ITreasuryPriceProvider market, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
