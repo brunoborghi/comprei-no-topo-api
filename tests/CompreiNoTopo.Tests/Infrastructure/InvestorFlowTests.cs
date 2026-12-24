@@ -70,6 +70,15 @@ public class InvestorFlowTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public void NewSessionClosesOnlyItsOwnGap()
+    {
+        FlowHistory history = new() { MissingSessions = ["2025-11-28", "2025-12-01"] };
+        var saved = history.Merge("b3_bdi", [new("2025-12-01", 1, -2, 1, 0)], "first")
+            .Merge("b3_bdi", [], "second");
+        Assert.Equal("2025-11-28", Assert.Single(saved.MissingSessions));
+    }
+
+    [Fact]
     public void BackfillKeepsOfficialRevisionsAndOutageKeepsTimestamp()
     {
         InvestorFlowPoint p = new("2025-12-01", 1, -2, 1, 0);

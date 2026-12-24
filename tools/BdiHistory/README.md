@@ -1,6 +1,8 @@
 # Carga histórica do BDI para a janela de 5 anos
 
-Rotina avulsa do projeto comprei-no-topo-api para 1.260 pregões encerrados em 21/12/2026. O serviço web e o agendamento diário continuam independentes. Somente o estágio publish altera o Firestore. Requer permissão para coletar o BDI e acesso ao bucket privado do projeto. Os custos são os de execução, armazenamento e tráfego do Google Cloud.
+Rotina avulsa do projeto comprei-no-topo-api para 1.260 pregões encerrados em 21/12/2026. O serviço web e o agendamento diário continuam independentes. Apenas os estágios publish e coverage alteram o Firestore. Requer permissão para coletar o BDI e acesso ao bucket privado do projeto. Os custos são os de execução, armazenamento e tráfego do Google Cloud.
+
+O estágio publish grava as datas em falta em MissingSessions. Para uma importação já publicada sem esse campo, execute `run_stage coverage "$digest"` antes de verificar. A migração confere o relatório, a importação e os saldos e atualiza somente esse campo. A API reserva uma posição por pregão ausente e remove a lacuna quando chega o dado.
 
 ## Reproduzir no Cloud Build
 

@@ -54,23 +54,31 @@ public sealed partial class DadosDeMercadoService
 
     private static int FlowWidth(string range) => range == "30d" ? 22 : range == "12m" ? 252 : 1260;
 
-    public static InvestorFlowPayload FlowWindow(string source, string range, string collected, List<InvestorFlowPoint> rows)
+    public static InvestorFlowPayload FlowWindow(string source, string range, string collected,
+        List<InvestorFlowPoint> rows, IReadOnlyCollection<string>? missingSessions = null)
     {
         var width = FlowWidth(range);
         var frequency = range == "30d" ? "session" : range == "12m" ? "month" : "year";
-        var dates = rows.Where(p => DateOnly.TryParseExact(p.Date, "yyyy-MM-dd", out _)).GroupBy(p => p.Date).OrderBy(g => g.Key).ToList();
-        var ordered = dates.Where(g => g.Count() == 1).Select(g => g.First()).ToList();
-        List<InvestorFlowPoint> Show(List<InvestorFlowPoint> input) => range == "30d" ? input : AggregateFlow(input, range == "12m" ? 7 : 4);
-        var current = Show(ordered.TakeLast(width).ToList());
-        var complete = ordered.Count == rows.Count && ordered.Count >= width;
-        var prior = complete && ordered.Count >= 2 * width ? Show(ordered.TakeLast(2 * width).Take(width).ToList()) : null;
-        return new(source, range, collected, SumFlow(current), current)
+        var dates = rows.Where(p => DateOnly.TryParseExact(p.Date, "yyyy-MM-dd", out _)).ToLookup(p => p.Date);
+        var daily = dates.Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.First());
+        var latest = daily.Keys.Order(StringComparer.Ordinal).LastOrDefault();
+        // Known gaps consume a calendar slot. Never borrow a balance from an older period.
+        var gaps = (missingSessions ?? []).Where(d => DateOnly.TryParseExact(d, "yyyy-MM-dd", out _));
+        var calendar = dates.Select(g => g.Key).Union(gaps).Where(d => string.CompareOrdinal(d, latest) <= 0)
+            .Order(StringComparer.Ordinal).TakeLast(2 * width).ToList();
+        List<InvestorFlowPoint> Observed(IEnumerable<string> days) =>
+            days.Where(daily.ContainsKey).Select(d => daily[d]).ToList();
+        var current = Observed(calendar.TakeLast(width));
+        var complete = daily.Count == rows.Count && current.Count == width;
+        var prior = complete && calendar.Count == 2 * width ? Observed(calendar.Take(width)) : null;
+        var series = range == "30d" ? current : AggregateFlow(current, range == "12m" ? 7 : 4);
+        return new(source, range, collected, SumFlow(current), series)
         {
             Frequency = frequency,
-            ReferenceDate = ordered.LastOrDefault()?.Date,
-            SessionCount = Math.Min(ordered.Count, width),
+            ReferenceDate = latest,
+            SessionCount = current.Count,
             Complete = complete,
-            PreviousTotalsMn = prior != null ? SumFlow(prior) : null
+            PreviousTotalsMn = prior?.Count == width ? SumFlow(prior) : null
         };
     }
 

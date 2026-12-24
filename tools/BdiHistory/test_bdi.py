@@ -1,7 +1,7 @@
 import unittest
 
 from archive import parse
-from publish import merge
+from publish import merge,missing
 from reconcile import reconcile,net
 
 SAMPLE = """Dados acumulados do início do mês até o dia 29/03/2022
@@ -56,3 +56,9 @@ class TestHistory(unittest.TestCase):
             merge(rows,{'2026-12-21':[0,1,0,-1]})
         with self.assertRaises(ValueError):
             merge(rows+rows,v)
+
+    def test_calendar_keeps_unknown_dates_and_removes_filled_gaps(self):
+        current={'MissingSessions':self.days[:2]}
+        rows=[{'Date':self.days[1]}]
+        report={'gaps':dict.fromkeys(self.days[1:3])}
+        self.assertEqual(missing(current,rows,report),[self.days[0],self.days[2]])

@@ -7,6 +7,7 @@ steps:
     pip install --quiet --disable-pip-version-check --only-binary=:all: -r requirements.txt
     python -m unittest
     case "$$STAGE" in
+      coverage) python -u -c 'import publish; publish.run(coverage_only=True)' ;;
       collect|repair|calendar_b3|supplement|audit|publish|verify|exceptions) python -u "$$STAGE.py" ;;
       *) exit 2 ;;
     esac

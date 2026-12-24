@@ -54,7 +54,12 @@ def summary(rows):
     print('YEARS',dict(Counter(r['Date'][:4] for r in rows)))
 
 
-def run():
+def missing(current,rows,report):
+    recorded=set(current.get('MissingSessions',[])) | set(report['gaps'])
+    return sorted(recorded - {r['Date'] for r in rows})
+
+
+def run(coverage_only=False):
     digest,report=reviewed()
     db=firestore.Client(project=PROJECT)
     daily=db.document(TARGET)
@@ -63,12 +68,17 @@ def run():
     @firestore.transactional
     def commit(tx):
         current=daily.get(transaction=tx).to_dict()
-        exists=run_doc.get(transaction=tx).exists
+        prior=run_doc.get(transaction=tx)
         merged=merge(current['Sessions'],report['points'])
-        if exists:
-            if merged!=current['Sessions']:
+        gaps=missing(current,merged,report)
+        if prior.exists:
+            if merged!=current['Sessions'] or prior.get('Gaps')!=report['gaps']:
                 raise ValueError('Previous run no longer matches')
+            if coverage_only and current.get('MissingSessions')!=gaps:
+                tx.update(daily,{'MissingSessions':gaps})
             return
+        if coverage_only:
+            raise ValueError('Missing original import')
         if len(current['Sessions'])!=report['existing'] or current['Retained']:
             raise ValueError('Re-run audit on fresh Firestore history')
         if len(merged)==len(current['Sessions']):
@@ -79,7 +89,8 @@ def run():
                    'Start':report['calendar'][0],'End':END,
                    'Gaps':report['gaps'],'Conflicts':report['conflicts'],
                    'Added':len(merged)-len(current['Sessions'])})
-        tx.update(daily,{'Sessions':merged,'UpdatedAt':datetime.now(timezone.utc).isoformat()})
+        tx.update(daily,{'Sessions':merged,'MissingSessions':gaps,
+                         'UpdatedAt':datetime.now(timezone.utc).isoformat()})
 
     commit(db.transaction())
     verify(db,digest,report)
@@ -91,6 +102,9 @@ def verify(db,digest,report):
     data=daily.get().to_dict()
     if data['Sessions']!=merge(run['Previous']['Sessions'],report['points']):
         raise ValueError('Readback mismatch')
+    if data.get('MissingSessions')!=missing(run['Previous'],data['Sessions'],report):
+        raise ValueError('Calendar readback mismatch')
+    print('CALENDAR GAPS',len(data['MissingSessions']))
     print('VERIFIED',digest,'added',run['Added'],'retained',data['Retained'])
     summary(data['Sessions'])
 
