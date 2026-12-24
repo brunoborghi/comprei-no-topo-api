@@ -1,0 +1,4 @@
+pypdfium2==5.16.0
+requests==2.32.5
+google-cloud-storage==3.4.1
+google-cloud-firestore==2.21.0

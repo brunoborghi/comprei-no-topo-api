@@ -1,0 +1,21 @@
+steps:
+- name: python:3.12-slim
+  entrypoint: bash
+  args:
+  - -ec
+  - |
+    pip install --quiet --disable-pip-version-check --only-binary=:all: -r requirements.txt
+    python -m unittest
+    case "$$STAGE" in
+      collect|repair|calendar_b3|supplement|audit|publish|verify|exceptions) python -u "$$STAGE.py" ;;
+      *) exit 2 ;;
+    esac
+  env:
+  - BDI_ROOT=${_ROOT}
+  - STAGE=${_MODE}
+  - APPROVED_REPORT=${_REPORT}
+substitutions:
+  _REPORT: ''
+timeout: 2700s
+options:
+  logging: CLOUD_LOGGING_ONLY
