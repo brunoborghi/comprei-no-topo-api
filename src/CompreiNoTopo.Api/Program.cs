@@ -3,6 +3,10 @@ using CompreiNoTopo.Api.Extensions;
 using Microsoft.AspNetCore.HttpOverrides;
 using Scalar.AspNetCore;
 
+// Fail before opening the Cloud Run port if the runtime lacks tzdata or ICU.
+_ = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+_ = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddCompreiNoTopoCore(builder.Configuration);
