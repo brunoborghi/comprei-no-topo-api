@@ -31,8 +31,7 @@ public sealed record ManagementComparison(string Revision, List<ComparableMonth>
             int included = 0, estimated = 0;
             foreach (var (point, key, estimatedOpening) in inputs[total.Input.Month])
             {
-                if (string.Equals(key, "RDB", StringComparison.OrdinalIgnoreCase) ||
-                    key?.StartsWith("RDB-", StringComparison.OrdinalIgnoreCase) == true)
+                if (ManagementScope.Deferred(key))
                 {
                     exclusions["rdb_deferred"] = exclusions.GetValueOrDefault("rdb_deferred") + 1;
                     continue;
