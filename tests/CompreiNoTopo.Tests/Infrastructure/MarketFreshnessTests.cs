@@ -8,6 +8,32 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 public class MarketFreshnessTests
 {
     const string Now = "2026-12-22T13:00:00Z";
+    [Theory]
+    [InlineData("1d", 100d, 0, null, 10d)]
+    [InlineData("1d", 100d, 0, 125d, -12d)]
+    [InlineData("1d", null, 0, null, null)]
+    [InlineData("1d", 0d, 0, null, null)]
+    [InlineData("1d", 100d, -86400, null, null)]
+    [InlineData("1h", 100d, 0, null, null)]
+    public void QuoteUsesPriorDailyCloseOnly(string interval, double? previous, int lastOffset,
+        double? explicitClose, double? expected)
+    {
+        var trade = DateTimeOffset.Parse(Now).ToUnixTimeSeconds();
+        var meta = JsonSerializer.SerializeToElement(new {
+            dataGranularity = interval, regularMarketTime = trade, regularMarketPrice = 110,
+            exchangeTimezoneName = "America/Sao_Paulo", chartPreviousClose = 78,
+            regularMarketPreviousClose = explicitClose, marketState = "CLOSED"
+        });
+        var chart = JsonSerializer.SerializeToElement(new {
+            timestamp = new[] { trade - 345600, trade - 86400, trade + lastOffset },
+            indicators = new { quote = new[] { new { close = new double?[] { 99, previous, 110 } } } }
+        });
+        var stamped = Stamp(new LiveQuoteEntry("XYZ3", 110, null, "BRL", "yahoo", Now), meta, chart);
+        Assert.Equal(expected, stamped.ChangePct);
+        Assert.Equal(expected.HasValue ? explicitClose ?? previous : null, stamped.Clock!.PreviousClose);
+        Assert.False(stamped.Clock.Operational);
+    }
+
     [Fact]
     public void DailyBasisAndSession()
     {

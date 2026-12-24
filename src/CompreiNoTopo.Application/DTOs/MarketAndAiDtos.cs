@@ -15,6 +15,8 @@ public sealed record LiveQuoteEntry(
     string UpdatedAt)
 {
     public MarketClock? Clock {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<double>? Sparkline { get; init; }
 }
 
 public sealed record CandleBar(
