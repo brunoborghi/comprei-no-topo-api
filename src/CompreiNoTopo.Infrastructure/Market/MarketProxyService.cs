@@ -351,30 +351,43 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         return points.Count < 2 ? null : points.Values.TakeLast(5).ToList();
     }
 
-    public async Task<CandleResponsePayload?> GetDailyHistoryAsync(string symbol, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<string,IReadOnlyDictionary<DateOnly,double>>> RestoreDailyClosesAsync(
+        IReadOnlyList<string> symbols, CancellationToken ct)
+    {
+        var saved = new Dictionary<string,IReadOnlyDictionary<DateOnly,double>>();
+        foreach (var symbol in symbols)
+            if (_cache.Get<IReadOnlyDictionary<DateOnly,double>>("twr:stored:" + symbol) is {} previous)
+                saved[symbol] = previous;
+        if (_sharedMarketRepository?.IsConfigured == true && saved.Count < symbols.Count)
+        {
+            var missing = symbols.Where(s => !saved.ContainsKey(s)).ToArray();
+            var restored = await _sharedMarketRepository.ReadDailyBatchAsync(missing,ct);
+            foreach (var (symbol,series) in restored)
+                saved[symbol] = _cache.Set("twr:stored:" + symbol,series,TimeSpan.FromMinutes(5));
+        }
+        return saved;
+    }
+
+    public async Task<IReadOnlyDictionary<DateOnly,double>> GetClosedPricesAsync(
+        string symbol, DateOnly after, DateOnly today, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var key = $"twr:history:{symbol}";
-        var previous = _cache.Get<CandleResponsePayload>(key);
-        if (previous != null && _cache.Get<bool>(key + ":fresh")) return previous;
-        try
-        {
-            var series = await GetCandlesAsync(symbol, "1y", "1d", ct);
-            ct.ThrowIfCancellationRequested();
-            if (series is { Bars.Count: > 0, IsIntraday:false, Interval:"1d" } &&
-                series.ResolvedSymbol == symbol &&
-                series.Currency == (symbol.EndsWith(".SA",StringComparison.Ordinal) ? "BRL" : "USD") &&
-                series.Bars.Any(b => b.Close > 0 && double.IsFinite(b.Close)))
-            {
-                _cache.Set(key, series, TimeSpan.FromDays(7));
-                _cache.Set(key + ":fresh", true, TimeSpan.FromHours(1));
-                return series;
-            }
-        }
-        catch (Exception e) when (!ct.IsCancellationRequested &&
-            e is HttpRequestException or JsonException or InvalidDataException or TimeoutException or OperationCanceledException) { }
-        ct.ThrowIfCancellationRequested();
-        return previous;
+        var key = $"twr:closes:{symbol}:{after:yyyyMMdd}";
+        var previous = _cache.Get<IReadOnlyDictionary<DateOnly,double>>(key);
+        if (previous != null && _cache.Get<DateOnly>(key + ":fresh") == today) return previous;
+        var stored = _cache.Get<IReadOnlyDictionary<DateOnly,double>>("twr:stored:" + symbol);
+        var result = await Application.UseCases.Portfolio.DailyCloseHistory.ReadAsync(
+            this, _sharedMarketRepository, symbol, after, today, ct, stored);
+        if (result.Count == 0) return previous ?? result;
+        var merged = previous == null ? new Dictionary<DateOnly,double>() : new Dictionary<DateOnly,double>(previous);
+        foreach (var (day,price) in result) merged.TryAdd(day,price);
+        _cache.Set(key, merged, TimeSpan.FromDays(7));
+        var local = stored == null ? new Dictionary<DateOnly,double>() : new Dictionary<DateOnly,double>(stored);
+        foreach (var (day,price) in merged) local.TryAdd(day,price);
+        _cache.Set("twr:stored:" + symbol,local,TimeSpan.FromMinutes(5));
+        if (!ct.IsCancellationRequested)
+            _cache.Set(key + ":fresh", today, TimeSpan.FromMinutes(30));
+        return merged;
     }
 
     public async Task<CandleResponsePayload?> GetCandlesAsync(

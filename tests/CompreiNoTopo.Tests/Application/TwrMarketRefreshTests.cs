@@ -17,6 +17,11 @@ public sealed class TwrMarketRefreshTests
     private sealed class Quotes : ILiveQuoteProvider
     {
         public int Calls;
+        public Dictionary<string,IReadOnlyDictionary<DateOnly,double>> Saved { get; } = [];
+        public Task<IReadOnlyDictionary<string,IReadOnlyDictionary<DateOnly,double>>> RestoreDailyClosesAsync(
+            IReadOnlyList<string> symbols, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string,IReadOnlyDictionary<DateOnly,double>>>(
+                symbols.Where(Saved.ContainsKey).ToDictionary(x => x, x => Saved[x]));
         public Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct)
             => throw new NotSupportedException();
 
@@ -63,6 +68,37 @@ public sealed class TwrMarketRefreshTests
         Assert.Equal(2,result.DailyBrlPrices!.Count);
         Assert.Equal(10m,result.DailyBrlPrices[("PETR4",new DateOnly(2026,1,5))]);
         Assert.Equal(42m,result.DailyBrlPrices[("PETR4",new DateOnly(2026,1,7))]);
+    }
+
+    [Fact]
+    public async Task NewerUnrelatedObservationDoesNotHideEarlierSymbolCutoff()
+    {
+        var prices = new Dictionary<(string,DateOnly),decimal>
+        {
+            [("PETR4",new(2026,1,5))] = 10,
+            [("VALE3",new(2026,1,7))] = 123
+        };
+        var provider = new Quotes();
+        var result = await TwrMarketRefresh.ExtendAsync(new(DailyBrlPrices:prices),
+            [Row,Row with {Ticker="VALE3"}],provider,default,new Clock());
+        Assert.Equal(1,provider.Calls);
+        Assert.Equal(42m,result.DailyBrlPrices![("PETR4",new DateOnly(2026,1,7))]);
+        Assert.Equal(123m,result.DailyBrlPrices[("VALE3",new DateOnly(2026,1,7))]);
+    }
+
+    [Fact]
+    public async Task EverySavedObservationSurvivesExternalRequestLimit()
+    {
+        var provider = new Quotes();
+        var rows = Enumerable.Range(0,150).Select(i => Row with { Ticker = $"X{i:D3}3" }).ToArray();
+        var prior = new DateOnly(2026,1,6);
+        foreach (var row in rows)
+            provider.Saved[row.Ticker + ".SA"] = new Dictionary<DateOnly,double>{ [prior] = 87 };
+        var result = await TwrMarketRefresh.ExtendAsync(new(DailyBrlPrices:
+            new Dictionary<(string,DateOnly),decimal>{ [("PETR4",new(2026,1,5))] = 10 }),
+            rows,provider,default,new Clock());
+        Assert.Equal(128,provider.Calls);
+        Assert.All(rows, row => Assert.Equal(87m,result.DailyBrlPrices![(row.Ticker!,prior)]));
     }
 
     [Fact]

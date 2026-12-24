@@ -52,3 +52,9 @@ A partir da reconciliação com esta versão, consultar consolidatedSummary.retu
 Cada competência em months fornece returnPct, linkedPct, quality, linkedQuality, provisional, instruments, deferredRdb, estimates e blockers. Os campos commonPortfolioPct e commonCdiPct só são comparáveis na mesma janela. Usar a identificação “Integral estimada sem RDB” para a série completa estimada. Mostrar uso de custo e de pagamentos conhecidos. Não usar para apuração fiscal. A série parcial da raiz e o percentual observado continuam independentes.
 
 Antes e depois do deploy, verificar os cinco hashes, o volume financeiro somente leitura, o modo recover e a escala a zero. Após reconciliação, conferir os meses consecutivos, a composição sem RDB, o encadeamento, a estabilidade por revisão, os movimentos preservados e a projeção no Firestore. A validação do cenário no emulador não substitui o teste na conta autorizada.
+
+## Curva patrimonial e comparação
+
+Após a reconciliação, verificar monthlyHistory por competência. O fechamento observado tem prioridade. Havendo capital e saldo diário válido na mesma revisão, dailyTwr.months[].closingBalanceBrl supre a lacuna. Os valores são gerenciais e podem incluir preços estimados. O IPCA mensal vem de HistoricalMonthlyIpcaPct e exclui as competências parciais.
+
+Na reprodução local da revisão 9, o teste preservou maio de 2020, recuperou 81 saldos e manteve TWR e Dietz em 82 meses com a mesma base. Suíte .NET com 326 aprovações. Após o deploy, verificar a leitura persistida dos 82 pontos e investigar o KPI parcial separado do saldo gerencial.

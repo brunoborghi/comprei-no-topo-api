@@ -1,4 +1,6 @@
 using Google.Cloud.Firestore;
+using Microsoft.Extensions.Logging;
+using System.Globalization;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.Services;
@@ -7,7 +9,8 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) : ISharedMarketRepository
+public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory,
+    ILogger<FirestoreSharedMarketRepository>? logger = null) : ISharedMarketRepository
 {
     public bool IsConfigured => factory.IsConfigured;
 
@@ -22,6 +25,88 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
 
     private CollectionReference MonthlyClosesCollection(FirestoreDb db) =>
         db.Collection("market").Document("shared").Collection("monthlyCloses");
+
+    private static DocumentReference DailyDocument(FirestoreDb db, string symbol) =>
+        db.Collection("market").Document("shared").Collection("dailyCloses")
+            .Document(symbol);
+
+    private static string NativeCurrency(string symbol) => symbol.EndsWith(".SA",StringComparison.Ordinal) ? "BRL" : "USD";
+
+    private static bool MatchesSymbol(DocumentSnapshot doc, string symbol) =>
+        doc.TryGetValue<string>("symbol", out var saved) && saved == symbol &&
+        doc.TryGetValue<string>("currency", out var currency) && currency == NativeCurrency(symbol);
+
+    private static Dictionary<DateOnly,double> DecodeCloses(DocumentSnapshot doc)
+    {
+        var result = new Dictionary<DateOnly,double>();
+        if (!doc.ToDictionary().TryGetValue("closes",out var raw) || raw is not Dictionary<string,object> map)
+            return result;
+        foreach (var (key,value) in map)
+        {
+            var price = value switch { double d => d, long n => n, _ => 0d };
+            if (price > 0 && price < (double)decimal.MaxValue &&
+                DateOnly.TryParseExact(key,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day))
+                result[day] = price;
+        }
+        return result;
+    }
+
+    public async Task<IReadOnlyDictionary<string,IReadOnlyDictionary<DateOnly,double>>> ReadDailyBatchAsync(
+        IReadOnlyList<string> symbols, CancellationToken ct)
+    {
+        var result = new Dictionary<string,IReadOnlyDictionary<DateOnly,double>>();
+        if (IsConfigured)
+        {
+            var db = factory.GetRequiredDb();
+            foreach (var batch in symbols.Chunk(100))
+            {
+                try
+                {
+                    var docs = await db.GetAllSnapshotsAsync(batch.Select(s => DailyDocument(db,s)),ct);
+                    foreach (var doc in docs)
+                        result[doc.Id] = doc.Exists && MatchesSymbol(doc,doc.Id)
+                            ? DecodeCloses(doc) : new Dictionary<DateOnly,double>();
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested)
+                {
+                    logger?.LogWarning("Daily close batch unavailable ({FailureType}). Continuing with other batches.",
+                        error.GetType().Name);
+                }
+            }
+        }
+        return result;
+    }
+
+    public async Task<IReadOnlyDictionary<DateOnly,double>> ReadDailyClosesAsync(string symbol, CancellationToken ct)
+        => (await ReadDailyBatchAsync([symbol],ct)).GetValueOrDefault(symbol) ?? new Dictionary<DateOnly,double>();
+
+    public async Task AppendDailyClosesAsync(string symbol, IReadOnlyDictionary<DateOnly,double> closes, CancellationToken ct)
+    {
+        if (!IsConfigured || closes.Count == 0) return;
+        try
+        {
+            var db = factory.GetRequiredDb();
+            var doc = DailyDocument(db,symbol);
+            var today = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3)).DateTime);
+            await db.RunTransactionAsync(async tx =>
+            {
+                var snapshot = await tx.GetSnapshotAsync(doc,ct);
+                if (snapshot.Exists && (!MatchesSymbol(snapshot,symbol) || snapshot.ContainsField("revision"))) return;
+                var saved = snapshot.Exists ? DecodeCloses(snapshot) : new Dictionary<DateOnly,double>();
+                var missing = closes.Where(p => p.Key < today && p.Value > 0 && p.Value < (double)decimal.MaxValue &&
+                        !saved.ContainsKey(p.Key))
+                    .ToDictionary(p => p.Key.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),p => p.Value);
+                if (missing.Count == 0) return;
+                tx.Set(doc,new { symbol, currency = NativeCurrency(symbol), source = "yahoo", closes = missing,
+                    updatedAt = FieldValue.ServerTimestamp },SetOptions.MergeAll);
+            }, cancellationToken:ct);
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested)
+        {
+            logger?.LogWarning("Daily close persistence failed ({FailureType}). In-memory observations may be lost on restart.",
+                error.GetType().Name);
+        }
+    }
 
     public async Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(
         string ticker,

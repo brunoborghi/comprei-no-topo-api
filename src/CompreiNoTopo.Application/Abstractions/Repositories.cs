@@ -73,8 +73,13 @@ public interface ITreasuryPriceProvider
 
 public interface ILiveQuoteProvider
 {
-    Task<CandleResponsePayload?> GetDailyHistoryAsync(string symbol, CancellationToken ct)
-        => GetCandlesAsync(symbol, "1y", "1d", ct);
+    Task<IReadOnlyDictionary<string,IReadOnlyDictionary<DateOnly,double>>> RestoreDailyClosesAsync(
+        IReadOnlyList<string> symbols, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string,IReadOnlyDictionary<DateOnly,double>>>(
+            new Dictionary<string,IReadOnlyDictionary<DateOnly,double>>());
+    Task<IReadOnlyDictionary<DateOnly,double>> GetClosedPricesAsync(string symbol, DateOnly after,
+        DateOnly today, CancellationToken ct) =>
+        DailyCloseHistory.ReadAsync(this, null, symbol, after, today, ct);
     Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct)
         => Task.FromResult<CandleResponsePayload?>(null);
     Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct);
@@ -92,6 +97,17 @@ public interface ILiveQuoteProvider
 
 public interface ISharedMarketRepository
 {
+    async Task<IReadOnlyDictionary<string,IReadOnlyDictionary<DateOnly,double>>> ReadDailyBatchAsync(
+        IReadOnlyList<string> symbols, CancellationToken ct)
+    {
+        var saved = new Dictionary<string,IReadOnlyDictionary<DateOnly,double>>();
+        foreach (var symbol in symbols) saved[symbol] = await ReadDailyClosesAsync(symbol,ct);
+        return saved;
+    }
+    Task<IReadOnlyDictionary<DateOnly,double>> ReadDailyClosesAsync(string symbol, CancellationToken ct)
+        => Task.FromResult<IReadOnlyDictionary<DateOnly,double>>(new Dictionary<DateOnly,double>());
+    Task AppendDailyClosesAsync(string symbol, IReadOnlyDictionary<DateOnly,double> closes, CancellationToken ct)
+        => Task.CompletedTask;
     Task PublishOfficialEventsAsync(string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,
         CorporateEventsCacheWriteMeta? meta,CancellationToken ct) =>
         SaveCachedCorporateEventsAsync(ticker,events,ct,meta);
