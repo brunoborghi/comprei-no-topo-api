@@ -43,7 +43,7 @@ public static class AdminEndpoints
                     try { bytes = Convert.FromBase64String(body.ContentBase64); }
                     catch { return Results.BadRequest(new { error = "Conteúdo Base64 inválido." }); }
                 }
-                (ok, err, result) = ddm.IngestPayload(body.FileName ?? "dump.jsonl", body.DatasetType, bytes, body.Lines);
+                (ok, err, result) = await ddm.IngestPayloadAsync(body.FileName ?? "dump.jsonl", body.DatasetType, bytes, body.Lines, ct);
             }
             else
             {
@@ -54,7 +54,7 @@ public static class AdminEndpoints
                 await req.Body.CopyToAsync(ms, ct);
                 var fileName = req.Headers["X-File-Name"].FirstOrDefault() ?? "dump.jsonl.zip";
                 var datasetType = req.Headers["X-Dataset-Type"].FirstOrDefault();
-                (ok, err, result) = ddm.IngestPayload(fileName, datasetType, ms.ToArray(), null);
+                (ok, err, result) = await ddm.IngestPayloadAsync(fileName, datasetType, ms.ToArray(), null, ct);
             }
 
             if (!ok) return Results.BadRequest(new { error = err });
@@ -131,19 +131,26 @@ public static class AdminEndpoints
                     adminEmail,
                     now), ct);
 
-                await sharedRepo.SaveSnapshotAsync(new SharedMarketSnapshot(
-                    "investor_flow",
-                    flowTask.Result.Source,
-                    new Dictionary<string, object?>
-                    {
-                        ["foreignMn"] = flowTask.Result.TotalsMn.ForeignMn,
-                        ["institutionalMn"] = flowTask.Result.TotalsMn.InstitutionalMn,
-                        ["individualMn"] = flowTask.Result.TotalsMn.IndividualMn,
-                        ["pointsCount"] = flowTask.Result.Series.Count
-                    },
-                    flowTask.Result.Series.Count,
-                    adminEmail,
-                    now), ct);
+                if (flowTask.Result is { Series.Count: > 0 } flow)
+                {
+                    await sharedRepo.SaveSnapshotAsync(new SharedMarketSnapshot(
+                        "investor_flow",
+                        flow.Source,
+                        new Dictionary<string, object?>
+                        {
+                            ["foreignMn"] = flow.TotalsMn.ForeignMn,
+                            ["institutionalMn"] = flow.TotalsMn.InstitutionalMn,
+                            ["individualMn"] = flow.TotalsMn.IndividualMn,
+                            ["othersMn"] = flow.TotalsMn.OthersMn,
+                            ["pointsCount"] = flow.Series.Count,
+                            ["sessionCount"] = flow.SessionCount,
+                            ["referenceDate"] = flow.ReferenceDate,
+                            ["retained"] = flow.Retained
+                        },
+                        flow.Series.Count,
+                        adminEmail,
+                        flow.UpdatedAt), ct);
+                }
                 persisted = true;
             }
 
@@ -282,6 +289,29 @@ public static class AdminEndpoints
                 return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         });
+
+        app.MapPost("/api/v1/admin/market/sync-investor-flow", async (HttpContext context,
+            IAuthorizationService auth, DadosDeMercadoService ddm, IConfiguration config,
+            ILogger<DadosDeMercadoService> logger, CancellationToken ct) =>
+        {
+            if (!await IsAuthorizedForSyncAsync(context, auth)) return Results.Unauthorized();
+            if (config.GetValue<bool>("Market:PauseOfficialPublication"))
+                return Results.Json(new { synced = false, reason = "publication_paused" }, statusCode: 503);
+            try
+            {
+                var history = await ddm.SyncInvestorFlowAsync(ct);
+                var synced = !history.Retained && DateOnly.TryParseExact(history.Latest, "yyyy-MM-dd", out var day)
+                    && day >= DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-7);
+                return Results.Json(new { synced, history.Latest, count = history.Sessions.Count,
+                    source = history.Sessions.LastOrDefault()?.Source, history.UpdatedAt, history.Retained },
+                    statusCode: synced ? 200 : 503);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Sincronização de fluxo B3 indisponível.");
+                return Results.Json(new { synced = false, reason = "flow_unavailable" }, statusCode: 503);
+            }
+        }).RequireRateLimiting("api").WithTags("Administração");
 
         app.MapPost("/api/v1/admin/market/sync-fundamentals", async (HttpContext context,
             IAuthorizationService auth, PortfolioFundamentalsWorker worker, CancellationToken ct) =>

@@ -57,6 +57,7 @@ jobs:
           source: .
           flags: '--allow-unauthenticated'
           env_vars: |
+            Market__BdiEnabled=${{ vars.BDI_ENABLED || 'true' }}
             FIREBASE_PROJECT_ID=${{ vars.FIREBASE_PROJECT_ID || 'manifest-camera-vlhpf' }}
             FIRESTORE_PROJECT_ID=${{ vars.FIRESTORE_PROJECT_ID || 'comprei-no-topo-api' }}
             FIRESTORE_DATABASE_ID=${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
@@ -69,6 +70,7 @@ jobs:
           secrets: |
             OAUTH_JWT_SECRET=OAUTH_JWT_SECRET:latest
             BRAPI_TOKEN=BRAPI_TOKEN:latest
+            ${{ vars.DADOSDEMERCADO_SECRET && format('DADOSDEMERCADO_API_TOKEN={0}:latest', vars.DADOSDEMERCADO_SECRET) || '' }}
             GEMINI_API_KEY=GEMINI_API_KEY:latest
             MARKET_SYNC_SECRET=MARKET_SYNC_SECRET:latest
 

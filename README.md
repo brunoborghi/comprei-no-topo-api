@@ -129,7 +129,17 @@ printf '%s' "<seu-brapi-token>"      | gcloud secrets create BRAPI_TOKEN --data-
 printf '%s' "<sua-gemini-api-key>"   | gcloud secrets create GEMINI_API_KEY --data-file=-
 ```
 
-> **Opcional (`DADOSDEMERCADO_TOKEN`)**: se utilizar a API paga do Dados de Mercado, crie o secret `DADOSDEMERCADO_TOKEN` no Secret Manager e adicione `DADOSDEMERCADO_TOKEN=DADOSDEMERCADO_TOKEN:latest` em `secrets:` no workflow.
+> **Opcional**. Para usar o Dados de Mercado, indique em `vars.DADOSDEMERCADO_SECRET` o nome do segredo no Secret Manager. O deploy o vincula à variável `DADOSDEMERCADO_API_TOKEN`. O BDI funciona sem essa chave.
+
+### Fluxo de investidores da B3
+
+O deploy deste projeto habilita a coleta autorizada do [Boletim Diário da B3](https://arquivos.b3.com.br/bdi/tabelas). Em outros ambientes, habilite `Market__BdiEnabled=true` somente com autorização da B3. Para desligar no Cloud Run, defina a variável de repositório `BDI_ENABLED=false` e publique novamente. `DISABLED_MARKET_ADAPTERS=flow` pausa a coleta de todas as fontes de fluxo e mantém a leitura do histórico.
+
+- `sync-investor-flow.yml` dispara após deploy bem-sucedido da main, às 21h35 de segunda a sexta e às 7h35 de terça a sábado (Brasília), além da execução manual. Requer o secret de Actions `MARKET_SYNC_SECRET` correspondente ao do Cloud Run. A chamada é `POST /api/v1/admin/market/sync-investor-flow` com `X-Sync-Secret` ou JWT de administrador.
+- A tabela `SharesInvesVolum` informa compras e vendas acumuladas no mês em milhares de reais. A data efetiva vem do texto da tabela, geralmente dois dias úteis antes do boletim. O saldo de cada pregão é a diferença dos saldos acumulados consecutivos dividida por mil. O primeiro pregão do mês parte de zero. Sem a base anterior, o dia é omitido. O campo `othersMn` inclui instituições financeiras e outros.
+- O documento `market/shared/investorFlow/daily` mantém até 2.520 pregões por transação no Firestore da API, com origem por data. O BDI tem prioridade sobre a API opcional e o arquivo histórico. A rota de leitura não dispara a coleta do BDI. O cache de leitura dura cinco minutos por instância.
+- O BDI fornece uma janela curta. Para completar períodos antigos, importe pelo painel administrativo o arquivo `investor-flow-5y` em JSONL ou JSONL.zip com saldos diários em R$ milhões (`date`, `foreign`, `institutional`, `individual`, `others`). Valem também os nomes documentados pelo Dados de Mercado. As janelas de 22, 252 e 1.260 pregões permanecem parciais até atingirem a cobertura necessária.
+- Confira `latest`, `count`, `source` e `synced` na sincronização. HTTP 503 indica indisponibilidade, pausa ou série defasada. A consulta autenticada `GET /api/market/investor-flow?range=30d` retorna `referenceDate` para o último pregão e `updatedAt` para a atualização. Uma falha conserva a série anterior com `retained=true`.
 
 ### 3. Configurar Secrets e Variables no GitHub (`brunoborghi/comprei-no-topo-api`)
 

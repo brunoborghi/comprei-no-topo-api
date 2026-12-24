@@ -52,9 +52,11 @@ public sealed partial class DadosDeMercadoService
         return new(source, frequency, day, collected, age < 0 ? "invalid" : age > (frequency == "monthly" ? 45 : 5) ? "stale" : "observed", Revision: revision);
     }
 
+    private static int FlowWidth(string range) => range == "30d" ? 22 : range == "12m" ? 252 : 1260;
+
     public static InvestorFlowPayload FlowWindow(string source, string range, string collected, List<InvestorFlowPoint> rows)
     {
-        var width = range == "30d" ? 22 : range == "12m" ? 252 : 1260;
+        var width = FlowWidth(range);
         var frequency = range == "30d" ? "session" : range == "12m" ? "month" : "year";
         var dates = rows.Where(p => DateOnly.TryParseExact(p.Date, "yyyy-MM-dd", out _)).GroupBy(p => p.Date).OrderBy(g => g.Key).ToList();
         var ordered = dates.Where(g => g.Count() == 1).Select(g => g.First()).ToList();
@@ -65,6 +67,8 @@ public sealed partial class DadosDeMercadoService
         return new(source, range, collected, SumFlow(current), current)
         {
             Frequency = frequency,
+            ReferenceDate = ordered.LastOrDefault()?.Date,
+            SessionCount = Math.Min(ordered.Count, width),
             Complete = complete,
             PreviousTotalsMn = prior != null ? SumFlow(prior) : null
         };
