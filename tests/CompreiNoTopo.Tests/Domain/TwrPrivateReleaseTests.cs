@@ -15,19 +15,74 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     private static readonly PortfolioTransaction Row = new("doc","A","2024-01-01","Negociação","Compra","RDB-X",
         "Renda Fixa",100,1,100,0,"Confirmado","",YieldCurve:new("pct_cdi",100),ExternalId:"inv10:1");
 
-    private string Write(string day="2024-01-02", bool duplicate=false, string symbol="RDB-X")
+    private string Write(string day="2024-01-02", bool duplicate=false, string symbol="RDB-X",
+        PortfolioTransaction[]? rows=null, object? conversions=null)
     {
         var p = new { id="1",day,symbol,netBrl=1 };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
             owner="A", from="2024-01-01", through="2024-01-02",
-            transactionDigest=TwrPrivateRelease.Digest([Row]),
+            transactionDigest=TwrPrivateRelease.Digest(rows ?? [Row]),
+            conversions,
             balances=new[] {new { symbol="RDB-X", day="2024-01-02", balance=105 }},
             payments=duplicate ? new[]{p,p} : new[]{p}
+        },new JsonSerializerOptions
+        {
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
         });
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
         File.WriteAllBytes(Path.Combine(dir.FullName,hash+".json"),bytes);
         return hash;
+    }
+
+    private static readonly PortfolioTransaction Sale = Row with
+    {
+        Id="sale",ExternalId="inv10:2",Type="Venda",Ticker="OLD",AssetClass="Ações",YieldCurve=null
+    };
+    private static readonly PortfolioTransaction Purchase = Sale with
+    {
+        Id="purchase",ExternalId="inv10:3",Type="Compra",Ticker="NEW"
+    };
+    private static object Pair(string sale="inv10:2",string purchase="inv10:3") =>
+        new { saleExternalId=sale, purchaseExternalId=purchase, day="2024-01-01", totalBrl=100m };
+
+    [Fact]
+    public void ConversionProjectionIsOptionalBoundToDigestAndNeverMutatesLedger()
+    {
+        PortfolioTransaction[] rows = [Row,Sale,Purchase];
+        var legacy = TwrPrivateRelease.Load(dir.FullName,Write(rows:rows));
+        Assert.Null(legacy.Apply(rows,new()).InvestorConversions);
+        var release = TwrPrivateRelease.Load(dir.FullName,Write(rows:rows,conversions:new[]{Pair()}));
+        var context = release.Apply(rows,new());
+        var projection = Assert.IsType<TwrConversionProjection>(context.InvestorConversions);
+        Assert.Equal(new[]{Row,Sale with { Group="Conversão" },Purchase with { Group="Conversão" }},
+            projection.Project(rows));
+        Assert.All(rows,r=>Assert.Equal("Negociação",r.Group));
+        Assert.Null(release.Apply([Row with { TotalBrl=101 },Sale,Purchase],context).InvestorConversions);
+        Assert.Null(release.Apply([Row with { OwnerId="other" },Sale,Purchase],context).InvestorConversions);
+        PortfolioTransaction[] subset = [Row,Purchase];
+        Assert.Same(subset,projection.Project(subset));
+    }
+
+    [Fact]
+    public void InvalidPairCannotChangeCashFlowsEvenWithMatchingDigest()
+    {
+        foreach (var invalid in new[]
+        {
+            Sale with { Type="Compra" }, Sale with { Ticker="new" }, Sale with { FeesBrl=1 },
+            Sale with { Date="2024-01-02" }, Sale with { Quantity=0 }, Sale with { TotalBrl=99.98 },
+            Sale with { Status="Cancelado" }, Sale with { ExternalId="inv10:4" }, Sale with { Currency="USD" }
+        })
+        {
+            PortfolioTransaction[] rows = [Row,invalid,Purchase];
+            var release = TwrPrivateRelease.Load(dir.FullName,Write(rows:rows,conversions:new[]{Pair()}));
+            var context = release.Apply(rows,new());
+            Assert.Null(context.InvestorConversions);
+            Assert.NotNull(context.InvestorPayments);
+        }
+        foreach (var malformed in new[]{new[]{Pair(),Pair()},new[]{Pair("inv10:3")},new[]{Pair("unknown")}})
+            Assert.Throws<InvalidDataException>(() =>
+                TwrPrivateRelease.Load(dir.FullName,Write(conversions:malformed)));
     }
 
     [Fact]

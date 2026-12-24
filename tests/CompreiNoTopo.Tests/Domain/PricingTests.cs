@@ -23,6 +23,20 @@ public class PricingTests
             new Dictionary<string, PortfolioAsset> { { tx.Ticker!, old } }, ctx ?? Market));
 
     [Fact]
+    public void EstimatedCurveTailPreservesValueButDoesNotFillInternalGaps()
+    {
+        var tx = Buy("RDB1");
+        var rates = new Dictionary<DateOnly,double> { [new(2025,4,30)] = 0.1 };
+        var market = Market with { HistoricalDailyCdiPct = rates };
+        var estimated = Price(tx, ctx: market);
+        Assert.Equal("2025-04-30",estimated.Pricing!.EstimatedAfter);
+        Assert.True(estimated.Pricing.ValueBrl >= 1001);
+        Assert.Null(Price(tx, ctx: market with { AsOfDate = new(2025,5,9) }).Pricing!.ValueBrl);
+        rates[new(2025,5,5)] = 0.1;
+        Assert.Null(Price(tx, ctx: market with { AsOfDate = new(2025,5,5) }).Pricing!.ValueBrl);
+    }
+
+    [Fact]
     public void ContractCalendarFlowsAndGap()
     {
         var tx = Buy("CDB1");

@@ -8,6 +8,8 @@ public sealed record DailyTwrMonth(string Month, decimal? ReturnPct, decimal? Li
 {
     public string Quality => ReturnPct.HasValue ? "estimated" : "unavailable";
     public decimal? DietzLinkedPct { get; init; }
+    public DateOnly[] MissingCdiDates { get; init; } = [];
+    public PaymentComparison? PaymentComparison { get; init; }
 }
 
 public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
@@ -15,6 +17,10 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
     public string Method => "daily_twr";
     public string Scope => "portfolio_including_rdb";
     public bool ManagementOnly => true;
+    public DateOnly? LastQuoteDate { get; init; }
+    public DateOnly? LastPtaxDate { get; init; }
+    public DateOnly? LastCdiDate { get; init; }
+    public DateOnly? ReferencePaymentsThrough { get; init; }
 
     private sealed class Holding
     {
@@ -32,7 +38,10 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 CultureInfo.InvariantCulture,DateTimeStyles.None,out var when) || when > end)) return null;
         investorBalances ??= market.InvestorRdbBalances;
         var reference = market.InvestorPayments?.OwnerId == rows[0].OwnerId ? market.InvestorPayments : null;
+        var book = income;
         if (reference != null) income = reference.Select(rows[0].OwnerId,income);
+        var comparisons = reference?.Compare(book,end);
+        rows = market.InvestorConversions?.Project(rows) ?? rows;
         var inv = CultureInfo.InvariantCulture;
         var trades = rows.ToLookup(t => DateOnly.ParseExact(t.Date, "yyyy-MM-dd", inv));
         var payments = income.Entries.Where(e => e.Status == "Pago").GroupBy(e => e.Id).ToArray();
@@ -44,6 +53,9 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
         var positions = new Dictionary<string,Holding>();
         var months = new List<DailyTwrMonth>();
         var first = trades.Min(g => g.Key);
+        DateOnly? quoteDate = null, fxDate = null;
+        var cdiDate = market.HistoricalDailyCdiPct?.Where(p => p.Key <= end && double.IsFinite(p.Value))
+            .Max(p => (DateOnly?)p.Key);
         decimal previous = 0;
         decimal? linked = 1;
         decimal? dietzLinked = 1;
@@ -56,6 +68,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             if (reference != null && start <= reference.Through && through >= reference.From)
                 estimates["investidor10_payments"] = 1;
             var blockers = new Dictionary<string,int>();
+            var missingDates = new SortedSet<DateOnly>();
             void Flag(string key) => estimates[key] = estimates.GetValueOrDefault(key) + 1;
             void Block(string key)
             {
@@ -113,6 +126,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         { Block("missing_fx"); continue; }
                         amount = decimal.Round(amount * fx.Rate,2,MidpointRounding.AwayFromZero);
                         Flag("ptax");
+                        if (fxDate == null || fx.Day > fxDate) fxDate = fx.Day;
                     }
                     else if (t.Currency is not ("BRL" or "USD")) { Block("unsupported_currency"); continue; }
                     var fee = Math.Abs((decimal)t.FeesBrl);
@@ -161,8 +175,22 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                             investorBalances.TryGetValue((rows[0].OwnerId,key,day),out declared);
                         if (!snapshot && h.Value == 0 && h.Buy == 0 && h.Sell == 0) continue;
                         double rate = 0;
-                        if (market.HistoricalDailyCdiPct?.TryGetValue(day,out rate) != true &&
-                            h.Value > 0 && FixedIncomeYieldEngine.IsBusinessDay(day)) Flag("missing_cdi");
+                        if (market.HistoricalDailyCdiPct?.TryGetValue(day,out rate) != true || !double.IsFinite(rate))
+                        {
+                            rate = 0;
+                            if (h.Value > 0 && FixedIncomeYieldEngine.IsBusinessDay(day))
+                            {
+                                missingDates.Add(day);
+                                Flag("missing_cdi");
+                                // Only bridge a short publication delay in the management series.
+                                if (!snapshot && cdiDate is {} published &&
+                                    day.DayNumber - published.DayNumber is > 0 and <= 7)
+                                {
+                                    rate = market.HistoricalDailyCdiPct![published];
+                                    Flag("carried_cdi");
+                                }
+                            }
+                        }
                         h.Value = RdbDaily.Close(h.Value,h.Buy,h.Sell,(decimal)rate,h.Rate,out var excess);
                         if (snapshot)
                         {
@@ -178,6 +206,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     {
                         h.Value = h.Units * price;
                         h.LastPrice = day;
+                        quoteDate = day;
                     }
                     else
                     {
@@ -207,8 +236,11 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             decimal? dietz = invalid || opening+weighted <= 0 ? null : (previous-opening-flow+receipts)*100/(opening+weighted);
             dietzLinked *= 1 + dietz/100;
             months.Add(new(start.ToString("yyyy-MM",inv), invalid || !exposed ? null : (factor-1)*100, (linked-1)*100,
-                dietz, through < last, estimates, blockers) { DietzLinkedPct = (dietzLinked-1)*100 });
+                dietz, through < last, estimates, blockers) {
+                    DietzLinkedPct = (dietzLinked-1)*100, MissingCdiDates = missingDates.ToArray(),
+                    PaymentComparison = comparisons?.GetValueOrDefault(start.ToString("yyyy-MM",inv)) });
         }
-        return new(source,months);
+        return new(source,months) { LastQuoteDate = quoteDate, LastPtaxDate = fxDate,
+            LastCdiDate = cdiDate, ReferencePaymentsThrough = reference?.Through };
     }
 }

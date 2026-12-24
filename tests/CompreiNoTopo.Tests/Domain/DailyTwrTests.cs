@@ -115,6 +115,24 @@ public class DailyTwrTests
     }
 
     [Fact]
+    public void CountsPublicationDaysSeparatelyAndBridgesOnlyRecentTail()
+    {
+        var trade = Buy with {Ticker="RDB-X",AssetClass="Renda Fixa",YieldCurve=new("pct_cdi",100)};
+        var market = Market with { HistoricalDailyCdiPct=new Dictionary<DateOnly,double>{
+            [End.AddDays(-1)]=1,[End.AddDays(11)]=9 } };
+        var series = DailyTwr.Build([trade,trade with {Id="2",Ticker="RDB-Y",ExternalId="inv10:2"}],
+            End.AddDays(7),market,Empty)!;
+        var month = series.Months.Last();
+        Assert.Equal(End.AddDays(-1),series.LastCdiDate);
+        Assert.Null(series.LastQuoteDate);
+        Assert.Equal(6,month.MissingCdiDates.Length);
+        Assert.Equal(12,month.Estimates["missing_cdi"]);
+        Assert.Equal(10,month.Estimates["carried_cdi"]);
+        Assert.Equal(5.10100501m,month.ReturnPct!.Value,8);
+        Assert.Equal(End,DailyTwr.Build([Buy],End,Market,Empty)!.LastQuoteDate);
+    }
+
+    [Fact]
     public void SnapshotIsScopedByOwnerDateAndInstrument()
     {
         var trade = Buy with {Ticker="RDB-X",AssetClass="Renda Fixa",YieldCurve=new("pct_cdi",120)};
