@@ -32,6 +32,22 @@ public class TwrPaymentsTests
     }
 
     [Fact]
+    public void ComparesOnlyCoveredPaidCashBySymbolDayWithoutAddingItTwice()
+    {
+        var book = Book with { Entries = [..Book.Entries,
+            Paid("a","2024-02-05",10), Paid("b","2024-02-06",3)] };
+        var reference = Reference with { Entries = [..Reference.Entries,
+            Paid("a","2024-02-05",4),Paid("b","2024-02-05",6),Paid("c","2024-02-07",3)] };
+        var trade = new PortfolioTransaction("1","owner","2024-02-01","Negociação","Compra","A","FIIs",
+            10,10,100,0,"Confirmado","");
+        var market = new ConsolidationMarketContext(InvestorPayments:reference,
+            DailyBrlPrices:new Dictionary<(string,DateOnly),decimal> { [("A",reference.From)] = 10 });
+        var month = DailyTwr.Build([trade],new(2024,2,27),market,book)!.Months.Single();
+        Assert.Equal(new PaymentComparison(1,1,1,1),month.PaymentComparison);
+        Assert.Equal(15m,month.DietzPct);
+    }
+
+    [Fact]
     public void DoesNotCrossOwnerBoundaries()
     {
         var book = Book;

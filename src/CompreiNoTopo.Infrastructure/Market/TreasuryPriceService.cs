@@ -20,21 +20,21 @@ public sealed partial class TreasuryPriceService(
     private const string TesouroTransparenteCsvUrl =
         "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/PrecoTaxaTesouroDireto.csv";
     private const string BcbSgsCdiDailyUrl =
-        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
+        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial={0}&dataFinal={1}";
     private const string BcbSgsIpcaMonthlyUrl =
         "https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
 
     private const string BcbSgsPtaxDailyUrl =
-        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados?formato=json&dataInicial=01/01/2018&dataFinal={0}";
-    private const string PtaxCacheKey = "bcb_sgs1_monthly_ptax_v2";
-    public async Task<IReadOnlyDictionary<DateOnly,double>> GetDailyPtaxSalesAsync(CancellationToken ct)
-    {
-        await GetHistoricalMonthlyPtaxUsdBrlAsync(ct);
-        return cache.Get<Dictionary<DateOnly,double>>(PtaxCacheKey + ".daily") ?? new();
-    }
+        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados?formato=json&dataInicial={0}&dataFinal={1}";
+    private const string PtaxCacheKey = "bcb_sgs1_daily_ptax_v3";
+    private static readonly SemaphoreSlim PtaxRefresh = new(1, 1);
+    private static readonly SemaphoreSlim CdiRefresh = new(1, 1);
+
+    public Task<IReadOnlyDictionary<DateOnly, double>> GetDailyPtaxSalesAsync(CancellationToken ct) =>
+        ReadSgsAsync(PtaxCacheKey, BcbSgsPtaxDailyUrl, PtaxRefresh, ct);
     private const string TreasuryCacheKey = "treasury_secondary_pu_v3";
     private const string TreasuryHistoryCacheKey = "treasury_monthly_pu_history_v2";
-    private const string DailyCdiCacheKey = "bcb_sgs12_daily_cdi_v1";
+    private const string DailyCdiCacheKey = "bcb_sgs12_daily_cdi_v2";
     private const string MonthlyIpcaCacheKey = "bcb_sgs433_monthly_ipca_v1";
 
     [GeneratedRegex(@"20(\d{2})")]
@@ -193,40 +193,67 @@ public sealed partial class TreasuryPriceService(
         }
     }
 
-    public async Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct)
-    {
-        if (cache.TryGetValue(DailyCdiCacheKey, out Dictionary<DateOnly, double>? cached) && cached is not null && cached.Count > 0)
-        {
-            return cached;
-        }
+    public Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct) =>
+        ReadSgsAsync(DailyCdiCacheKey, BcbSgsCdiDailyUrl, CdiRefresh, ct);
 
+    private async Task<IReadOnlyDictionary<DateOnly, double>> ReadSgsAsync(
+        string key, string template, SemaphoreSlim gate, CancellationToken ct)
+    {
+        // The two series refresh independently across scoped service instances.
+        await gate.WaitAsync(ct);
         try
         {
-            var todayStr = DateTime.UtcNow.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
-            var url = string.Format(CultureInfo.InvariantCulture, BcbSgsCdiDailyUrl, todayStr);
-            var client = httpClientFactory.CreateClient("MarketUpstream");
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(8));
-            using var resp = await client.GetAsync(url, cts.Token);
-            if (resp.IsSuccessStatusCode)
+            var previous = cache.Get<IReadOnlyDictionary<DateOnly, double>>(key);
+            if (previous is not null && cache.Get<bool>(key + ".fresh")) return previous;
+
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var origin = new DateOnly(2018, 1, 1);
+            // Replay a week to include late publications and recent corrections.
+            var start = previous is { Count: > 0 } ? previous.Keys.Max().AddDays(-7) : origin;
+            if (start < origin) start = origin;
+            var url = string.Format(CultureInfo.InvariantCulture, template,
+                start.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
+                today.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture));
+            try
             {
-                var json = await resp.Content.ReadAsStringAsync(cts.Token);
-                var parsed = ParseBcbDailySeries(json);
-                if (parsed.Count > 0)
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                var client = httpClientFactory.CreateClient("MarketUpstream");
+                var json = await client.GetStringAsync(url, timeout.Token);
+                var updates = ParseBcbDailySeries(json)
+                    .Where(p => p.Key >= start && p.Key <= today &&
+                        double.IsFinite(p.Value) && (key != PtaxCacheKey || p.Value > 0))
+                    .ToArray();
+                ct.ThrowIfCancellationRequested();
+                if (updates.Length > 0)
                 {
-                    cache.Set(DailyCdiCacheKey, parsed, TimeSpan.FromHours(12));
-                    return parsed;
+                    var merged = previous is null
+                        ? new Dictionary<DateOnly, double>()
+                        : new Dictionary<DateOnly, double>(previous);
+                    foreach (var (day, value) in updates) merged[day] = value;
+                    var snapshot = merged.AsReadOnly();
+                    cache.Set(key, snapshot);
+                    cache.Set(key + ".fresh", true, TimeSpan.FromHours(1));
+                    return snapshot;
                 }
             }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
+                or JsonException or InvalidOperationException or IOException)
+            {
+                // A transport timeout can use the previous snapshot. Caller cancellation cannot.
+            }
+
+            ct.ThrowIfCancellationRequested();
+            var fallback = previous ?? new Dictionary<DateOnly, double>().AsReadOnly();
+            cache.Set(key, fallback);
+            cache.Set(key + ".fresh", true, TimeSpan.FromMinutes(5));
+            return fallback;
         }
-        catch
+        finally
         {
-            // Fallback gracefully to reference annual rate
+            gate.Release();
         }
-
-        return new Dictionary<DateOnly, double>();
     }
-
     public async Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct)
     {
         if (cache.TryGetValue(MonthlyIpcaCacheKey, out Dictionary<(int Year, int Month), double>? cached) && cached is not null && cached.Count > 0)
@@ -263,39 +290,10 @@ public sealed partial class TreasuryPriceService(
 
     public async Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct)
     {
-        if (cache.TryGetValue(PtaxCacheKey, out Dictionary<string, double>? cached) && cached is not null && cached.Count > 0)
-        {
-            return cached;
-        }
-
-        try
-        {
-            var todayStr = DateTime.UtcNow.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
-            var url = string.Format(CultureInfo.InvariantCulture, BcbSgsPtaxDailyUrl, todayStr);
-            var client = httpClientFactory.CreateClient("MarketUpstream");
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(8));
-            using var resp = await client.GetAsync(url, cts.Token);
-            if (resp.IsSuccessStatusCode)
-            {
-                var json = await resp.Content.ReadAsStringAsync(cts.Token);
-                var parsed = ParseBcbMonthlyLastValueSeries(json);
-                if (parsed.Count > 0)
-                {
-                    cache.Set(PtaxCacheKey + ".daily", ParseBcbDailySeries(json), TimeSpan.FromHours(12));
-                    cache.Set(PtaxCacheKey, parsed, TimeSpan.FromHours(12));
-                    return parsed;
-                }
-            }
-        }
-        catch
-        {
-            // Graceful fallback to USDBRL=X monthly closes
-        }
-
-        return new Dictionary<string, double>(StringComparer.Ordinal);
+        var daily = await GetDailyPtaxSalesAsync(ct);
+        return daily.GroupBy(p => p.Key.ToString("yyyy-MM", CultureInfo.InvariantCulture))
+            .ToDictionary(g => g.Key, g => g.MaxBy(p => p.Key).Value, StringComparer.Ordinal);
     }
-
     /// <summary>Keeps the value of the latest dated entry of each month (`yyyy-MM`).</summary>
     public static Dictionary<string, double> ParseBcbMonthlyLastValueSeries(string json)
     {

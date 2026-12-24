@@ -12,8 +12,9 @@ public sealed class TwrPrivateRelease
 {
     private sealed record Balance(string Symbol, DateOnly Day, [property: JsonPropertyName("balance")] decimal BalanceAmount);
     private sealed record Payment(string Id, DateOnly Day, string Symbol, decimal NetBrl);
+    private sealed record Conversion(string SaleExternalId, string PurchaseExternalId, DateOnly Day, decimal TotalBrl);
     private sealed record Manifest(string Owner, DateOnly From, DateOnly Through, string TransactionDigest,
-        Balance[] Balances, Payment[] Payments);
+        Balance[] Balances, Payment[] Payments, Conversion[]? Conversions = null);
 
     private static readonly Lazy<TwrPrivateRelease?> Active = new(() =>
         Environment.GetEnvironmentVariable("TWR_PRIVATE_SHA256") is { Length: > 0 } hash
@@ -22,6 +23,7 @@ public sealed class TwrPrivateRelease
 
     private readonly string digest;
     private readonly TwrPayments reference;
+    private readonly Conversion[] conversions;
     private readonly IReadOnlyDictionary<(string, string, DateOnly), decimal> balances;
 
     private TwrPrivateRelease(Manifest file)
@@ -31,6 +33,17 @@ public sealed class TwrPrivateRelease
             file.Balances is not { Length: > 0 } || file.Payments is not { Length: > 0 })
             throw new InvalidDataException("Invalid private reference");
         digest = file.TransactionDigest;
+        conversions = file.Conversions ?? [];
+        var days = new HashSet<DateOnly>();
+        var legs = new HashSet<string>(StringComparer.Ordinal);
+        bool UniqueLeg(string? id) => id?.StartsWith("inv10:",StringComparison.Ordinal) == true &&
+            !string.IsNullOrWhiteSpace(id[6..]) && legs.Add(id);
+        foreach (var pair in conversions)
+        {
+            if (pair == null || pair.Day < file.From || pair.Day > file.Through || !days.Add(pair.Day) ||
+                pair.TotalBrl <= 0 || !UniqueLeg(pair.SaleExternalId) || !UniqueLeg(pair.PurchaseExternalId))
+                throw new InvalidDataException("Invalid private conversion");
+        }
         var index = new Dictionary<(string, string, DateOnly), decimal>();
         foreach (var row in file.Balances)
         {
@@ -91,7 +104,7 @@ public sealed class TwrPrivateRelease
 
     public ConsolidationMarketContext Apply(IEnumerable<PortfolioTransaction> rows, ConsolidationMarketContext context)
     {
-        var clean = context with { InvestorPayments = null, InvestorRdbBalances = null };
+        var clean = context with { InvestorPayments = null, InvestorRdbBalances = null, InvestorConversions = null };
         var through = reference.Through.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
         var history = new List<PortfolioTransaction>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -107,6 +120,27 @@ public sealed class TwrPrivateRelease
         var symbols = history.Select(t => t.Ticker).ToHashSet(StringComparer.Ordinal);
         if (balances.Keys.Any(k => !symbols.Contains(k.Item2)) ||
             reference.Entries.Any(e => !symbols.Contains(e.Ticker))) return clean;
-        return clean with { InvestorPayments = reference, InvestorRdbBalances = balances };
+        var accepted = clean with { InvestorPayments = reference, InvestorRdbBalances = balances };
+        if (conversions.Length == 0) return accepted;
+        var transactions = history.ToDictionary(t => t.ExternalId!,StringComparer.Ordinal);
+        var legs = new List<PortfolioTransaction>();
+        foreach (var pair in conversions)
+        {
+            var day = pair.Day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+            if (!transactions.TryGetValue(pair.SaleExternalId,out var sale) ||
+                !transactions.TryGetValue(pair.PurchaseExternalId,out var purchase) ||
+                !Matches(sale,"Venda",day,pair.TotalBrl) || !Matches(purchase,"Compra",day,pair.TotalBrl) ||
+                string.Equals(sale.Ticker!.Trim(),purchase.Ticker!.Trim(),StringComparison.OrdinalIgnoreCase) ||
+                Math.Abs((decimal)sale.TotalBrl - (decimal)purchase.TotalBrl) > 0.01m ||
+                history.Any(t => t.Date == day && t.Group == "Conversão")) return accepted;
+            legs.Add(sale);
+            legs.Add(purchase);
+        }
+        return accepted with { InvestorConversions = new(legs) };
     }
+
+    private static bool Matches(PortfolioTransaction row, string type, string day, decimal amount)
+        => row.Group == "Negociação" && row.Type == type && row.Date == day && row.Status == "Confirmado" &&
+           !string.IsNullOrWhiteSpace(row.Ticker) && row.Quantity is > 0 && row.FeesBrl == 0 && row.Currency == "BRL" &&
+           row.TotalBrl is > 0 and < (double)decimal.MaxValue && Math.Abs((decimal)row.TotalBrl - amount) <= 0.01m;
 }

@@ -351,6 +351,32 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         return points.Count < 2 ? null : points.Values.TakeLast(5).ToList();
     }
 
+    public async Task<CandleResponsePayload?> GetDailyHistoryAsync(string symbol, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var key = $"twr:history:{symbol}";
+        var previous = _cache.Get<CandleResponsePayload>(key);
+        if (previous != null && _cache.Get<bool>(key + ":fresh")) return previous;
+        try
+        {
+            var series = await GetCandlesAsync(symbol, "1y", "1d", ct);
+            ct.ThrowIfCancellationRequested();
+            if (series is { Bars.Count: > 0, IsIntraday:false, Interval:"1d" } &&
+                series.ResolvedSymbol == symbol &&
+                series.Currency == (symbol.EndsWith(".SA",StringComparison.Ordinal) ? "BRL" : "USD") &&
+                series.Bars.Any(b => b.Close > 0 && double.IsFinite(b.Close)))
+            {
+                _cache.Set(key, series, TimeSpan.FromDays(7));
+                _cache.Set(key + ":fresh", true, TimeSpan.FromHours(1));
+                return series;
+            }
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested &&
+            e is HttpRequestException or JsonException or InvalidDataException or TimeoutException or OperationCanceledException) { }
+        ct.ThrowIfCancellationRequested();
+        return previous;
+    }
+
     public async Task<CandleResponsePayload?> GetCandlesAsync(
         string symbol,
         string range,

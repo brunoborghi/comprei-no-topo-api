@@ -73,6 +73,10 @@ public interface ITreasuryPriceProvider
 
 public interface ILiveQuoteProvider
 {
+    Task<CandleResponsePayload?> GetDailyHistoryAsync(string symbol, CancellationToken ct)
+        => GetCandlesAsync(symbol, "1y", "1d", ct);
+    Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct)
+        => Task.FromResult<CandleResponsePayload?>(null);
     Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct);
     Task<IReadOnlyDictionary<string, List<ServerCorporateEvent>>> GetCorporateEventsBatchAsync(
         IReadOnlyList<string> tickers,

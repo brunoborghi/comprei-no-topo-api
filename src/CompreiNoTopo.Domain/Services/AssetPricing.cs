@@ -22,6 +22,7 @@ public static class AssetPricing
         var method = manual ? "manual" : asset.AssetClass == "Tesouro" ? "redemption" :
             asset.AssetClass is "Renda Fixa" or "Previdência / Outros" ? "curve" : "last_quote";
         string? reason = null;
+        string? estimatedAfter = null;
         var contracts = txs.Select(t => t.CustomProductId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(2).Count();
         if (manual && prior?.Method == "manual") date = prior.AsOf;
         if (!manual && prior?.Maturity is { } end && string.CompareOrdinal(date, end) >= 0) reason = "matured";
@@ -35,7 +36,18 @@ public static class AssetPricing
                     d = d.AddDays(1);
                     if (!FixedIncomeYieldEngine.IsBusinessDay(d)) continue;
                     if (curve.CurveType == "ipca_plus" ? context?.HistoricalMonthlyIpcaPct?.ContainsKey((d.Year, d.Month)) != true :
-                        context?.HistoricalDailyCdiPct?.ContainsKey(d) != true) { reason = "missing_rate"; break; }
+                        context?.HistoricalDailyCdiPct?.ContainsKey(d) != true)
+                    {
+                        // The curve engine already accrues the unpublished tail at the
+                        // annual reference rate. Never bridge an internal gap this way.
+                        if (curve.CurveType != "ipca_plus" &&
+                            context?.HistoricalDailyCdiPct is { Count: > 0 } rates &&
+                            rates.Keys.Max() is var published && published < d &&
+                            day.DayNumber - published.DayNumber <= 7 && double.IsFinite(rates[published]))
+                            estimatedAfter = published.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                        else reason = "missing_rate";
+                        break;
+                    }
                 }
             }
         }
@@ -48,7 +60,8 @@ public static class AssetPricing
             .Select(t=>(t.YieldCurve!.CurveType,t.YieldCurve.RateValue)).Distinct().Take(2).Count()>1) reason = "contract_conflict";
         if (txs.Any(t=>t.Type=="Conversão pendente")) reason="conversion_pending";
         var basis = new PricingBasis(method, date, reason == null ? asset.BalanceBrl : null, missingCost ? null : asset.InvestedBrl,
-            reason ?? (missingCost ? "missing_cost_fx" : null), prior?.Version ?? 0, prior?.Maturity, prior?.History ?? []);
+            reason ?? (missingCost ? "missing_cost_fx" : null), prior?.Version ?? 0, prior?.Maturity, prior?.History ?? [],
+            EstimatedAfter: reason == null ? estimatedAfter : null);
         if (reason != null) return asset with
         {
             Pricing = basis,

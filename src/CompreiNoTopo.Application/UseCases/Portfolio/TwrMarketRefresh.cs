@@ -1,0 +1,66 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+
+namespace CompreiNoTopo.Application.UseCases.Portfolio;
+
+public static class TwrMarketRefresh
+{
+    // Extend the private snapshot only after its cutoff. Never change the shared index.
+    public static async Task<ConsolidationMarketContext> ExtendAsync(
+        ConsolidationMarketContext context, IEnumerable<PortfolioTransaction> rows,
+        ILiveQuoteProvider? provider, CancellationToken ct, TimeProvider? clock = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (provider == null || context.DailyBrlPrices is not { Count: > 0 } prices) return context;
+        var today = DateOnly.FromDateTime((clock ?? TimeProvider.System).GetUtcNow().ToOffset(TimeSpan.FromHours(-3)).DateTime);
+        var cutoff = prices.Keys.Max(k => k.Day);
+        if (cutoff >= today.AddDays(-1)) return context;
+        var symbols = rows.Where(r =>
+                r.Currency == "BRL" && r.AssetClass is "Ações BR" or "FIIs" or "ETFs" or "BDRs" ||
+                r.Currency == "USD" && r.AssetClass is "Stocks EUA" or "ETFs")
+            .Select(r => (Symbol:r.Ticker?.Trim().ToUpperInvariant() ?? "",r.Currency))
+            .Distinct().GroupBy(x => x.Symbol).Where(g => g.Count() == 1).Select(g => g.Single())
+            .Where(x => x.Currency == "BRL" ? Regex.IsMatch(x.Symbol, "^[A-Z][A-Z0-9]{3}[0-9]{1,2}$")
+                : x.Symbol != "DOC" && Regex.IsMatch(x.Symbol, "^[A-Z]{1,5}$"))
+            .Take(128);
+        var additions = new ConcurrentDictionary<(string, DateOnly), decimal>();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(4));
+        await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
+            async (instrument, _) =>
+            {
+                var (symbol,currency) = instrument;
+                if (budget.IsCancellationRequested) return;
+                try
+                {
+                    var exchangeSymbol = currency == "USD" ? symbol : symbol + ".SA";
+                    var series = await provider.GetDailyHistoryAsync(exchangeSymbol, budget.Token)
+                        .WaitAsync(budget.Token);
+                    if (series is not { Interval: "1d", IsIntraday: false } || series.Currency != currency ||
+                        series.ResolvedSymbol != exchangeSymbol) return;
+                    foreach (var bar in series.Bars)
+                    {
+                        if (!double.IsFinite(bar.Close) || bar.Close <= 0 || bar.Close >= (double)decimal.MaxValue ||
+                            bar.Time < 0 || bar.Time > 253402300799L) continue;
+                        var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(bar.Time).UtcDateTime);
+                        if (date <= cutoff || date >= today) continue;
+                        decimal? rate = currency == "USD"
+                            ? ObservedReturns.PtaxSale(date,context.DailyPtaxSales)?.Rate : 1m;
+                        if (rate is not > 0 || bar.Close >= (double)decimal.MaxValue / Math.Max(1,(double)rate.Value)) continue;
+                        var close = (decimal)bar.Close * rate.Value;
+                        if (close > 0) additions[(symbol, date)] = close;
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidDataException or TimeoutException) { }
+            });
+        ct.ThrowIfCancellationRequested();
+        if (additions.IsEmpty) return context;
+        var extended = new Dictionary<(string, DateOnly), decimal>(prices);
+        foreach (var item in additions) extended.TryAdd(item.Key, item.Value);
+        return context with { DailyBrlPrices = extended };
+    }
+}

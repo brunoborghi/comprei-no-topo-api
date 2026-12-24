@@ -22,7 +22,8 @@ public sealed record ImportProgress(string Id, int Version, int Total, long Revi
 }
 public sealed record ImportPublication(ImportProgress Progress, int ExpectedIndex);
 
-public sealed class ImportBatchUseCase(IPortfolioRepository repository, ITreasuryPriceProvider? treasury = null)
+public sealed class ImportBatchUseCase(IPortfolioRepository repository, ITreasuryPriceProvider? treasury = null,
+    ILiveQuoteProvider? liveQuoteProvider = null)
 {
     public async Task<ImportReceipt> ExecuteAsync(string uid, string id, ImportBatch batch, CancellationToken ct)
     {
@@ -80,6 +81,7 @@ public sealed class ImportBatchUseCase(IPortfolioRepository repository, ITreasur
 
         var all = basis.Transactions.Concat(additions).ToList();
         var context = DividendArchive.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, ct));
+        context = await TwrMarketRefresh.ExtendAsync(context, all, liveQuoteProvider, ct);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, all,
             basis.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(all, assets, marketContext: context) with { DividendRelease = DividendArchive.Version };

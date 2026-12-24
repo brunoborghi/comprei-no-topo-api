@@ -3,6 +3,8 @@ using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Domain.Services;
 
+public sealed record PaymentComparison(int Matched, int ReferenceOnly, int BookOnly, int DifferentAmount);
+
 /// Complete cash reference for one owner and inclusive payment-date window.
 /// The returned copy is only for daily performance. Its book and totals remain official.
 public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through,
@@ -36,6 +38,30 @@ public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through
             else if (!Covered(entry.Date)) selected.Add(entry with { Id = "official:" + entry.Id });
         }
         return official with { Entries = selected };
+    }
+
+    // Compare cash by payment date, not entitlement date. Split installments
+    // and different source IDs do not imply additional cash.
+    internal Dictionary<string,PaymentComparison> Compare(DividendsConsolidatedSummary book, DateOnly end)
+    {
+        var cutoff = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var rows = Entries.Select(e => (Entry:e, Reference:true))
+            .Concat(book.Entries.Where(e => e.Status == "Pago" && Covered(e.Date)).Distinct()
+                .Select(e => (Entry:e, Reference:false)))
+            .Where(x => string.CompareOrdinal(x.Entry.Date, cutoff) <= 0);
+        return rows.GroupBy(x => x.Entry.Date[..7]).ToDictionary(m => m.Key, m =>
+        {
+            int matched = 0, referenceOnly = 0, bookOnly = 0, different = 0;
+            foreach (var group in m.GroupBy(x => (x.Entry.Date, x.Entry.Ticker.Trim().ToUpperInvariant())))
+            {
+                if (!group.Any(x => x.Reference)) bookOnly++;
+                else if (group.All(x => x.Reference)) referenceOnly++;
+                else if (Math.Abs(group.Sum(x => (x.Reference ? 1 : -1) * x.Entry.NetTotalBrl)) <= 0.01000001)
+                    matched++;
+                else different++;
+            }
+            return new PaymentComparison(matched,referenceOnly,bookOnly,different);
+        });
     }
 
     private bool Covered(string date)
