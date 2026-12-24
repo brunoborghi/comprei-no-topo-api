@@ -1,14 +1,21 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 
 namespace CompreiNoTopo.Application.DTOs;
 
+public sealed record Observation(string Source,string Frequency,string? ReferenceDate,string CollectedAt,
+    string State,string? PublishedAt=null,string? Revision=null);
+public sealed record FocusWeek(string Date,double Median);
+public sealed record MarketClock(string Source,string? TradedAt,string? TimeZone,string Session,string CollectedAt,double? PreviousClose,bool Operational);
 public sealed record LiveQuoteEntry(
     string Ticker,
     double Price,
     double? ChangePct,
     string Currency,
     string Source,
-    string UpdatedAt);
+    string UpdatedAt)
+{
+    public MarketClock? Clock {get;init;}
+}
 
 public sealed record CandleBar(
     long Time,
@@ -33,7 +40,11 @@ public sealed record CandleResponsePayload(
     string Interval,
     bool IsIntraday,
     List<CandleBar> Bars,
-    string FetchedAt);
+    string FetchedAt)
+{
+    public MarketClock? Clock {get;init;}
+    public double? SeriesChangePct {get;init;}
+}
 
 public sealed record SearchResultItem(
     string Symbol,
@@ -47,7 +58,7 @@ public sealed record SearchResultItem(
     double? Price = null,
     double? ChangePct = null,
     double? Volume = null,
-    double? MarketCap = null);
+    double? MarketCap = null, string Source = "preset", MarketTrace? Trace = null);
 
 public sealed record ServerCorporateEvent(
     string Id,
@@ -61,7 +72,8 @@ public sealed record ServerCorporateEvent(
     string? SplitRatio,
     string Currency,
     string Source,
-    string Label);
+    string Label, string? PublicEventId = null, string Installment = "1", int Revision = 1,
+    DateOnly? Announcement = null, DateOnly? RecordDate = null);
 
 public sealed record CorporateEventsCacheDocument(
     string Ticker,
@@ -69,7 +81,7 @@ public sealed record CorporateEventsCacheDocument(
     string? UpdatedAt,
     string? ChosenSource,
     string? ChosenBy,
-    string? ChosenAt);
+    string? ChosenAt, string? Revision = null);
 
 public sealed record CorporateEventsCacheWriteMeta(
     string? ChosenSource,
@@ -87,13 +99,13 @@ public sealed record DividendSourceProbeResult(
     string? Error,
     IReadOnlyList<ServerCorporateEvent> Events,
     bool Applicable = true,
-    string? Note = null);
+    string? Note = null, bool Truncated = false);
 
 public sealed record DividendSourceDiagnosisPayload(
     string Ticker,
     IReadOnlyList<DividendSourceProbeResult> Sources,
     DividendSourceProbeResult Dump,
-    CorporateEventsCacheDocument? Cache);
+    CorporateEventsCacheDocument? Cache, string CacheStatus = "ok", int CacheElapsedMs = 0);
 
 public sealed record DividendReconciliationPreview(
     string Ticker,
@@ -105,12 +117,12 @@ public sealed record DividendReconciliationPreview(
     IReadOnlyList<ServerCorporateEvent> RemovedEvents,
     IReadOnlyList<ServerCorporateEvent> UnreplacedExits,
     bool ExceedsEventCap,
-    int ProposedCount);
+    int ProposedCount, string? Version = null, string? BaseRevision = null, DateTimeOffset? ExpiresAt = null);
 
 public sealed record DividendReconciliationConfirmResult(
     DividendReconciliationPreview Preview,
     CorporateEventsCacheDocument Cache,
-    bool MemoryInvalidated);
+    bool MemoryInvalidated, bool Replayed = false);
 
 public sealed record DynamicAssetFundamentals(
     double? Pl,
@@ -120,7 +132,10 @@ public sealed record DynamicAssetFundamentals(
     double? ValorMercadoBi,
     double? LiquidezMediaM,
     double? RoePct,
-    double? DividendYieldPct);
+    double? DividendYieldPct)
+{
+    public double? SessionVolumeUnits {get;init;}
+}
 
 public sealed record DynamicAssetProfilePayload(
     string Ticker,
@@ -146,11 +161,16 @@ public sealed record NewsItemDto(
     string Id,
     string Title,
     string Publisher,
-    string Link,
-    string PublishedAt,
+    string? Link,
+    string? PublishedAt,
     string Category,
     List<string> RelatedTickers,
-    string Source);
+    string Source)
+{
+    public string? CanonicalUrl => Link;
+    public string? Language {get;init;}
+    public DateTimeOffset CollectedAt {get;init;} = DateTimeOffset.UtcNow;
+}
 
 public sealed record LogoProxyResult(
     byte[]? Body,
@@ -231,28 +251,35 @@ public sealed record DumpIngestJsonRequest(
     List<JsonElement>? Lines);
 
 public sealed record MacroCurrentRates(
-    double SelicPct,
-    double CdiPct,
-    double Ipca12mPct,
-    double UsdBrl);
+    double? SelicPct,
+    double? CdiPct,
+    double? Ipca12mPct,
+    double? UsdBrl);
 
 public sealed record FocusExpectationRow(
     string Id,
     string Indicator,
     string Unit,
-    double Y2026,
-    double Y2027,
+    double? Y2026,
+    double? Y2027,
     double? Y2028,
     double? Y2029,
-    double WeeklyDelta,
-    string Trend4w);
+    double? WeeklyDelta,
+    string Trend4w)
+{
+    public Dictionary<int,List<FocusWeek>>? Weekly {get;init;}
+    public Observation? Provenance {get;init;}
+}
 
 public sealed record YieldCurvePoint(
     int MaturityMonths,
     string Label,
     double PreRatePct,
     double IpcaRealRatePct,
-    double ImpliedInflationPct);
+    double ImpliedInflationPct)
+{
+    public Observation? Provenance {get;init;}
+}
 
 public sealed record MacroHistoryPoint(
     string Week,
@@ -272,7 +299,11 @@ public sealed record MacroSnapshotPayload(
     MacroCurrentRates CurrentRates,
     List<FocusExpectationRow> Focus,
     List<YieldCurvePoint> YieldCurves,
-    List<MacroHistoryPoint> History8w);
+    List<MacroHistoryPoint> History8w)
+{
+    public Dictionary<string,Observation>? RateSources {get;init;}
+    public List<int> FocusYears => Focus.SelectMany(x=>x.Weekly?.Keys.AsEnumerable()??[]).Distinct().Order().ToList();
+}
 
 public sealed record TreasuryBondItem(
     string Id,
@@ -284,7 +315,11 @@ public sealed record TreasuryBondItem(
     double UnitPriceBrl,
     double MinInvestmentBrl,
     string Liquidity,
-    string Indexer);
+    string Indexer)
+{
+    public string PriceKind {get;init;}="reference";
+    public Observation? Provenance {get;init;}
+}
 
 public sealed record TreasurySnapshotPayload(
     string Source,
@@ -309,7 +344,13 @@ public sealed record InvestorFlowPayload(
     string Range,
     string UpdatedAt,
     InvestorFlowTotals TotalsMn,
-    List<InvestorFlowPoint> Series);
+    List<InvestorFlowPoint> Series)
+{
+    public string Frequency {get;init;}="unknown";
+    public InvestorFlowTotals? PreviousTotalsMn {get;init;}
+    public bool Retained {get;init;}
+    public bool Complete {get;init;}
+}
 
 public sealed record CvmRatios(
     double? RoePct,
@@ -329,15 +370,15 @@ public sealed record CvmIncomeRow(
     double? EbitdaBn,
     double? EbitBn,
     double NetIncomeBn,
-    double NetMarginPct);
+    double? NetMarginPct);
 
 public sealed record CvmBalanceRow(
     int Year,
-    double TotalAssetsBn,
-    double CashAndEquivalentsBn,
-    double GrossDebtBn,
-    double NetDebtBn,
-    double EquityBn);
+    double? TotalAssetsBn,
+    double? CashAndEquivalentsBn,
+    double? GrossDebtBn,
+    double? NetDebtBn,
+    double? EquityBn);
 
 public sealed record CvmCashFlowRow(
     int Year,
@@ -363,6 +404,12 @@ public sealed record CvmFinancialsPayload(
     List<CvmIncomeRow> Incomes,
     List<CvmBalanceRow> Balances,
     List<CvmCashFlowRow> CashFlows,
-    List<CvmDocumentItem> Documents);
+    List<CvmDocumentItem> Documents)
+{
+    public string? Method {get;init;}
+    public int? FiscalYear {get;init;}
+    public Dictionary<string,string>? Reasons {get;init;}
+    public Dictionary<int,double?>? Revisions {get;init;}
+}
 
 

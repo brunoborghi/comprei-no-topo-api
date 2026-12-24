@@ -13,7 +13,17 @@ public sealed record MarketCalendarItemDto(
     string Date,
     string Title,
     string Category,
-    string? Ticker);
+    string? Ticker)
+{
+    public int Revision { get; init; } = 1;
+    public string Source { get; init; } = "unknown";
+    public string Confirmation { get; init; } = "unknown";
+    public string? RecordDate { get; init; }
+    public string? ExDate { get; init; }
+    public string? PaymentDate { get; init; }
+    public string? EventDate => string.IsNullOrEmpty(Date) ? null : Date;
+    public DateTimeOffset CollectedAt { get; init; } = DateTimeOffset.UtcNow;
+}
 
 public sealed class MarketCalendarService
 {
@@ -42,99 +52,62 @@ public sealed class MarketCalendarService
         string? category,
         int? page,
         int? limit,
-        CancellationToken ct)
+        CancellationToken ct, bool includeUndated = false)
     {
-        var start = ParseDate(from) ?? DateOnly.FromDateTime(DateTime.UtcNow.Date.AddMonths(-1));
-        var end = ParseDate(to) ?? DateOnly.FromDateTime(DateTime.UtcNow.Date.AddMonths(3));
-        var requested = (tickers ?? string.Empty)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(t => t.ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase))
-            .Where(t => MarketProxyService.IsSafeSymbol(t) && !MarketProxyService.IsNonExchangeTicker(t))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        var tickerList = requested.Length == 0
-            ? _ddm.GetDumpEventTickers().Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-            : requested;
-
-        var cacheKey = $"calendar:{start:yyyy-MM-dd}:{end:yyyy-MM-dd}:{string.Join(',', tickerList)}:{category}";
-        if (_cache.TryGetValue<List<MarketCalendarItemDto>>(cacheKey, out var cachedItems) && cachedItems is not null)
-        {
-            var (cachedPage, cachedLimit) = MarketFeedPaging.Normalize(page, limit);
-            return new
-            {
-                items = MarketFeedPaging.Slice(cachedItems, cachedPage, cachedLimit),
-                page = cachedPage,
-                limit = cachedLimit,
-                total = cachedItems.Count,
-                from = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                to = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                fetchedAt = DateTimeOffset.UtcNow.ToString("O")
-            };
-        }
-
+        var window = new FeedWindow((tickers ?? "").Split(','), ParseDate(from), ParseDate(to), true);
+        var start = window.From!.Value;
+        var end = window.To!.Value;
         var items = new List<MarketCalendarItemDto>();
-        items.AddRange(await LoadCopomEventsAsync(ct));
-        items.AddRange(await LoadFedEventsAsync(ct));
-
+        var copom = window.Read("bcb", () => LoadCopomEventsAsync(ct), ct);
+        var fed = window.Read("fed", () => LoadFedEventsAsync(ct), ct, true);
+        items.AddRange((await copom).Select(e => e with { Source = "bcb", Confirmation = "scheduled" }));
+        items.AddRange((await fed).Select(e => e with { Source = "fed", Confirmation = "scheduled" }));
         var bag = new System.Collections.Concurrent.ConcurrentBag<MarketCalendarItemDto>();
-        await Parallel.ForEachAsync(tickerList, new ParallelOptions
+        var symbols = window.Accepted.Length == 0 && string.IsNullOrWhiteSpace(tickers) && !includeUndated
+            ? _ddm.GetDumpEventTickers().ToArray() : window.Accepted;
+        await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct }, async (ticker, token) =>
         {
-            MaxDegreeOfParallelism = 6,
-            CancellationToken = ct
-        }, async (ticker, token) =>
-        {
-            var remote = await _market.GetCorporateEventsAsync(ticker, "1y", token);
+            var remote = await window.Read("corporate:" + ticker, () => _market.GetCorporateEventsAsync(ticker, "1y", token), token, true);
             var dump = _ddm.GetCorporateEventsForTicker(ticker);
-            foreach (var ev in remote.Concat(dump))
-            {
-                var rawDate = string.IsNullOrWhiteSpace(ev.PaymentDate) ? ev.ExDate : ev.PaymentDate!;
-                var date = NormalizeEventDate(rawDate);
-                if (date is null) continue;
-                var label = string.IsNullOrWhiteSpace(ev.Label) ? $"{ev.Kind} {ticker}" : ev.Label;
-                label = label.Replace("Dividend", "Dividendo", StringComparison.OrdinalIgnoreCase);
-                bag.Add(new MarketCalendarItemDto(
-                    ev.Id,
-                    date,
-                    label,
-                    MapCategory(ev.Kind),
-                    ticker));
-            }
-
-            foreach (var earnings in await LoadEarningsEventsAsync(ticker, token))
-                bag.Add(earnings);
+            if (dump.Count > 0) window.Success.Add("dump:" + ticker);
+            foreach (var ev in remote.Concat(dump).OrderByDescending(e => e.Revision))
+                bag.Add(Corporate(ev));
+            foreach (var ev in await window.Read("earnings:" + ticker, () => LoadEarningsEventsAsync(ticker, token), token))
+                bag.Add(ev with { Source = "yahoo", Confirmation = "estimated" });
         });
         items.AddRange(bag);
-
-        var filtered = items
-            .Where(item =>
-            {
-                if (!DateOnly.TryParse(item.Date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-                    return false;
-                if (date < start || date > end) return false;
-                if (!string.IsNullOrWhiteSpace(category) &&
-                    !item.Category.Equals(category.Trim(), StringComparison.OrdinalIgnoreCase))
-                    return false;
-                return true;
-            })
-            .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .OrderBy(item => item.Date, StringComparer.Ordinal)
-            .ToList();
-
-        _cache.Set(cacheKey, filtered, CacheTtl);
-
-        var (safePage, safeLimit) = MarketFeedPaging.Normalize(page, limit);
+        var filtered = SelectEvents(items, start, end, category, includeUndated);
+        var (p, size) = MarketFeedPaging.Normalize(page, limit);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var dates = filtered.Select(e => DateOnly.TryParseExact(e.Date, "yyyy-MM-dd", out var d) ? d : (DateOnly?)null).ToList();
         return new
         {
-            items = MarketFeedPaging.Slice(filtered, safePage, safeLimit),
-            page = safePage,
-            limit = safeLimit,
+            items = MarketFeedPaging.Slice(filtered, p, size),
+            page = p,
+            limit = size,
             total = filtered.Count,
-            from = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            to = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            from = start.ToString("yyyy-MM-dd"),
+            to = end.ToString("yyyy-MM-dd"),
+            coverage = window.Coverage(start < today.AddMonths(-2) || end > today.AddMonths(14) || filtered.Any(e => e.EventDate == null), dates.Min(), dates.Max()),
             fetchedAt = DateTimeOffset.UtcNow.ToString("O")
         };
     }
+
+    public static MarketCalendarItemDto Corporate(ServerCorporateEvent ev)
+    {
+        var ex = NormalizeEventDate(ev.ExDate);
+        var pay = NormalizeEventDate(ev.PaymentDate);
+        var record = ev.RecordDate?.ToString("yyyy-MM-dd");
+        var label = string.IsNullOrWhiteSpace(ev.Label) ? ev.Kind + " " + ev.Ticker : ev.Label;
+        var id = string.IsNullOrWhiteSpace(ev.PublicEventId) ? ev.Id : ev.PublicEventId + ":" + ev.Installment;
+        return new(id, pay ?? ex ?? record ?? "", label.Replace("Dividend", "Dividendo", StringComparison.OrdinalIgnoreCase), MapCategory(ev.Kind), ev.Ticker)
+        { Source = ev.Source, RecordDate = record, ExDate = ex, PaymentDate = pay, Revision = ev.Revision };
+    }
+    public static List<MarketCalendarItemDto> SelectEvents(IEnumerable<MarketCalendarItemDto> items, DateOnly start, DateOnly end, string? category, bool undated)
+        => items.GroupBy(e => (e.Ticker, e.Id)).Select(g => g.OrderByDescending(e => e.Revision).ThenByDescending(e => e.EventDate != null).ThenBy(e => e.Source).First())
+            .Where(e => string.IsNullOrWhiteSpace(category) || e.Category.Equals(category.Trim(), StringComparison.OrdinalIgnoreCase))
+            .Where(e => DateOnly.TryParseExact(e.Date, "yyyy-MM-dd", out var day) ? day >= start && day <= end : undated)
+            .OrderBy(e => e.EventDate == null).ThenBy(e => e.Date, StringComparer.Ordinal).ThenBy(e => e.Ticker, StringComparer.Ordinal).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
 
     public static List<MarketCalendarItemDto> MergeAndFilter(
         IEnumerable<MarketCalendarItemDto> source,
@@ -164,7 +137,7 @@ public sealed class MarketCalendarService
 
     private async Task<List<MarketCalendarItemDto>> LoadCopomEventsAsync(CancellationToken ct)
     {
-        const string cacheKey = "calendar:copom";
+        var cacheKey = $"calendar:copom:{DateTime.UtcNow:yyyyMMdd}";
         if (_cache.TryGetValue<List<MarketCalendarItemDto>>(cacheKey, out var cached) && cached is not null)
             return cached;
 
@@ -177,6 +150,7 @@ public sealed class MarketCalendarService
             var url =
                 $"https://www.bcb.gov.br/api/servico/sitebcb/calendario/anual?inicioAgenda='{start}'&fimAgenda='{end}'&lista=Reuni%C3%B5es%20do%20Copom";
             using var response = await client.GetAsync(url, ct);
+            response.EnsureSuccessStatusCode();
             if (response.IsSuccessStatusCode)
             {
                 await using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -198,11 +172,12 @@ public sealed class MarketCalendarService
                             null));
                     }
                 }
+                else throw new InvalidDataException();
             }
         }
         catch
         {
-            // Honest empty macro calendar when the official source is unavailable.
+            ct.ThrowIfCancellationRequested(); throw new HttpRequestException("Agenda indisponível");
         }
 
         _cache.Set(cacheKey, events, CacheTtl);
@@ -222,15 +197,17 @@ public sealed class MarketCalendarService
             using var response = await client.GetAsync(
                 "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
                 ct);
+            response.EnsureSuccessStatusCode();
             if (response.IsSuccessStatusCode)
             {
                 var html = await response.Content.ReadAsStringAsync(ct);
                 events.AddRange(ParseFomcCalendar(html));
+                if (events.Count == 0) throw new InvalidDataException();
             }
         }
         catch
         {
-            // Honest empty Fed calendar when the official source is unavailable.
+            ct.ThrowIfCancellationRequested(); throw new HttpRequestException("Agenda indisponível");
         }
 
         _cache.Set(cacheKey, events, CacheTtl);
@@ -293,6 +270,7 @@ public sealed class MarketCalendarService
         try
         {
             var client = _httpClientFactory.CreateClient("MarketUpstream");
+            bool answered = false;
             foreach (var symbol in YahooSymbols(ticker))
             {
                 var url =
@@ -301,13 +279,16 @@ public sealed class MarketCalendarService
                 if (!response.IsSuccessStatusCode) continue;
                 await using var stream = await response.Content.ReadAsStreamAsync(ct);
                 using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+                if (!doc.RootElement.TryGetProperty("quoteSummary", out var q) || !q.TryGetProperty("result", out var r) || r.ValueKind != JsonValueKind.Array) continue;
+                answered = true;
                 events.AddRange(ParseYahooEarnings(ticker, doc.RootElement));
                 if (events.Count > 0) break;
             }
+            if (!answered) throw new InvalidDataException();
         }
         catch
         {
-            // Honest empty earnings calendar when the upstream source is unavailable.
+            ct.ThrowIfCancellationRequested(); throw new HttpRequestException("Agenda indisponível");
         }
 
         _cache.Set(cacheKey, events, TimeSpan.FromHours(6));
@@ -350,7 +331,7 @@ public sealed class MarketCalendarService
                 iso = NormalizeEventDate(fmt.GetString());
             }
 
-            if (iso is null) continue;
+            iso ??= "";
             events.Add(new MarketCalendarItemDto(
                 $"{ticker}-earnings-{iso}",
                 iso,

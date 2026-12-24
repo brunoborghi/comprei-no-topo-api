@@ -21,12 +21,11 @@ public interface IDividendMarketProbe
 public interface IDividendSourceReconciliationService
 {
     Task<DividendSourceDiagnosisPayload> DiagnoseAsync(string ticker, CancellationToken ct);
-    Task<DividendReconciliationPreview> PreviewAsync(string ticker, string chosenSource, CancellationToken ct);
+    Task<DividendReconciliationPreview> PreviewAsync(string ticker, string chosenSource, string author, CancellationToken ct);
     Task<DividendReconciliationConfirmResult> ConfirmAsync(
         string ticker,
         string chosenSource,
-        string? adminEmail,
-        bool acceptEventCap,
+        string author, string version, string key,
         CancellationToken ct);
 }
 
@@ -34,4 +33,20 @@ public interface IOfficialDividendCacheSyncService
 {
     Task<bool> SyncTickerAsync(string ticker, CancellationToken ct);
     Task<bool> HasAdminChoiceAsync(string ticker, CancellationToken ct);
+}
+
+public sealed record DividendReview(DividendReconciliationPreview Preview, string Author,
+    CorporateEventsCacheDocument? Before, string? Key = null, string? AppliedAt = null)
+{
+    public DividendReconciliationConfirmResult Validate(string ticker, string source, string actor,
+        string version, string key, string revision, DateTimeOffset now)
+    {
+        if (actor != Author) throw new DividendReconciliationException("Prévia de outra conta.", 403);
+        if (Preview.Version != version || Preview.Ticker != ticker || Preview.ChosenSource != source ||
+            Preview.ExceedsEventCap || Preview.UnreplacedExits.Count != 0 ||
+            (Key != null ? Key != key : Preview.ExpiresAt == null || Preview.ExpiresAt <= now || Preview.BaseRevision != revision))
+            throw new DividendReconciliationException("Prévia vencida, incompleta ou alterada. Gere outra prévia.", 409);
+        var stamp = AppliedAt ?? now.ToString("O");
+        return new(Preview, new(ticker, Preview.ProposedEvents, stamp, source, actor, stamp), false, Key != null);
+    }
 }

@@ -46,6 +46,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<DeleteTransactionUseCase>();
         services.AddScoped<UpdateClassTargetsUseCase>();
         services.AddScoped<ImportPortfolioUseCase>();
+        services.AddScoped<ImportBatchUseCase>();
         services.AddScoped<ExportPortfolioUseCase>();
         services.AddScoped<ResetPortfolioUseCase>();
         services.AddScoped<ReconcilePortfolioUseCase>();
@@ -215,7 +216,7 @@ public static class ServiceCollectionExtensions
                     return configured.Contains(uri.GetLeftPart(UriPartial.Authority), StringComparer.OrdinalIgnoreCase);
                 })
                 .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                .WithHeaders("Content-Type", "Authorization", "X-File-Name", "X-Dataset-Type")
+                .WithHeaders("Content-Type", "Authorization", "Idempotency-Key", "If-Match", "X-Expected-Revision", "X-File-Name", "X-Dataset-Type")
                 .SetPreflightMaxAge(TimeSpan.FromHours(24));
             });
         });

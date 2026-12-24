@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using Google.Cloud.Firestore;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Domain.Entities;
@@ -5,247 +6,56 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : IPortfolioRepository
+public sealed partial class FirestorePortfolioRepository : IPortfolioRepository
 {
-    public bool IsConfigured => factory.IsConfigured;
+    private readonly Func<FirestoreDb> database;
+    public FirestorePortfolioRepository(FirestoreDbFactory factory, Microsoft.Extensions.Configuration.IConfiguration config)
+    {
+        resetDays = () => config["Portfolio:ResetEnabled"] == "true" &&
+            int.TryParse(config["Portfolio:ApprovedRetentionDays"], out var days) ? days : 0;
+        database = factory.GetRequiredDb;
+        IsConfigured = factory.IsConfigured;
+    }
 
-    private DocumentReference UserDoc(FirestoreDb db, string uid) =>
+    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null)
+    {
+        resetDays = retention ?? (() => 0);
+        database = () => emulator;
+        IsConfigured = true;
+    }
+
+    public bool IsConfigured { get; }
+
+    private static DocumentReference UserDoc(FirestoreDb db, string uid) =>
         db.Collection("users").Document(uid);
 
-    public async Task<PortfolioSnapshot> GetSnapshotAsync(string uid, CancellationToken ct)
+    public Task<TargetResult> SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, long expected, CancellationToken ct)
     {
-        var db = factory.GetRequiredDb();
-        var userDocRef = UserDoc(db, uid);
-
-        var userSnapTask = userDocRef.GetSnapshotAsync(ct);
-        var assetsTask = userDocRef.Collection("assets").Limit(500).GetSnapshotAsync(ct);
-        var txsTask = userDocRef.Collection("transactions").Limit(5000).GetSnapshotAsync(ct);
-        var productsTask = userDocRef.Collection("customProducts").Limit(100).GetSnapshotAsync(ct);
-        var alertsTask = userDocRef.Collection("priceAlerts").Limit(100).GetSnapshotAsync(ct);
-        var overridesTask = userDocRef.Collection("corporateEventOverrides").Limit(200).GetSnapshotAsync(ct);
-        var summaryTask = userDocRef.Collection("consolidated").Document("summary").GetSnapshotAsync(ct);
-
-        await Task.WhenAll(userSnapTask, assetsTask, txsTask, productsTask, alertsTask, overridesTask, summaryTask);
-
-        var classTargets = new Dictionary<string, double>(StringComparer.Ordinal);
-        if (userSnapTask.Result.Exists && userSnapTask.Result.TryGetValue<Dictionary<string, object>>("classTargets", out var rawTargets) && rawTargets is not null)
+        var db = database();
+        var profile = UserDoc(db, uid);
+        return db.RunTransactionAsync(async tx =>
         {
-            foreach (var (k, v) in rawTargets)
+            var doc = await tx.GetSnapshotAsync(profile, ct);
+            if (!doc.Exists || (doc.TryGetValue<string>("ownerId", out var owner) && owner != uid)) throw new PortfolioConflictException("Perfil indisponível. Recarregue a conta.");
+            var revision = doc.TryGetValue<long>("targetRevision", out var v) ? v : 0;
+            if (expected != revision)
             {
-                if (TryToDouble(v, out var d)) classTargets[k] = d;
+                var current = new Dictionary<string, double>();
+                if (doc.Exists && doc.TryGetValue<Dictionary<string, object>>("classTargets", out var raw))
+                    foreach (var (key, value) in raw) if (TryToDouble(value, out var number)) current[key] = number;
+                return new TargetResult(false, revision, current, "Metas alteradas em outra sessão. Atualize a carteira antes de editar novamente.");
             }
-        }
-
-        var assets = assetsTask.Result.Documents
-            .Select(doc => MapAsset(doc, uid))
-            .Where(a => a is not null)
-            .Cast<PortfolioAsset>()
-            .ToList();
-
-        var transactions = txsTask.Result.Documents
-            .Select(doc => MapTransaction(doc, uid))
-            .Where(t => t is not null)
-            .Cast<PortfolioTransaction>()
-            .ToList();
-
-        var customProducts = productsTask.Result.Documents
-            .Select(doc => MapCustomProduct(doc, uid))
-            .Where(p => p is not null)
-            .Cast<CustomProduct>()
-            .ToList();
-
-        var priceAlerts = alertsTask.Result.Documents
-            .Select(doc => MapPriceAlert(doc, uid))
-            .Where(a => a is not null)
-            .Cast<PriceAlert>()
-            .ToList();
-
-        var overrides = overridesTask.Result.Documents
-            .Select(doc => MapOverride(doc, uid))
-            .Where(o => o is not null)
-            .Cast<CorporateEventOverride>()
-            .ToList();
-
-        var consolidatedSummary = summaryTask.Result.Exists
-            ? MapConsolidatedSummary(summaryTask.Result)
-            : null;
-
-        return new PortfolioSnapshot(
-            OwnerId: uid,
-            Assets: assets,
-            Transactions: transactions,
-            CustomProducts: customProducts,
-            PriceAlerts: priceAlerts,
-            CorporateEventOverrides: overrides,
-            ClassTargets: classTargets,
-            ExportedAt: DateTimeOffset.UtcNow.ToString("O"),
-            ConsolidatedSummary: consolidatedSummary);
-    }
-
-    public async Task SaveTransactionAndAssetsAsync(
-        string uid,
-        PortfolioTransaction transaction,
-        IReadOnlyList<PortfolioAsset> consolidatedAssets,
-        CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var userDocRef = UserDoc(db, uid);
-
-        var batch = db.StartBatch();
-        var txDocRef = userDocRef.Collection("transactions").Document(PortfolioConsolidationEngine.SanitizeDocId(transaction.Id));
-        batch.Set(txDocRef, ToFirestoreTransaction(transaction, uid), SetOptions.MergeAll);
-
-        await SyncAssetsInBatchAsync(userDocRef, consolidatedAssets, uid, batch, ct);
-        await batch.CommitAsync(ct);
-    }
-
-    public async Task<bool> DeleteTransactionAndReconcileAsync(
-        string uid,
-        string transactionId,
-        Func<IReadOnlyList<PortfolioTransaction>, IReadOnlyDictionary<string, PortfolioAsset>, IReadOnlyList<PortfolioAsset>> consolidator,
-        CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var userDocRef = UserDoc(db, uid);
-        var cleanId = PortfolioConsolidationEngine.SanitizeDocId(transactionId);
-        var txDocRef = userDocRef.Collection("transactions").Document(cleanId);
-        var existingDoc = await txDocRef.GetSnapshotAsync(ct);
-        if (!existingDoc.Exists)
-            return false;
-
-        var snapshot = await GetSnapshotAsync(uid, ct);
-        var remainingTxs = snapshot.Transactions.Where(t => !string.Equals(t.Id, cleanId, StringComparison.Ordinal)).ToList();
-        var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var consolidated = consolidator(remainingTxs, existingByTicker);
-
-        var batch = db.StartBatch();
-        batch.Delete(txDocRef);
-        await SyncAssetsInBatchAsync(userDocRef, consolidated, uid, batch, ct);
-        await batch.CommitAsync(ct);
-        return true;
-    }
-
-    public async Task SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var userDocRef = UserDoc(db, uid);
-        await userDocRef.SetAsync(new Dictionary<string, object>
-        {
-            ["ownerId"] = uid,
-            ["classTargets"] = targets,
-            ["updatedAt"] = FieldValue.ServerTimestamp
-        }, SetOptions.MergeAll, ct);
-    }
-
-    public async Task SaveImportedTransactionsAndAssetsAsync(
-        string uid,
-        IReadOnlyList<PortfolioTransaction> newTransactions,
-        IReadOnlyList<PortfolioAsset> consolidatedAssets,
-        CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var userDocRef = UserDoc(db, uid);
-
-        foreach (var chunk in newTransactions.Chunk(400))
-        {
-            var batch = db.StartBatch();
-            foreach (var tx in chunk)
+            var next = checked(revision + 1);
+            var fields = new Dictionary<string, object>
             {
-                var docRef = userDocRef.Collection("transactions").Document(PortfolioConsolidationEngine.SanitizeDocId(tx.Id));
-                batch.Set(docRef, ToFirestoreTransaction(tx, uid), SetOptions.MergeAll);
-            }
-            await batch.CommitAsync(ct);
-        }
-
-        var assetBatch = db.StartBatch();
-        await SyncAssetsInBatchAsync(userDocRef, consolidatedAssets, uid, assetBatch, ct);
-        await assetBatch.CommitAsync(ct);
-    }
-
-    public async Task SaveConsolidatedPortfolioAsync(
-        string uid,
-        IReadOnlyList<PortfolioAsset> consolidatedAssets,
-        PortfolioConsolidatedSummary summary,
-        CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var userDocRef = UserDoc(db, uid);
-        var batch = db.StartBatch();
-        await SyncAssetsInBatchAsync(userDocRef, consolidatedAssets, uid, batch, ct);
-        var summaryRef = userDocRef.Collection("consolidated").Document("summary");
-        batch.Set(summaryRef, ToFirestoreConsolidatedSummary(summary, uid), SetOptions.MergeAll);
-        await batch.CommitAsync(ct);
-    }
-
-    public async Task SaveConsolidatedSummaryAsync(
-        string uid,
-        PortfolioConsolidatedSummary summary,
-        CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var userDocRef = UserDoc(db, uid);
-        var summaryRef = userDocRef.Collection("consolidated").Document("summary");
-        await summaryRef.SetAsync(ToFirestoreConsolidatedSummary(summary, uid), SetOptions.MergeAll, ct);
-    }
-
-    public async Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(string uid, CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var userDocRef = UserDoc(db, uid);
-        var collections = new[] { "assets", "transactions", "customProducts", "corporateEventOverrides", "consolidated" };
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        foreach (var colName in collections)
-        {
-            var deleted = 0;
-            while (true)
-            {
-                var snap = await userDocRef.Collection(colName).Limit(400).GetSnapshotAsync(ct);
-                if (snap.Count == 0) break;
-
-                var batch = db.StartBatch();
-                foreach (var doc in snap.Documents)
-                {
-                    batch.Delete(doc.Reference);
-                    deleted++;
-                }
-                await batch.CommitAsync(ct);
-            }
-            counts[colName] = deleted;
-        }
-
-        await userDocRef.SetAsync(new Dictionary<string, object>
-        {
-            ["ownerId"] = uid,
-            ["updatedAt"] = FieldValue.ServerTimestamp
-        }, SetOptions.MergeAll, ct);
-
-        return counts;
-    }
-
-    private static async Task SyncAssetsInBatchAsync(
-        DocumentReference userDocRef,
-        IReadOnlyList<PortfolioAsset> consolidatedAssets,
-        string uid,
-        WriteBatch batch,
-        CancellationToken ct)
-    {
-        var existingSnap = await userDocRef.Collection("assets").Limit(500).GetSnapshotAsync(ct);
-        var keepIds = consolidatedAssets.Select(a => PortfolioConsolidationEngine.SanitizeDocId(a.Id)).ToHashSet(StringComparer.Ordinal);
-
-        foreach (var doc in existingSnap.Documents)
-        {
-            if (!keepIds.Contains(doc.Id))
-            {
-                batch.Delete(doc.Reference);
-            }
-        }
-
-        foreach (var asset in consolidatedAssets)
-        {
-            var docRef = userDocRef.Collection("assets").Document(PortfolioConsolidationEngine.SanitizeDocId(asset.Id));
-            batch.Set(docRef, ToFirestoreAsset(asset, uid), SetOptions.MergeAll);
-        }
+                ["ownerId"] = uid,
+                ["classTargets"] = targets,
+                ["targetRevision"] = next,
+                ["updatedAt"] = FieldValue.ServerTimestamp
+            };
+            tx.Set(profile, fields, SetOptions.MergeFields(fields.Keys.ToArray()));
+            return new TargetResult(true, next, targets);
+        }, cancellationToken: ct);
     }
 
     private static Dictionary<string, object> ToFirestoreAsset(PortfolioAsset a, string uid)
@@ -283,6 +93,12 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         if (a.ProfitabilityPct.HasValue) map["profitabilityPct"] = a.ProfitabilityPct.Value;
         if (a.TotalDividendsBrl.HasValue) map["totalDividendsBrl"] = a.TotalDividendsBrl.Value;
         if (!string.IsNullOrWhiteSpace(a.ProfitabilityMethod)) map["profitabilityMethod"] = a.ProfitabilityMethod;
+        if (a.Pricing != null)
+        {
+            map["pricingJson"] = System.Text.Json.JsonSerializer.Serialize(a.Pricing, System.Text.Json.JsonSerializerOptions.Web);
+            foreach (var field in new[] { "variationPct", "profitabilityPct", "grossProfitBrl", "grossProfitPct", "estimatedIrBrl", "estimatedIrRatePct", "netBalanceBrl", "netProfitBrl", "netProfitPct", "balanceNative", "yieldCurve" })
+                map.TryAdd(field, FieldValue.Delete);
+        }
         if (a.YieldCurve is not null)
         {
             var curveMap = new Dictionary<string, object>
@@ -386,6 +202,7 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             {
                 ["totalAllTimeBrl"] = ds.TotalAllTimeBrl,
                 ["total12mBrl"] = ds.Total12mBrl,
+                ["incomeBookJson"] = System.Text.Json.JsonSerializer.Serialize(ds.IncomeBook),
                 ["monthlyAverage12mBrl"] = ds.MonthlyAverage12mBrl,
                 ["yoyGrowthPct"] = ds.YoyGrowthPct,
                 ["projectedAnnualBrl"] = ds.ProjectedAnnualBrl,
@@ -467,7 +284,9 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             VariationPct: GetNullableDouble(data, "variationPct"),
             ProfitabilityPct: GetNullableDouble(data, "profitabilityPct"),
             TotalDividendsBrl: GetNullableDouble(data, "totalDividendsBrl"),
-            ProfitabilityMethod: GetNullableString(data, "profitabilityMethod"));
+            ProfitabilityMethod: GetNullableString(data, "profitabilityMethod"),
+            Pricing: GetNullableString(data, "pricingJson") is { } json ?
+                System.Text.Json.JsonSerializer.Deserialize<PricingBasis>(json, System.Text.Json.JsonSerializerOptions.Web) : null);
     }
 
     private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid)
@@ -510,7 +329,25 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
         return new YieldCurveConfig(curveType, rateValue, GetNullableString(map, "benchmark"));
     }
 
-    private static PortfolioConsolidatedSummary? MapConsolidatedSummary(DocumentSnapshot doc)
+    internal static string PackReturns(ReturnReport report)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new System.IO.Compression.BrotliStream(buffer, System.IO.Compression.CompressionLevel.Fastest, true))
+            System.Text.Json.JsonSerializer.Serialize(zip, report);
+        return Convert.ToBase64String(buffer.ToArray());
+    }
+
+    internal static ReturnReport? UnpackReturns(object? data)
+    {
+        if (data is not string encoded) return null;
+        using var buffer = new MemoryStream(Convert.FromBase64String(encoded));
+        using var zip = new System.IO.Compression.BrotliStream(buffer, System.IO.Compression.CompressionMode.Decompress);
+        // Legacy projections lack provenance. Wait for consolidation before displaying quality.
+        var report = System.Text.Json.JsonSerializer.Deserialize<ReturnReport>(zip);
+        return report?.QualityVersion == 1 ? report : null;
+    }
+
+    private static PortfolioConsolidatedSummary? MapConsolidatedSummary(DocumentSnapshot doc, DocumentSnapshot? separate)
     {
         var data = doc.ToDictionary();
         var history = new List<MonthlyWealthPoint>();
@@ -654,7 +491,8 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
                 MonthlySeries: monthlySeries,
                 ByTicker: byTicker,
                 Entries: divEntries,
-                UpcomingTotalBrl: GetDouble(dMap, "upcomingTotalBrl"));
+                UpcomingTotalBrl: GetDouble(dMap, "upcomingTotalBrl"),
+                IncomeBook: dMap.GetValueOrDefault("incomeBookJson") is string json ? System.Text.Json.JsonSerializer.Deserialize<IncomeBook>(json) : null);
         }
 
         return new PortfolioConsolidatedSummary(
@@ -669,7 +507,10 @@ public sealed class FirestorePortfolioRepository(FirestoreDbFactory factory) : I
             TotalProfitabilityPct: GetNullableDouble(data, "totalProfitabilityPct"),
             ClassSummaries: classSummaries.Count > 0 ? classSummaries : null,
             MonthlyProfitability: monthlyProfitability.Count > 0 ? monthlyProfitability : null,
-            DividendsSummary: dividendsSummary);
+            DividendsSummary: dividendsSummary,
+            Returns: UnpackReturns((separate?.ToDictionary() ?? data).GetValueOrDefault("returnsV1")),
+            PriorReturns: UnpackReturns((separate?.ToDictionary() ?? data).GetValueOrDefault("previousReturnsV1")))
+        { DividendRelease = data.GetValueOrDefault("dividendRelease") is string { Length: > 0 } version ? version : null };
     }
 
     private static CustomProduct? MapCustomProduct(DocumentSnapshot doc, string uid)

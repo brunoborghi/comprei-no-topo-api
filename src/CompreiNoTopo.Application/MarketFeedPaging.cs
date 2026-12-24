@@ -15,7 +15,9 @@ public static class MarketFeedPaging
     public static IReadOnlyList<T> Slice<T>(IReadOnlyList<T> items, int page, int limit)
     {
         if (items.Count == 0) return Array.Empty<T>();
-        var start = (page - 1) * limit;
+        var offset = (long)(page - 1) * limit;
+        if (offset < 0 || offset >= items.Count) return Array.Empty<T>();
+        var start = (int)offset;
         if (start >= items.Count) return Array.Empty<T>();
         var count = Math.Min(limit, items.Count - start);
         var slice = new T[count];

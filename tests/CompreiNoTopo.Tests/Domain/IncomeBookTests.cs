@@ -1,0 +1,89 @@
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+using Xunit;
+
+namespace CompreiNoTopo.Tests.Domain;
+public class IncomeBookTests
+{
+    static readonly DateOnly Ex = new(2024,2,28);
+    static PortfolioTransaction Tx(string id,string day,string type,double amount=17,string? external=null) =>
+        new(id,"u",day,"Renda",type,"TEST3","Ações BR",10,2,amount,0,"Confirmado","",ExternalId:external);
+    static HistoricalDividendEvent Ev(string part="1") => new(Ex,2,"BRL",PaymentDate:Ex.AddDays(5),EventId:"abc",
+        Installment:part,WithholdingNative:3,Announcement:Ex.AddDays(-4),RecordDate:Ex);
+    static DividendsConsolidatedSummary Build(HistoricalDividendEvent[] events,params PortfolioTransaction[] extra) =>
+        PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(
+            [Tx("buy","2024-01-01","Compra"),Tx("sell","2024-02-29","Venda"),..extra],[],new(2024,4,30),
+            new(CorporateDividendsByTicker:new Dictionary<string,List<HistoricalDividendEvent>>{{"TEST3",[..events]}}));
+    [Fact]
+    public void SoldBeforePaymentAndManualMatchOnlyOneInstallment()
+    {
+        var result=Build([Ev(),Ev("2") with {PaymentDate=Ex.AddDays(10)},Ev()],
+            Tx("m","2024-03-04","Dividendo",17,"abc#1"));
+        Assert.Equal(34,result.TotalAllTimeBrl);
+        Assert.Equal(2,result.Entries.Count);
+        var rights=result.IncomeBook!.Rights;
+        Assert.Equal(2,rights.Count);
+        var linked=Assert.Single(rights,r=>r.Status=="linked");
+        Assert.Equal("m",linked.TransactionId);
+        Assert.Equal(10,linked.Quantity);
+        Assert.Equal(20,linked.GrossNative);
+        Assert.Equal(17,linked.NetNative);
+        Assert.Equal(3,linked.WithholdingNative);
+    }
+    [Fact]
+    public void MissingFxAndDateAreNotCash()
+    {
+        var result=Build([Ev() with {Currency="USD"},Ev("2") with {PaymentDate=null}]);
+        Assert.False(result.IncomeBook!.Complete);
+        Assert.Empty(result.Entries);
+        Assert.Contains(result.IncomeBook.Rights,r=>r.Status=="missing_fx" && r.NetBrl==null);
+        Assert.Contains(result.IncomeBook.Rights,r=>r.Status=="missing_payment");
+    }
+    [Fact]
+    public void RevisionKindAndExplicitBrl()
+    {
+        var result=Build([Ev(),Ev() with {Revision=2,AmountPerShare=3},Ev() with {IsJcp=true}],
+            Tx("m","2024-03-10","Dividendo",100) with {Currency="USD"});
+        Assert.Equal(144,result.TotalAllTimeBrl);
+        Assert.Equal(2,result.IncomeBook!.Rights.Count);
+        Assert.Contains(result.IncomeBook.Rights,r=>r.Revision==2);
+    }
+    [Fact]
+    public void OverrideIsAuditableAndManualRemainsWhenFeedDisabled()
+    {
+        var manual = Tx("manual","2024-03-04","Dividendo",19,"abc#1");
+        var rows = new[]{Tx("buy","2024-01-01","Compra"),manual};
+        var ctx = new ConsolidationMarketContext(CorporateDividendsByTicker:new Dictionary<string,List<HistoricalDividendEvent>>{{"TEST3",[Ev()]}},
+            IncomeOverrides:[new("override-1","u","abc#1","TEST3","dividend","override","2024-02-28",null,null,19,null,null,null,"")]);
+        var day = new DateOnly(2024,4,30);
+        var current=PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(rows,[],day,ctx);
+        var manualOnly=PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(rows,[],day,null);
+        Assert.Equal(19,current.TotalAllTimeBrl);
+        Assert.Equal(19,manualOnly.TotalAllTimeBrl);
+        Assert.Equal("override-1",Assert.Single(current.IncomeBook!.Rights).OverrideId);
+        Assert.Equal("abc#1",manual.ExternalId);
+    }
+
+    [Fact]
+    public void ExactPaymentMonthFxOnlyAndEstimatedCvm()
+    {
+        var day=new DateOnly(2024,4,30);
+        var ctx=new ConsolidationMarketContext(CorporateDividendsByTicker:new Dictionary<string,List<HistoricalDividendEvent>>
+            {{"TEST3",[Ev() with {Currency="USD"}, Ev("2") with {Source="cvm"}]}},
+            MonthlyUsdBrl:new Dictionary<string,double>{{"2024-02",4},{"2024-03",5}});
+        var report=PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary([Tx("a","2024-01-01","Compra")],[],day,ctx);
+        Assert.Equal(85,report.TotalAllTimeBrl);
+        Assert.Contains(report.IncomeBook!.Rights,r=>r.FxMonth=="2024-03" && r.Fx==5);
+        Assert.Contains(report.IncomeBook.Rights,r=>r.Status=="missing_payment");
+    }
+
+    [Fact]
+    public void LeapWindowAndSplit()
+    {
+        var result=Build([Ev()],Tx("split","2024-01-14","Desdobramento") with {EventFactor=2},
+            Tx("edge","2023-04-30","Dividendo",100),Tx("in","2023-05-01","Dividendo",20));
+        Assert.Equal(20,result.IncomeBook!.Rights.Single().Quantity);
+        Assert.Equal(57,result.Total12mBrl);
+        Assert.Equal(157,result.TotalAllTimeBrl);
+    }
+}

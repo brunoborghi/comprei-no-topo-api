@@ -11,7 +11,9 @@ public sealed record HistoricalDividendEvent(
     bool IsJcp = false,
     DateOnly? PaymentDate = null,
     string Source = "market",
-    string Label = "");
+    string Label = "", string? EventId = null, string Installment = "1", int Revision = 1,
+    DateOnly? Announcement = null, DateOnly? RecordDate = null,
+    double? WithholdingNative = null, double FeesNative = 0);
 
 public sealed record HistoricalSplitEvent(
     DateOnly ExDate,
@@ -410,13 +412,12 @@ public static class PortfolioProfitabilityEngine
                 foreach (var ev in effectiveCorpDivs)
                 {
                     if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
-                    var q = ComputeQuantityUpToDate(tList, ev.ExDate);
+                    var q = ComputeQuantityUpToDate(tList, ev.RecordDate ?? ev.ExDate);
                     if (q <= 1e-8) continue;
                     var isUsdEv = isUsd || ev.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase);
                     var netPerShare = ev.AmountPerShare * NetDividendMultiplier(ev.IsJcp, isUsdEv, ev.ExDate);
-                    var evFx = isUsdEv
-                        ? (ResolveMonthlyPrice(monthlyUsdBrl, ev.ExDate) ?? tickerFx)
-                        : 1.0;
+                    var evFx = 1.0;
+                    if (isUsdEv && (monthlyUsdBrl == null || !monthlyUsdBrl.TryGetValue(ev.ExDate.ToString("yyyy-MM",CultureInfo.InvariantCulture),out evFx) || evFx <= 0)) continue;
                     var ym = $"{ev.ExDate.Year:D4}-{ev.ExDate.Month:D2}";
                     divByMonth[ym] = divByMonth.GetValueOrDefault(ym) + (q * netPerShare * evFx);
                     matchedCorp = true;
@@ -437,7 +438,7 @@ public static class PortfolioProfitabilityEngine
                         ? (ResolveMonthlyPrice(monthlyUsdBrl, txDate) ?? tickerFx)
                         : 1.0;
                     var ym = $"{txDate.Year:D4}-{txDate.Month:D2}";
-                    divByMonth[ym] = divByMonth.GetValueOrDefault(ym) + (Math.Abs(tx.TotalBrl) * fx);
+                    divByMonth[ym] = divByMonth.GetValueOrDefault(ym) + Math.Abs(tx.TotalBrl);
                 }
             }
         }
@@ -528,142 +529,97 @@ public static class PortfolioProfitabilityEngine
         IReadOnlyList<PortfolioTransaction> allTransactions,
         IReadOnlyList<PortfolioAsset> consolidatedAssets,
         DateOnly asOfDate,
-        ConsolidationMarketContext? marketContext)
+        ConsolidationMarketContext? marketContext, int limit = 500)
     {
         var activeByTicker = consolidatedAssets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var defaultUsdBrl = marketContext?.UsdBrlRate is > 1.0 ? marketContext.UsdBrlRate : 5.72;
-        var monthlyUsdBrl = marketContext?.MonthlyUsdBrl;
-
-        var txsByTicker = new Dictionary<string, List<PortfolioTransaction>>(StringComparer.OrdinalIgnoreCase);
-        var classByTicker = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var isUsdByTicker = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var tx in allTransactions.OrderBy(t => t.Date, StringComparer.Ordinal))
-        {
-            if (string.IsNullOrWhiteSpace(tx.Ticker)) continue;
-            var ticker = tx.Ticker.Trim().ToUpperInvariant();
-            if (!txsByTicker.TryGetValue(ticker, out var list))
-            {
-                list = [];
-                txsByTicker[ticker] = list;
-            }
-            list.Add(tx);
-            if (!classByTicker.ContainsKey(ticker))
-            {
-                classByTicker[ticker] = PortfolioConstants.NormalizeAssetClass(tx.AssetClass);
-            }
-            if (!isUsdByTicker.ContainsKey(ticker))
-            {
-                var normCur = PortfolioConstants.NormalizeCurrency(tx.Currency, tx.AssetClass);
-                isUsdByTicker[ticker] = normCur.Equals("USD", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
         var entries = new List<ConsolidatedDividendEntry>();
-        var dedupKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var (ticker, tList) in txsByTicker)
+        var rights = new List<IncomeRight>();
+        var complete = marketContext is {IncomeUnavailable:false, CorporateDividendsByTicker:not null};
+        static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        foreach (var group in allTransactions.Where(t=>!string.IsNullOrWhiteSpace(t.Ticker))
+                     .GroupBy(t=>t.Ticker!.Trim().ToUpperInvariant()))
         {
-            var assetClass = activeByTicker.TryGetValue(ticker, out var active)
-                ? active.AssetClass
-                : classByTicker.GetValueOrDefault(ticker, "Ações BR");
-            var isUsd = active is not null
-                ? active.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase)
-                : isUsdByTicker.GetValueOrDefault(ticker, false);
-            var tickerFx = active is { FxRate: > 1.0 } ? active.FxRate : defaultUsdBrl;
-
-            // Track months that already have authoritative manual/imported dividend transactions
-            var manualMonths = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var tx in tList)
+            var ticker = group.Key;
+            var txs = group.OrderBy(t=>t.Date,StringComparer.Ordinal).ToList();
+            var assetClass = activeByTicker.GetValueOrDefault(ticker)?.AssetClass ?? PortfolioConstants.NormalizeAssetClass(txs[0].AssetClass);
+            var manual = new List<(PortfolioTransaction Tx,ConsolidatedDividendEntry Entry)>();
+            foreach (var tx in txs.Where(t => t.Type is "Dividendo" or "Rendimento" or "JCP").DistinctBy(t=>t.Id))
             {
-                if (!tx.Type.Equals("Dividendo", StringComparison.OrdinalIgnoreCase) &&
-                    !tx.Type.Equals("Rendimento", StringComparison.OrdinalIgnoreCase) &&
-                    !tx.Type.Equals("JCP", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (!DateOnly.TryParseExact(tx.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var txDate))
-                    continue;
-                var dateStr = txDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                var currency = isUsd && tx.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase) ? "USD" : "BRL";
-                var fx = currency == "USD" ? (ResolveMonthlyPrice(monthlyUsdBrl, txDate) ?? tickerFx) : 1.0;
-                var netTotalBrl = Math.Round(Math.Abs(tx.TotalBrl) * fx, 2);
-                if (netTotalBrl <= 0) continue;
-
-                manualMonths.Add($"{txDate.Year:D4}-{txDate.Month:D2}");
-                var status = txDate > asOfDate || tx.Status.Equals("A Receber", StringComparison.OrdinalIgnoreCase)
-                    ? "A Receber"
-                    : "Pago";
-                var dedupKey = $"{ticker}|{dateStr}|{tx.Type}|{netTotalBrl:F2}";
-                if (!dedupKeys.Add(dedupKey)) continue;
-
-                entries.Add(new ConsolidatedDividendEntry(
-                    Id: tx.Id,
-                    Date: dateStr,
-                    ExDate: dateStr,
-                    Ticker: ticker,
-                    AssetClass: assetClass,
-                    Type: tx.Type,
-                    Quantity: Math.Round(tx.Quantity ?? 0, 6),
-                    UnitAmountNative: Math.Round(tx.UnitPrice ?? 0, 6),
-                    Currency: currency,
-                    FxRate: Math.Round(fx, 4),
-                    NetTotalBrl: netTotalBrl,
-                    Source: "manual",
-                    Label: string.IsNullOrWhiteSpace(tx.Notes) ? tx.Type : tx.Notes,
-                    Status: status));
+                if (!DateOnly.TryParseExact(tx.Date,"yyyy-MM-dd",out var date) || tx.TotalBrl < 0 ||
+                    tx.Status is "Cancelado" or "Cancelada") { complete=false; continue; }
+                var row = new ConsolidatedDividendEntry(tx.Id,tx.Date,tx.Date,ticker,assetClass,tx.Type,
+                    tx.Quantity ?? 0,tx.UnitPrice ?? 0,tx.Currency,tx.Currency=="BRL"?1:0,Math.Round(tx.TotalBrl,2),
+                    "manual",string.IsNullOrWhiteSpace(tx.Notes)?tx.Type:tx.Notes,
+                    date>asOfDate || tx.Status=="A Receber"?"A Receber":"Pago");
+                manual.Add((tx,row));
+                entries.Add(row);
             }
-
-            // Corporate dividends replayed against exact historical quantity on exDate (skip months covered by manual imports)
-            List<HistoricalDividendEvent>? corpDivs = null;
-            marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker, out corpDivs);
-            if (corpDivs is { Count: > 0 })
+            if (marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker,out var events)!=true)
             {
-                var effectiveCorpDivs = CorporateDividendCanonicalizer.Canonicalize(corpDivs, assetClass, ticker);
-                foreach (var ev in effectiveCorpDivs.OrderBy(e => e.ExDate))
+                if (assetClass is "Ações BR" or "FIIs" or "Stocks EUA" or "BDRs" or "ETFs") complete=false;
+                continue;
+            }
+            var used = new HashSet<string>();
+            var ordered = txs.Where(t=>t.Status is not ("Cancelado" or "Cancelada" or "A Receber")).ToList();
+            foreach (var ev in CorporateDividendCanonicalizer.Canonicalize(events!,assetClass,ticker))
+            {
+                var record = ev.RecordDate ?? ev.ExDate;
+                if (ev.RecordDate == null) complete=false;
+                if (record > asOfDate || ev.AmountPerShare <= 0) continue;
+                var qty = ComputeQuantityUpToDate(ordered,record);
+                if (qty <= 1e-8) continue;
+                var kind = ev.IsJcp ? "JCP" : assetClass=="FIIs" ? "Rendimento" : "Dividendo";
+                var id = string.IsNullOrWhiteSpace(ev.EventId)
+                    ? FormattableString.Invariant($"{ticker}|{kind}|{ev.ExDate:yyyyMMdd}|{ev.PaymentDate:yyyyMMdd}|{ev.AmountPerShare:R}|{ev.Currency}")
+                    : ev.EventId;
+                var key = $"{id}#{ev.Installment}";
+                var overrides = (marketContext.IncomeOverrides ?? []).Where(o=>o.OwnerId==txs[0].OwnerId &&
+                    o.Ticker.Equals(ticker,StringComparison.OrdinalIgnoreCase) && (o.EventKey==key ||
+                    ev.Installment=="1" && o.EventKey==id)).ToArray();
+                var ov = overrides.Length==1 ? overrides[0] : null;
+                var pay = ev.PaymentDate;
+                if (ev.Source.Equals("cvm",StringComparison.OrdinalIgnoreCase)) pay=null;
+                if (DateOnly.TryParseExact(ov?.PaymentDate,"yyyy-MM-dd",out var overrideDay)) pay=overrideDay;
+                var unit = ov?.AmountPerShare ?? ev.AmountPerShare;
+                var gross = Math.Round(qty*unit, 8);
+                var usd = ev.Currency.Equals("USD",StringComparison.OrdinalIgnoreCase);
+                var rate = ov?.TaxRatePct/100 ?? (1-NetDividendMultiplier(ev.IsJcp,usd,ev.ExDate));
+                var tax = ev.WithholdingNative ?? Math.Round(gross*rate,8);
+                var net = Math.Round(gross-tax-ev.FeesNative,8);
+                var month = pay?.ToString("yyyy-MM",CultureInfo.InvariantCulture);
+                double? fx = ev.Currency=="BRL" ? 1 : null;
+                if (usd && month!=null && marketContext.MonthlyUsdBrl?.TryGetValue(month,out var quote)==true && quote>0)
+                    fx=quote;
+                double? total = ov?.TotalOverrideBrl ?? (fx.HasValue ? Math.Round(net*fx.Value,2) : null);
+                var links = manual.Where(m=>m.Tx.Type==kind && (m.Tx.ExternalId==key ||
+                    ev.Installment=="1" && m.Tx.ExternalId==id)).ToArray();
+                if (links.Length==0 && pay.HasValue && total.HasValue)
+                    links=manual.Where(m=>m.Tx.Type==kind && string.IsNullOrWhiteSpace(m.Tx.ExternalId) &&
+                        m.Tx.Date==Iso(pay.Value) && m.Entry.NetTotalBrl==total.Value).ToArray();
+                var status = ov?.Action is "ignore" or "delete" ? "ignored" :
+                    overrides.Length>1 || links.Length>1 || net<0 || tax<0 || ev.FeesNative<0 || total<0 ? "review" :
+                    links.Length==1 ? used.Add(links[0].Tx.Id) ? "linked":"review" :
+                    pay==null ? "missing_payment" : total==null ? "missing_fx" : pay>asOfDate ? "upcoming":"paid";
+                if (status=="linked")
                 {
-                    if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
-                    var payDate = ev.PaymentDate ?? ev.ExDate;
-                    var payYm = $"{payDate.Year:D4}-{payDate.Month:D2}";
-                    var exYm = $"{ev.ExDate.Year:D4}-{ev.ExDate.Month:D2}";
-                    if (manualMonths.Contains(payYm) || manualMonths.Contains(exYm)) continue;
-
-                    var qty = ComputeQuantityUpToDate(tList, ev.ExDate);
-                    if (qty <= 1e-8) continue;
-
-                    var payStr = payDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    var exStr = ev.ExDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    var typeLabel = ev.IsJcp ? "JCP" : (assetClass.Equals("FIIs", StringComparison.OrdinalIgnoreCase) ? "Rendimento" : "Dividendo");
-                    var isUsdEv = isUsd || ev.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase);
-                    var currency = isUsdEv ? "USD" : "BRL";
-                    var fx = isUsdEv ? (ResolveMonthlyPrice(monthlyUsdBrl, ev.ExDate) ?? tickerFx) : 1.0;
-                    var netUnit = ev.AmountPerShare * NetDividendMultiplier(ev.IsJcp, isUsdEv, ev.ExDate);
-                    var netTotalBrl = Math.Round(qty * netUnit * fx, 2);
-                    if (netTotalBrl <= 0) continue;
-
-                    var dedupKey = $"{ticker}|{exStr}|{typeLabel}|{netTotalBrl:F2}";
-                    if (!dedupKeys.Add(dedupKey)) continue;
-
-                    var status = payDate > asOfDate ? "A Receber" : "Pago";
-                    entries.Add(new ConsolidatedDividendEntry(
-                        Id: $"div_{ticker}_{exStr}_{typeLabel.ToLowerInvariant()}_{Math.Round(ev.AmountPerShare, 4).ToString("F4", CultureInfo.InvariantCulture)}",
-                        Date: payStr,
-                        ExDate: exStr,
-                        Ticker: ticker,
-                        AssetClass: assetClass,
-                        Type: typeLabel,
-                        Quantity: Math.Round(qty, 6),
-                        UnitAmountNative: Math.Round(ev.AmountPerShare, 6),
-                        Currency: currency,
-                        FxRate: Math.Round(fx, 4),
-                        NetTotalBrl: netTotalBrl,
-                        Source: string.IsNullOrWhiteSpace(ev.Source) ? "market" : ev.Source,
-                        Label: string.IsNullOrWhiteSpace(ev.Label) ? typeLabel : ev.Label,
-                        Status: status));
+                    if (links[0].Tx.Date != (pay is {} pd ? Iso(pd) : null) || total != links[0].Entry.NetTotalBrl) complete=false;
+                    var linked=links[0];
+                    total=linked.Entry.NetTotalBrl;
+                    entries[entries.IndexOf(linked.Entry)] = linked.Entry with { ExDate=Iso(ev.ExDate),Quantity=qty,UnitAmountNative=unit };
                 }
+                if (status is "review" or "missing_payment" or "missing_fx") complete=false;
+                rights.Add(new(id,ev.Installment,ev.Revision,ticker,kind,ev.Source,
+                    ev.Announcement is {} announced?Iso(announced):null,Iso(record),Iso(ev.ExDate),
+                    pay is {} payment?Iso(payment):null,qty,unit,gross,tax,ev.FeesNative,net,ev.Currency,
+                    fx,usd && fx!=null?marketContext.FxSource:null,usd && fx!=null?month:null,total,status,
+                    status=="linked"?links[0].Tx.Id:null,ov?.Id,ev.WithholdingNative==null && ov?.TaxRatePct==null));
+                if (status is not ("paid" or "upcoming")) continue;
+                entries.Add(new(key,Iso(pay!.Value),Iso(ev.ExDate),ticker,assetClass,kind,qty,unit,ev.Currency,fx??0,
+                    total!.Value,ev.Source,string.IsNullOrWhiteSpace(ev.Label)?kind:ev.Label,status=="paid"?"Pago":"A Receber"));
             }
         }
-
-        var cutoff12m = asOfDate.AddDays(-365);
-        var cutoffPrev12m = asOfDate.AddDays(-730);
+        var cutoff12m = asOfDate.AddMonths(-12);
+        var cutoffPrev12m = asOfDate.AddMonths(-24);
         var totalAllTime = 0.0;
         var total12m = 0.0;
         var totalPrev12m = 0.0;
@@ -734,7 +690,7 @@ public static class PortfolioProfitabilityEngine
         var orderedEntries = entries
             .OrderByDescending(e => e.Date, StringComparer.Ordinal)
             .ThenBy(e => e.Ticker, StringComparer.Ordinal)
-            .Take(500)
+            .Take(limit)
             .ToList();
 
         return new DividendsConsolidatedSummary(
@@ -742,11 +698,12 @@ public static class PortfolioProfitabilityEngine
             Total12mBrl: Math.Round(total12m, 2),
             MonthlyAverage12mBrl: monthlyAvg12m,
             YoyGrowthPct: yoyGrowthPct,
-            ProjectedAnnualBrl: Math.Round(total12m, 2),
+            ProjectedAnnualBrl: Math.Round(upcomingTotal, 2),
             MonthlySeries: monthlySeries,
             ByTicker: byTicker,
             Entries: orderedEntries,
-            UpcomingTotalBrl: Math.Round(upcomingTotal, 2));
+            UpcomingTotalBrl: Math.Round(upcomingTotal, 2),
+            IncomeBook: new("income.v1",Iso(cutoff12m),Iso(asOfDate),complete && entries.Count<=limit && rights.Count<=limit,"announced",rights.OrderByDescending(r=>r.RecordDate).Take(limit).ToList()));
     }
 
     /// <summary>
@@ -847,56 +804,6 @@ public static class PortfolioProfitabilityEngine
         return Math.Round(weighted, 2);
     }
 
-    public static List<MonthlyProfitabilityPoint> BuildMonthlyProfitability(
-        IReadOnlyList<MonthlyWealthPoint> monthlyHistory,
-        DateOnly firstDate,
-        DateOnly endDate,
-        double totalProfitabilityPct,
-        IReadOnlyDictionary<DateOnly, double>? historicalDailyCdiPct,
-        double fallbackCdiAnnualPct = FixedIncomeYieldEngine.DefaultCdiAnnualPct)
-    {
-        if (monthlyHistory.Count == 0) return [];
-
-        var cdiByMonth = FixedIncomeYieldEngine.ComputeCumulativeCdiPctByMonth(
-            firstDate,
-            endDate,
-            historicalDailyCdiPct,
-            fallbackCdiAnnualPct);
-
-        var points = new List<MonthlyProfitabilityPoint>(monthlyHistory.Count);
-        var lastIdx = monthlyHistory.Count - 1;
-        var finalCdi = cdiByMonth.GetValueOrDefault(monthlyHistory[lastIdx].Month, 0.0);
-
-        for (var i = 0; i < monthlyHistory.Count; i++)
-        {
-            var pt = monthlyHistory[i];
-            var cdiPct = cdiByMonth.GetValueOrDefault(pt.Month, 0.0);
-            double portTwr;
-            if (i == lastIdx)
-            {
-                portTwr = Math.Round(totalProfitabilityPct, 2);
-            }
-            else if (finalCdi > 0.01)
-            {
-                var timeFraction = Math.Clamp(cdiPct / finalCdi, 0.0, 1.0);
-                portTwr = Math.Round(totalProfitabilityPct * timeFraction, 2);
-            }
-            else
-            {
-                var progress = lastIdx > 0 ? (double)i / lastIdx : 1.0;
-                portTwr = Math.Round(totalProfitabilityPct * progress, 2);
-            }
-
-            points.Add(new MonthlyProfitabilityPoint(
-                Month: pt.Month,
-                Label: pt.Label,
-                PortfolioTwrPct: portTwr,
-                CdiTwrPct: Math.Round(cdiPct, 2)));
-        }
-
-        return points;
-    }
-
     private static (
         double TotalDividendsBrl,
         Dictionary<string, double> DivPerShareBrlByMonth,
@@ -935,7 +842,7 @@ public static class PortfolioProfitabilityEngine
                 var fx = isUsd && string.Equals(tx.Currency, "USD", StringComparison.OrdinalIgnoreCase)
                     ? (ResolveMonthlyPrice(monthlyUsdBrl, txDate) ?? currentFxRate)
                     : 1.0;
-                var valBrl = Math.Abs(tx.TotalBrl) * fx;
+                var valBrl = Math.Abs(tx.TotalBrl);
                 manualDivTotalBrl += valBrl;
                 var ym = $"{txDate.Year:D4}-{txDate.Month:D2}";
                 manualDivsByMonth[ym] = manualDivsByMonth.GetValueOrDefault(ym) + valBrl;
@@ -952,14 +859,13 @@ public static class PortfolioProfitabilityEngine
                 if (ev.ExDate < firstTxDate.Value || ev.ExDate > asOfDate || ev.AmountPerShare <= 0)
                     continue;
 
-                var qtyOnExDate = ComputeQuantityUpToDate(orderedAssetTxs, ev.ExDate);
+                var qtyOnExDate = ComputeQuantityUpToDate(orderedAssetTxs, ev.RecordDate ?? ev.ExDate);
                 if (qtyOnExDate <= 1e-8) continue;
 
                 var isUsdEv = isUsd || string.Equals(ev.Currency, "USD", StringComparison.OrdinalIgnoreCase);
                 var netPerShare = ev.AmountPerShare * NetDividendMultiplier(ev.IsJcp, isUsdEv, ev.ExDate);
-                var evFx = isUsdEv
-                    ? (ResolveMonthlyPrice(monthlyUsdBrl, ev.ExDate) ?? currentFxRate)
-                    : 1.0;
+                var evFx = 1.0;
+                if (isUsdEv && (monthlyUsdBrl == null || !monthlyUsdBrl.TryGetValue(ev.ExDate.ToString("yyyy-MM",CultureInfo.InvariantCulture),out evFx) || evFx <= 0)) continue;
                 var perShareBrl = netPerShare * evFx;
                 totalDividendsBrl += qtyOnExDate * perShareBrl;
 
@@ -1089,7 +995,7 @@ public static class PortfolioProfitabilityEngine
         return closeBrl;
     }
 
-    private static double ComputeQuantityUpToDate(
+    public static double ComputeQuantityUpToDate(
         IReadOnlyList<PortfolioTransaction> orderedAssetTxs,
         DateOnly cutoffDate)
     {

@@ -17,7 +17,7 @@ public sealed class OfficialDividendCacheSyncService(
     public async Task<bool> SyncTickerAsync(string ticker, CancellationToken ct)
     {
         var document = sharedRepo.IsConfigured
-            ? await sharedRepo.GetCorporateEventsCacheDocumentAsync(ticker, ct)
+            ? await sharedRepo.ReadDividendBaseAsync(ticker, ct)
             : null;
         var existing = document?.Events.ToList() ?? [];
         var adminChoice = !string.IsNullOrWhiteSpace(document?.ChosenSource);
@@ -30,19 +30,10 @@ public sealed class OfficialDividendCacheSyncService(
         if (canApplyB3 && sharedRepo.IsConfigured)
         {
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, b3Events);
-            if (adminChoice && b3HasPaymentDate)
-            {
-                await sharedRepo.SaveCachedCorporateEventsAsync(
-                    ticker,
-                    merged,
-                    ct,
-                    new CorporateEventsCacheWriteMeta(null, null, null));
-            }
-            else
-            {
-                await sharedRepo.SaveCachedCorporateEventsAsync(ticker, merged, ct);
-            }
-
+            if (merged.Count > 250) return false;
+            if (existing.SequenceEqual(merged)) return true;
+            await sharedRepo.PublishOfficialEventsAsync(ticker,merged,document?.Revision,
+                adminChoice ? new CorporateEventsCacheWriteMeta(null,null,null) : null,ct);
             marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
             return true;
         }
@@ -59,17 +50,18 @@ public sealed class OfficialDividendCacheSyncService(
                 "10y",
                 ct,
                 bypassCache: true,
-                includeOfficialDividends: false);
+                includeOfficialDividends: false, publish:false);
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, warmed);
+            if (merged.Count > 250 || warmed.Count == 0) return false;
             if (sharedRepo.IsConfigured && merged.Count > 0)
             {
-                await sharedRepo.SaveCachedCorporateEventsAsync(ticker, merged, ct);
+                await sharedRepo.PublishOfficialEventsAsync(ticker,merged,document?.Revision,null,ct);
                 marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
             }
 
             return merged.Count > 0;
         }
 
-        return true;
+        return !MarketProxyService.IsBrazilianExchangeTicker(ticker);
     }
 }

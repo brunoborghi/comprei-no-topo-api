@@ -179,74 +179,58 @@ public sealed partial class NewsAndLogoService
         MarketProxyService.IsNonExchangeTicker(ticker) ||
         (ticker.Length <= 2 && !KnownShortTickers.Contains(ticker));
 
-    public async Task<(List<NewsItemDto> Items, bool Cached)> GetNewsAsync(
-        string[] tickers,
-        CancellationToken ct)
+    public static string? Canonical(string? link)
     {
-        var sorted = tickers
-            .Select(t => t.Trim().ToUpperInvariant())
-            .Where(t => MarketProxyService.IsSafeSymbol(t) && !MarketProxyService.IsNonExchangeTicker(t))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
-            .Take(35)
-            .ToArray();
+        if (string.IsNullOrWhiteSpace(link) || !IsSafeHttpUrl(link)) return null;
+        var uri = new UriBuilder(link);
+        if (uri.UserName.Length > 0 || uri.Password.Length > 0) return null;
+        uri.Fragment = "";
+        uri.Query = string.Join("&", uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(pair => !Regex.IsMatch(pair, "^(utm_[^=]+|gclid|fbclid)=", RegexOptions.IgnoreCase)));
+        return uri.Uri.AbsoluteUri;
+    }
 
-        var cacheKey = $"news:{(sorted.Length > 0 ? string.Join(',', sorted) : "default")}";
-        if (_cache.TryGetValue<List<NewsItemDto>>(cacheKey, out var cached) && cached is not null)
+    public static NewsItemDto Identify(NewsItemDto item)
+    {
+        var link = Canonical(item.Link);
+        var key = link ?? (item.Publisher + "\n" + item.Title + "\n" + item.PublishedAt);
+        var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key));
+        return item with { Id = Convert.ToHexString(hash), Link = link };
+    }
+
+    public async Task<(List<NewsItemDto> Items, bool Cached)> GetNewsAsync(FeedWindow window, CancellationToken ct)
+    {
+        var queries = new List<(string Provider, string Query)>{
+            ("rss","Ibovespa OR Selic OR Boletim Focus OR dividendos B3"),
+            ("rss","Fundos Imobiliarios FII IFIX OR Copom"),("yahoo","^BVSP"),("yahoo","AAPL")};
+        queries.AddRange(window.Accepted.Select(t => ("yahoo", B3ExchangeTickerRegex().IsMatch(t) ? t + ".SA" : t)));
+        var requests = queries.Distinct().ToArray();
+        var results = new List<NewsItemDto>[requests.Length];
+        int misses = 0;
+        await Parallel.ForEachAsync(Enumerable.Range(0, requests.Length), new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct }, async (i, token) =>
         {
-            return (cached, true);
-        }
-
-        var portfolioSet = new HashSet<string>(sorted, StringComparer.OrdinalIgnoreCase);
-        var portfolioQueryTickers = sorted;
-
-        var tasks = new List<Task<List<NewsItemDto>>>
-        {
-            FetchGoogleNewsBrRssAsync("Ibovespa OR Selic OR Boletim Focus OR dividendos B3", portfolioSet, ct),
-            FetchGoogleNewsBrRssAsync("Fundos Imobiliarios FII IFIX OR Copom", portfolioSet, ct),
-            FetchYahooNewsForQueryAsync("^BVSP", portfolioSet, ct),
-            FetchYahooNewsForQueryAsync("AAPL", portfolioSet, ct)
-        };
-
-        foreach (var ticker in portfolioQueryTickers)
-        {
-            var querySymbol = B3ExchangeTickerRegex().IsMatch(ticker) ? $"{ticker}.SA" : ticker;
-            tasks.Add(FetchYahooNewsForQueryAsync(querySymbol, portfolioSet, ct));
-        }
-
-        var results = await Task.WhenAll(tasks);
-        var seenTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var merged = new List<NewsItemDto>();
-
-        foreach (var list in results)
-        {
-            foreach (var item in list)
+            var (provider, query) = requests[i];
+            var key = $"feed19:{provider}:{query}";
+            results[i] = await window.Read(provider + ":" + query, async () =>
             {
-                var key = item.Title.Length > 64 ? item.Title[..64].ToLowerInvariant() : item.Title.ToLowerInvariant();
-                if (!seenTitles.Add(key)) continue;
-
-                var uniqueId = item.Id;
-                if (!seenIds.Add(uniqueId))
-                {
-                    uniqueId = $"{item.Id}-{merged.Count}";
-                    seenIds.Add(uniqueId);
-                }
-
-                merged.Add(item with { Id = uniqueId });
-            }
-        }
-
-        var finalItems = merged
-            .OrderByDescending(i => DateTimeOffset.TryParse(i.PublishedAt, out var dt) ? dt : DateTimeOffset.MinValue)
-            .ToList();
-
-        if (finalItems.Count > 0)
+                if (_cache.TryGetValue<List<NewsItemDto>>(key, out var hit) && hit != null) return hit;
+                Interlocked.Increment(ref misses);
+                var raw = provider == "rss" ? await FetchGoogleNewsBrRssAsync(query, [], token) : await FetchYahooNewsForQueryAsync(query, [], token);
+                var rows = raw.Select(Identify).ToList();
+                _cache.Set(key, rows, NewsCacheTtl);
+                return rows;
+            }, token);
+        });
+        var portfolio = window.Accepted.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var merged = results.SelectMany(x => x).GroupBy(i => i.Id).Select(group =>
         {
-            _cache.Set(cacheKey, finalItems, NewsCacheTtl);
-        }
-
-        return (finalItems, false);
+            var item = group.OrderByDescending(n => n.PublishedAt != null).First();
+            var related = group.SelectMany(n => n.RelatedTickers).Concat(portfolio.Where(t => t.Length >= 4 && item.Title.Contains(t, StringComparison.OrdinalIgnoreCase))).Distinct().Order().ToList();
+            return item with { RelatedTickers = related, Category = ClassifyNewsCategory(item.Title, related, portfolio) };
+        }).Where(n => !DateTimeOffset.TryParse(n.PublishedAt, out var d) ||
+            (!(DateOnly.FromDateTime(d.UtcDateTime) < window.From) && !(DateOnly.FromDateTime(d.UtcDateTime) > window.To)))
+          .OrderByDescending(n => n.PublishedAt).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
+        return (merged, misses == 0);
     }
 
     public async Task<LogoProxyResult> GetLogoAsync(string rawTicker, CancellationToken ct)
@@ -342,7 +326,7 @@ public sealed partial class NewsAndLogoService
                 using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
                 if (!doc.RootElement.TryGetProperty("news", out var newsArr) || newsArr.ValueKind != JsonValueKind.Array)
                 {
-                    return [];
+                    continue;
                 }
 
                 var items = new List<NewsItemDto>();
@@ -351,7 +335,7 @@ public sealed partial class NewsAndLogoService
                 {
                     var title = n.TryGetProperty("title", out var tEl) ? tEl.GetString()?.Trim() : null;
                     var link = n.TryGetProperty("link", out var lEl) ? lEl.GetString()?.Trim() : null;
-                    if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(link) || !IsSafeHttpUrl(link))
+                    if (string.IsNullOrWhiteSpace(title))
                     {
                         idx++;
                         continue;
@@ -377,8 +361,8 @@ public sealed partial class NewsAndLogoService
                         ? pEl.GetString()!.Trim()
                         : "Yahoo Finance";
 
-                    var publishedAt = DateTimeOffset.UtcNow.ToString("O");
-                    if (n.TryGetProperty("providerPublishTime", out var tsEl) && tsEl.ValueKind == JsonValueKind.Number && tsEl.TryGetInt64(out var unix))
+                    string? publishedAt = null;
+                    if (n.TryGetProperty("providerPublishTime", out var tsEl) && tsEl.ValueKind == JsonValueKind.Number && tsEl.TryGetInt64(out var unix) && unix is > 0 and < 253402300800)
                     {
                         publishedAt = DateTimeOffset.FromUnixTimeSeconds(unix).ToString("O");
                     }
@@ -395,7 +379,8 @@ public sealed partial class NewsAndLogoService
                         publishedAt,
                         ClassifyNewsCategory(title, rel, portfolioSet),
                         rel,
-                        "yahoo"));
+                        "yahoo")
+                    { Language = n.TryGetProperty("language", out var lang) && lang.ValueKind == JsonValueKind.String ? lang.GetString() : null });
                     idx++;
                 }
 
@@ -407,7 +392,7 @@ public sealed partial class NewsAndLogoService
             }
         }
 
-        return [];
+        throw new HttpRequestException("Feed indisponível");
     }
 
     private async Task<List<NewsItemDto>> FetchGoogleNewsBrRssAsync(
@@ -423,7 +408,7 @@ public sealed partial class NewsAndLogoService
             req.Headers.TryAddWithoutValidation("Accept", "application/rss+xml, application/xml, text/xml");
 
             using var res = await client.SendAsync(req, ct);
-            if (!res.IsSuccessStatusCode) return [];
+            if (!res.IsSuccessStatusCode) throw new HttpRequestException("Feed indisponível");
 
             var xmlText = await res.Content.ReadAsStringAsync(ct);
             var settings = new XmlReaderSettings
@@ -433,6 +418,7 @@ public sealed partial class NewsAndLogoService
             };
             using var reader = XmlReader.Create(new StringReader(xmlText), settings);
             var doc = XDocument.Load(reader);
+            if (doc.Root?.Element("channel") == null) throw new InvalidDataException();
 
             var items = new List<NewsItemDto>();
             var count = 0;
@@ -441,7 +427,7 @@ public sealed partial class NewsAndLogoService
                 if (count >= 10) break;
                 var rawTitle = CleanText(itemEl.Element("title")?.Value);
                 var link = CleanText(itemEl.Element("link")?.Value);
-                if (string.IsNullOrWhiteSpace(rawTitle) || string.IsNullOrWhiteSpace(link) || !IsSafeHttpUrl(link))
+                if (string.IsNullOrWhiteSpace(rawTitle))
                 {
                     continue;
                 }
@@ -455,7 +441,7 @@ public sealed partial class NewsAndLogoService
                 var pubRaw = itemEl.Element("pubDate")?.Value;
                 var publishedAt = DateTimeOffset.TryParse(pubRaw, out var parsedDate)
                     ? parsedDate.ToUniversalTime().ToString("O")
-                    : DateTimeOffset.UtcNow.ToString("O");
+                    : null;
 
                 var matchedTickers = new List<string>();
                 var upperTitle = cleanTitle.ToUpperInvariant();
@@ -481,7 +467,8 @@ public sealed partial class NewsAndLogoService
                     publishedAt,
                     ClassifyNewsCategory(cleanTitle, matchedTickers, portfolioSet),
                     matchedTickers,
-                    "rss"));
+                    "rss")
+                { Language = doc.Descendants("language").FirstOrDefault()?.Value });
 
                 count++;
             }
@@ -490,7 +477,7 @@ public sealed partial class NewsAndLogoService
         }
         catch
         {
-            return [];
+            throw new HttpRequestException("Feed indisponível");
         }
     }
 

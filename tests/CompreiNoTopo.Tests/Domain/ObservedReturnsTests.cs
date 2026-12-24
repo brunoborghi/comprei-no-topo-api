@@ -1,0 +1,245 @@
+using System.Text.Json;
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using Xunit;
+
+namespace CompreiNoTopo.Tests.Domain;
+
+public class ObservedReturnsTests
+{
+    [Fact]
+    public void PtaxNeverSkipsMissingBusinessDaysOrUsesFutureRates()
+    {
+        var april = new DateOnly(2026, 4, 30);
+        Dictionary<DateOnly, double> rates = new() { [april] = 4.9886, [april.AddDays(5)] = 5 };
+        for (int i = 0; i <= 3; i++)
+            Assert.Equal((april, 4.9886m), ObservedReturns.PtaxSale(april.AddDays(i), rates)!.Value);
+        Assert.Null(ObservedReturns.PtaxSale(april.AddDays(4), rates));
+        rates[april] = double.NaN;
+        Assert.Null(ObservedReturns.PtaxSale(april.AddDays(1), rates));
+    }
+
+    [Fact]
+    public void QualityTracksMonthlyAndCumulativeEstimatesSeparately()
+    {
+        var series = ObservedReturns.Link("instrument", "ABC", [
+            new("2026-01",100,100,100,100,0,null,null,"close"),
+            new("2026-02",110,100,0,0,0,null,null,"close","ptax"),
+            new("2026-03",120,100,0,0,0,null,null,"close"),
+            new("2026-04",null,100,0,0,0,null,null,"close","ptax")
+        ]);
+        Assert.Equal(new[] {"verified","estimated","verified","unavailable"}, series.Points.Select(x=>x.Quality));
+        Assert.Equal(new[] {"verified","estimated","estimated","unavailable"}, series.Points.Select(x=>x.LinkedQuality));
+    }
+    [Fact]
+    public void MonthlyEvidenceRequiresExactMultiplicityAndMatchingPaidIncome()
+    {
+        var proof=new CorroboratedMonth("ABC11","BRABC1CTF000","2025-01",
+            [new("2025-01-01","2025-01-10",1m,"fnet-test")],100m,"20250131");
+        var right=new IncomeRight("a","1",1,"ABC11","Rendimento","b3",null,"2025-01-01",
+            "2025-01-02","2025-01-10",5,1,5,0,0,5,"BRL",1,null,null,5,"paid",null,null,false);
+        Assert.True(proof.Matches([right],5));
+        Assert.False(proof.Matches([],0));
+        Assert.False(proof.Matches([right,right],10));
+        Assert.False(proof.Matches([right with { UnitNative=2 }],5));
+        Assert.False(proof.Matches([right with { PaymentDate="2025-01-11" }],5));
+        Assert.False(proof.Matches([right],6));
+    }
+    static PortfolioTransaction Tx(string id, string date, string type, double qty, double price, double fee = 0) =>
+        new(id, "u", date, "Negociação", type, "ABC3", "Ações BR", qty, price, qty * price, fee, "Confirmado", "");
+    static readonly DateOnly End = new(2025, 6, 30);
+    static readonly PortfolioTransaction[] Book = [Tx("1", "2025-01-01", "Compra", 10, 10), Tx("2", "2025-02-01", "Aporte", 5, 10)];
+    static ConsolidationMarketContext Market(double march = 11)
+    {
+        var cdi = new Dictionary<DateOnly, double>();
+        for (var d = new DateOnly(2025, 1, 1); d <= End; d = d.AddDays(1))
+            if (FixedIncomeYieldEngine.IsBusinessDay(d) && d != new DateOnly(2025, 3, 10)) cdi[d] = 0;
+        return new(AsOfDate: End, HistoricalDailyCdiPct: cdi,
+            CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>> { { "ABC3", [] } },
+            MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>>
+            {
+                ["ABC3"] = new Dictionary<string, double> { { "2025-01", 10 }, { "2025-02", 10 }, { "2025-03", march }, { "2025-05", 12 }, { "2025-06", 13.2 } }
+            }, RawCloseBasis: true);
+    }
+    static PortfolioConsolidatedSummary Build(PortfolioTransaction[] txs, ConsolidationMarketContext m, ReturnReport? prior = null)
+        => PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, [], marketContext: m, previous: prior);
+
+    [Fact]
+    public void ConversionCarriesOriginalCostThroughPartialAndChainedExchanges()
+    {
+        var sale = Tx("s", "2025-02-01", "Venda", 4, 20) with { Group = "Conversão" };
+        var buy = sale with { Id = "b", Type = "Compra", Ticker = "BBB3", Quantity = 8, UnitPrice = 10 };
+        var next = buy with { Id = "s2", Type = "Venda", Date = "2025-03-01", TotalBrl = 99 };
+        var received = next with { Id = "b2", Type = "Compra", Ticker = "CCC3", Quantity = 1 };
+        PortfolioTransaction[] rows = [received, next, buy, sale, Book[0]];
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions("u", rows);
+        Assert.Equal(2, assets.Count);
+        Assert.Equal(40, assets.Single(a => a.Ticker == "CCC3").InvestedBrl);
+        Assert.Equal(60, assets.Single(a => a.Ticker == "ABC3").InvestedBrl);
+        Assert.Equal(80, buy.TotalBrl);
+        var point = Build(rows, Market()).Returns!.Instruments.Single(x => x.Key == "ABC3").Points[1];
+        Assert.Equal("conversion_basis", point.Gap);
+        Assert.Equal(0m, point.Input.Flow);
+        Assert.Null(point.ReturnPct);
+        var incomplete = Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions("u", [Book[0], sale]));
+        Assert.Equal(10, incomplete.Quantity);
+        Assert.Equal("conversion_pending", incomplete.Pricing!.Reason);
+    }
+
+    [Fact]
+    public void CoverageDoesNotLeakBetweenMonths()
+    {
+        var market = Market() with
+        {
+            IncomeMonths = new Dictionary<string, IReadOnlySet<string>>
+            {
+                ["ABC3"] = new HashSet<string> { "2025-01" }
+            }
+        };
+        var points = Build(Book, market).Returns!.Instruments.Single().Points;
+        Assert.NotNull(points[0].ReturnPct);
+        Assert.Equal("income_coverage", points[1].Gap);
+        Assert.Null(points[1].ReturnPct);
+    }
+
+    [Fact]
+    public void UncoveredWithdrawalCannotBorrowFromLaterDeposits()
+    {
+        var transactions = new List<PortfolioTransaction> { Tx("w", "2025-01-01", "Venda", 1, 50), Book[1] };
+        var result = FixedIncomeYieldEngine.ComputeDetailedAccrual(transactions, new("prefixado", 0, ""), End);
+        Assert.Equal(50, result.UnmatchedWithdrawalBrl);
+        Assert.Equal(50, result.RemainingPrincipalBrl);
+    }
+
+    [Fact]
+    public void DatedPensionDoesNotFillAdjacentMonths()
+    {
+        var tx = Book[0] with { AssetClass = "Previdência / Outros" };
+        var pricing = new PricingBasis("manual", "2025-06-30", 120, 100, null, 2, null,
+            [new PricingRevision(1, "Plano", null, 105, 105, "manual", "2025-02-28", null, null)]);
+        var asset = new PortfolioAsset("a", "u", "ABC3", "Plano", tx.AssetClass, "Outros", "BRL", 10, 10, 12, 1, 120, 100, Pricing: pricing);
+        var points = PortfolioConsolidationEngine.BuildConsolidatedSummary([tx], [asset], End, Market()).Returns!.Instruments.Single().Points;
+        Assert.Equal(105m, points[1].Input.Balance);
+        Assert.Null(points[2].Input.Balance);
+        Assert.Equal(120m, points[^1].Input.Balance);
+    }
+
+    [Fact]
+    public void FlowAndMissingObservations()
+    {
+        var result = Build(Book, Market());
+        var report = result.Returns!;
+        var points = report.Portfolio.Points;
+        Assert.Equal(150m, points[1].Input.Balance);
+        Assert.Equal(50m, points[1].Input.Flow);
+        Assert.Equal(50m, points[1].ChangeBrl);
+        Assert.Equal(0m, points[1].ReturnPct);
+        Assert.Equal(0m, points[1].Input.CdiPct);
+        Assert.Equal(10m, points[2].ReturnPct);
+        Assert.Null(points[2].Input.CdiPct);
+        Assert.Null(points[3].Input.Balance);
+        Assert.Null(points[4].ReturnPct);
+        Assert.Equal(10m, points[5].ReturnPct);
+        Assert.Null(result.TotalProfitabilityPct);
+        Assert.Equal(2, report.Portfolio.Windows.Count);
+        Assert.Equal("2025-06", report.Portfolio.Windows.Last().From);
+        Assert.Equal(6, Assert.Single(report.Instruments).Points.Count);
+        Assert.Equal(6, Assert.Single(report.Classes).Points.Count);
+        var legacy = FirestorePortfolioRepository.PackReturns(report with { QualityVersion = 0 });
+        Assert.Null(FirestorePortfolioRepository.UnpackReturns(legacy));
+        var backup = FirestorePortfolioRepository.PackReturns(report);
+        var restored = FirestorePortfolioRepository.UnpackReturns(backup)!;
+        Assert.Equal(JsonSerializer.Serialize(report), JsonSerializer.Serialize(restored));
+        if (Environment.GetEnvironmentVariable("RETURN_EXAMPLE") is { } path)
+            File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+    }
+
+    [Fact]
+    public void CorrectionInvalidatesSuffixAndRollbackRestoresPoints()
+    {
+        var before = Build(Book, Market()).Returns!;
+        var changed = Build(Book, Market(12), before);
+        var full = Build(Book, Market(12));
+        Assert.Same(before.Portfolio.Points[1], changed.Returns!.Portfolio.Points[1]);
+        Assert.NotSame(before.Portfolio.Points[2], changed.Returns.Portfolio.Points[2]);
+        Assert.Equal(20m, changed.Returns.Portfolio.Points[2].ReturnPct);
+        Assert.NotEqual(before.Revision, changed.Returns.Revision);
+        Assert.Equal(JsonSerializer.Serialize(full.Returns), JsonSerializer.Serialize(changed.Returns));
+        var rollback = ObservedReturns.Project(changed, before);
+        Assert.Equal(10m, rollback.Returns!.Portfolio.Points[2].ReturnPct);
+    }
+
+    [Fact]
+    public void SaleFeeIncomeAndClosure()
+    {
+        var market = Market() with { AsOfDate = new(2025, 3, 31) };
+        var income = Tx("d", "2025-02-10", "Dividendo", 1, 4);
+        var result = Build([Book[0],Tx("sell","2025-02-28","Venda",5,10,1),income,income,
+            Tx("close","2025-03-31","Venda",5,11)], market);
+        var points = result.Returns!.Portfolio.Points;
+        Assert.Equal(50m, points[1].Input.Capital);
+        Assert.Equal(4m, points[1].Input.Income);
+        Assert.Equal(3m, points[1].ResultBrl);
+        Assert.Equal(3m, points[1].ReturnPct);
+        Assert.Equal(0m, points[2].Input.Balance);
+        Assert.Equal(10m, points[2].ReturnPct);
+    }
+
+    [Fact]
+    public void ContractDoesNotInventMissingRatesOrManualHistory()
+    {
+        var buy = Book[0] with { AssetClass = "Renda Fixa", YieldCurve = new("pct_cdi", 100) };
+        var series = Build([buy], Market()).Returns!.Portfolio.Points;
+        Assert.Equal(100m, series[0].Input.Balance);
+        Assert.Null(series[2].Input.Balance);
+        Assert.Null(series[3].Input.Balance);
+        var manual = buy with { AssetClass = "Previdência / Outros", YieldCurve = null };
+        Assert.All(Build([manual], Market()).Returns!.Portfolio.Points, p => Assert.Null(p.Input.Balance));
+    }
+    [Fact]
+    public void UnknownIncomeAndUnverifiedAdjustmentsNeverBecomeTotalReturn()
+    {
+        var ctx = Market() with { CorporateDividendsByTicker = null };
+        var point = Build(Book, ctx).Returns!.Portfolio.Points[1];
+        Assert.Null(point.Input.Income);
+        Assert.Null(point.ReturnPct);
+        var manual = Tx("d", "2025-02-10", "Dividendo", 1, 4);
+        var ambiguous = Build([.. Book, manual], Market() with { RawCloseBasis = false }).Returns!.Portfolio.Points[1];
+        Assert.Equal("unknown_basis", ambiguous.Gap);
+        Assert.Null(ambiguous.ReturnPct);
+    }
+
+    [Fact]
+    public void MissingTradeFxIsNotReplacedWithMonthEndAndPartialStartIsNotCompared()
+    {
+        var usd = Book[0] with { Currency = "USD", AssetClass = "Stocks EUA" };
+        var ctx = Market() with { MonthlyUsdBrl = new Dictionary<string, double> { { "2025-01", 5 } } };
+        var point = Build([usd], ctx).Returns!.Portfolio.Points[0];
+        Assert.Null(point.Input.Capital);
+        Assert.Null(point.ReturnPct);
+        var mid = Build([Book[0] with { Date = "2025-01-20" }], Market()).Returns!.Portfolio;
+        Assert.Null(mid.Points[0].CommonCdiPct);
+        Assert.Equal("2025-02", mid.Windows[0].From);
+    }
+
+    [Fact]
+    public void FxSplitAndUnknownBasis()
+    {
+        var usd = Book[0] with { Currency = "USD", AssetClass = "Stocks EUA", TotalBrl = 500 };
+        var m = Market() with { MonthlyUsdBrl = new Dictionary<string, double> { { "2025-01", 5 }, { "2025-02", 6 } } };
+        var usdPoints = Build([usd], m).Returns!.Portfolio.Points;
+        Assert.Equal(20m, usdPoints[1].ReturnPct);
+        Assert.Null(usdPoints[2].ReturnPct);
+        var split = Tx("s", "2025-02-02", "Desdobramento", 0, 0) with { EventFactor = 2 };
+        var closes = new Dictionary<string, IReadOnlyDictionary<string, double>>
+        {
+            ["ABC3"] = new Dictionary<string, double> { { "2025-01", 10 }, { "2025-02", 5 } }
+        };
+        m = m with { MonthlyClosesByTicker = closes };
+        Assert.Equal(0m, Build([Book[0], split], m).Returns!.Portfolio.Points[1].ReturnPct);
+        Assert.Null(Build([Book[0], split], m with { RawCloseBasis = false }).Returns!.Portfolio.Points[1].ReturnPct);
+        var zero = ObservedReturns.Link("portfolio", "BRL", [new("2025-01", 100, 0, 0, 0, 0, 0, null, "test")]);
+        Assert.Equal("nonpositive_base", zero.Points.Single().Gap);
+    }
+}

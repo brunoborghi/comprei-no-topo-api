@@ -90,12 +90,13 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         IHttpClientFactory httpClientFactory,
         IMemoryCache cache,
         ISharedMarketRepository? sharedMarketRepository = null,
-        B3OfficialMarketDataService? b3OfficialService = null)
+        B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _sharedMarketRepository = sharedMarketRepository;
         _b3OfficialService = b3OfficialService;
+        _catalogMode = catalogMode ?? (() => Environment.GetEnvironmentVariable("MARKET_CATALOG_MODE"));
     }
 
     public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(GetBrapiToken());
@@ -219,7 +220,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
     {
         var result = new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase);
 
-        await Parallel.ForEachAsync(tickers.Take(35), new ParallelOptions
+        await Parallel.ForEachAsync(tickers.Distinct(StringComparer.OrdinalIgnoreCase), new ParallelOptions
         {
             MaxDegreeOfParallelism = 6,
             CancellationToken = ct
@@ -252,7 +253,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                         "BRL",
                         "brapi",
                         DateTimeOffset.UtcNow.ToString("O"));
-                    _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
+                    entry = Stamp(entry, brapiIfix!.RootElement);
+                _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
                     lock (result) result[clean] = entry;
                     return;
                 }
@@ -270,8 +272,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                 if (price is null || price <= 0) continue;
                 if (isIfix && price < 500) continue;
 
-                var prev = GetNullableDouble(meta, "previousClose")
-                    ?? GetNullableDouble(meta, "chartPreviousClose");
+                var prev = GetNullableDouble(meta, "previousClose");
                 double? changePct = prev is > 0
                     ? Math.Round(((price.Value - prev.Value) / prev.Value) * 100d, 2)
                     : null;
@@ -287,6 +288,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                     "yahoo",
                     DateTimeOffset.UtcNow.ToString("O"));
 
+                entry = Stamp(entry, meta);
                 _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
                 lock (result) result[clean] = entry;
                 return;
@@ -309,7 +311,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                         "BRL",
                         "brapi",
                         DateTimeOffset.UtcNow.ToString("O"));
-                    _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
+                    entry = Stamp(entry, brapi.RootElement);
+                _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
                     lock (result) result[clean] = entry;
                 }
             }
@@ -383,16 +386,12 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             if (isIfix && bars[^1].Close < 500) continue;
 
             res0.TryGetProperty("meta", out var meta);
-            var lastClose = bars[^1].Close;
-            var regularMarketPrice = GetNullableDouble(meta, "regularMarketPrice") is > 0 and var rmp
+
+            double? regularMarketPrice = GetNullableDouble(meta, "regularMarketPrice") is > 0 and var rmp
                 ? Math.Round(rmp, 4)
-                : lastClose;
-            var previousClose = GetNullableDouble(meta, "previousClose")
-                ?? GetNullableDouble(meta, "chartPreviousClose")
-                ?? (bars.Count >= 2 ? bars[0].Open : lastClose);
-            double? changePct = previousClose > 0
-                ? Math.Round(((regularMarketPrice - previousClose) / previousClose) * 100d, 2)
                 : null;
+            var previousClose = GetNullableDouble(meta, "previousClose");
+            double? changePct = Change(regularMarketPrice, previousClose);
 
             var payload = new CandleResponsePayload(
                 clean,
@@ -411,6 +410,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                 bars,
                 DateTimeOffset.UtcNow.ToString("O"));
 
+            payload = Stamp(payload,meta,"yahoo");
             var ttl = IntradayIntervals.Contains(interval) ? TimeSpan.FromSeconds(12) : TimeSpan.FromSeconds(60);
             _cache.Set(cacheKey, payload, ttl);
             return payload;
@@ -480,7 +480,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                     var sym = (GetString(s, "stock") ?? string.Empty).Trim().ToUpperInvariant();
                     if (string.IsNullOrEmpty(sym) || !IsSafeSymbol(sym) || FractionalB3Regex().IsMatch(sym)) continue;
                     var rawName = (GetString(s, "name") ?? sym).Trim();
-                    var closePrice = GetNullableDouble(s, "close") is { } cp ? Math.Round(cp, 2) : (double?)null;
+                    var closePrice = GetNullableDouble(s, "close");
                     if (string.IsNullOrWhiteSpace(search) &&
                         rawName.Equals(sym, StringComparison.OrdinalIgnoreCase) &&
                         (closePrice is null || closePrice < 2d))
@@ -493,7 +493,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                     var cls = ClassifyMarketTicker(sym, brapiType: bType, brapiSubType: bSub, exchange: "B3");
                     var quoteType = bSub == "etf" ? "ETF" : bType == "fund" ? "FII" : bType == "bdr" ? "BDR" : "EQUITY";
 
-                    items.Add(new SearchResultItem(
+                    items.Add(MarketTrace.Attach(new SearchResultItem(
                         sym,
                         sym,
                         rawName,
@@ -503,9 +503,9 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                         "BRL",
                         GetString(s, "sector") ?? cls.AssetClass,
                         closePrice,
-                        GetNullableDouble(s, "change") is { } chg ? Math.Round(chg, 2) : null,
+                        GetNullableDouble(s, "change"),
                         GetNullableDouble(s, "volume"),
-                        GetNullableDouble(s, "market_cap")));
+                        GetNullableDouble(s, "market_cap")), "brapi", DateTimeOffset.UtcNow));
                 }
             }
 
@@ -577,7 +577,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                         var exchange = GetString(q, "exchDisp") ?? GetString(q, "exchange") ?? (sym.EndsWith(".SA", StringComparison.Ordinal) ? "B3" : "Global");
                         var cls = ClassifyMarketTicker(sym, quoteType: qt, exchange: exchange);
 
-                        items.Add(new SearchResultItem(
+                        items.Add(MarketTrace.Attach(new SearchResultItem(
                             sym,
                             displayTicker,
                             GetString(q, "longname") ?? GetString(q, "shortname") ?? displayTicker,
@@ -585,7 +585,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                             qt ?? "EQUITY",
                             cls.AssetClass,
                             cls.Currency,
-                            GetString(q, "sector") ?? cls.AssetClass));
+                            GetString(q, "sector") ?? cls.AssetClass), "yahoo", DateTimeOffset.UtcNow));
 
                         if (items.Count >= 10) break;
                     }
@@ -619,8 +619,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         await Task.WhenAll(brapiTask, yahooTask);
 
         var merged = new Dictionary<string, SearchResultItem>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in brapiTask.Result.Item1) merged[item.DisplayTicker] = item;
-        foreach (var item in yahooTask.Result) merged.TryAdd(item.DisplayTicker, item);
+        foreach (var item in brapiTask.Result.Item1) merged[MarketTrace.Key(item)] = item;
+        foreach (var item in yahooTask.Result) merged.TryAdd(MarketTrace.Key(item), item);
 
         var qUpper = query.Trim().ToUpperInvariant();
         foreach (var preset in GlobalDiscoveryPresets)
@@ -628,7 +628,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             if (preset.DisplayTicker.Contains(qUpper, StringComparison.OrdinalIgnoreCase) ||
                 preset.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
-                merged.TryAdd(preset.DisplayTicker, preset);
+                merged.TryAdd(MarketTrace.Key(preset), MarketTrace.Attach(preset, "preset", DateTimeOffset.UtcNow));
             }
         }
 
@@ -657,11 +657,11 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         string? sector,
         int limit,
         int page,
-        CancellationToken ct)
+        CancellationToken ct, string? cursor = null)
     {
         var mf = string.IsNullOrWhiteSpace(market) ? "todos" : market.Trim().ToLowerInvariant();
         var limitNum = Math.Clamp(limit, 1, 60);
-        var pageNum = Math.Clamp(page, 1, 25);
+        var pageNum = Math.Max(page, 1);
 
         if (mf is "eua" or "cripto")
         {
@@ -680,25 +680,29 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                 if (items.Count < 4)
                 {
                     var extras = await GetUnifiedSearchAsync(search, mf, ct);
-                    var seen = items.Select(i => i.DisplayTicker).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var seen = items.Select(MarketTrace.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     foreach (var ex in extras)
                     {
-                        if (seen.Add(ex.DisplayTicker)) items.Add(ex);
+                        if (seen.Add(MarketTrace.Key(ex))) items.Add(ex);
                     }
                 }
             }
 
             return new
             {
-                items = items.Take(limitNum).ToList(),
+                items = items.Skip((Math.Min(pageNum, 251)-1)*limitNum).Take(limitNum).Select(p => p.Trace == null ? MarketTrace.Attach(p, "preset", DateTimeOffset.UtcNow) : p).ToList(),
                 totalCount = items.Count,
-                hasMore = false,
+                totalKnown = false,
+                hasMore = (long)pageNum*limitNum<items.Count,
                 sectors = items.Select(i => i.Sector).Distinct().ToList(),
                 brapiTokenConfigured = IsBrapiTokenConfigured,
                 fetchedAt = DateTimeOffset.UtcNow.ToString("O")
             };
         }
 
+        if (_catalogMode() != "legacy")
+            return await CatalogWindow(mf is "fiis" or "etfs" or "acoes" or "bdrs" ? mf : "todos",search,sector,limitNum,pageNum,cursor,ct);
+        pageNum = Math.Min(pageNum, 25);
         var brapiType = mf switch
         {
             "acoes" => "stock",
@@ -722,19 +726,19 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         }
         else if (mf == "todos" && pageNum == 1 && string.IsNullOrWhiteSpace(search) && string.IsNullOrWhiteSpace(sector))
         {
-            var seen = resultItems.Select(i => i.DisplayTicker).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var seen = resultItems.Select(MarketTrace.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var p in GlobalDiscoveryPresets.Take(10))
             {
-                if (seen.Add(p.DisplayTicker)) resultItems.Add(p);
+                if (seen.Add(MarketTrace.Key(p))) resultItems.Add(p);
             }
         }
 
         var totalCount = brapiTotal > 0 ? brapiTotal : resultItems.Count;
         return new
         {
-            items = resultItems,
+            items = resultItems.Select(p => p.Trace == null ? MarketTrace.Attach(p, "preset", DateTimeOffset.UtcNow) : p).ToList(),
             totalCount,
-            hasMore = pageNum * limitNum < totalCount,
+            status = "partial", totalKnown = false, hasMore = pageNum < 25 && pageNum * limitNum < totalCount,
             sectors = brapiSectors,
             brapiTokenConfigured = IsBrapiTokenConfigured,
             fetchedAt = DateTimeOffset.UtcNow.ToString("O")
@@ -828,17 +832,14 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
 
             if (dedup.Count == 0) return null;
             var bars = dedup.Values.ToList();
-            var lastClose = bars[^1].Close;
-            var regularMarketPrice = GetNullableDouble(result, "regularMarketPrice") is >= 500 and var rmp
-                ? Math.Round(rmp, 4)
-                : lastClose;
-            var previousClose = GetNullableDouble(result, "regularMarketPreviousClose")
-                ?? (bars.Count >= 2 ? bars[^2].Close : lastClose);
-            double? changePct = previousClose > 0
-                ? Math.Round(((regularMarketPrice - previousClose) / previousClose) * 100d, 2)
-                : GetNullableDouble(result, "regularMarketChangePercent");
 
-            return new CandleResponsePayload(
+            double? regularMarketPrice = GetNullableDouble(result, "regularMarketPrice") is >= 500 and var rmp
+                ? Math.Round(rmp, 4)
+                : null;
+            var previousClose = GetNullableDouble(result, "regularMarketPreviousClose");
+            double? changePct = Change(regularMarketPrice, previousClose);
+
+            return Stamp(new CandleResponsePayload(
                 symbol,
                 "IFIX",
                 GetString(result, "longName") ?? GetString(result, "shortName") ?? "IFIX",
@@ -853,7 +854,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                 historyInterval,
                 false,
                 bars,
-                DateTimeOffset.UtcNow.ToString("O"));
+                DateTimeOffset.UtcNow.ToString("O")),result,"brapi");
         }
         catch
         {
@@ -1124,7 +1125,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         string range,
         CancellationToken ct,
         bool bypassCache = false,
-        bool includeOfficialDividends = true)
+        bool includeOfficialDividends = true, bool publish = true)
     {
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
         if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return [];
@@ -1214,6 +1215,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         var list = CanonicalizeServerEvents(
             clean,
             merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
+        if (!publish) return list;
         _cache.Set(cacheKey, list, TimeSpan.FromHours(6));
         if (_sharedMarketRepository is not null && list.Count > 0)
         {
@@ -1357,6 +1359,14 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             ticker);
 
         var canonical = keptIndices.Select(i => cash[i].Event).ToList();
+        if (cash.Any(c => c.Event.PublicEventId != null))
+        {
+            var explicitEvents = cash.Where(c => c.Event.PublicEventId != null)
+                .GroupBy(c => (c.Event.PublicEventId,c.Event.Installment,c.Event.Kind))
+                .Select(g => g.OrderByDescending(c => c.Event.Revision).First().Event);
+            canonical = CanonicalizeServerEvents(ticker,cash.Where(c => c.Event.PublicEventId==null)
+                .Select(c=>c.Event).ToList()).Concat(explicitEvents).ToList();
+        }
         canonical.AddRange(passthrough);
         return canonical
             .OrderBy(e => e.ExDate, StringComparer.Ordinal)
@@ -1497,7 +1507,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
         if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return null;
 
-        var cacheKey = $"profile:{clean}";
+        var fieldPolicy = Environment.GetEnvironmentVariable("DISABLED_FUNDAMENTALS") ?? "";
+        var cacheKey = $"profile:{clean}:{fieldPolicy}";
         if (_cache.TryGetValue(cacheKey, out DynamicAssetProfilePayload? cached) && cached is not null)
         {
             return cached;
@@ -1576,7 +1587,11 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         var volRaw = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "regularMarketVolume") : null)
             ?? (meta.HasValue ? GetNullableDouble(meta.Value, "regularMarketVolume") : null)
             ?? listHit?.Volume;
-        var liquidezMediaM = volRaw is > 0 ? Math.Round((volRaw.Value * price.Value) / 1e6, 2) : (double?)null;
+        var assetClass = listHit?.AssetClass ?? cls.AssetClass;
+        var company = assetClass is "Ações BR" or "Stocks EUA";
+        var disabled = fieldPolicy.Split(',', StringSplitOptions.TrimEntries);
+        double? Field(string key, double? value) => disabled.Contains(key, StringComparer.OrdinalIgnoreCase) ? null : value;
+        dy12m = Field("dy12m", dy12m);
 
         var name = (brapiEl.HasValue ? GetString(brapiEl.Value, "longName") ?? GetString(brapiEl.Value, "shortName") : null)
             ?? (meta.HasValue ? GetString(meta.Value, "longName") ?? GetString(meta.Value, "shortName") : null)
@@ -1593,7 +1608,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
 
         var spark = yahooTask.Result.Sparkline.Count >= 2
             ? yahooTask.Result.Sparkline
-            : [Math.Round(price.Value * 0.96, 2), Math.Round(price.Value * 0.99, 2), Math.Round(price.Value, 2)];
+            : [];
 
         var profile = new DynamicAssetProfilePayload(
             clean,
@@ -1609,7 +1624,11 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
             meta.HasValue && GetNullableDouble(meta.Value, "fiftyTwoWeekLow") is { } l52 ? Math.Round(l52, 2) : null,
             dy12m,
             annualDps5y,
-            new DynamicAssetFundamentals(pl, pvp, lpa, vpa, valorMercadoBi, liquidezMediaM, roePct, dy12m),
+            new DynamicAssetFundamentals(company ? Field("pl",pl) : null,
+                company || assetClass == "FIIs" ? Field("pvp",pvp) : null, company ? Field("lpa",lpa) : null,
+                company || assetClass == "FIIs" ? Field("vpa",vpa) : null, valorMercadoBi, null,
+                company ? Field("roePct",roePct) : null, dy12m)
+                { SessionVolumeUnits = Field("sessionVolumeUnits", volRaw) },
             events,
             brapiEl.HasValue ? "hybrid" : "yahoo",
             brapiEl.HasValue,

@@ -1,3 +1,4 @@
+using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Ai;
 
@@ -18,15 +19,23 @@ public static class AiEndpoints
             .RequireRateLimiting("api")
             .WithTags("IA");
 
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            context.HttpContext.Response.Headers.CacheControl = "private, no-store";
+            return await next(context);
+        });
+
         if (excludeFromOpenApi) group.ExcludeFromDescription();
 
         group.MapGet("/status", (GeminiAiService ai) => Results.Ok(ai.GetStatus()));
 
-        group.MapPost("/analyze-asset", async (AnalyzeAssetRequest body, GeminiAiService ai, CancellationToken ct) =>
+        group.MapPost("/analyze-asset", async (AnalyzeAssetRequest body, DadosDeMercadoService ddm, GeminiAiService ai, CancellationToken ct) =>
         {
             try
             {
-                return Results.Ok(await ai.AnalyzeAssetAsync(body, ct));
+                var report = body.AssetClass == "Ações BR" && !string.IsNullOrWhiteSpace(body.Ticker)
+                    ? await ddm.GetCvmFinancialsAsync(body.Ticker, ct) : null;
+                return Results.Ok(await ai.AnalyzeAssetAsync(DadosDeMercadoService.AnalysisContext(body,report), ct));
             }
             catch (GeminiApiException ex)
             {

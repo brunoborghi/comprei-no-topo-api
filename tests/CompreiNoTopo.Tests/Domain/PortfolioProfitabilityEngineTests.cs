@@ -26,7 +26,7 @@ public sealed class PortfolioProfitabilityEngineTests
             "uid-1",
             txs,
             marketContext: new ConsolidationMarketContext(
-                CdiAnnualPct: 13.0,
+                CdiAnnualPct: 13.0, HistoricalDailyCdiPct: PricingTests.Series(13),
                 AsOfDate: new DateOnly(2026, 1, 15)));
 
         var rdb = Assert.Single(consolidated);
@@ -120,14 +120,13 @@ public sealed class PortfolioProfitabilityEngineTests
             marketContext: new ConsolidationMarketContext(CdiAnnualPct: 12.0));
 
         Assert.Equal(10.0, summary.TotalVariationPct!.Value, precision: 2);
-        Assert.Equal(20.0, summary.TotalProfitabilityPct!.Value, precision: 2);
+        Assert.Null(summary.TotalProfitabilityPct);
         var cls = Assert.Single(summary.ClassSummaries!);
         Assert.Equal("Ações BR", cls.AssetClass);
         Assert.Equal(10.0, cls.VariationPct, precision: 2);
         Assert.Equal(20.0, cls.ProfitabilityPct, precision: 2);
-        Assert.NotEmpty(summary.MonthlyProfitability!);
-        Assert.Equal(20.0, summary.MonthlyProfitability![^1].PortfolioTwrPct, precision: 2);
-        Assert.True(summary.MonthlyProfitability![^1].CdiTwrPct > 10.0);
+        Assert.Empty(summary.MonthlyProfitability!);
+        Assert.All(summary.Returns!.Portfolio.Points,p=>Assert.Null(p.Input.CdiPct));
     }
 
     [Fact]
@@ -184,7 +183,7 @@ public sealed class PortfolioProfitabilityEngineTests
         var txs = new List<PortfolioTransaction>
         {
             new("tx1", "uid-1", "2022-01-10", "Negociação", "Compra", "GOOG", "Stocks EUA",
-                3.0, 97.04, 291.12, 0, "Confirmado", "", Currency: "USD")
+                3.0, 97.04, 291.12 * 4.20, 0, "Confirmado", "", Currency: "USD")
         };
         var existing = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
         {
@@ -219,7 +218,7 @@ public sealed class PortfolioProfitabilityEngineTests
         var goog = Assert.Single(consolidated);
 
         Assert.Equal("twr_monthly", goog.ProfitabilityMethod);
-        Assert.InRange(goog.VariationPct!.Value, 185.0, 190.0);
+        Assert.InRange(goog.VariationPct!.Value, 286.0, 287.0);
         // BRL TWR = (278.61 * 5.65) / (97.04 * 4.20) - 1 = ~+286%
         Assert.True(goog.ProfitabilityPct!.Value > 270.0, $"Expected GOOG BRL TWR > 270%, got {goog.ProfitabilityPct}");
     }

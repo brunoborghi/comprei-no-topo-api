@@ -4,6 +4,8 @@ using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Domain.Services;
 
+public sealed record WithdrawalCheck(string TransactionId,DateOnly Date,double Requested,double Covered,double PrincipalReleased,double Unmatched);
+
 public sealed record FixedIncomeAccrualResult(
     double GrossBalanceBrl,
     double RemainingPrincipalBrl,
@@ -14,7 +16,7 @@ public sealed record FixedIncomeAccrualResult(
     double NetBalanceBrl,
     double NetProfitBrl,
     double NetProfitPct,
-    double TwrProfitabilityPct = 0.0);
+    double TwrProfitabilityPct = 0.0, double UnmatchedWithdrawalBrl = 0.0);
 
 public static partial class FixedIncomeYieldEngine
 {
@@ -99,25 +101,24 @@ public static partial class FixedIncomeYieldEngine
         };
     }
 
+    public static bool IsBusinessDay(DateOnly date)
+    {
+        if(date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return false;
+        if((date.Month,date.Day) is (1,1) or (4,21) or (5,1) or (9,7) or (10,12) or (11,2) or (11,15) or (12,25)
+            || date.Year>=2024 && date.Month==11 && date.Day==20) return false;
+        // Gregorian Easter (Meeus/Jones/Butcher).
+        int y=date.Year,a=y%19,b=y/100,c=y%100,d=b/4,e=b%4,f=(b+8)/25,g=(b-f+1)/3,
+            h=(19*a+b-d-g+15)%30,i=c/4,k=c%4,l=(32+2*e+2*i-h-k)%7,m=(a+11*h+22*l)/451,
+            n=h+l-7*m+114;
+        var easter=new DateOnly(y,n/31,n%31+1);
+        return date.DayNumber-easter.DayNumber is not (-48 or -47 or -2 or 60);
+    }
+
     public static int CountBusinessDays(DateOnly start, DateOnly end)
     {
-        if (end <= start) return 0;
-        var totalDays = end.DayNumber - start.DayNumber;
-        var fullWeeks = totalDays / 7;
-        var remainder = totalDays % 7;
-        var businessDays = fullWeeks * 5;
-
-        var cursor = start.AddDays(fullWeeks * 7);
-        for (var i = 0; i < remainder; i++)
-        {
-            cursor = cursor.AddDays(1);
-            if (cursor.DayOfWeek is not DayOfWeek.Saturday and not DayOfWeek.Sunday)
-            {
-                businessDays++;
-            }
-        }
-
-        return businessDays;
+        int days=0;
+        while(start<end) { start=start.AddDays(1); if(IsBusinessDay(start)) days++; }
+        return days;
     }
 
     public static (double AccruedBalanceBrl, double RemainingPrincipalBrl) ComputeAccruedBalance(
@@ -145,7 +146,7 @@ public static partial class FixedIncomeYieldEngine
         IReadOnlyDictionary<DateOnly, double>? historicalDailyCdiPct = null,
         IReadOnlyDictionary<(int Year, int Month), double>? historicalMonthlyIpcaPct = null,
         string? ticker = null,
-        string? name = null)
+        string? name = null, Action<WithdrawalCheck>? onWithdrawal = null)
     {
         if (orderedAssetTxs.Count == 0)
         {
@@ -164,6 +165,7 @@ public static partial class FixedIncomeYieldEngine
         }
 
         var lots = new List<DepositLot>();
+        double unmatched = 0;
         DateOnly? lastDate = null;
         var twrQuota = 1.0;
 
@@ -212,9 +214,12 @@ public static partial class FixedIncomeYieldEngine
             else if (tx.Type.Equals("Venda", StringComparison.OrdinalIgnoreCase) ||
                      tx.Type.Equals("Retirada", StringComparison.OrdinalIgnoreCase))
             {
-                if (amount > 0 && lots.Count > 0)
+                if (amount > 0)
                 {
-                    ApplyFifoWithdrawal(lots, amount);
+                    var before=onWithdrawal==null?0:lots.Sum(l=>l.PrincipalBrl);
+                    var excess=ApplyFifoWithdrawal(lots, amount);
+                    unmatched+=excess;
+                    onWithdrawal?.Invoke(new(tx.Id,txDate,amount,amount-excess,before-lots.Sum(l=>l.PrincipalBrl),excess));
                 }
             }
 
@@ -278,7 +283,7 @@ public static partial class FixedIncomeYieldEngine
             NetBalanceBrl: Math.Round(netBalance, 2),
             NetProfitBrl: Math.Round(netProfit, 2),
             NetProfitPct: Math.Round(netProfitPct, 2),
-            TwrProfitabilityPct: twrProfitabilityPct);
+            TwrProfitabilityPct: twrProfitabilityPct, UnmatchedWithdrawalBrl: Math.Round(unmatched, 2));
     }
 
     public static FixedIncomeAccrualResult ComputeYieldMetricsFromBalances(
@@ -410,6 +415,7 @@ public static partial class FixedIncomeYieldEngine
         while (idx < sortedBcbDates.Count && sortedBcbDates[idx] <= end)
         {
             var bcbDate = sortedBcbDates[idx];
+            if (!IsBusinessDay(bcbDate)) { idx++; continue; }
             var dailyCdiPct = historicalDailyCdiPct[bcbDate];
 
             factor *= curveType switch
@@ -450,7 +456,7 @@ public static partial class FixedIncomeYieldEngine
         return fallbackDailyFactor;
     }
 
-    private static void ApplyFifoWithdrawal(List<DepositLot> lots, double withdrawAmount)
+    private static double ApplyFifoWithdrawal(List<DepositLot> lots, double withdrawAmount)
     {
         var remaining = withdrawAmount;
         var i = 0;
@@ -470,6 +476,7 @@ public static partial class FixedIncomeYieldEngine
                 remaining = 0;
             }
         }
+        return Math.Max(0, remaining);
     }
 
     private static bool TryParseRate(string raw, out double value) =>

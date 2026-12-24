@@ -53,7 +53,15 @@ public sealed record PortfolioAsset(
     double? VariationPct = null,
     double? ProfitabilityPct = null,
     double? TotalDividendsBrl = null,
-    string? ProfitabilityMethod = null);
+    string? ProfitabilityMethod = null,
+    PricingBasis? Pricing = null);
+
+public sealed record PricingRevision(long Version, string Name, YieldCurveConfig? Curve, double? ManualBrl,
+    double? ValueBrl, string Method, string AsOf, string? Maturity, string? ProductId);
+
+public sealed record PricingBasis(string Method, string AsOf, double? ValueBrl, double? CostBrl,
+    string? Reason, long Version, string? Maturity, List<PricingRevision> History,
+    string Currency = "BRL", string Model = "pricing.v1");
 
 public sealed record PortfolioTransaction(
     string Id,
@@ -164,6 +172,16 @@ public sealed record ConsolidatedMonthlyDividend(
     double TotalBrl,
     Dictionary<string, double> ByClass);
 
+public sealed record IncomeRight(
+    string EventId, string Installment, int Revision, string Ticker, string Type, string Source,
+    string? Announcement, string RecordDate, string ExDate, string? PaymentDate,
+    double Quantity, double UnitNative, double GrossNative, double WithholdingNative, double FeesNative,
+    double NetNative, string Currency, double? Fx, string? FxSource, string? FxMonth, double? NetBrl,
+    string Status, string? TransactionId, string? OverrideId, bool EstimatedTax);
+
+public sealed record IncomeBook(string Version, string FromExclusive, string Through, bool Complete,
+    string ProjectionMethod, List<IncomeRight> Rights);
+
 public sealed record DividendsConsolidatedSummary(
     double TotalAllTimeBrl,
     double Total12mBrl,
@@ -173,7 +191,7 @@ public sealed record DividendsConsolidatedSummary(
     List<ConsolidatedMonthlyDividend> MonthlySeries,
     List<ConsolidatedDividendsByTicker> ByTicker,
     List<ConsolidatedDividendEntry> Entries,
-    double UpcomingTotalBrl = 0.0);
+    double UpcomingTotalBrl = 0.0, IncomeBook? IncomeBook = null);
 
 public sealed record PortfolioConsolidatedSummary(
     double TotalBalanceBrl,
@@ -187,7 +205,14 @@ public sealed record PortfolioConsolidatedSummary(
     double? TotalProfitabilityPct = null,
     List<AssetClassPerformanceSummary>? ClassSummaries = null,
     List<MonthlyProfitabilityPoint>? MonthlyProfitability = null,
-    DividendsConsolidatedSummary? DividendsSummary = null);
+    DividendsConsolidatedSummary? DividendsSummary = null,
+    CompreiNoTopo.Domain.Services.ReturnReport? Returns = null,
+    [property:System.Text.Json.Serialization.JsonIgnore] CompreiNoTopo.Domain.Services.ReturnReport? PriorReturns = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public string? DividendRelease { get; init; }
+    public string? PreviousReturnsRevision => PriorReturns?.Revision;
+    public string ReturnMethod => Returns?.Method ?? "legacy_unverified";
+}
 
 public sealed record PortfolioSnapshot(
     string OwnerId,
@@ -198,7 +223,27 @@ public sealed record PortfolioSnapshot(
     List<CorporateEventOverride> CorporateEventOverrides,
     Dictionary<string, double> ClassTargets,
     string ExportedAt,
-    PortfolioConsolidatedSummary? ConsolidatedSummary = null);
+    PortfolioConsolidatedSummary? ConsolidatedSummary = null,
+    PortfolioCoverage? Coverage = null)
+{
+    public CompreiNoTopo.Domain.Services.FireReference? Fire { get; init; }
+    public CompreiNoTopo.Domain.Services.RiskReport? Risk { get; init; }
+}
+
+public sealed record PortfolioCoverage(
+    long Revision, long? ProjectionRevision, int TransactionCount, int AssetCount,
+    int Rejected, bool Complete, string Status)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ReadToken { get; init; }
+    public long TargetRevision {get;init;}
+    public DateTimeOffset? LastProjectionAt {get;init;}
+    public long ImportEpoch { get; init; }
+    public string? RestoreId { get; init; }
+    public bool ResetEnabled { get; init; }
+    public string? ResetPreview => ReadToken == null ? null :
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ReadToken)));
+}
 
 public sealed record SharedMarketSnapshot(
     string SnapshotKey,

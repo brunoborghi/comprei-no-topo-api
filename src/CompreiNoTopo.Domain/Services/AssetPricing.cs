@@ -1,0 +1,73 @@
+using CompreiNoTopo.Domain.Entities;
+using System.Globalization;
+
+namespace CompreiNoTopo.Domain.Services;
+
+public static class AssetPricing
+{
+    public static bool Valid(YieldCurveConfig c) => c.CurveType is "prefixado" or "pct_cdi" or "cdi_plus" or "ipca_plus"
+        && double.IsFinite(c.RateValue) && c.RateValue is >= 0 and <= 10000;
+
+    public static PricingRevision Capture(PortfolioAsset asset) =>
+        new(asset.Pricing?.Version ?? 0, asset.Name, asset.YieldCurve, asset.ManualBalanceBrl,
+            asset.Pricing is { } p ? p.ValueBrl : asset.BalanceBrl, asset.Pricing?.Method ?? "legacy",
+            asset.Pricing?.AsOf ?? asset.UpdatedAt ?? "unknown", asset.Pricing?.Maturity, asset.CustomProductId);
+
+    public static PortfolioAsset Evaluate(PortfolioAsset asset, PortfolioAsset? previous, List<PortfolioTransaction> txs,
+        ConsolidationMarketContext? context, DateOnly day, bool missingCost, bool unmatchedWithdrawal = false)
+    {
+        var prior = previous?.Pricing;
+        var date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var manual = asset.ManualBalanceBrl.HasValue && asset.AssetClass is "Previdência / Outros" or "Renda Fixa" or "Tesouro";
+        var method = manual ? "manual" : asset.AssetClass == "Tesouro" ? "redemption" :
+            asset.AssetClass is "Renda Fixa" or "Previdência / Outros" ? "curve" : "last_quote";
+        string? reason = null;
+        var contracts = txs.Select(t => t.CustomProductId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(2).Count();
+        if (manual && prior?.Method == "manual") date = prior.AsOf;
+        if (!manual && prior?.Maturity is { } end && string.CompareOrdinal(date, end) >= 0) reason = "matured";
+        else if (method == "curve")
+        {
+            if (asset.YieldCurve is not { } curve || !Valid(curve)) reason = "missing_curve";
+            else if (curve.CurveType != "prefixado" && txs.Count > 0 && DateOnly.TryParseExact(txs[0].Date, "yyyy-MM-dd", out var first))
+            {
+                for (var d = first; d < day;)
+                {
+                    d = d.AddDays(1);
+                    if (!FixedIncomeYieldEngine.IsBusinessDay(d)) continue;
+                    if (curve.CurveType == "ipca_plus" ? context?.HistoricalMonthlyIpcaPct?.ContainsKey((d.Year, d.Month)) != true :
+                        context?.HistoricalDailyCdiPct?.ContainsKey(d) != true) { reason = "missing_rate"; break; }
+                }
+            }
+        }
+        else if (!manual && asset.CurrentPrice <= 0) reason = method == "redemption" ? "missing_pu" : "missing_price";
+        else if (asset.Currency == "USD" && asset.FxRate <= 0) reason = "missing_fx";
+        if (method == "last_quote" && asset.CurrentPrice > 0 && !(previous?.CurrentPrice > 0)) method = "monthly_close";
+        if (method == "last_quote") date = prior?.AsOf ?? previous?.UpdatedAt ?? "unknown";
+        if (method=="curve" && unmatchedWithdrawal) reason="unmatched_withdrawal";
+        if (contracts > 1 || method=="curve" && txs.Where(t=>t.YieldCurve!=null)
+            .Select(t=>(t.YieldCurve!.CurveType,t.YieldCurve.RateValue)).Distinct().Take(2).Count()>1) reason = "contract_conflict";
+        if (txs.Any(t=>t.Type=="Conversão pendente")) reason="conversion_pending";
+        var basis = new PricingBasis(method, date, reason == null ? asset.BalanceBrl : null, missingCost ? null : asset.InvestedBrl,
+            reason ?? (missingCost ? "missing_cost_fx" : null), prior?.Version ?? 0, prior?.Maturity, prior?.History ?? []);
+        if (reason != null) return asset with
+        {
+            Pricing = basis,
+            CurrentPrice = 0,
+            BalanceBrl = 0,
+            BalanceNative = null,
+            GrossProfitBrl = null,
+            GrossProfitPct = null,
+            EstimatedIrBrl = null,
+            EstimatedIrRatePct = null,
+            NetBalanceBrl = null,
+            NetProfitBrl = null,
+            NetProfitPct = null,
+            VariationPct = null,
+            ProfitabilityPct = null,
+            DailyChangePct = null,
+            ProfitabilityMethod = "unavailable"
+        };
+        if (missingCost) return asset with { Pricing = basis, VariationPct = null, ProfitabilityPct = null, ProfitabilityMethod = "unavailable" };
+        return asset with { Pricing = basis };
+    }
+}

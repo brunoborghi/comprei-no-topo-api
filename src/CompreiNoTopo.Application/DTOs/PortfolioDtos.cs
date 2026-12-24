@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Application.DTOs;
@@ -23,12 +24,14 @@ public sealed record AddTransactionRequest(
 public sealed record AddTransactionResponse(
     PortfolioTransaction Transaction,
     int ConsolidatedAssetsCount,
-    string UpdatedAt);
+    string UpdatedAt,
+    OperationReceipt? Receipt = null);
 
 public sealed record DeleteTransactionResponse(
     string DeletedTransactionId,
     int RemainingAssetsCount,
-    string UpdatedAt);
+    string UpdatedAt,
+    OperationReceipt? Receipt = null);
 
 public sealed record UpdateTargetsRequest(
     Dictionary<string, double> ClassTargets);
@@ -47,6 +50,9 @@ public sealed record PortfolioExportResult(
     string ContentType,
     string FileName,
     string Content);
+
+public sealed record ResetStatus(string Id, long Revision, string Status, DateTimeOffset ExpiresAt,
+    Dictionary<string, int> Counts, Dictionary<string, int> Progress);
 
 public sealed record ResetPortfolioRequest(
     string? ConfirmPhrase);

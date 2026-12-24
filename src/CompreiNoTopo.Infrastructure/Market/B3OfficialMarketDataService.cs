@@ -40,6 +40,42 @@ public sealed partial class B3OfficialMarketDataService(
         return m.Success ? m.Groups[1].Value : null;
     }
 
+    internal sealed class VerifiedArchive(TextReader input, int year, CancellationToken ct) : TextReader
+    {
+        long count;
+        bool closed;
+        readonly HashSet<int> months = [];
+        public override string? ReadLine()
+        {
+            ct.ThrowIfCancellationRequested();
+            var line = input.ReadLine();
+            if (line == null)
+            {
+                if (!closed) throw new InvalidDataException("Arquivo sem trailer.");
+                return null;
+            }
+            if (closed || line.Length != 245) throw new InvalidDataException("Layout inválido.");
+            count++;
+            if (count == 1 && line.StartsWith("00COTAHIST", StringComparison.Ordinal)) return line;
+            if (count == 1) throw new InvalidDataException("Cabeçalho inválido.");
+            if (line.StartsWith("99", StringComparison.Ordinal))
+            {
+                if (count < 3 || !long.TryParse(line.AsSpan(31,11), out var total) || total != count ||
+                    Enumerable.Range(1,year < DateTime.UtcNow.Year ? 12 : DateTime.UtcNow.Month-1).Any(m => !months.Contains(m)))
+                    throw new InvalidDataException("Cobertura anual incompleta.");
+                closed = true;
+                return line;
+            }
+            if (!line.StartsWith("01", StringComparison.Ordinal) ||
+                !DateOnly.TryParseExact(line.AsSpan(2,8),"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day) ||
+                day.Year != year || day > DateOnly.FromDateTime(DateTime.UtcNow) ||
+                !long.TryParse(line.AsSpan(108,13),NumberStyles.None,CultureInfo.InvariantCulture,out _))
+                throw new InvalidDataException("Observação inválida.");
+            months.Add(day.Month);
+            return line;
+        }
+    }
+
     // ------------------------------------------------------------------ COTAHIST
 
     /// <summary>
@@ -58,7 +94,16 @@ public sealed partial class B3OfficialMarketDataService(
             if (line.Length < 121 || line[0] != '0' || line[1] != '1') continue;
 
             var bdi = line.Substring(10, 2);
-            if (!AcceptedBdiCodes.Contains(bdi)) continue;
+            // Depositary receipts: require spot market, BRL, unit factor and BDR ISIN.
+            if (bdi == "34")
+            {
+                if (line.Length < 242 || !line.AsSpan(24,3).SequenceEqual("010") ||
+                    !line.AsSpan(52,4).Trim().SequenceEqual("R$") ||
+                    !line.AsSpan(210,7).SequenceEqual("0000001") ||
+                    !line.AsSpan(230,2).SequenceEqual("BR") ||
+                    !line.AsSpan(236,3).SequenceEqual("BDR")) continue;
+            }
+            else if (!AcceptedBdiCodes.Contains(bdi)) continue;
 
             var ticker = line.Substring(12, 12).Trim().ToUpperInvariant();
             if (ticker.Length == 0) continue;
@@ -118,9 +163,9 @@ public sealed partial class B3OfficialMarketDataService(
 
             await using var es = entry.Open();
             using var reader = new StreamReader(es, Encoding.Latin1);
-            return ParseCotahistStream(reader, filterTickers);
+            return ParseCotahistStream(new VerifiedArchive(reader, year, cts.Token), filterTickers);
         }
-        catch
+        catch when (!ct.IsCancellationRequested)
         {
             return new(StringComparer.OrdinalIgnoreCase);
         }
@@ -142,13 +187,17 @@ public sealed partial class B3OfficialMarketDataService(
             if (!root.TryGetProperty("cashDividends", out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
             foreach (var item in arr.EnumerateArray())
             {
+                // Subscription receipts can share the fund radical and dates but not the holding.
+                var isin = ReadString(item, "isinCode") ?? ReadString(item, "assetIssued");
+                if (!string.IsNullOrWhiteSpace(isin) && clean.EndsWith("11", StringComparison.Ordinal) &&
+                    !isin.StartsWith("BR" + clean[..^2] + "CTF", StringComparison.OrdinalIgnoreCase)) continue;
                 var amount = ReadDecimal(item, "rate") ?? ReadDecimal(item, "valueCash");
-                var exDate = ReadDate(item, "lastDatePrior") ?? ReadDate(item, "lastDatePriorEx") ?? ReadDate(item, "approvedOn");
+                var exDate = ReadDate(item, "lastDatePrior") ?? ReadDate(item, "lastDatePriorEx");
                 if (amount is not > 0 || exDate is null) continue;
 
                 var payDate = ReadDate(item, "paymentDate");
                 var label = ReadString(item, "label") ?? ReadString(item, "relatedTo") ?? "Rendimento";
-                events.Add(BuildEvent(clean, "dividend", exDate, payDate, amount.Value, label));
+                if (!label.Contains("AMORT",StringComparison.OrdinalIgnoreCase)) events.Add(BuildEvent(clean, "dividend", exDate, payDate, amount.Value, label));
             }
         }
         return Deduplicate(events);
@@ -186,7 +235,7 @@ public sealed partial class B3OfficialMarketDataService(
                 var action = (ReadString(item, "corporateAction") ?? ReadString(item, "label") ?? "DIVIDENDO").ToUpperInvariant();
                 var isJcp = action.Contains("JCP") || action.Contains("JRS") || action.Contains("JUROS");
                 var payDate = ReadDate(item, "paymentDate");
-                events.Add(BuildEvent(clean, isJcp ? "jcp" : "dividend", exDate, payDate, amount.Value, isJcp ? "JCP" : "Dividendo"));
+                events.Add(BuildEvent(clean, isJcp ? "jcp" : "dividend", exDate, payDate, amount.Value, isJcp ? "JCP" : action == "RENDIMENTO" ? "Rendimento" : "Dividendo"));
             }
         }
         return Deduplicate(events);
@@ -198,7 +247,11 @@ public sealed partial class B3OfficialMarketDataService(
         return numericSuffix switch
         {
             "3" => t.StartsWith("ON", StringComparison.Ordinal),
-            "4" or "5" or "6" or "7" or "8" => t.StartsWith("PN", StringComparison.Ordinal),
+            "4" => t=="PN",
+            "5" => t=="PNA",
+            "6" => t=="PNB",
+            "7" => t=="PNC",
+            "8" => t=="PND",
             "11" => t.StartsWith("UNT", StringComparison.Ordinal) || t.Contains("UNIT", StringComparison.Ordinal),
             _ => true
         };
@@ -238,22 +291,22 @@ public sealed partial class B3OfficialMarketDataService(
         double amount,
         string label) =>
         new(
-            Id: $"{ticker}_{kind}_{exDate}_{payDate ?? "na"}_{amount.ToString("F4", CultureInfo.InvariantCulture)}",
+            Id: $"{ticker}_{kind}_{exDate}_{payDate ?? "na"}_{amount.ToString("R", CultureInfo.InvariantCulture)}",
             Ticker: ticker,
             Kind: kind,
             ExDate: exDate,
             PaymentDate: payDate,
-            AmountPerShare: Math.Round(amount, 6),
+            AmountPerShare: amount,
             Numerator: null,
             Denominator: null,
             SplitRatio: null,
             Currency: "BRL",
             Source: "b3",
-            Label: label);
+            Label: label, RecordDate: DateOnly.ParseExact(exDate,"yyyy-MM-dd",CultureInfo.InvariantCulture));
 
     private static List<ServerCorporateEvent> Deduplicate(List<ServerCorporateEvent> events) =>
         events
-            .GroupBy(e => $"{e.Kind}_{e.ExDate}_{e.PaymentDate}_{e.AmountPerShare:F4}", StringComparer.Ordinal)
+            .GroupBy(e => (e.Kind,e.ExDate,e.PaymentDate,e.AmountPerShare))
             .Select(g => g.First())
             .OrderBy(e => e.ExDate, StringComparer.Ordinal)
             .ToList();

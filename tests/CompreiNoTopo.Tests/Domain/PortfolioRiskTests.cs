@@ -1,0 +1,110 @@
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+using Xunit;
+namespace CompreiNoTopo.Tests.Domain;
+
+public class PortfolioRiskTests
+{
+    static ReturnSeries Series(string key, int offset = 0, int count = 12)
+    {
+        var points = new List<ReturnPoint>();
+        for (int i = 0; i < count; i++)
+        {
+            var month = new DateOnly(2024, 1, 1).AddMonths(i + offset).ToString("yyyy-MM");
+            var value = key == "D" ? 1 : key == "B" ? 3 - 2 * (i % 2) : 1 + 2 * (i % 2);
+            points.Add(new(new(month, 100, 100, 0, 0, 0, 1, null, "fixture"), null, null, value, null, null, null, null));
+        }
+        return new("instrument", key, points, []);
+    }
+    static ReturnReport Report(params ReturnSeries[] series) => new("returns.v1", "r7", "2025-12-31", "modified_dietz_monthly",
+        series[0] with { Scope = "portfolio", Key = "BRL" }, [], series.ToList(), 1);
+
+    [Fact]
+    public void IndependentOracle()
+    {
+        var a = Series("A");
+        var index = a.Points.Select((p, i) => (p.Input.Month, v: (decimal)(i % 2))).ToDictionary(x => x.Month, x => x.v);
+        var report = Report(a, Series("B"), Series("C", 1), Series("D"));
+        var r = PortfolioRisk.Build(report, [], new("fixture", index))!;
+        Assert.Equal(12 / Math.Sqrt(11), r.Portfolio.Volatility.Value!.Value, 9);
+        Assert.Equal(Math.Sqrt(11), r.Portfolio.Sharpe.Value!.Value, 9);
+        Assert.Equal(2d, r.Portfolio.Beta.Value!.Value, 9);
+        Assert.Equal(-1d, r.Pairs.Single(p => p.Left == "A" && p.Right == "B").Correlation.Value!.Value, 9);
+        Assert.Equal(new RiskMetric(null, 11, "insufficient_overlap"), r.Pairs.Single(p => p.Left == "A" && p.Right == "C").Correlation);
+        Assert.Equal(0d, r.Rows.Single(s => s.Key == "D").Volatility.Value);
+        Assert.Equal("constant_excess", r.Rows.Single(s => s.Key == "D").Sharpe.Reason);
+        Assert.Equal("constant_series", r.Pairs.Single(p => p.Left == "A" && p.Right == "D").Correlation.Reason);
+        // Flip two balanced pairs out of six: 8 aligned and 4 opposed.
+        var partial = Series("P");
+        for (int i = 0; i < 4; i++) partial.Points[i] = partial.Points[i] with { ReturnPct = 4 - partial.Points[i].ReturnPct };
+        var pair = PortfolioRisk.Build(Report(a, partial), [])!.Pairs.Single(p => p.Left == "A" && p.Right == "P");
+        Assert.Equal(1d / 3, pair.Correlation.Value!.Value, 9);
+        var flat = PortfolioRisk.Build(report, [], new("fixture", index.ToDictionary(p => p.Key, p => 1m)))!;
+        Assert.Equal(new RiskMetric(null, 12, "constant_benchmark"), flat.Portfolio.Beta);
+        Assert.Equal(0, PortfolioRisk.Build(report, [])!.Portfolio.Beta.N);
+    }
+
+    [Fact]
+    public void NoImputationOrMutation()
+    {
+        var a = Series("A");
+        var b = Series("B");
+        b.Points[0] = b.Points[0] with { Input = b.Points[0].Input with { Estimate = "fx" } };
+        var r = Report(a, b, Series("Z", 0, 0));
+        List<RateExposure> rates = [new("T1", "IPCA", "2029", 600, 3, "3Y", "fixture"), new("T2", "CDI", null, 400)];
+        var before = System.Text.Json.JsonSerializer.Serialize(r);
+        var result = PortfolioRisk.Build(r, rates)!;
+        Assert.Equal(10, result.Pairs.Single(p => p.Left == "A" && p.Right == "B").Correlation.N);
+        Assert.Equal(0, result.Rows.Single(x => x.Key == "Z").Volatility.N);
+        Assert.Equal(-36d, result.Rates[0].Impact200Bp);
+        Assert.Null(result.Rates[1].Impact200Bp);
+        Assert.Equal(.6, rates.Where(x => x.Impact200Bp.HasValue).Sum(x => x.Balance) / rates.Sum(x => x.Balance));
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(r));
+        Assert.Null(PortfolioRisk.Build(r with { QualityVersion = 0 }, []));
+        Assert.Equal(11, PortfolioRisk.Build(r with { Through = "2024-12-15" }, [])!.Portfolio.Volatility.N);
+    }
+
+    [Fact]
+    public void DurationRequiresExactIdentityAndPricingDate()
+    {
+        var asset = new PortfolioAsset("x", "u", "T1", "Title", "Tesouro", "Gov", "BRL", 1, 500, 600, 1, 600, 500,
+            YieldCurve: new("ipca", 5, "IPCA"), Pricing: new("observed", "2025-12-31", 600, 500, null, 1, "2029-01-01", []));
+        var d = new DurationObservation("T1", "IPCA", "2029-01-01", "2025-12-31", 3, "3Y", "fixture");
+        var inputs = new RiskInputs(null, [d]);
+        Assert.Equal(-36d, inputs.Exposure(asset).Impact200Bp);
+        Assert.Null(inputs.Exposure(asset with { Ticker = "T2" }).Impact200Bp);
+        Assert.Null(inputs.Exposure(asset with { Pricing = asset.Pricing! with { AsOf = "2025-12-30" } }).Impact200Bp);
+        Assert.Null(new RiskInputs(null, [d, d]).Exposure(asset).Impact200Bp);
+    }
+
+    [Fact]
+    public void ProjectionIsReadOnlyAndReversible()
+    {
+        var summary = new PortfolioConsolidatedSummary(100, 100, 0, 0, null, [], "2025-12-31", Returns: Report(Series("A")));
+        var snapshot = new PortfolioSnapshot("test", [], [], [], [], [], new() { ["FIIs"] = 100 }, "2025-12-31", summary, new(3, 3, 0, 0, 0, true, "current"));
+        var exposed = PortfolioRisk.Attach(snapshot);
+        Assert.Equal("r7", exposed.Risk!.Revision);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(exposed, System.Text.Json.JsonSerializerOptions.Web);
+        Assert.Equal(12, json.GetProperty("risk").GetProperty("portfolio").GetProperty("volatility").GetProperty("n").GetInt32());
+        Assert.Equal(snapshot, PortfolioRisk.Attach(exposed, enabled: false));
+        Assert.Null(PortfolioRisk.Attach(snapshot with { Coverage = snapshot.Coverage! with { Status = "pending" } }).Risk);
+        Assert.Null(snapshot.Risk);
+    }
+
+    [Fact]
+    public void BoundedMatrix()
+    {
+        var r = Report(Enumerable.Range(0, 25).Select(i => Series($"T{i:00}", -12, 36)).ToArray());
+        var result = PortfolioRisk.Build(r, [])!;
+        Assert.Equal(210, result.Pairs.Count);
+        Assert.Equal(5, result.OmittedInstruments);
+        Assert.Equal(36, result.Portfolio.Volatility.N);
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result).Length;
+        Assert.InRange(bytes, 1, 64000);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++) PortfolioRisk.Build(r, []);
+        var allocated = (GC.GetAllocatedBytesForCurrentThread() - start) / 100;
+        Console.WriteLine($"risk21 elapsed100={sw.Elapsed.TotalMilliseconds}ms allocated={allocated} bytes json={bytes}");
+    }
+}

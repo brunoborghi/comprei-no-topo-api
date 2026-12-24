@@ -17,6 +17,14 @@ public sealed class FirestoreDbFactory
     public string DatabaseId { get; }
     public string? InitializationError { get; private set; }
 
+    internal FirestoreDbFactory(FirestoreDb emulator)
+    {
+        ProjectId = emulator.ProjectId;
+        DatabaseId = emulator.DatabaseId;
+        _logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<FirestoreDbFactory>.Instance;
+        _lazyDb = new(() => emulator);
+    }
+
     public FirestoreDbFactory(IConfiguration config, ILogger<FirestoreDbFactory> logger)
     {
         _logger = logger;
