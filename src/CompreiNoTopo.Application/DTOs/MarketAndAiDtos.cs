@@ -350,6 +350,8 @@ public sealed record InvestorFlowPayload(
 {
     public string Frequency {get;init;}="unknown";
     public InvestorFlowTotals? PreviousTotalsMn {get;init;}
+    public string? ReferenceDate { get; init; }
+    public int SessionCount { get; init; }
     public bool Retained {get;init;}
     public bool Complete {get;init;}
 }

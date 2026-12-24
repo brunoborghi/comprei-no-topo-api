@@ -63,6 +63,7 @@
     "POST /api/v1/admin/market/dumps/ingest": "AdminInvestor",
     "POST /api/v1/admin/market/snapshots/refresh": "AdminInvestor",
     "POST /api/v1/admin/market/sync-fundamentals": "no-policy",
+    "POST /api/v1/admin/market/sync-investor-flow": "no-policy",
     "POST /api/v1/admin/market/sync-official": "no-policy",
     "POST /api/v1/ai/analyze-asset": "AllowlistedInvestor",
     "POST /api/v1/ai/analyze-import": "AllowlistedInvestor",
@@ -206,6 +207,18 @@
       "post": {
         "tags": [
           "Autentica\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/sync-investor-flow": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
         ],
         "responses": {
           "200": {

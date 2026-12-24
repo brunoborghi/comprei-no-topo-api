@@ -1,0 +1,35 @@
+name: Sincronizar fluxo de investidores B3
+on:
+  schedule:
+    # 21h35 em São Paulo, nova tentativa às 7h35 (terça a sábado em UTC).
+    - cron: '35 0,10 * * 2-6'
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Deploy API (.NET 10) to Google Cloud Run"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: investor-flow-b3
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Atualizar histórico no Firestore
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          MARKET_SYNC_SECRET: ${{ secrets.MARKET_SYNC_SECRET }}
+        run: |
+          set -euo pipefail
+          : "${MARKET_SYNC_SECRET:?Configure MARKET_SYNC_SECRET}"
+          api="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
+          curl --silent --show-error --fail-with-body --max-time 240 \
+            -X POST "${api%/}/api/v1/admin/market/sync-investor-flow" \
+            -H "X-Sync-Secret: $MARKET_SYNC_SECRET" | jq -e 'select(.synced == true and .count > 0)'

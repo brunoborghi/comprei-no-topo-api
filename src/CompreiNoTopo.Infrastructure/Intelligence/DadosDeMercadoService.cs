@@ -7,6 +7,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.DTOs;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
 namespace CompreiNoTopo.Infrastructure.Intelligence;
 
@@ -47,10 +49,15 @@ public sealed partial class DadosDeMercadoService
     [GeneratedRegex(@"^[A-Z][A-Z0-9]{3,7}$", RegexOptions.Compiled)]
     private static partial Regex SafeB3TickerRegex();
 
-    public DadosDeMercadoService(IHttpClientFactory httpClientFactory, IMemoryCache cache)
+    public DadosDeMercadoService(IHttpClientFactory httpClientFactory, IMemoryCache cache,
+        FirestoreInvestorFlowStore? flowStore = null, B3InvestorFlow? bdi = null,
+        ILogger<DadosDeMercadoService>? logger = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
+        _flowStore = flowStore;
+        _bdi = bdi;
+        _logger = logger;
         _dataDir = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "comprei-no-topo-dadosdemercado"));
 
         foreach (var (key, label, desc, prefix) in DatasetCatalog)
@@ -246,51 +253,6 @@ public sealed partial class DadosDeMercadoService
         return fallback;
     }
 
-    public async Task<InvestorFlowPayload> GetInvestorFlowAsync(string range, CancellationToken ct)
-    {
-        var cleanRange = range is "30d" or "5y" ? range : "12m";
-        if (_dumpFlowSeries.Count > 0)
-        {
-            return FlowWindow("dump", cleanRange, _flowCollectedAt, _dumpFlowSeries);
-        }
-
-        var cacheKey = $"ddm:flow:{cleanRange}";
-        if (_cache.TryGetValue(cacheKey, out InvestorFlowPayload? cached) && cached is not null)
-            return cached;
-
-        if (IsConfigured && !Disabled("flow"))
-        {
-            var remote = await FetchDadosApiAsync<List<JsonElement>>("/investors", ct);
-            if (remote is { Count: > 0 })
-            {
-                var parsed = new List<InvestorFlowPoint>();
-                foreach (var r in remote)
-                {
-                    var dt = NormalizeIsoDate(PickString(r, "date", "reference_date"));
-                    if (dt is null) continue;
-                    if (PickDouble(r, "foreign", "foreign_investors") is not double v0 ||
-                    PickDouble(r, "institutional") is not double v1 ||
-                    PickDouble(r, "individual") is not double v2 ||
-                    PickDouble(r, "others") is not double v3) continue;
-                    parsed.Add(new InvestorFlowPoint(dt, Math.Round(v0, 2), Math.Round(v1, 2), Math.Round(v2, 2), Math.Round(v3, 2)));
-                }
-                parsed.Sort((a, b) => string.CompareOrdinal(a.Date, b.Date));
-                if (parsed.Count > 0)
-                {
-                    var apiRes = FlowWindow("dadosdemercado_api", cleanRange, DateTimeOffset.UtcNow.ToString("O"), parsed);
-                    _cache.Set(cacheKey + ":last", apiRes, TimeSpan.FromDays(2)); _cache.Set(cacheKey, apiRes, TimeSpan.FromMinutes(15));
-                    return apiRes;
-                }
-            }
-        }
-
-        if (_cache.TryGetValue(cacheKey + ":last", out InvestorFlowPayload? prior) && prior != null)
-            return prior with { Retained = true };
-        var refFlow = FlowWindow("unavailable", cleanRange, DateTimeOffset.UtcNow.ToString("O"), []);
-        _cache.Set(cacheKey, refFlow, TimeSpan.FromMinutes(10));
-        return refFlow;
-    }
-
     public async Task<CvmFinancialsPayload?> GetCvmFinancialsAsync(string rawTicker, CancellationToken ct)
     {
         var report = await ReadFinancials(rawTicker, ct);
@@ -364,11 +326,11 @@ public sealed partial class DadosDeMercadoService
         return reference;
     }
 
-    public (bool Ok, string? Error, object? Result) IngestPayload(
+    public async Task<(bool Ok, string? Error, object? Result)> IngestPayloadAsync(
         string fileName,
         string? requestedDatasetType,
         byte[]? rawBytes,
-        List<JsonElement>? preParsedLines)
+        List<JsonElement>? preParsedLines, CancellationToken ct)
     {
         var safeFileName = Path.GetFileName(string.IsNullOrWhiteSpace(fileName) ? "dump.jsonl" : fileName);
         if (safeFileName.Length > 120) safeFileName = safeFileName[..120];
@@ -418,7 +380,17 @@ public sealed partial class DadosDeMercadoService
         if (datasetKey is null)
             return (false, "Não foi possível detectar o tipo de dump automaticamente. Selecione o dataset antes de enviar.", null);
 
-        var (tickersIndexed, bytesStored) = ApplyIngestedRecords(datasetKey, safeFileName, records);
+        List<InvestorFlowPoint>? flow = null;
+        if (datasetKey == "investor-flow-5y")
+        {
+            flow = ParseFlow(records);
+            if (flow.Count == 0) return (false, "Nenhum pregão válido no arquivo de fluxo.", null);
+            if (_flowStore?.IsConfigured == true)
+                await PublishAsync("dump", flow, DateTimeOffset.UtcNow, ct);
+            else
+                _cache.Remove(HistoryKey);
+        }
+        var (tickersIndexed, bytesStored) = ApplyIngestedRecords(datasetKey, safeFileName, records, flow);
         return (true, null, new
         {
             ok = true,
@@ -514,7 +486,8 @@ public sealed partial class DadosDeMercadoService
         return null;
     }
 
-    private (int TickersIndexed, long BytesStored) ApplyIngestedRecords(string datasetKey, string fileName, List<JsonElement> records)
+    private (int TickersIndexed, long BytesStored) ApplyIngestedRecords(string datasetKey, string fileName,
+        List<JsonElement> records, List<InvestorFlowPoint>? flow)
     {
         var nowIso = DateTimeOffset.UtcNow.ToString("O");
         int tickersIndexed = 0;
@@ -601,21 +574,10 @@ public sealed partial class DadosDeMercadoService
             tickersIndexed = _dumpEvents.Count;
             bytesStored = PersistSnapshot("events.json", _dumpEvents);
         }
-        else if (datasetKey == "investor-flow-5y")
+        else if (flow != null)
         {
-            var parsed = new List<InvestorFlowPoint>();
-            foreach (var r in records)
-            {
-                var dt = NormalizeIsoDate(PickString(r, "date", "data", "reference_date"));
-                if (dt is null) continue;
-                if (PickDouble(r, "foreign", "estrangeiro", "foreign_mn") is not double v0 ||
-                    PickDouble(r, "institutional", "institucional", "institutional_mn") is not double v1 ||
-                    PickDouble(r, "individual", "pessoa_fisica", "pf", "individual_mn") is not double v2 ||
-                    PickDouble(r, "others", "outros", "others_mn") is not double v3) continue;
-                parsed.Add(new InvestorFlowPoint(dt, Math.Round(v0, 2), Math.Round(v1, 2), Math.Round(v2, 2), Math.Round(v3, 2)));
-            }
-            parsed.Sort((a, b) => string.CompareOrdinal(a.Date, b.Date));
-            _flowCollectedAt = nowIso; _dumpFlowSeries = parsed.TakeLast(2520).ToList();
+            _flowCollectedAt = nowIso;
+            _dumpFlowSeries = flow;
             tickersIndexed = _dumpFlowSeries.Count;
             bytesStored = PersistSnapshot("investor-flow.json", _dumpFlowSeries);
         }
@@ -741,6 +703,7 @@ public sealed partial class DadosDeMercadoService
                 _dumpMacro = JsonSerializer.Deserialize<MacroSnapshotPayload>(File.ReadAllText(macroPath), JsonOpts);
 
             var flowPath = Path.Combine(_dataDir, "investor-flow.json");
+            _flowCollectedAt = _datasets["investor-flow-5y"].IngestedAt ?? "";
             if (File.Exists(flowPath))
                 _dumpFlowSeries = JsonSerializer.Deserialize<List<InvestorFlowPoint>>(File.ReadAllText(flowPath), JsonOpts) ?? [];
         }
