@@ -253,8 +253,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                         "BRL",
                         "brapi",
                         DateTimeOffset.UtcNow.ToString("O"));
-                    entry = Stamp(entry, brapiIfix!.RootElement);
-                _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
+                    entry = Stamp(entry, brapiIfix!.RootElement) with { Sparkline = QuoteSparkline(brapiIfix.RootElement) };
+                    _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
                     lock (result) result[clean] = entry;
                     return;
                 }
@@ -288,7 +288,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                     "yahoo",
                     DateTimeOffset.UtcNow.ToString("O"));
 
-                entry = Stamp(entry, meta);
+                entry = Stamp(entry, meta, res0) with { Sparkline = QuoteSparkline(res0) };
                 _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
                 lock (result) result[clean] = entry;
                 return;
@@ -311,14 +311,44 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
                         "BRL",
                         "brapi",
                         DateTimeOffset.UtcNow.ToString("O"));
-                    entry = Stamp(entry, brapi.RootElement);
-                _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
+                    entry = Stamp(entry, brapi.RootElement) with { Sparkline = QuoteSparkline(brapi.RootElement) };
+                    _cache.Set(cacheKey, entry, TimeSpan.FromSeconds(12));
                     lock (result) result[clean] = entry;
                 }
             }
         });
 
         return result;
+    }
+
+    // Reuse the quote response. Never turn a spot price into a fictitious series.
+    private static List<double>? QuoteSparkline(JsonElement payload)
+    {
+        var points = new SortedDictionary<long, double>();
+        void Add(JsonElement time, JsonElement close)
+        {
+            if (time.ValueKind == JsonValueKind.Number && time.TryGetInt64(out var timestamp) &&
+                timestamp is > 0 and < 253402300800 && close.ValueKind == JsonValueKind.Number &&
+                close.TryGetDouble(out var value) && double.IsFinite(value) && value > 0)
+                points[timestamp] = value;
+        }
+
+        if (payload.TryGetProperty("timestamp", out var times) && times.ValueKind == JsonValueKind.Array &&
+            payload.TryGetProperty("indicators", out var indicators) && indicators.ValueKind == JsonValueKind.Object &&
+            indicators.TryGetProperty("quote", out var quotes) && quotes.ValueKind == JsonValueKind.Array &&
+            quotes.GetArrayLength() > 0 && quotes[0].ValueKind == JsonValueKind.Object &&
+            quotes[0].TryGetProperty("close", out var closes) && closes.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var (time, close) in times.EnumerateArray().Zip(closes.EnumerateArray())) Add(time, close);
+        }
+        else if (payload.TryGetProperty("historicalDataPrice", out var history) && history.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var row in history.EnumerateArray())
+                if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("date", out var time) &&
+                    row.TryGetProperty("close", out var close)) Add(time, close);
+        }
+
+        return points.Count < 2 ? null : points.Values.TakeLast(5).ToList();
     }
 
     public async Task<CandleResponsePayload?> GetCandlesAsync(

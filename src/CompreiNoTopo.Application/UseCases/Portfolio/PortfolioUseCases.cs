@@ -614,7 +614,7 @@ public sealed class ReconcilePortfolioUseCase(
                 BalanceNative = balanceNative,
                 BalanceBrl = balanceBrl,
                 InvestedBrl = investedBrl,
-                DailyChangePct = q.ChangePct.HasValue ? Math.Round(q.ChangePct.Value, 2) : asset.DailyChangePct,
+                DailyChangePct = q.ChangePct.HasValue ? Math.Round(q.ChangePct.Value, 2) : null,
                 Pricing = asset.Pricing! with {Method="market",AsOf=q.UpdatedAt, ValueBrl=balanceBrl,
                     Reason=asset.Pricing.CostBrl==null?"missing_cost_fx":null},
                 VariationPct = asset.Pricing.CostBrl==null?null:prof.VariationPct,
