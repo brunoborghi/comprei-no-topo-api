@@ -38,6 +38,25 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     }
 
     [Fact]
+    public void HistoryRespectsScopeAndHoldsPrincipalAndChangesForReview()
+    {
+        var fund = Row with { Ticker="FUND11", AssetClass="FIIs", YieldCurve=null };
+        var release = TwrPrivateRelease.Load(dir.FullName, Write(symbol:"FUND11", rows:[fund],
+            instrumentDigests:new(){["FUND11"]=TwrPrivateRelease.Digest([fund])}));
+        var day = new DateOnly(2024,1,2);
+        var parcel = new IncomeEvidence("FUND11",null,"Amortizacao",day,day,1,"BRL",1,null,"principal_review",[]);
+        Assert.Null(release.VerifiedHistory("B",[fund],[],[],[]));
+        Assert.Null(release.VerifiedHistory("A",[fund with { Quantity=3 }],[],[],[]));
+        var held = Assert.Single(release.VerifiedHistory("A",[fund],[],[parcel],[])!.Days);
+        Assert.True(held.Blocked);
+        var income = parcel with { Kind="Rendimento", Status="estimated", EstimatedGross=1 };
+        var item = Assert.Single(release.VerifiedHistory("A",[fund],[],[income],[])!.Days);
+        Assert.Equal(1m, item.NetBrl);
+        Assert.True(item.Dated);
+        Assert.False(item.Blocked);
+    }
+
+    [Fact]
     public void OnlyMatchingStockHistoryAndOwnerReceiveThePrivateReference()
     {
         var stock = Row with { Ticker="XYZ", AssetClass="Stocks EUA", Currency="USD", YieldCurve=null };

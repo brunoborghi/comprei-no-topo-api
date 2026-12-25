@@ -109,6 +109,41 @@ public sealed class TwrPrivateRelease
         return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(basis)));
     }
 
+    public sealed record PaymentDay(string Ticker, string Date, decimal NetBrl, int Count, bool Dated, bool Blocked);
+    public sealed record PaymentHistory(DateOnly From, DateOnly Through, string[] Symbols, PaymentDay[] Days);
+
+    public static PaymentHistory? History(string owner, PortfolioSnapshot snapshot, IncomeEvidence[] evidence)
+        => Active.Value?.VerifiedHistory(owner, snapshot.Transactions, snapshot.CorporateEventOverrides,
+            evidence, EquityRelease.Active.Value?.Domestic ?? []);
+
+    public PaymentHistory? VerifiedHistory(string owner, List<PortfolioTransaction> rows,
+        List<CorporateEventOverride> overrides, IncomeEvidence[] evidence, CorroboratedMonth[] domestic)
+    {
+        if (owner != reference.OwnerId || rows.Count == 0 || rows.Any(t => t.OwnerId != owner) ||
+            overrides.Any(o => o.OwnerId != owner) || Apply(rows, new()).InvestorPayments is not { } payments)
+            return null;
+        var symbols = rows.Where(t => t.Type == "Compra" && t.Status == "Confirmado" && t.Ticker != null &&
+            (t.Currency == "USD" && t.AssetClass == "Stocks EUA" ||
+             t.Currency == "BRL" && t.AssetClass is "Ações BR" or "FIIs" or "BDRs" or "ETFs") &&
+            payments.CoveredSymbols?.Contains(t.Ticker) != false).Select(t => t.Ticker!).ToHashSet();
+        var dated = domestic.SelectMany(m => m.Events.Select(e => (m.Symbol, e.Pay))).ToHashSet();
+        var blocked = new HashSet<(string, string)>();
+        foreach (var e in evidence)
+        {
+            var key = (e.Ticker, e.Pay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            if (e.Status == "estimated" && e.EstimatedGross > 0) dated.Add(key);
+            else blocked.Add(key);
+        }
+        var days = payments.Entries.Where(e => symbols.Contains(e.Ticker) && e.NetTotalBrl > 0)
+            .GroupBy(e => (e.Ticker, e.Date)).Select(g => new PaymentDay(g.Key.Ticker, g.Key.Date,
+                decimal.Round(g.Sum(e => (decimal)e.NetTotalBrl), 2, MidpointRounding.AwayFromZero), g.Count(),
+                dated.Contains(g.Key), blocked.Contains(g.Key) ||
+                overrides.Any(o => o.Ticker.Equals(g.Key.Ticker, StringComparison.OrdinalIgnoreCase) &&
+                    (o.PaymentDate == g.Key.Date || string.IsNullOrEmpty(o.PaymentDate) &&
+                        o.Action is "ignore" or "delete")))).ToArray();
+        return new(payments.From, payments.Through, symbols.Order().ToArray(), days);
+    }
+
     public static IEnumerable<ConsolidatedDividendEntry> StockPayments(string owner, IEnumerable<PortfolioTransaction> rows)
         => Active.Value?.VerifiedStocks(owner, rows.ToArray()) ?? [];
 
