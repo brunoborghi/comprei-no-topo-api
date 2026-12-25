@@ -44,6 +44,7 @@
     "GET /api/v1/market/search": "AllowlistedInvestor",
     "GET /api/v1/oauth/authorize": "no-policy",
     "GET /api/v1/portfolio": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/benchmarks": "AllowlistedInvestor",
     "GET /api/v1/portfolio/export": "AllowlistedInvestor",
     "GET /api/v1/portfolio/fundamentals": "AllowlistedInvestor",
     "GET /api/v1/portfolio/imports/{id}": "AllowlistedInvestor",
@@ -731,6 +732,18 @@
       }
     },
     "/api/v1/portfolio/income-evidence": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/benchmarks": {
       "get": {
         "tags": [
           "Carteira"

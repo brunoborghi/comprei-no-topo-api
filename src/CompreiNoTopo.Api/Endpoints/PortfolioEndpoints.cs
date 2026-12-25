@@ -76,20 +76,25 @@ public static class PortfolioEndpoints
                     managementOnly = true
                 });
             }));
-        group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, CancellationToken ct) =>
+        group.MapGet("/benchmarks", async (BenchmarkHistory history, CancellationToken ct) =>
+            Results.Ok(new { indices = await history.AllAsync(ct) }));
+
+        group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, BenchmarkHistory history, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
                 var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct);
                 var revision = context.Request.Query["returnsRevision"].FirstOrDefault();
-                if (revision == null || snapshot.ConsolidatedSummary?.Returns?.Revision == revision) return Results.Ok(ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot, RiskInputs.Value))));
+                var inputs = snapshot.ConsolidatedSummary?.Returns == null || Environment.GetEnvironmentVariable("CNT_DISABLE_RISK") == "1"
+                    ? RiskInputs.Value : await history.ForRiskAsync(RiskInputs.Value, ct);
+                if (revision == null || snapshot.ConsolidatedSummary?.Returns?.Revision == revision) return Results.Ok(ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot, inputs))));
                 if (snapshot.ConsolidatedSummary?.PriorReturns is not { } prior || prior.Revision != revision)
                     return Results.Conflict(new { code = "returns_revision_unavailable" });
                 return Results.Ok(ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot with
                 {
                     ConsolidatedSummary = CompreiNoTopo.Domain.Services.ObservedReturns.Project(
                     snapshot.ConsolidatedSummary with { PriorReturns = snapshot.ConsolidatedSummary.Returns }, prior)
-                }, RiskInputs.Value))));
+                }, inputs))));
             }));
 
         group.MapGet("/ledger", async (HttpContext context, IPortfolioRepository repository,
