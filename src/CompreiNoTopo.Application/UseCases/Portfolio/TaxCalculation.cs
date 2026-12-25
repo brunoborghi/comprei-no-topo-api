@@ -80,6 +80,12 @@ internal sealed class TaxCalculation
     public readonly List<TaxLine> Results = [];
     public bool IsTransfer(PortfolioTransaction t) => converted.Contains(t.Id) || t.Group == "Conversão";
     public string Note(PortfolioTransaction t) => notes.GetValueOrDefault(t.Id, "");
+    public bool ClosedBeforeYear(string product, string? ticker)
+    {
+        var key = (product, TaxInputs.Symbol(ticker));
+        return !touched.Contains(key) && openingValues.GetValueOrDefault(key) == 0 &&
+            positions.GetValueOrDefault(key) is { Unknown: false, Units: 0 };
+    }
     static readonly CultureInfo Br = CultureInfo.GetCultureInfo("pt-BR");
     static decimal Round(decimal value) => decimal.Round(value, 2, MidpointRounding.AwayFromZero);
     static string Cash(decimal? value) => value?.ToString("C2", Br) ?? "a conferir";
@@ -164,13 +170,18 @@ internal sealed class TaxCalculation
                 if (day.Year <= year)
                     foreach (var t in legs.Where(t => t.AssetClass != "Direitos"))
                         choices.Add(new(t.Id, $"{day:dd/MM/yyyy} · {t.Ticker} · {t.Type} · {Units(t)} un. · {Cash(Amount(t.TotalBrl))}", Amount(t.FeesBrl), sameDay));
-                if (legs.Any(t => t.Status != "Confirmado" || t.Currency != "BRL" || Units(t) == 0 ||
+                var validTrades = !legs.Any(t => t.Status != "Confirmado" || t.Currency != "BRL" || Units(t) == 0 ||
                         Amount(t.TotalBrl) is not > 0 || Amount(t.FeesBrl) == null || string.IsNullOrWhiteSpace(t.Ticker) ||
-                        TaxConversion.Candidate(t) != null) ||
-                    sameDay && (legs.Any(t => edits.GetValueOrDefault(t.Id)?.Broker == null) ||
+                        TaxConversion.Candidate(t) != null);
+                if (!validTrades || sameDay && (legs.Any(t => edits.GetValueOrDefault(t.Id)?.Broker == null) ||
                         legs.DistinctBy(t => (edits[t.Id].Broker, edits[t.Id].Order)).Count() != legs.Count))
                 {
-                    Holding(legs[0]).Unknown = true;
+                    // A verified flat-to-flat day closes custody regardless of broker matching.
+                    // Keep the monthly tax buckets pending until the executions are documented.
+                    var position = Holding(legs[0]);
+                    if (!validTrades || !sameDay || position.Units != 0 ||
+                        legs.Sum(t => t.Type == "Compra" ? Units(t) : -Units(t)) != 0)
+                        position.Unknown = true;
                     if (legs.Any(t => t.Type == "Venda")) Bucket(day, Mode(legs[0])).Missing = true;
                     if (sameDay && Mode(legs[0]) != "fii") Bucket(day, "day_trade").Missing = true;
                     Warn(day, group.Key.Ticker + (sameDay ? " · confirme a corretora e a sequência de cada execução do dia." :

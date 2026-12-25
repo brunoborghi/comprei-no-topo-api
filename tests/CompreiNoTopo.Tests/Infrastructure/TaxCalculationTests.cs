@@ -270,6 +270,25 @@ public class TaxCalculationTests
     }
 
     [Fact]
+    public void ClosedPositionsDoNotLeakIntoSubsequentPropertySchedules()
+    {
+        var data = Data(
+            T("2021-05-03", "FUND11", "Compra", 20, 200),
+            T("2022-04-04", "FUND11", "Desdobramento", 20, 0) with { EventFactor = 2 },
+            T("2022-05-10", "FUND11", "Venda", 40, 300),
+            T("2025-01-08", "TEST3", "Venda", 10, 500, 0, "Ações BR"),
+            T("2025-01-08", "TEST3", "Compra", 10, 400, 0, "Ações BR"));
+        var previous = Report(data, 2025);
+        Assert.Null(Row(previous, 1, "day_trade").Result);
+        Assert.Null(Row(previous, 1, "common").Result);
+        Assert.Equal(0m, Assert.Single(previous.Assessment!.Holdings).Closing);
+        var current = Report(data);
+        Assert.Empty(current.Assessment!.Holdings);
+        Assert.Empty(current.Sections.Single(s => s.Title == "Bens e Direitos").Rows);
+        Assert.Null(Row(current, 1, "common").Estimate);
+    }
+
+    [Fact]
     public async Task ChangesArePrivate()
     {
         using var factory = new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>();

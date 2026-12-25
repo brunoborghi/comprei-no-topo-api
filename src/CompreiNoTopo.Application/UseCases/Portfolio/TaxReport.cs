@@ -125,7 +125,8 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             if (missingContract) detail += " Contrato não identificado de forma unívoca. Não consolide por emissor.";
             if (fixedIncome && units == 0 && !uncertain && trades.Count > 0)
                 detail += " Confirme vencimento ou resgate total no informe. Não equivale a imposto zero.";
-            if (kind != "Direitos" && (current.Count > 0 || units != 0 || uncertain))
+            if (kind != "Direitos" && (current.Count > 0 || units != 0 || uncertain) &&
+                !(current.Count == 0 && calc?.ClosedBeforeYear(kind, ticker) == true))
                 annual.Add(new(title, year != 2025 ? "unapproved" : "incomplete", detail, title + " — " + detail) { Origin = origin });
 
             foreach (var (tx, day) in current.Where(x => x.Tx.Type is "Dividendo" or "JCP" or "Rendimento"
