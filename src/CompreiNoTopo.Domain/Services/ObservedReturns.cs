@@ -299,7 +299,8 @@ public static class ObservedReturns
                     {
                         var accrued = FixedIncomeYieldEngine.ComputeDetailedAccrual(prefix, terms, last,
                             historicalDailyCdiPct: terms.CurveType == "prefixado" ? null : context?.HistoricalDailyCdiPct);
-                        if (accrued.UnmatchedWithdrawalBrl > 0) { invalid = true; unmatchedWithdrawal = true; }
+                        if (FixedIncomeYieldEngine.BlocksValuation(accrued.UnmatchedWithdrawalBrl,prefix))
+                        { invalid = true; unmatchedWithdrawal = true; }
                         balance = (decimal)accrued.GrossBalanceBrl;
                         capital = (decimal)accrued.RemainingPrincipalBrl;
                         source = "contract_curve";
