@@ -16,7 +16,8 @@ public sealed record FixedIncomeAccrualResult(
     double NetBalanceBrl,
     double NetProfitBrl,
     double NetProfitPct,
-    double TwrProfitabilityPct = 0.0, double UnmatchedWithdrawalBrl = 0.0);
+    double TwrProfitabilityPct = 0.0, double UnmatchedWithdrawalBrl = 0.0,
+    FixedIncomeLedger? Ledger = null);
 
 public static partial class FixedIncomeYieldEngine
 {
@@ -177,10 +178,17 @@ public static partial class FixedIncomeYieldEngine
         DateOnly? lastDate = null;
         var twrQuota = 1.0;
 
-        var marks = bankMarks?.Where(m=>m.Day<=asOfDate &&
-            orderedAssetTxs.All(t=>t.OwnerId==m.Owner && t.Ticker==m.Symbol)).OrderBy(m=>m.Day).ToArray() ?? [];
+        var scoped = bankMarks?.Where(m => orderedAssetTxs.All(t => t.OwnerId == m.Owner && t.Ticker == m.Symbol))
+            .OrderBy(m => m.Day).ToArray() ?? [];
+        var marks = scoped.Where(m => m.Day <= asOfDate).ToArray();
+        var statement = scoped.LastOrDefault(m => m.Statement != null)?.Statement;
+        var closes = statement?.Closes.Where(c => c.Day <= asOfDate).ToList() ?? [];
+        closes.AddRange(marks.Select(m => new StatementClose(m.Day, m.Net, m.Gross)));
+        closes.Sort((a,b) => a.Day.CompareTo(b.Day));
+        var withheld = statement?.Withheld.ToDictionary(x => x.ExternalId);
+        var redemptions = new List<FixedIncomeWithdrawal>();
         var nextMark = 0;
-        BankMark? applied = null;
+
         void MarkBefore(DateOnly until)
         {
             while (nextMark<marks.Length && marks[nextMark].Day<until)
@@ -194,7 +202,6 @@ public static partial class FixedIncomeYieldEngine
                 foreach(var lot in lots) lot.AccruedBrl*=ratio;
                 twrQuota*=ratio;
                 lastDate=mark.Day;
-                applied=mark;
             }
         }
         foreach (var tx in orderedAssetTxs)
@@ -204,6 +211,7 @@ public static partial class FixedIncomeYieldEngine
                 continue;
             }
 
+            if (txDate > asOfDate) continue;
             MarkBefore(txDate);
             if (lastDate.HasValue && txDate > lastDate.Value && lots.Count > 0)
             {
@@ -237,7 +245,9 @@ public static partial class FixedIncomeYieldEngine
             {
                 if (amount > 0)
                 {
-                    lots.Add(new DepositLot(txDate, amount, amount));
+                    // An opening balance is not evidence of a purchase on that date.
+                    var opening = statement?.Opening is { } first && first.ExternalId == tx.ExternalId ? first : null;
+                    lots.Add(new DepositLot(tx.Id, txDate, amount, opening));
                 }
             }
             else if (tx.Type.Equals("Venda", StringComparison.OrdinalIgnoreCase) ||
@@ -245,10 +255,20 @@ public static partial class FixedIncomeYieldEngine
             {
                 if (amount > 0)
                 {
-                    var before=onWithdrawal==null?0:lots.Sum(l=>l.PrincipalBrl);
-                    var excess=ApplyFifoWithdrawal(lots, amount);
-                    unmatched+=excess;
-                    onWithdrawal?.Invoke(new(tx.Id,txDate,amount,amount-excess,before-lots.Sum(l=>l.PrincipalBrl),excess));
+                    var receipt = withheld?.GetValueOrDefault(tx.ExternalId ?? "");
+                    // Some statements record a maturity and automatic repurchase as one
+                    // tax-only debit. Rebuild both legs for FIFO without creating cash flows.
+                    var debit = receipt is { Reinvested: true } ? receipt.GrossBrl : amount;
+                    var parts = new List<LotRedemption>();
+                    var excess = ApplyFifoWithdrawal(lots, debit, parts);
+                    if (receipt != null && excess < 0.005)
+                        AllocateWithholding(parts, receipt);
+                    if (receipt is { Reinvested: true, NetBrl: > 0 })
+                        lots.Add(new DepositLot(tx.Id + "-renewal", txDate, receipt.NetBrl, null));
+                    redemptions.Add(new(tx.Id, txDate, receipt, parts));
+                    unmatched += excess;
+                    onWithdrawal?.Invoke(new(tx.Id, txDate, debit, debit - excess,
+                        parts.Sum(part => part.ReleasedBasisBrl), excess));
                 }
             }
 
@@ -284,23 +304,36 @@ public static partial class FixedIncomeYieldEngine
 
         var grossBalance = lots.Sum(l => l.AccruedBrl);
         var principal = lots.Sum(l => l.PrincipalBrl);
-        var grossProfit = grossBalance - principal;
+        var grossProfit = Math.Round(grossBalance, 2) - Math.Round(principal, 2);
         var grossProfitPct = principal > 0 ? (grossProfit / principal) * 100.0 : 0.0;
         var twrProfitabilityPct = Math.Round((twrQuota - 1.0) * 100.0, 2);
 
-        var totalIr = 0.0;
+        var instrument = ticker ?? orderedAssetTxs[0].Ticker ?? "";
+        bool applyIof = !isTaxExempt && (instrument.StartsWith("RDB", StringComparison.OrdinalIgnoreCase) ||
+            instrument.StartsWith("CDB", StringComparison.OrdinalIgnoreCase));
+        var details = new List<FixedIncomeLot>();
+        // Round cumulative balances so fractional cents cannot accumulate across many lots.
+        double accrued = 0, invested = 0;
         foreach (var lot in lots)
         {
-            var lotGain = Math.Max(0, lot.AccruedBrl - lot.PrincipalBrl);
-            if (lotGain <= 0) continue;
-            var holdingDays = Math.Max(0, asOfDate.DayNumber - lot.DepositDate.DayNumber);
-            var irRatePct = ResolveRegressiveIrRatePct(holdingDays, isTaxExempt);
-            totalIr += lotGain * (irRatePct / 100.0);
+            var value = Math.Round(accrued + lot.AccruedBrl, 2) - Math.Round(accrued, 2);
+            var basis = Math.Round(invested + lot.PrincipalBrl, 2) - Math.Round(invested, 2);
+            details.Add(Describe(lot, asOfDate, isTaxExempt, applyIof, Math.Round(value, 2), Math.Round(basis, 2)));
+            accrued += lot.AccruedBrl;
+            invested += lot.PrincipalBrl;
         }
-
-        var effectiveIrRatePct = grossProfit > 0.0001 ? (totalIr / grossProfit) * 100.0 : 0.0;
-        var netBalance = applied?.Day==asOfDate ? applied.Net : Math.Max(0, grossBalance - totalIr);
-        var netProfit = netBalance - principal;
+        var totalIr = Math.Round(details.Sum(l => l.EstimatedIrBrl), 2);
+        var totalIof = Math.Round(details.Sum(l => l.EstimatedIofBrl), 2);
+        var taxable = details.Sum(l => Math.Max(0, l.GainBrl - l.EstimatedIofBrl));
+        var weightedTax = details.Sum(l => Math.Max(0, l.GainBrl - l.EstimatedIofBrl) *
+            ResolveRegressiveIrRatePct(asOfDate.DayNumber - (l.Acquired ?? l.Recorded).DayNumber, isTaxExempt));
+        var effectiveIrRatePct = taxable > 0 ? weightedTax / taxable : 0;
+        var close = closes.LastOrDefault(c => c.Day == asOfDate);
+        var netBalance = close?.NetBrl ?? Math.Max(0, Math.Round(grossBalance, 2) - totalIr - totalIof);
+        var ledger = new FixedIncomeLedger(asOfDate, details, redemptions, closes, totalIr, totalIof,
+            close?.GrossBrl is double g ? Math.Round(g - close.NetBrl, 2) : null,
+            details.Any(l => l.Acquired == null || l.OriginalPrincipalBrl == null));
+        var netProfit = netBalance - Math.Round(principal, 2);
         var netProfitPct = principal > 0 ? (netProfit / principal) * 100.0 : 0.0;
 
         return new FixedIncomeAccrualResult(
@@ -313,7 +346,7 @@ public static partial class FixedIncomeYieldEngine
             NetBalanceBrl: Math.Round(netBalance, 2),
             NetProfitBrl: Math.Round(netProfit, 2),
             NetProfitPct: Math.Round(netProfitPct, 2),
-            TwrProfitabilityPct: twrProfitabilityPct, UnmatchedWithdrawalBrl: Math.Round(unmatched, 2));
+            TwrProfitabilityPct: twrProfitabilityPct, UnmatchedWithdrawalBrl: Math.Round(unmatched, 2), Ledger: ledger);
     }
 
     public static FixedIncomeAccrualResult ComputeYieldMetricsFromBalances(
@@ -486,7 +519,7 @@ public static partial class FixedIncomeYieldEngine
         return fallbackDailyFactor;
     }
 
-    private static double ApplyFifoWithdrawal(List<DepositLot> lots, double withdrawAmount)
+    private static double ApplyFifoWithdrawal(List<DepositLot> lots, double withdrawAmount, List<LotRedemption> parts)
     {
         var remaining = withdrawAmount;
         var i = 0;
@@ -495,12 +528,14 @@ public static partial class FixedIncomeYieldEngine
             var lot = lots[i];
             if (lot.AccruedBrl <= remaining + 0.0001)
             {
+                parts.Add(new(lot.Id, lot.Acquired, lot.Original, Math.Round(lot.AccruedBrl, 2), Math.Round(lot.PrincipalBrl, 2), null, null));
                 remaining -= lot.AccruedBrl;
                 lots.RemoveAt(i);
             }
             else
             {
                 var remainingRatio = (lot.AccruedBrl - remaining) / lot.AccruedBrl;
+                parts.Add(new(lot.Id, lot.Acquired, lot.Original, Math.Round(remaining, 2), Math.Round(lot.PrincipalBrl * (1 - remainingRatio), 2), null, null));
                 lot.AccruedBrl -= remaining;
                 lot.PrincipalBrl *= remainingRatio;
                 remaining = 0;
@@ -512,10 +547,42 @@ public static partial class FixedIncomeYieldEngine
     private static bool TryParseRate(string raw, out double value) =>
         double.TryParse(raw.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && value > 0;
 
-    private sealed class DepositLot(DateOnly depositDate, double principalBrl, double accruedBrl)
+    private sealed class DepositLot(string id, DateOnly recorded, double amount, OpeningLot? opening)
     {
-        public DateOnly DepositDate { get; } = depositDate;
-        public double PrincipalBrl { get; set; } = principalBrl;
-        public double AccruedBrl { get; set; } = accruedBrl;
+        public string Id { get; } = id;
+        public DateOnly Recorded { get; } = recorded;
+        public DateOnly? Acquired { get; } = opening == null ? recorded : opening.Acquired;
+        public double? Original { get; } = opening == null ? amount : opening.PrincipalBrl;
+        public double PrincipalBrl { get; set; } = opening?.PrincipalBrl ?? amount;
+        public double AccruedBrl { get; set; } = opening?.GrossBrl ?? amount;
+    }
+
+    private static FixedIncomeLot Describe(DepositLot lot, DateOnly day, bool exempt, bool applyIof, double gross, double basis)
+    {
+        var days = day.DayNumber - (lot.Acquired ?? lot.Recorded).DayNumber;
+        var gain = Math.Round(gross - basis, 2);
+        // IOF table, days 1..29. An unknown pre-existing lot is not a new short-term deposit.
+        ReadOnlySpan<int> rates = [0,96,93,90,86,83,80,76,73,70,66,63,60,56,53,50,46,43,40,36,33,30,26,23,20,16,13,10,6,3];
+        var rate = applyIof && lot.Acquired.HasValue && days is > 0 and < 30 ? rates[days] : 0;
+        var iof = Math.Round(Math.Max(0, gain) * rate / 100, 2);
+        var ir = Math.Round(Math.Max(0, gain - iof) * ResolveRegressiveIrRatePct(days, exempt) / 100, 2);
+        return new(lot.Id, lot.Recorded, lot.Acquired, lot.Original, basis, gross, gain,
+            ir, iof, Math.Round(gross - ir - iof, 2));
+    }
+
+    // Only the aggregate is certified. Allocate cents by gross redeemed, not by the original deposit.
+    private static void AllocateWithholding(List<LotRedemption> parts, Withholding tax)
+    {
+        double cumulative = 0, ir = 0, iof = 0;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            cumulative += parts[i].GrossBrl;
+            var fraction = i == parts.Count - 1 ? 1 : Math.Min(1, cumulative / tax.GrossBrl);
+            var nextIr = Math.Round(tax.IrBrl * fraction, 2);
+            var nextIof = Math.Round(tax.IofBrl * fraction, 2);
+            parts[i] = parts[i] with { AllocatedIrBrl = Math.Round(nextIr - ir, 2), AllocatedIofBrl = Math.Round(nextIof - iof, 2) };
+            ir = nextIr;
+            iof = nextIof;
+        }
     }
 }

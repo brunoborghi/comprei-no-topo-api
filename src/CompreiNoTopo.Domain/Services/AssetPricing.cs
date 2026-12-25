@@ -78,6 +78,7 @@ public static class AssetPricing
             BalanceNative = null,
             GrossProfitBrl = null,
             GrossProfitPct = null,
+            FixedIncome = null,
             EstimatedIrBrl = null,
             EstimatedIrRatePct = null,
             NetBalanceBrl = null,

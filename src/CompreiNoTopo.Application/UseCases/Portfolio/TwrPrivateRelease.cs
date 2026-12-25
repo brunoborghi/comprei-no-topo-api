@@ -119,6 +119,8 @@ public sealed class TwrPrivateRelease
         if (all.Any(t=>t.OwnerId!=reference.OwnerId)) return clean;
         var validMarks = marks.Where(m=>Digest(all.Where(t=>t.Ticker==m.Symbol &&
             string.CompareOrdinal(t.Date,m.Day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture))<=0))==m.Digest).ToArray();
+        foreach (var mark in validMarks)
+            ValidateStatement(mark, all);
         if (validMarks.Length>0) clean=clean with { BankMarks=validMarks };
         var through = reference.Through.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
         var history = new List<PortfolioTransaction>();
@@ -170,4 +172,29 @@ public sealed class TwrPrivateRelease
         => row.Group == "Negociação" && row.Type == type && row.Date == day && row.Status == "Confirmado" &&
            !string.IsNullOrWhiteSpace(row.Ticker) && row.Quantity is > 0 && row.FeesBrl == 0 && row.Currency == "BRL" &&
            row.TotalBrl is > 0 and < (double)decimal.MaxValue && Math.Abs((decimal)row.TotalBrl - amount) <= 0.01m;
+
+    private static void ValidateStatement(BankMark mark, PortfolioTransaction[] rows)
+    {
+        if (mark.Statement is not { } statement) return;
+        var history = rows.Where(t => t.Ticker == mark.Symbol &&
+            string.CompareOrdinal(t.Date, mark.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) <= 0).ToArray();
+        if (statement.Closes == null || statement.Withheld == null ||
+            statement.Closes.Any(c => c.Day == default || c.Day >= mark.Day || c.NetBrl < 0 || c.GrossBrl != null) ||
+            statement.Closes.DistinctBy(c => c.Day).Count() != statement.Closes.Count ||
+            statement.Withheld.DistinctBy(w => w.ExternalId).Count() != statement.Withheld.Count)
+            throw new InvalidDataException("Invalid statement history");
+        foreach (var w in statement.Withheld)
+        {
+            var debit = w.Reinvested ? w.GrossBrl - w.NetBrl : w.GrossBrl;
+            if (string.IsNullOrEmpty(w.ExternalId) || w.GrossBrl <= 0 || w.NetBrl < 0 || w.IrBrl < 0 || w.IofBrl < 0 ||
+                Math.Abs(w.GrossBrl - w.NetBrl - w.IrBrl - w.IofBrl) > 0.0001 ||
+                history.Count(t => t.ExternalId == w.ExternalId && t.Type == "Venda" && Math.Abs(t.TotalBrl - debit) < 0.0001) != 1)
+                throw new InvalidDataException("Invalid withholding");
+        }
+        if (statement.Opening is { } opening &&
+            (string.IsNullOrEmpty(opening.ExternalId) || opening.PrincipalBrl is <= 0 || opening.GrossBrl is <= 0 ||
+             history.Count(t => t.ExternalId == opening.ExternalId && t.Type == "Compra" &&
+               (opening.Acquired == null || opening.Acquired <= DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture))) != 1))
+            throw new InvalidDataException("Invalid opening lot");
+    }
 }

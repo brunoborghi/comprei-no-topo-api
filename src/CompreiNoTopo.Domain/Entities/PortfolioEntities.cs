@@ -54,7 +54,8 @@ public sealed record PortfolioAsset(
     double? ProfitabilityPct = null,
     double? TotalDividendsBrl = null,
     string? ProfitabilityMethod = null,
-    PricingBasis? Pricing = null);
+    PricingBasis? Pricing = null,
+    FixedIncomeLedger? FixedIncome = null);
 
 public sealed record PricingRevision(long Version, string Name, YieldCurveConfig? Curve, double? ManualBrl,
     double? ValueBrl, string Method, string AsOf, string? Maturity, string? ProductId);

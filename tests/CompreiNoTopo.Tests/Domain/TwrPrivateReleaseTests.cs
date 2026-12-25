@@ -66,6 +66,18 @@ public sealed class TwrPrivateReleaseTests : IDisposable
         Assert.Equal(204.05,next.GrossBalanceBrl);
     }
 
+    [Fact]
+    public void InvalidTaxBreakdownCannotBePublishedOrTransferredToAnotherOwner()
+    {
+        var box = Row with { Ticker = "RDB-NU-X", ExternalId = "sale", Type = "Venda" };
+        var statement = new FixedIncomeStatement([], [new("sale", 100, 90, 2, 3)]);
+        var mark = new BankMark("A", box.Ticker!, new DateOnly(2024,1,2), 104, 102,
+            TwrPrivateRelease.Digest([box]), statement);
+        var release = TwrPrivateRelease.Load(dir.FullName, Write(bankMarks:[mark]));
+        Assert.Null(release.Apply([box with { OwnerId = "B" }], new()).BankMarks);
+        Assert.Throws<InvalidDataException>(() => release.Apply([box],new()));
+    }
+
     private static readonly PortfolioTransaction Sale = Row with
     {
         Id="sale",ExternalId="inv10:2",Type="Venda",Ticker="OLD",AssetClass="Ações",YieldCurve=null

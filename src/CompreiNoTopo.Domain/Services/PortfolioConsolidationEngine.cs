@@ -21,7 +21,8 @@ public sealed record CorroboratedMonth(string Symbol,string Isin,string Month,Mo
     }
 }
 
-public sealed record BankMark(string Owner,string Symbol,DateOnly Day,double Gross,double Net,string Digest);
+public sealed record BankMark(string Owner,string Symbol,DateOnly Day,double Gross,double Net,string Digest,
+    FixedIncomeStatement? Statement = null);
 
 public sealed record ConsolidationMarketContext(
     double CdiAnnualPct = FixedIncomeYieldEngine.DefaultCdiAnnualPct,
@@ -548,7 +549,8 @@ public static partial class PortfolioConsolidationEngine
                 VariationPct: profMetrics.VariationPct,
                 ProfitabilityPct: profMetrics.ProfitabilityPct,
                 TotalDividendsBrl: profMetrics.TotalDividendsBrl,
-                ProfitabilityMethod: profMetrics.ProfitabilityMethod);
+                ProfitabilityMethod: profMetrics.ProfitabilityMethod,
+                FixedIncome: yieldMetrics?.Ledger);
             result.Add(AssetPricing.Evaluate(position,existingAssets?.GetValueOrDefault(acc.Ticker),assetTxs,
                 marketContext,asOfDate,unknownCost.Contains(acc.Ticker),
                 FixedIncomeYieldEngine.BlocksValuation(yieldMetrics?.UnmatchedWithdrawalBrl ?? 0,assetTxs)));
