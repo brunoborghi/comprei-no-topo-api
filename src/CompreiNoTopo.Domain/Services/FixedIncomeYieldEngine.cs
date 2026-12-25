@@ -153,7 +153,8 @@ public static partial class FixedIncomeYieldEngine
         IReadOnlyDictionary<DateOnly, double>? historicalDailyCdiPct = null,
         IReadOnlyDictionary<(int Year, int Month), double>? historicalMonthlyIpcaPct = null,
         string? ticker = null,
-        string? name = null, Action<WithdrawalCheck>? onWithdrawal = null)
+        string? name = null, Action<WithdrawalCheck>? onWithdrawal = null,
+        IReadOnlyList<BankMark>? bankMarks = null)
     {
         if (orderedAssetTxs.Count == 0)
         {
@@ -176,6 +177,26 @@ public static partial class FixedIncomeYieldEngine
         DateOnly? lastDate = null;
         var twrQuota = 1.0;
 
+        var marks = bankMarks?.Where(m=>m.Day<=asOfDate &&
+            orderedAssetTxs.All(t=>t.OwnerId==m.Owner && t.Ticker==m.Symbol)).OrderBy(m=>m.Day).ToArray() ?? [];
+        var nextMark = 0;
+        BankMark? applied = null;
+        void MarkBefore(DateOnly until)
+        {
+            while (nextMark<marks.Length && marks[nextMark].Day<until)
+            {
+                var mark=marks[nextMark++];
+                var before=lots.Sum(l=>l.AccruedBrl);
+                if(before<=0 || lastDate==null || mark.Day<lastDate) continue;
+                // Replace the accrued value after the day's flows, retaining FIFO
+                // principal and acquisition dates. No deposit or income is posted.
+                var ratio=mark.Gross/before;
+                foreach(var lot in lots) lot.AccruedBrl*=ratio;
+                twrQuota*=ratio;
+                lastDate=mark.Day;
+                applied=mark;
+            }
+        }
         foreach (var tx in orderedAssetTxs)
         {
             if (!DateOnly.TryParseExact(tx.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var txDate))
@@ -183,6 +204,7 @@ public static partial class FixedIncomeYieldEngine
                 continue;
             }
 
+            MarkBefore(txDate);
             if (lastDate.HasValue && txDate > lastDate.Value && lots.Count > 0)
             {
                 var factor = ComputeCompoundFactor(
@@ -233,6 +255,7 @@ public static partial class FixedIncomeYieldEngine
             lastDate = txDate;
         }
 
+        if(marks.Length>0) MarkBefore(asOfDate.AddDays(1));
         if (lastDate.HasValue && asOfDate > lastDate.Value && lots.Count > 0)
         {
             var factor = ComputeCompoundFactor(
@@ -276,7 +299,7 @@ public static partial class FixedIncomeYieldEngine
         }
 
         var effectiveIrRatePct = grossProfit > 0.0001 ? (totalIr / grossProfit) * 100.0 : 0.0;
-        var netBalance = Math.Max(0, grossBalance - totalIr);
+        var netBalance = applied?.Day==asOfDate ? applied.Net : Math.Max(0, grossBalance - totalIr);
         var netProfit = netBalance - principal;
         var netProfitPct = principal > 0 ? (netProfit / principal) * 100.0 : 0.0;
 

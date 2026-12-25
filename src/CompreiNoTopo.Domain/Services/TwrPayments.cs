@@ -10,6 +10,7 @@ public sealed record PaymentComparison(int Matched, int ReferenceOnly, int BookO
 public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through,
     IReadOnlyList<ConsolidatedDividendEntry> Entries)
 {
+    public IReadOnlySet<string>? CoveredSymbols { get; init; }
     public DividendsConsolidatedSummary Select(string ownerId, DividendsConsolidatedSummary official)
     {
         if (string.IsNullOrWhiteSpace(ownerId) || !string.Equals(ownerId, OwnerId, StringComparison.Ordinal))
@@ -35,7 +36,8 @@ public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through
         foreach (var entry in official.Entries)
         {
             if (entry.Status != "Pago") selected.Add(entry);
-            else if (!Covered(entry.Date)) selected.Add(entry with { Id = "official:" + entry.Id });
+            else if (!Covered(entry.Date) || CoveredSymbols?.Contains(entry.Ticker)==false)
+                selected.Add(entry with { Id = "official:" + entry.Id });
         }
         return official with { Entries = selected };
     }
@@ -46,7 +48,8 @@ public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through
     {
         var cutoff = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var rows = Entries.Select(e => (Entry:e, Reference:true))
-            .Concat(book.Entries.Where(e => e.Status == "Pago" && Covered(e.Date)).Distinct()
+            .Concat(book.Entries.Where(e => e.Status == "Pago" && Covered(e.Date) &&
+                CoveredSymbols?.Contains(e.Ticker)!=false).Distinct()
                 .Select(e => (Entry:e, Reference:false)))
             .Where(x => string.CompareOrdinal(x.Entry.Date, cutoff) <= 0);
         return rows.GroupBy(x => x.Entry.Date[..7]).ToDictionary(m => m.Key, m =>

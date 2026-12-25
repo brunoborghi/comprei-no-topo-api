@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -241,6 +242,8 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         var uid = snapshot.OwnerId;
         var revision = snapshot.Coverage!.Revision;
         var output = new Dictionary<(string,string),OfficialIndicators>();
+        var bankMarks = TwrPrivateRelease.Attach(snapshot.Transactions,
+            ReturnPriceRelease.Attach(new ConsolidationMarketContext())).BankMarks;
         IReadOnlyDictionary<DateOnly,double>? rates = null;
         foreach (var asset in snapshot.Assets.Where(a=>a.OwnerId==uid && a.Quantity>0 && Private(a.AssetClass)))
         {
@@ -252,7 +255,16 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
                     rates = await treasury.GetHistoricalDailyCdiPctAsync(ct);
                 var rows = snapshot.Transactions.Where(t=>t.OwnerId==uid && t.Ticker?.Trim().ToUpperInvariant()==ticker &&
                     t.Status=="Confirmado").OrderBy(t=>t.Date).ThenBy(t=>t.CreatedAt).ToArray();
-                value = PrivateMetrics(ticker,asset.AssetClass,rows,rates ?? new Dictionary<DateOnly,double>(),today);
+                value = PrivateMetrics(ticker,asset.AssetClass,rows,rates ?? new Dictionary<DateOnly,double>(),today,bankMarks);
+                if(asset.Pricing is { Method:"bank_statement" } mark &&
+                    DateOnly.TryParse(mark.AsOf,out var markDate) && markDate<=today)
+                {
+                    value.Metrics.Remove("estimatedGrossBalance");
+                    value.Period=markDate;
+                    value=value with { Source="Nubank" };
+                    value.Add("statementGrossBalance",asset.BalanceBrl,"BRL","Nubank statement","reported");
+                    value.Add("statementNetBalance",asset.NetBalanceBrl,"BRL","Nubank statement","reported");
+                }
                 if (asset.ManualBalanceBrl is >=0 and double manual &&
                     DateOnly.TryParse(asset.Pricing?.AsOf,out var asOf) && asOf<=today)
                 {
@@ -291,7 +303,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
     }
 
     internal static OfficialIndicators PrivateMetrics(string ticker,string category,PortfolioTransaction[] rows,
-        IReadOnlyDictionary<DateOnly,double> rates,DateOnly today)
+        IReadOnlyDictionary<DateOnly,double> rates,DateOnly today,IReadOnlyList<BankMark>? bankMarks=null)
     {
         var pension = category=="Previdência / Outros";
         var result = new OfficialIndicators(ticker,category,pension?"ledger":"ledger+BCB/SGS12",DateTimeOffset.UtcNow);
@@ -315,7 +327,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         { result.Issues.Add("cdi_coverage_incomplete"); return result; }
         DateOnly? firstGap = null;
         var estimate = FixedIncomeYieldEngine.ComputeDetailedAccrual(rows,curve,last,historicalDailyCdiPct:rates,ticker:ticker,
-            onWithdrawal: w => { if (w.Unmatched>0.01) firstGap ??= w.Date; });
+            onWithdrawal: w => { if (w.Unmatched>0.01) firstGap ??= w.Date; },bankMarks:bankMarks);
         result.Period = last;
         if (estimate.UnmatchedWithdrawalBrl > 0.01)
         {

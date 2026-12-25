@@ -16,23 +16,54 @@ public sealed class TwrPrivateReleaseTests : IDisposable
         "Renda Fixa",100,1,100,0,"Confirmado","",YieldCurve:new("pct_cdi",100),ExternalId:"inv10:1");
 
     private string Write(string day="2024-01-02", bool duplicate=false, string symbol="RDB-X",
-        PortfolioTransaction[]? rows=null, object? conversions=null)
+        PortfolioTransaction[]? rows=null, object? conversions=null, Dictionary<string,string>? instrumentDigests=null,
+        BankMark[]? bankMarks=null)
     {
         var p = new { id="1",day,symbol,netBrl=1 };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
             owner="A", from="2024-01-01", through="2024-01-02",
             transactionDigest=TwrPrivateRelease.Digest(rows ?? [Row]),
-            conversions,
+            conversions, instrumentDigests, bankMarks,
             balances=new[] {new { symbol="RDB-X", day="2024-01-02", balance=105 }},
             payments=duplicate ? new[]{p,p} : new[]{p}
         },new JsonSerializerOptions
         {
+            PropertyNamingPolicy=JsonNamingPolicy.CamelCase,
             DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
         });
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
         File.WriteAllBytes(Path.Combine(dir.FullName,hash+".json"),bytes);
         return hash;
+    }
+
+    [Fact]
+    public void ReplacingOneBoxRetainsIndependentReferencesAndOnlyMatchesItsOwnStatement()
+    {
+        var day=new DateOnly(2024,1,2);
+        var stock=Row with {Ticker="ABC3",ExternalId="inv10:2",AssetClass="Ações BR",YieldCurve=null};
+        var box=Row with {Ticker="RDB-NU-FII",ExternalId="nubank-rdb:RDB-NU-FII:1"};
+        var mark=new BankMark("A",box.Ticker!,day,104,102,TwrPrivateRelease.Digest([box]));
+        var release=TwrPrivateRelease.Load(dir.FullName,Write(symbol:"ABC3",rows:[Row,stock],
+            instrumentDigests:new(){["ABC3"]=TwrPrivateRelease.Digest([stock]),["RDB-X"]=TwrPrivateRelease.Digest([Row])},
+            bankMarks:[mark]));
+        var context=release.Apply([box,stock],new());
+        Assert.Single(context.InvestorPayments!.Entries);
+        Assert.Empty(context.InvestorRdbBalances!);
+        Assert.Single(context.BankMarks!);
+        Assert.Null(release.Apply([box with {TotalBrl=90},stock],new()).BankMarks);
+        Assert.Null(release.Apply([box with {OwnerId="other"},stock],new()).InvestorPayments);
+        var later=box with {Id="later",Date="2024-01-03",ExternalId="later"};
+        Assert.Single(release.Apply([box,later,stock],new()).BankMarks!);
+        var rates=new Dictionary<DateOnly,double>{{day,0.05},{day.AddDays(1),0.05}};
+        var value=FixedIncomeYieldEngine.ComputeDetailedAccrual([box],box.YieldCurve!,day,
+            historicalDailyCdiPct:rates,bankMarks:context.BankMarks);
+        Assert.Equal(104,value.GrossBalanceBrl);
+        Assert.Equal(102,value.NetBalanceBrl);
+        Assert.Equal(100,value.RemainingPrincipalBrl);
+        var next=FixedIncomeYieldEngine.ComputeDetailedAccrual([box,later],box.YieldCurve!,day.AddDays(1),
+            historicalDailyCdiPct:rates,bankMarks:context.BankMarks);
+        Assert.Equal(204.05,next.GrossBalanceBrl);
     }
 
     private static readonly PortfolioTransaction Sale = Row with
