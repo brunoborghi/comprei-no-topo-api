@@ -38,6 +38,31 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     }
 
     [Fact]
+    public void AdjustedDividendChecksEntitlementAndBothAmounts()
+    {
+        var trade = Row with { Ticker="BBSE3", AssetClass="Ações BR", YieldCurve=null, Quantity=100, Date="2026-02-12" };
+        var next = trade with { Date="2026-02-13", ExternalId="inv10:2" };
+        PaymentDayCheck(255m,4m,true);
+        PaymentDayCheck(250m,4m,false);
+        PaymentDayCheck(255m,6m,false);
+        void PaymentDayCheck(decimal nominal, decimal adjustment, bool expected)
+        {
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(new {
+                owner="A",from="2026-01-01",through="2026-03-03",
+                transactionDigest=TwrPrivateRelease.Digest([trade,next]),
+                instrumentDigests=new Dictionary<string,string>{{"BBSE3",TwrPrivateRelease.Digest([trade,next])}},
+                balances=new[]{new{symbol="RDB-X",day="2026-03-03",balance=1}},
+                payments=new[]{new{id="a",day="2026-03-02",symbol="BBSE3",netBrl=nominal},
+                    new{id="b",day="2026-03-02",symbol="BBSE3",netBrl=adjustment}}
+            });
+            var hash=Convert.ToHexStringLower(SHA256.HashData(bytes));
+            File.WriteAllBytes(Path.Combine(dir.FullName,hash+".json"),bytes);
+            var release=TwrPrivateRelease.Load(dir.FullName,hash);
+            Assert.Equal(expected,Assert.Single(release.VerifiedHistory("A",[trade,next],[],[],[])!.Days).Dated);
+        }
+    }
+
+    [Fact]
     public void HistoryRespectsScopeAndHoldsPrincipalAndChangesForReview()
     {
         var fund = Row with { Ticker="FUND11", AssetClass="FIIs", YieldCurve=null };
