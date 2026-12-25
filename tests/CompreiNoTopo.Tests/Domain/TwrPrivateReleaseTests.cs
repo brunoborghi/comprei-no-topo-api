@@ -49,6 +49,11 @@ public sealed class TwrPrivateReleaseTests : IDisposable
         Assert.Null(release.VerifiedHistory("A",[fund with { Quantity=3 }],[],[],[]));
         var held = Assert.Single(release.VerifiedHistory("A",[fund],[],[parcel],[])!.Days);
         Assert.True(held.Blocked);
+        Assert.False(held.Principal);
+        Assert.Equal(1m, Assert.Single(held.Installments));
+        var amortization = parcel with { Isin="BRIRDMCTF004", Pay=new DateOnly(2025,12,9), Rate=4.306051918m,
+            Quantity=10, Sources=["1048878/1/0/2"] };
+        Assert.Equal(43.06m, decimal.Round(LiquidationBreakdown.From(amortization)!.GrossCash,2));
         var income = parcel with { Kind="Rendimento", Status="estimated", EstimatedGross=1 };
         var item = Assert.Single(release.VerifiedHistory("A",[fund],[],[income],[])!.Days);
         Assert.Equal(1m, item.NetBrl);
