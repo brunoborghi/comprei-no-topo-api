@@ -547,7 +547,8 @@ public static partial class PortfolioConsolidationEngine
                 TotalDividendsBrl: profMetrics.TotalDividendsBrl,
                 ProfitabilityMethod: profMetrics.ProfitabilityMethod);
             result.Add(AssetPricing.Evaluate(position,existingAssets?.GetValueOrDefault(acc.Ticker),assetTxs,
-                marketContext,asOfDate,unknownCost.Contains(acc.Ticker), yieldMetrics?.UnmatchedWithdrawalBrl > 0));
+                marketContext,asOfDate,unknownCost.Contains(acc.Ticker),
+                FixedIncomeYieldEngine.BlocksValuation(yieldMetrics?.UnmatchedWithdrawalBrl ?? 0,assetTxs)));
         }
 
         return result.OrderByDescending(a => a.BalanceBrl).ToList();

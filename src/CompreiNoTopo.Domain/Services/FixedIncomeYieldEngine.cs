@@ -20,6 +20,13 @@ public sealed record FixedIncomeAccrualResult(
 
 public static partial class FixedIncomeYieldEngine
 {
+    // Keep the actual FIFO residual for diagnostics. Only a statement-only
+    // RDB history may absorb one cent of cumulative rounding in its valuation.
+    public static bool BlocksValuation(double unmatched, IReadOnlyCollection<PortfolioTransaction> rows) =>
+        unmatched > 0 && (unmatched > 0.01 || rows.Count == 0 ||
+            !rows.All(t => t.Ticker?.StartsWith("RDB-NU-",StringComparison.Ordinal) == true &&
+                t.ExternalId?.StartsWith($"nubank-rdb:{t.Ticker}:",StringComparison.Ordinal) == true));
+
     public const double DefaultCdiAnnualPct = 12.15;
     public const double DefaultIpcaAnnualPct = 4.50;
 

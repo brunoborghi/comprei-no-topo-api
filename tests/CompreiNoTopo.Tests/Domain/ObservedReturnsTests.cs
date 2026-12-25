@@ -123,6 +123,16 @@ public class ObservedReturnsTests
     }
 
     [Fact]
+    public void StatementRoundingOnlyAppliesToOneCentAcrossTheEntireNubankHistory()
+    {
+        var row=Book[1] with {Ticker="RDB-NU-FII",ExternalId="nubank-rdb:RDB-NU-FII:2022-10-14:1"};
+        Assert.False(FixedIncomeYieldEngine.BlocksValuation(0.01,[row]));
+        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.02,[row]));
+        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.01,[row,row with {ExternalId=null}]));
+        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.01,[row with {Ticker="RDB-NU-CLT"}]));
+    }
+
+    [Fact]
     public void UncoveredWithdrawalCannotBorrowFromLaterDeposits()
     {
         var transactions = new List<PortfolioTransaction> { Tx("w", "2025-01-01", "Venda", 1, 50), Book[1] };
