@@ -67,6 +67,7 @@ public static class PortfolioEndpoints
                     review = archive.Blocked.Where(k => isins.Contains(k.Split('/')[0])),
                     evidence,
                     revision = snapshot.Coverage?.Revision,
+                    paymentHistory = TwrPrivateRelease.History(GetUid(context.User), snapshot, evidence),
                     stockPayments = TwrPrivateRelease.StockPayments(GetUid(context.User), snapshot.Transactions)
                         .GroupBy(e => new { e.Ticker, e.Date })
                         .Select(g => new { g.Key.Ticker, g.Key.Date, netBrl = g.Sum(e => e.NetTotalBrl) }).ToArray(),
