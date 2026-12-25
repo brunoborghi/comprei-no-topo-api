@@ -50,6 +50,34 @@ public class TaxReportTests
     }
 
     [Fact]
+    public void CalendarTracksSalesWithoutInferringTaxOrConvertingUnknownValues()
+    {
+        var sale = Tx("A", "TEST3", "Venda", 2, "Ações BR", "2025-02-25");
+        var result = Report(Data(sale, sale with { Ticker = "OTHER", Date = "2025-02-03" },
+            sale with { Date = "2025-03-11", Status = "Pendente" },
+            sale with { Date = "2025-04-10", Currency = "USD" },
+            Tx("B", "CDB", "Venda", 2), Tx("A", "TEST3", "Dividendo", 1, "Ações BR")));
+        Assert.Equal(new DateOnly(2025, 12, 31), result.AsOf);
+        Assert.Equal(12, result.Calendar.Length);
+        Assert.Null(result.AnnualSalesBrl);
+        Assert.Equal(246.90m, Report(Data(sale)).AnnualSalesBrl);
+        Assert.Equal(246.90m, Report(Data(sale)).Sections[0].Rows[0].Origin!.RecordedBrl);
+        Assert.Equal(4, result.Sections[3].Rows.Count);
+        Assert.Equal("2025-04-10", result.Sections[3].Rows.First().Origin?.Date);
+        Assert.DoesNotContain("CDB", result.Sections[3].Csv);
+        Assert.Equal(new TaxMonth(1, 0, null), result.Calendar[0]);
+        Assert.Equal(new TaxMonth(2, 2, 493.80m), result.Calendar[1]);
+        Assert.Equal(new TaxMonth(3, 1, null), result.Calendar[2]);
+        Assert.Equal(new TaxMonth(4, 1, null), result.Calendar[3]);
+        Assert.All(result.Sections[0].Rows, line => {
+            Assert.Null(line.AmountBrl);
+            Assert.Single(line.Origin!.Sales!);
+        });
+        Assert.Contains(result.Sections[2].Rows, x => x.Origin?.Kind == "Resgate a conferir");
+        Assert.Equal(6, Report(Data(), 2026).Calendar.Length);
+    }
+
+    [Fact]
     public void AmbiguousContractCannotConfirmZero()
     {
         var report = Report(Data(Tx("X","CDB","Compra",1), Tx("X","CDB","Venda",1)));

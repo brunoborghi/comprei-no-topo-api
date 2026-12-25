@@ -122,6 +122,15 @@ public static class PortfolioEndpoints
                 catch (LedgerRestartException) { return Results.Conflict(new { code = "ledger_restart_required" }); }
             }));
 
+        group.MapPost("/tax-report/scenario", (TaxScenario scenario, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Sao_Paulo"));
+            return scenario.Calculate(today) is { } result
+                ? Results.Ok(result)
+                : Results.BadRequest(new { code = "invalid_tax_scenario" });
+        });
+
         group.MapGet("/tax-report", async (int? year, HttpContext context, IPortfolioRepository repository, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {

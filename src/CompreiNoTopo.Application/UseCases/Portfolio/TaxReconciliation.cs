@@ -106,8 +106,8 @@ public static class TaxReconciliation
         var notes = file.Entries.ToLookup(e => (brokers[e.Statement].Broker, e.Note, e.Execution));
         var controls = file.Adjustments.ToLookup(a => a.Statement);
         List<TaxLine> monthly = [], balances = [], memory = [], income = [], credits = [], pending = [];
-        static void Add(List<TaxLine> target, string name, string text, string state = "unapproved") =>
-            target.Add(new(name, state, text, name + " — " + text));
+        static void Add(List<TaxLine> target, string name, string text, TaxSource origin, string state = "unapproved") =>
+            target.Add(new(name, state, text, name + " — " + text) { Origin = origin });
         var declared = statements.Select(s => (s.Product, s.Ticker, s.Contract ?? "")).ToHashSet();
         foreach (var prior in snapshot.Transactions
             .Where(t => string.CompareOrdinal(t.Date, $"{year}-01-01") < 0 && t.Type is "Compra" or "Venda")
@@ -115,17 +115,21 @@ public static class TaxReconciliation
         {
             if (!declared.Contains((prior.AssetClass, prior.Ticker ?? "", prior.CustomProductId ?? "")))
                 Add(pending, $"{prior.AssetClass} · {prior.Ticker} · {prior.CustomProductId}",
-                    "Histórico anterior sem informe. Confira a abertura ou documente o encerramento anterior.", "incomplete");
+                    "Histórico anterior sem informe. Confira a abertura ou documente o encerramento anterior.",
+                    new(prior.AssetClass, prior.Ticker, prior.CustomProductId), "incomplete");
         }
         foreach (var tx in ledger.Values.Where(t => !linked.Contains(t.Id)))
-            Add(pending, $"{tx.AssetClass} · {tx.Ticker} · {tx.Date}", "Lançamento sem vínculo documental.", "incomplete");
+            Add(pending, $"{tx.AssetClass} · {tx.Ticker} · {tx.Date}", "Lançamento sem vínculo documental.",
+                new(tx.AssetClass, tx.Ticker, tx.CustomProductId, Month: int.Parse(tx.Date.AsSpan(5, 2), CultureInfo.InvariantCulture),
+                    Kind: tx.Type, Date: tx.Date), "incomplete");
         foreach (var s in statements.OrderBy(s => s.Id, StringComparer.Ordinal))
         {
             var label = $"{s.Product} · {s.Ticker}{(Missing(s.Contract) ? "" : " · " + s.Contract)} · {s.Broker} · emissor {s.Issuer} · informe {s.Id}";
+            var origin = new TaxSource(s.Product, s.Ticker, s.Contract, s.Broker, Statement: s.Id);
             var errors = new SortedSet<string>(StringComparer.Ordinal);
             if (!Enabled(year, s.Product, selection) || file.Residence != "BR")
             {
-                Add(pending, label, "Exercício, residência ou produto sem regra de conferência habilitada.", "unapproved");
+                Add(pending, label, "Exercício, residência ou produto sem regra de conferência habilitada.", origin, "unapproved");
                 continue;
             }
             var foreign = s.Product is "Stocks EUA" or "REITs" or "ETFs Internacionais";
@@ -146,6 +150,7 @@ public static class TaxReconciliation
             foreach (var e in rows)
             {
                 var day = Day(e);
+                var movement = origin with { Month = e.At.Month, Kind = e.Kind, Date = day, Payer = e.Payer, Mode = e.Mode };
                 var reference = $"{label} · {day} · {e.Note}/{e.Execution}";
                 var transfer = e.Kind is "transfer_in" or "transfer_out";
                 var trade = e.Kind is "Compra" or "Venda";
@@ -223,7 +228,7 @@ public static class TaxReconciliation
                 if (!ok)
                 {
                     errors.Add("Vínculo, modalidade, valores ou documentos inconsistentes");
-                    Add(pending, reference, "Movimento não conciliado.", "incomplete");
+                    Add(pending, reference, "Movimento não conciliado.", movement, "incomplete");
                     basis = null;
                     continue;
                 }
@@ -237,8 +242,8 @@ public static class TaxReconciliation
                 if (trade) text += $" · bruto R$ {Money(e.GrossBrl)}";
                 if (CustodyUnits(s.Product)) text += $" · variação {qty}";
                 if (foreign) text += $" · câmbio {e.FxSource}";
-                Add(memory, reference, text);
-                if (proceeds || e.IncomeBrl > 0) Add(income, reference, $"{e.Nature} · fonte {e.Payer} · bruto R$ {Money(e.IncomeBrl)} · IRRF R$ {Money(e.WithheldBrl)}");
+                Add(memory, reference, text, movement);
+                if (proceeds || e.IncomeBrl > 0) Add(income, reference, $"{e.Nature} · fonte {e.Payer} · bruto R$ {Money(e.IncomeBrl)} · IRRF R$ {Money(e.WithheldBrl)}", movement with { Kind = e.Nature ?? e.Kind });
             }
             foreach (var day in rows.Where(x => x.Mode == "day_trade").GroupBy(x => (Day(x), x.Market)))
             {
@@ -257,10 +262,10 @@ public static class TaxReconciliation
             if (CustodyUnits(s.Product)) annual += $" · unidades {s.OpeningUnits} → {units} (informe {s.ClosingUnits})";
             if (errors.Count > 0)
             {
-                Add(balances, label, annual + " · " + string.Join(". ", errors), "incomplete");
-                Add(pending, label, string.Join(". ", errors), "incomplete");
+                Add(balances, label, annual + " · " + string.Join(". ", errors), origin, "incomplete");
+                Add(pending, label, string.Join(". ", errors), origin, "incomplete");
             }
-            else Add(balances, label, annual + " · Conferência documental sem diferença.", "matched");
+            else Add(balances, label, annual + " · Conferência documental sem diferença.", origin, "matched");
             if (errors.Count == 0)
             {
                 foreach (var g in rows.GroupBy(e => (e.At.Month, e.Mode, e.Market)))
@@ -269,7 +274,8 @@ public static class TaxReconciliation
                     var sales = g.Where(e => e.Kind == "Venda").Sum(e => e.GrossBrl);
                     var scope = fixedIncome ? "Conferência do informe, sem apuração de imposto mensal. " : "";
                     Add(monthly, $"{label} · {g.Key.Month:00}/{year} · {g.Key.Mode} · {g.Key.Market}", scope +
-                        $"Compras R$ {Money(purchases)} · vendas R$ {Money(sales)} · taxas R$ {Money(g.Sum(e => e.FeesBrl))} · IRRF R$ {Money(g.Sum(e => e.WithheldBrl))} · renda R$ {Money(g.Sum(e => e.IncomeBrl))} · {g.Count()} registros.");
+                        $"Compras R$ {Money(purchases)} · vendas R$ {Money(sales)} · taxas R$ {Money(g.Sum(e => e.FeesBrl))} · IRRF R$ {Money(g.Sum(e => e.WithheldBrl))} · renda R$ {Money(g.Sum(e => e.IncomeBrl))} · {g.Count()} registros.",
+                        origin with { Month = g.Key.Month, Mode = g.Key.Mode });
                 }
             }
             foreach (var group in controls[s.Id].GroupBy(a => (a.Month, a.Mode, a.Document)))
@@ -279,11 +285,13 @@ public static class TaxReconciliation
                     a.OffsetBrl is not >= 0 || a.PaidBrl is not >= 0 ||
                     (Market(s.Product) ? a.Mode is not ("common" or "day_trade") : a.Mode != "investment"))
                 {
-                    Add(pending, label + " · " + a.Document, "Controle mensal ausente, negativo, duplicado ou incompatível.", "incomplete");
+                    Add(pending, label + " · " + a.Document, "Controle mensal ausente, negativo, duplicado ou incompatível.",
+                        origin with { Month = a.Month, Mode = a.Mode }, "incomplete");
                     continue;
                 }
                 Add(credits, label + $" · {a.Month:00}/{year} · {a.Mode} · {a.Document}",
-                    $"Prejuízo anterior R$ {Money(a.PriorLossBrl)} · crédito R$ {Money(a.CreditBrl)} · compensação R$ {Money(a.OffsetBrl)} · pago R$ {Money(a.PaidBrl)} · sem abatimento automático.");
+                    $"Prejuízo anterior R$ {Money(a.PriorLossBrl)} · crédito R$ {Money(a.CreditBrl)} · compensação R$ {Money(a.OffsetBrl)} · pago R$ {Money(a.PaidBrl)} · sem abatimento automático.",
+                    origin with { Month = a.Month, Mode = a.Mode });
             }
         }
         TaxSection Section(string title, List<TaxLine> lines)
