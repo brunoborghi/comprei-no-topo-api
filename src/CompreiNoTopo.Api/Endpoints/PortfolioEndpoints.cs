@@ -67,6 +67,9 @@ public static class PortfolioEndpoints
                     review = archive.Blocked.Where(k => isins.Contains(k.Split('/')[0])),
                     evidence,
                     revision = snapshot.Coverage?.Revision,
+                    stockPayments = TwrPrivateRelease.StockPayments(GetUid(context.User), snapshot.Transactions)
+                        .GroupBy(e => new { e.Ticker, e.Date })
+                        .Select(g => new { g.Key.Ticker, g.Key.Date, netBrl = g.Sum(e => e.NetTotalBrl) }).ToArray(),
                     contributions = IncomeContribution.Calculate(evidence, snapshot.ConsolidatedSummary?.Returns, rates),
                     liquidations = evidence.Select(LiquidationBreakdown.From).OfType<LiquidationBreakdown>(),
                     configuredPriceVersion = ReturnPriceRelease.Version,
