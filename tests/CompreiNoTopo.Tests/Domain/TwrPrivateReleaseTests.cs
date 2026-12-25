@@ -38,6 +38,18 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     }
 
     [Fact]
+    public void OnlyMatchingStockHistoryAndOwnerReceiveThePrivateReference()
+    {
+        var stock = Row with { Ticker="XYZ", AssetClass="Stocks EUA", Currency="USD", YieldCurve=null };
+        var release = TwrPrivateRelease.Load(dir.FullName, Write(symbol:"XYZ", rows:[stock], instrumentDigests:new(){["XYZ"]=TwrPrivateRelease.Digest([stock])}));
+        Assert.Equal(1d, Assert.Single(release.VerifiedStocks("A", [stock])).NetTotalBrl);
+        Assert.Empty(release.VerifiedStocks("B", [stock]));
+        Assert.Empty(release.VerifiedStocks("A", [stock with { Quantity=9 }]));
+        Assert.Empty(release.VerifiedStocks("A", [stock with { OwnerId="B" }]));
+        Assert.Empty(TwrPrivateRelease.Load(dir.FullName, Write()).VerifiedStocks("A", [Row]));
+    }
+
+    [Fact]
     public void ReplacingOneBoxRetainsIndependentReferencesAndOnlyMatchesItsOwnStatement()
     {
         var day=new DateOnly(2024,1,2);

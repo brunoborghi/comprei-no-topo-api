@@ -109,6 +109,18 @@ public sealed class TwrPrivateRelease
         return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(basis)));
     }
 
+    public static IEnumerable<ConsolidatedDividendEntry> StockPayments(string owner, IEnumerable<PortfolioTransaction> rows)
+        => Active.Value?.VerifiedStocks(owner, rows.ToArray()) ?? [];
+
+    public IEnumerable<ConsolidatedDividendEntry> VerifiedStocks(string owner, PortfolioTransaction[] rows)
+    {
+        if (owner != reference.OwnerId || rows.Length == 0 || rows.Any(t => t.OwnerId != owner)) return [];
+        var symbols = rows.Where(t => t.Currency == "USD" && t.AssetClass == "Stocks EUA" &&
+            t.Type == "Compra" && t.Status == "Confirmado").Select(t => t.Ticker).ToHashSet();
+        if (symbols.Count == 0 || Apply(rows, new()).InvestorPayments is not { } payments) return [];
+        return payments.Entries.Where(e => symbols.Contains(e.Ticker) && e.NetTotalBrl > 0);
+    }
+
     public static ConsolidationMarketContext Attach(IEnumerable<PortfolioTransaction> rows, ConsolidationMarketContext context)
         => context.DailyBrlPrices is { Count: > 0 } && Active.Value is {} release ? release.Apply(rows,context) : context;
 
