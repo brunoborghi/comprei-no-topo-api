@@ -36,9 +36,9 @@ public sealed class FixedIncomeAndValuationEnginesTests
         Assert.Equal(10018.22, result.GrossBalanceBrl, precision: 2);
         Assert.Equal(18.22, result.GrossProfitBrl, precision: 2);
         Assert.Equal(22.5, result.EstimatedIrRatePct, precision: 2);
-        Assert.Equal(4.10, result.EstimatedIrBrl, precision: 2);
-        Assert.Equal(10014.12, result.NetBalanceBrl, precision: 2);
-        Assert.Equal(14.12, result.NetProfitBrl, precision: 2);
+        Assert.Equal(0.98, result.EstimatedIrBrl, precision: 2);
+        Assert.Equal(10003.39, result.NetBalanceBrl, precision: 2);
+        Assert.Equal(3.39, result.NetProfitBrl, precision: 2);
     }
 
     [Fact]
@@ -184,5 +184,68 @@ public sealed class FixedIncomeAndValuationEnginesTests
         Assert.Equal(Math.Round(irs.BalanceNative.Value * 5.65, 2), irs.BalanceBrl, precision: 2);
 
         Assert.Null(irs.ProfitabilityPct);
+    }
+
+    private static PortfolioTransaction Lot(string id, string day, double amount, string type = "Compra") =>
+        new(id, "u", day, "Negocia\u00e7\u00e3o", type, "RDB-NU-X", "Renda Fixa", amount, 1, amount, 0,
+            "Confirmado", "", YieldCurve: new("pct_cdi",100), ExternalId: id);
+
+    [Theory]
+    [InlineData(1,96,0.9)]
+    [InlineData(15,50,11.25)]
+    [InlineData(29,3,21.82)]
+    [InlineData(30,0,22.5)]
+    [InlineData(180,0,22.5)]
+    [InlineData(181,0,20)]
+    [InlineData(361,0,17.5)]
+    [InlineData(721,0,15)]
+    public void FixedIncome_IofBeforeIrByCalendarAge(int days, double iof, double ir)
+    {
+        var day = new DateOnly(2026,1,1).AddDays(days);
+        var result = FixedIncomeYieldEngine.ComputeDetailedAccrual([Lot("a","2026-01-01",100)],
+            new("pct_cdi",100),day,bankMarks:[new("u","RDB-NU-X",day,200,150,"")]);
+        Assert.Equal(iof, result.Ledger!.EstimatedIofBrl);
+        Assert.Equal(ir, result.EstimatedIrBrl);
+        Assert.Equal(150, result.NetBalanceBrl);
+        Assert.Equal(50, result.Ledger.OfficialDeductionBrl);
+    }
+
+    [Fact]
+    public void FixedIncome_WithdrawalConsumesGrossOnceAndPreservesUnknownOpening()
+    {
+        var day = new DateOnly(2026,6,2);
+        var rows = new[]{ Lot("a","2026-06-01",100), Lot("b","2026-06-02",100),
+            Lot("sale","2026-06-02",120,"Venda"), Lot("future","2026-06-10",50) };
+        var statement = new FixedIncomeStatement([new(day,79)], [new("sale",120,118,1.8,0.2)], new("a"));
+        var result = FixedIncomeYieldEngine.ComputeDetailedAccrual(rows, new("pct_cdi",100),day,
+            cdiAnnualPct:0, historicalDailyCdiPct:new Dictionary<DateOnly,double>{{day,0}},
+            bankMarks:[new("u","RDB-NU-X", day.AddDays(1),81,80,"",statement)]);
+        Assert.Equal(80,result.GrossBalanceBrl);
+        Assert.Equal(79,result.NetBalanceBrl);
+        var sale = Assert.Single(result.Ledger!.Withdrawals);
+        Assert.Null(sale.Allocations.First().Acquired);
+        Assert.Equal(1.8, sale.Allocations.Sum(a=>a.AllocatedIrBrl!.Value),2);
+        Assert.Equal(0.2, sale.Allocations.Sum(a=>a.AllocatedIofBrl!.Value),2);
+        var residual = Assert.Single(result.Ledger.Lots);
+        Assert.Equal(100,residual.OriginalPrincipalBrl);
+        Assert.Equal(80,residual.RemainingBasisBrl);
+        Assert.Null(result.Ledger.OfficialDeductionBrl);
+    }
+
+    [Fact]
+    public void FixedIncome_MaturityRenewsNetAmountOnceAndRestartsTheTaxClock()
+    {
+        var day = new DateOnly(2026,6,2);
+        var rows = new[]{ Lot("a","2026-06-01",100), Lot("tax","2026-06-02",2,"Venda") };
+        var statement = new FixedIncomeStatement([], [new("tax",100,98,2,0,true)]);
+        var result = FixedIncomeYieldEngine.ComputeDetailedAccrual(rows, new("pct_cdi",100),day,
+            historicalDailyCdiPct:new Dictionary<DateOnly,double>{{day,0}},
+            bankMarks:[new("u","RDB-NU-X", day.AddDays(1),99,98,"",statement)]);
+        Assert.Equal(98,result.GrossBalanceBrl);
+        Assert.Equal(98,result.NetBalanceBrl);
+        var lot = Assert.Single(result.Ledger!.Lots);
+        Assert.Equal(day,lot.Acquired);
+        Assert.Equal(98,lot.OriginalPrincipalBrl);
+        Assert.Equal(2,Assert.Single(Assert.Single(result.Ledger.Withdrawals).Allocations).AllocatedIrBrl);
     }
 }

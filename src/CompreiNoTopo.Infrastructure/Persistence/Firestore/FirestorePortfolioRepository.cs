@@ -93,6 +93,10 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioRepository
         if (a.ProfitabilityPct.HasValue) map["profitabilityPct"] = a.ProfitabilityPct.Value;
         if (a.TotalDividendsBrl.HasValue) map["totalDividendsBrl"] = a.TotalDividendsBrl.Value;
         if (!string.IsNullOrWhiteSpace(a.ProfitabilityMethod)) map["profitabilityMethod"] = a.ProfitabilityMethod;
+        if (a.FixedIncome != null)
+            map["fixedIncomeJson"] = System.Text.Json.JsonSerializer.Serialize(a.FixedIncome, System.Text.Json.JsonSerializerOptions.Web);
+        else if (a.Pricing != null)
+            map["fixedIncomeJson"] = FieldValue.Delete;
         if (a.Pricing != null)
         {
             map["pricingJson"] = System.Text.Json.JsonSerializer.Serialize(a.Pricing, System.Text.Json.JsonSerializerOptions.Web);
@@ -285,6 +289,8 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioRepository
             ProfitabilityPct: GetNullableDouble(data, "profitabilityPct"),
             TotalDividendsBrl: GetNullableDouble(data, "totalDividendsBrl"),
             ProfitabilityMethod: GetNullableString(data, "profitabilityMethod"),
+            FixedIncome: GetNullableString(data, "fixedIncomeJson") is { } ledger ?
+                System.Text.Json.JsonSerializer.Deserialize<FixedIncomeLedger>(ledger, System.Text.Json.JsonSerializerOptions.Web) : null,
             Pricing: GetNullableString(data, "pricingJson") is { } json ?
                 System.Text.Json.JsonSerializer.Deserialize<PricingBasis>(json, System.Text.Json.JsonSerializerOptions.Web) : null);
     }
