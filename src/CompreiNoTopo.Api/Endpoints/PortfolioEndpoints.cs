@@ -131,6 +131,33 @@ public static class PortfolioEndpoints
                 : Results.BadRequest(new { code = "invalid_tax_scenario" });
         });
 
+        group.MapPut("/tax-report/inputs", async (TaxUpdate update, HttpContext context,
+            IPortfolioRepository repository, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Sao_Paulo"));
+            if (update.Year is not (2025 or 2026) || update.Year > today.Year || update.Inputs == null)
+                return Results.BadRequest(new { code = "invalid_tax_inputs" });
+            var uid = GetUid(context.User);
+            var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+            if (update.Revision != snapshot.Coverage!.Revision)
+                throw new PortfolioConflictException("A carteira mudou. Atualize os dados.");
+            try { update.Inputs.Validate(snapshot, today); }
+            catch (InvalidDataException e)
+            {
+                return Results.BadRequest(new { code = "invalid_tax_inputs", message = e.Message });
+            }
+            var report = TaxReport.Build(snapshot, uid, update.Year, today,
+                update.Inputs with { Version = checked(update.Inputs.Version + 1) });
+            await repository.SaveTaxInputsAsync(uid, snapshot.Coverage, update.Inputs, ct);
+            return Results.Ok(WithDocuments(snapshot, report));
+        })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1048576));
+
+        static TaxReport WithDocuments(CompreiNoTopo.Domain.Entities.PortfolioSnapshot snapshot, TaxReport report) =>
+            report.Year is 2025 or 2026 && Environment.GetEnvironmentVariable("TAX_RECONCILIATION_PRODUCTS") != "off"
+                ? report with { ReconciliationTemplate = TaxReconciliation.Template(snapshot, report.Year, report.AsOf) }
+                : report;
+
         group.MapGet("/tax-report", async (int? year, HttpContext context, IPortfolioRepository repository, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
@@ -139,10 +166,10 @@ public static class PortfolioEndpoints
                 if (year is < 1900 || year > today.Year) return Results.BadRequest(new { code = "invalid_tax_year" });
                 var uid = GetUid(context.User);
                 var snapshot = await repository.ReadCompleteAsync(uid, ct);
-                var report = TaxReport.Build(snapshot, uid, year ?? today.Year - 1, today);
-                if (report.Year == 2025 && today.Year > report.Year && Environment.GetEnvironmentVariable("TAX_RECONCILIATION_PRODUCTS") != "off")
-                    report = report with { ReconciliationTemplate = TaxReconciliation.Template(snapshot, report.Year) };
-                return Results.Ok(report);
+                var period = year ?? today.Year - 1;
+                var inputs = period is 2025 or 2026
+                    ? await repository.ReadTaxInputsAsync(uid, snapshot.RequireComplete(uid).Coverage!.ImportEpoch, ct) : null;
+                return Results.Ok(WithDocuments(snapshot, TaxReport.Build(snapshot, uid, period, today, inputs)));
             }));
 
         group.MapPost("/tax-report/reconcile", async (HttpContext context, IPortfolioRepository repository, CancellationToken ct) =>
@@ -158,7 +185,8 @@ public static class PortfolioEndpoints
                     var snapshot = await repository.ReadCompleteAsync(uid, ct);
                     var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Sao_Paulo"));
                     return Results.Ok(TaxReconciliation.Build(snapshot, uid, file, today,
-                        Environment.GetEnvironmentVariable("TAX_RECONCILIATION_PRODUCTS")));
+                        Environment.GetEnvironmentVariable("TAX_RECONCILIATION_PRODUCTS"),
+                        await repository.ReadTaxInputsAsync(uid, snapshot.RequireComplete(uid).Coverage!.ImportEpoch, ct)));
                 }
                 catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or OverflowException)
                 {
