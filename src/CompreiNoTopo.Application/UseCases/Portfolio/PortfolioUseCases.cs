@@ -499,6 +499,7 @@ public sealed class ReconcilePortfolioUseCase(
             }
         }
 
+        marketCtx = TwrPrivateRelease.Attach(snapshot.Transactions, ReturnPriceRelease.Attach(marketCtx));
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
 
         if (liveQuoteProvider is not null && consolidated.Count > 0)
@@ -511,7 +512,7 @@ public sealed class ReconcilePortfolioUseCase(
             marketCtx.CorporateDividendsByTicker?.ContainsKey(t.Ticker) != true))
             throw new PortfolioConflictException("Base de proventos incompleta. Reconciliação não publicada.");
         var previous = snapshot.ConsolidatedSummary?.DividendRelease == version ? snapshot.ConsolidatedSummary?.Returns : null;
-        var attached = TwrPrivateRelease.Attach(snapshot.Transactions, ReturnPriceRelease.Attach(marketCtx));
+        var attached = marketCtx;
         attached = await TwrMarketRefresh.ExtendAsync(attached, snapshot.Transactions, liveQuoteProvider, ct);
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: attached, previous: previous)
             with { DividendRelease = version };
@@ -695,11 +696,11 @@ public sealed class UpdateAssetValuationUseCase(
         };
 
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        marketCtx = DividendArchive.ForMutation(snapshot.Transactions, marketCtx);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
         var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));
         if(updated==null || updated.CustomProductId!=current.CustomProductId) return(false,"Contrato divergente ou encerrado.",null);
         if(preview) return(true,null,updated);
-        marketCtx = DividendArchive.ForMutation(snapshot.Transactions, marketCtx);
         marketCtx = await TwrMarketRefresh.ExtendAsync(marketCtx, snapshot.Transactions, liveQuoteProvider, ct);
         consolidated=snapshot.Assets.Select(a=>a.Id==current.Id?updated:a).ToList();
         var summary=PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx) with { DividendRelease = DividendArchive.Version };

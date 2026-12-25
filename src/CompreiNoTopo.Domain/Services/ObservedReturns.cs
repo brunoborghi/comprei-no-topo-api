@@ -298,7 +298,8 @@ public static class ObservedReturns
                     if (ratesComplete)
                     {
                         var accrued = FixedIncomeYieldEngine.ComputeDetailedAccrual(prefix, terms, last,
-                            historicalDailyCdiPct: terms.CurveType == "prefixado" ? null : context?.HistoricalDailyCdiPct);
+                            historicalDailyCdiPct: terms.CurveType == "prefixado" ? null : context?.HistoricalDailyCdiPct,
+                            bankMarks:context?.BankMarks);
                         if (FixedIncomeYieldEngine.BlocksValuation(accrued.UnmatchedWithdrawalBrl,prefix))
                         { invalid = true; unmatchedWithdrawal = true; }
                         balance = (decimal)accrued.GrossBalanceBrl;
@@ -381,7 +382,7 @@ public static class ObservedReturns
             portfolio = Link("portfolio", "BRL", missing);
         }
         var management = ManagementScope.Build(series, portfolio, active, positions, context, income, end);
-        var daily = orphan ? null : DailyTwr.Build(active, end, context, income);
+        var daily = orphan ? null : DailyTwr.Build(active, end, context, income, closingPositions:positions);
         var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             daily == null ? JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management })
                 : JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management, daily })));

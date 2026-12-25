@@ -21,6 +21,8 @@ public sealed record CorroboratedMonth(string Symbol,string Isin,string Month,Mo
     }
 }
 
+public sealed record BankMark(string Owner,string Symbol,DateOnly Day,double Gross,double Net,string Digest);
+
 public sealed record ConsolidationMarketContext(
     double CdiAnnualPct = FixedIncomeYieldEngine.DefaultCdiAnnualPct,
     double IpcaAnnualPct = FixedIncomeYieldEngine.DefaultIpcaAnnualPct,
@@ -45,7 +47,8 @@ public sealed record ConsolidationMarketContext(
     IReadOnlyDictionary<(string Symbol,DateOnly Day),decimal>? DailyBrlPrices = null,
     IReadOnlyDictionary<(string Owner,string Symbol,DateOnly Day),decimal>? InvestorRdbBalances = null,
     TwrPayments? InvestorPayments = null,
-    TwrConversionProjection? InvestorConversions = null);
+    TwrConversionProjection? InvestorConversions = null,
+    IReadOnlyList<BankMark>? BankMarks = null);
 
 public static partial class PortfolioConsolidationEngine
 {
@@ -365,7 +368,7 @@ public static partial class PortfolioConsolidationEngine
                     historicalCdi,
                     historicalIpca,
                     acc.Ticker,
-                    acc.Name);
+                    acc.Name, bankMarks: marketContext?.BankMarks);
 
                 if (acc.ManualBalanceBrl is >= 0)
                 {

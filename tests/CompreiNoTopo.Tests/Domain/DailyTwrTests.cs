@@ -23,11 +23,13 @@ public class DailyTwrTests
     public void OpenMonthUsesOverviewTotalsWithoutChangingPerformanceOrClosedMonths()
     {
         var position = PortfolioConsolidationEngine.ConsolidatePositions("owner",[Buy]).Single()
-            with { BalanceBrl=81.25, InvestedBrl=95 };
+            with { BalanceBrl=81.25, InvestedBrl=95, Pricing=new("market","2024-02-01",81.25,95,null,0,null,[]) };
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[position],End,Market);
         Assert.Equal(new[] {120d,81.25},summary.MonthlyHistory.Select(p=>p.WealthBrl));
         Assert.Equal(summary.TotalInvestedBrl,summary.MonthlyHistory[^1].InvestedBrl);
-        Assert.Equal(90m,summary.Returns!.DailyTwr!.Months[^1].ClosingBalanceBrl);
+        Assert.Equal(81.25m,summary.Returns!.DailyTwr!.Months[^1].ClosingBalanceBrl);
+        Assert.Equal(90m,summary.Returns.DailyTwr.Months[^1].PerformanceBalanceBrl);
+        Assert.Equal(-8.75m,summary.Returns.DailyTwr.ClosingAdjustmentsBrl!["A"]);
         Assert.Equal(-25m,summary.Returns.DailyTwr.Months[^1].ReturnPct);
         var closed = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[position],End.AddDays(-1),Market);
         Assert.Equal(120,closed.MonthlyHistory.Single().WealthBrl);

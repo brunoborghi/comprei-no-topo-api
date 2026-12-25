@@ -59,6 +59,14 @@ public static class AssetPricing
         if (contracts > 1 || method=="curve" && txs.Where(t=>t.YieldCurve!=null)
             .Select(t=>(t.YieldCurve!.CurveType,t.YieldCurve.RateValue)).Distinct().Take(2).Count()>1) reason = "contract_conflict";
         if (txs.Any(t=>t.Type=="Conversão pendente")) reason="conversion_pending";
+        if(method=="curve" && reason==null && context?.BankMarks?.Any(m=>m.Owner==asset.OwnerId &&
+            m.Symbol==asset.Ticker && m.Day==day && m.Gross==asset.BalanceBrl && m.Net==asset.NetBalanceBrl)==true)
+        {
+            method="bank_statement";
+            estimatedAfter=null;
+            // Gross minus net may also include IOF. Do not present it as IR.
+            asset=asset with { EstimatedIrBrl=null, EstimatedIrRatePct=null };
+        }
         var basis = new PricingBasis(method, date, reason == null ? asset.BalanceBrl : null, missingCost ? null : asset.InvestedBrl,
             reason ?? (missingCost ? "missing_cost_fx" : null), prior?.Version ?? 0, prior?.Maturity, prior?.History ?? [],
             EstimatedAfter: reason == null ? estimatedAfter : null);

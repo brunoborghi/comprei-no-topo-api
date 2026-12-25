@@ -14,7 +14,11 @@ public sealed class TwrPrivateRelease
     private sealed record Payment(string Id, DateOnly Day, string Symbol, decimal NetBrl);
     private sealed record Conversion(string SaleExternalId, string PurchaseExternalId, DateOnly Day, decimal TotalBrl);
     private sealed record Manifest(string Owner, DateOnly From, DateOnly Through, string TransactionDigest,
-        Balance[] Balances, Payment[] Payments, Conversion[]? Conversions = null);
+        Balance[] Balances, Payment[] Payments, Conversion[]? Conversions = null,
+        Dictionary<string,string>? InstrumentDigests = null, BankMark[]? BankMarks = null);
+
+    private readonly Dictionary<string,string>? instrumentDigests;
+    private readonly BankMark[] marks;
 
     private static readonly Lazy<TwrPrivateRelease?> Active = new(() =>
         Environment.GetEnvironmentVariable("TWR_PRIVATE_SHA256") is { Length: > 0 } hash
@@ -33,6 +37,12 @@ public sealed class TwrPrivateRelease
             file.Balances is not { Length: > 0 } || file.Payments is not { Length: > 0 })
             throw new InvalidDataException("Invalid private reference");
         digest = file.TransactionDigest;
+        instrumentDigests = file.InstrumentDigests;
+        marks = file.BankMarks ?? [];
+        if (marks.Any(m=>m.Owner!=file.Owner || !m.Symbol.StartsWith("RDB-NU-",StringComparison.Ordinal)
+            || m.Day==default || m.Gross<=0 || m.Net<0 || m.Net>m.Gross || m.Digest.Length!=64) ||
+            marks.DistinctBy(m=>(m.Symbol,m.Day)).Count()!=marks.Length)
+            throw new InvalidDataException("Invalid bank marks");
         conversions = file.Conversions ?? [];
         var days = new HashSet<DateOnly>();
         var legs = new HashSet<string>(StringComparer.Ordinal);
@@ -104,23 +114,40 @@ public sealed class TwrPrivateRelease
 
     public ConsolidationMarketContext Apply(IEnumerable<PortfolioTransaction> rows, ConsolidationMarketContext context)
     {
-        var clean = context with { InvestorPayments = null, InvestorRdbBalances = null, InvestorConversions = null };
+        var clean = context with { InvestorPayments = null, InvestorRdbBalances = null, InvestorConversions = null, BankMarks=null };
+        var all = rows.ToArray();
+        if (all.Any(t=>t.OwnerId!=reference.OwnerId)) return clean;
+        var validMarks = marks.Where(m=>Digest(all.Where(t=>t.Ticker==m.Symbol &&
+            string.CompareOrdinal(t.Date,m.Day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture))<=0))==m.Digest).ToArray();
+        if (validMarks.Length>0) clean=clean with { BankMarks=validMarks };
         var through = reference.Through.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
         var history = new List<PortfolioTransaction>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var row in rows)
+        foreach (var row in all)
         {
             if (row.OwnerId != reference.OwnerId) return clean;
             if (string.CompareOrdinal(row.Date,through) > 0) continue;
-            if (row.ExternalId?.StartsWith("inv10:",StringComparison.Ordinal) != true || !ids.Add(row.ExternalId))
+            if (instrumentDigests == null && (row.ExternalId?.StartsWith("inv10:",StringComparison.Ordinal) != true || !ids.Add(row.ExternalId)))
                 return clean;
             history.Add(row);
         }
-        if (history.Count == 0 || Digest(history) != digest) return clean;
+        if (instrumentDigests != null)
+        {
+            var valid=history.GroupBy(t=>t.Ticker).Where(g=>g.Key!=null &&
+                instrumentDigests.GetValueOrDefault(g.Key)==Digest(g)).Select(g=>g.Key!).ToHashSet(StringComparer.Ordinal);
+            history.RemoveAll(t=>t.Ticker==null || !valid.Contains(t.Ticker));
+            var payments=reference.Entries.Where(e=>valid.Contains(e.Ticker)).ToArray();
+            clean=clean with {
+                InvestorPayments=payments.Length==0 ? null : reference with { Entries=payments, CoveredSymbols=valid },
+                InvestorRdbBalances=balances.Where(p=>valid.Contains(p.Key.Item2)).ToDictionary()
+            };
+            if(history.Any(t=>string.IsNullOrEmpty(t.ExternalId) || !ids.Add(t.ExternalId))) return clean;
+        }
+        else if (history.Count == 0 || Digest(history) != digest) return clean;
         var symbols = history.Select(t => t.Ticker).ToHashSet(StringComparer.Ordinal);
-        if (balances.Keys.Any(k => !symbols.Contains(k.Item2)) ||
-            reference.Entries.Any(e => !symbols.Contains(e.Ticker))) return clean;
-        var accepted = clean with { InvestorPayments = reference, InvestorRdbBalances = balances };
+        if (instrumentDigests==null && (balances.Keys.Any(k => !symbols.Contains(k.Item2)) ||
+            reference.Entries.Any(e => !symbols.Contains(e.Ticker)))) return clean;
+        var accepted = instrumentDigests==null ? clean with { InvestorPayments = reference, InvestorRdbBalances = balances } : clean;
         if (conversions.Length == 0) return accepted;
         var transactions = history.ToDictionary(t => t.ExternalId!,StringComparer.Ordinal);
         var legs = new List<PortfolioTransaction>();
