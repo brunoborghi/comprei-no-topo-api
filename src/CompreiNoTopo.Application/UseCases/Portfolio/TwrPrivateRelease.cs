@@ -109,7 +109,8 @@ public sealed class TwrPrivateRelease
         return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(basis)));
     }
 
-    public sealed record PaymentDay(string Ticker, string Date, decimal NetBrl, int Count, bool Dated, bool Blocked);
+    public sealed record PaymentDay(string Ticker, string Date, decimal NetBrl, int Count, bool Dated, bool Blocked,
+        decimal[] Installments, bool Principal);
     public sealed record PaymentHistory(DateOnly From, DateOnly Through, string[] Symbols, PaymentDay[] Days);
 
     public static PaymentHistory? History(string owner, PortfolioSnapshot snapshot, IncomeEvidence[] evidence)
@@ -127,6 +128,15 @@ public sealed class TwrPrivateRelease
              t.Currency == "BRL" && t.AssetClass is "Ações BR" or "FIIs" or "BDRs" or "ETFs") &&
             payments.CoveredSymbols?.Contains(t.Ticker) != false).Select(t => t.Ticker!).ToHashSet();
         var dated = domestic.SelectMany(m => m.Events.Select(e => (m.Symbol, e.Pay))).ToHashSet();
+        var proofs = evidence.ToLookup(e => (e.Ticker, e.Pay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+        bool IsPrincipal((string,string) key, decimal net)
+        {
+            var matches = proofs[key].ToArray();
+            return matches.Length == 1 && matches[0].Status == "principal_review" &&
+                LiquidationBreakdown.From(matches[0]) is { } liquidation &&
+                decimal.Round(liquidation.GrossCash, 2, MidpointRounding.AwayFromZero) == net &&
+                !overrides.Any(o => o.Ticker.Equals(key.Item1, StringComparison.OrdinalIgnoreCase));
+        }
         var blocked = new HashSet<(string, string)>();
         foreach (var e in evidence)
         {
@@ -143,7 +153,9 @@ public sealed class TwrPrivateRelease
                 dated.Contains(g.Key), blocked.Contains(g.Key) ||
                 overrides.Any(o => o.Ticker.Equals(g.Key.Ticker, StringComparison.OrdinalIgnoreCase) &&
                     (o.PaymentDate == g.Key.Date || string.IsNullOrEmpty(o.PaymentDate) &&
-                        o.Action is "ignore" or "delete")))).ToArray();
+                        o.Action is "ignore" or "delete")),
+                g.Select(e => (decimal)e.NetTotalBrl).Order().ToArray(),
+                g.Count() == 1 && IsPrincipal(g.Key, (decimal)g.First().NetTotalBrl))).ToArray();
         return new(payments.From, payments.Through, symbols.Order().ToArray(), days);
     }
 
