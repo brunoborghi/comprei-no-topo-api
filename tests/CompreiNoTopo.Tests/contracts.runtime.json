@@ -77,6 +77,7 @@
     "POST /api/v1/portfolio/reset": "AllowlistedInvestor",
     "POST /api/v1/portfolio/reset/{id}/restore": "AllowlistedInvestor",
     "POST /api/v1/portfolio/tax-report/reconcile": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/tax-report/scenario": "AllowlistedInvestor",
     "POST /api/v1/portfolio/transactions": "AllowlistedInvestor",
     "PUT /api/v1/admin/market/catalog/{ticker}": "AdminInvestor",
     "PUT /api/v1/portfolio/assets/{ticker}/valuation": "AllowlistedInvestor",
@@ -772,6 +773,28 @@
         "tags": [
           "Carteira"
         ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/tax-report/scenario": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaxScenario"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -1909,6 +1932,75 @@
             "null",
             "string"
           ]
+        }
+      }
+    },
+    "TaxScenario": {
+      "required": [
+        "year",
+        "month",
+        "category",
+        "sales",
+        "cost",
+        "sellingFees",
+        "priorLoss"
+      ],
+      "type": "object",
+      "properties": {
+        "year": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "month": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "category": {
+          "type": "string"
+        },
+        "sales": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "cost": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "sellingFees": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "priorLoss": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
         }
       }
     },

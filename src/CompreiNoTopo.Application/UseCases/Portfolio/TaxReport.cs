@@ -4,11 +4,36 @@ using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
-public sealed record TaxLine(string Title, string Status, string Detail, string Copy, decimal? AmountBrl = null);
+// Ledger values are for tracing operations only, never a tax basis or an amount due.
+public sealed record TaxSale(string Date, string Status, decimal? RecordedBrl, decimal? FeesBrl);
+public sealed record TaxSource(string Product, string? Ticker, string? Contract = null, string? Institution = null,
+    int? Month = null, string? Kind = null, string? Date = null, string? Statement = null,
+    string? Payer = null, string? Mode = null, List<TaxSale>? Sales = null, decimal? RecordedBrl = null);
+public sealed record TaxMonth(int Month, int Sales, decimal? RecordedBrl);
+public sealed record TaxLine(string Title, string Status, string Detail, string Copy, decimal? AmountBrl = null)
+{
+    public TaxSource? Origin { get; init; }
+}
 public sealed record TaxSection(string Title, string Empty, List<TaxLine> Rows, string Csv);
 public sealed record TaxReport(int Year, int Exercise, int[] Years, string Version, string Notice,
     long Revision, TaxSection[] Sections)
 {
+    public decimal? AnnualSalesBrl { get; init; }
+
+    static decimal? RecordedTotal(IEnumerable<decimal?> source)
+    {
+        decimal? total = null;
+        foreach (var amount in source)
+        {
+            if (amount == null) return null;
+            try { total = (total ?? 0) + amount.Value; }
+            catch (OverflowException) { return null; }
+        }
+        return total;
+    }
+
+    public DateOnly AsOf { get; init; }
+    public TaxMonth[] Calendar { get; init; } = [];
     public string? ReconciliationTemplate { get; init; }
     internal static string Field(string value)
     {
@@ -25,6 +50,7 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             throw new PortfolioConflictException("Carteira inconsistente.");
         const string version = "IRPF-08.v1";
         var monthly = new List<TaxLine>();
+        var operations = new List<TaxLine>();
         var annual = new List<TaxLine>();
         var income = new List<TaxLine>();
         var earliest = Math.Min(year, today.Year - 5);
@@ -47,6 +73,7 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             var product = contract == null ? null : products[contract].FirstOrDefault();
             var title = string.Join(" · ", new[] { kind, ticker, product?.Name, product?.Institution, contract }
                 .Where(s => !string.IsNullOrWhiteSpace(s)));
+            var origin = new TaxSource(kind, ticker, contract, product?.Institution);
             var missingContract = kind == "Renda Fixa" && (string.IsNullOrWhiteSpace(contract) || product == null || products[contract].Count() != 1);
             var current = group.Where(x => x.Day.Year == year).ToList();
             var trades = group.Where(x => x.Tx.Type is "Compra" or "Venda").OrderBy(x => x.Day).ToList();
@@ -78,32 +105,73 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             if (fixedIncome && units == 0 && !uncertain && trades.Count > 0)
                 detail += " Confirme vencimento ou resgate total no informe. Não equivale a imposto zero.";
             if (current.Count > 0 || units != 0 || uncertain)
-                annual.Add(new(title, year != 2025 ? "unapproved" : "incomplete", detail, title + " — " + detail));
+                annual.Add(new(title, year != 2025 ? "unapproved" : "incomplete", detail, title + " — " + detail) { Origin = origin });
 
             foreach (var (tx, day) in current.Where(x => x.Tx.Type is "Dividendo" or "JCP" or "Rendimento"
                          || fixedIncome && x.Tx.Type == "Venda"))
             {
                 var label = $"{day:dd/MM/yyyy} · {title} · {tx.Type}";
                 var note = unsupported + "Confira natureza, rendimento e IRRF com a fonte pagadora. Valor da operação não comprova rendimento.";
-                income.Add(new(label, "incomplete", note, label + " — " + note));
+                income.Add(new(label, "incomplete", note, label + " — " + note)
+                {
+                    Origin = origin with { Month = day.Month, Date = tx.Date,
+                        Kind = fixedIncome && tx.Type == "Venda" ? "Resgate a conferir" : tx.Type }
+                });
             }
             // Only an inventory of sales. No product has an approved assessment rule in v1.
             if (kind is not ("Ações BR" or "FIIs" or "ETFs" or "BDRs")) continue;
+            foreach (var (tx, day) in trades.Where(x => x.Day.Year == year))
+            {
+                var br = CultureInfo.GetCultureInfo("pt-BR");
+                string Value(double value) => tx.Status == "Confirmado" && tx.Currency == "BRL" &&
+                    double.IsFinite(value) && value >= 0 ? value.ToString("C2", br) : "a conferir";
+                var label = $"{day:dd/MM/yyyy} · {title} · {tx.Type}";
+                var quantity = tx.Quantity is > 0 && double.IsFinite(tx.Quantity.Value)
+                    ? tx.Quantity.Value.ToString("0.########", br) : "a conferir";
+                var amount = tx.TotalBrl > 0 ? Value(tx.TotalBrl) : "a conferir";
+                var note = $"{tx.Status} · Quantidade {quantity} · Valor registrado {amount} · Despesas {Value(tx.FeesBrl)}. Confira a modalidade e o IRRF na nota.";
+                operations.Add(new(label, "incomplete", note, label + " — " + note)
+                {
+                    Origin = origin with { Month = day.Month, Date = tx.Date, Kind = tx.Type }
+                });
+            }
             foreach (var month in current.Where(x => x.Tx.Type == "Venda").GroupBy(x => x.Day.Month).OrderBy(g => g.Key))
             {
                 var label = $"{month.Key:00}/{year} · {title}";
                 var note = $"{month.Count()} venda(s) registrada(s). " + unsupported +
                     "Apuração não homologada. Confira notas, modalidade, custos, perdas e IRRF. Sem conclusão de imposto.";
-                monthly.Add(new(label, "unapproved", note, label + " — " + note));
+                var sales = month.OrderBy(x => x.Day).Select(x =>
+                {
+                    var tx = x.Tx;
+                    decimal? Read(double value) => tx.Status == "Confirmado" && tx.Currency == "BRL"
+                        && double.IsFinite(value) && value >= 0 && value < (double)decimal.MaxValue
+                        ? Math.Round((decimal)value, 2, MidpointRounding.AwayFromZero) : null;
+                    return new TaxSale(tx.Date, tx.Status, tx.TotalBrl > 0 ? Read(tx.TotalBrl) : null, Read(tx.FeesBrl));
+                }).ToList();
+                monthly.Add(new(label, "unapproved", note, label + " — " + note)
+                {
+                    Origin = origin with { Month = month.Key, Kind = "Venda", Sales = sales, RecordedBrl = RecordedTotal(sales.Select(s => s.RecordedBrl)) }
+                });
             }
         }
         foreach (var asset in data.Assets.Where(a => !known.Contains((a.AssetClass, a.Ticker, a.CustomProductId))))
         {
             var title = asset.AssetClass + " · " + asset.Ticker;
             var note = unsupported + "Posição atual sem histórico anual. Confira o informe.";
-            annual.Add(new(title, "incomplete", note, title + " — " + note));
+            annual.Add(new(title, "incomplete", note, title + " — " + note)
+            {
+                Origin = new(asset.AssetClass, asset.Ticker, asset.CustomProductId)
+            });
         }
 
+        var asOf = year == today.Year ? today : new DateOnly(year, 12, 31);
+        var periods = monthly.SelectMany(line => line.Origin!.Sales!.Select(sale =>
+            (line.Origin.Month, sale.RecordedBrl))).ToLookup(x => x.Month);
+        var calendar = Enumerable.Range(1, asOf.Month).Select(m =>
+        {
+            var values = periods[m].Select(x => x.RecordedBrl).ToArray();
+            return new TaxMonth(m, values.Length, RecordedTotal(values));
+        }).ToArray();
         TaxSection Section(string name, string empty, List<TaxLine> lines)
         {
             var csv = "Ano;Exercício;Versão;Seção;Item;Estado;Detalhe;Quantidade;Valor fiscal BRL\r\n" +
@@ -115,7 +183,12 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             data.Coverage!.Revision, [
                 Section("Renda variável", "Sem vendas identificadas nas classes monitoradas. Confira o extrato.", monthly),
                 Section("Bens e Direitos", "Sem posições identificadas para conferência.", annual),
-                Section("Rendimentos", "Sem eventos identificados. Confira os informes.", income)
-            ]);
+                Section("Rendimentos", "Sem eventos identificados. Confira os informes.", income),
+                Section("Negócios", "Sem compras ou vendas nas classes monitoradas.",
+                    operations.OrderByDescending(x => x.Origin!.Date, StringComparer.Ordinal).ToList())
+            ]) {
+                Calendar = calendar, AsOf = asOf,
+                AnnualSalesBrl = RecordedTotal(calendar.Where(m => m.Sales > 0).Select(m => m.RecordedBrl))
+            };
     }
 }
