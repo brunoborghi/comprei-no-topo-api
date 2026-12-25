@@ -30,15 +30,16 @@ public static class TaxReconciliation
     static string Money(decimal? value) => value?.ToString("N2", Br) ?? "pendente";
     static bool CustodyUnits(string product) => product is not ("Renda Fixa" or "Tesouro" or "Previdência / Outros");
     static bool Market(string product) => product is "Ações BR" or "FIIs" or "ETFs" or "BDRs";
-    static bool Enabled(int year, string product, string? selection) => year == 2025 && Products.Contains(product)
+    static bool Enabled(int year, string product, string? selection) => year is 2025 or 2026 && Products.Contains(product)
         && (selection == null || selection.Split(';').Contains($"{year}/{product}"));
     static bool Identifier(string? s) => s is { Length: 14 } && s.All(char.IsAsciiDigit);
     static string Day(Entry15 e) => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(e.At, "America/Sao_Paulo")
         .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    public static string Template(PortfolioSnapshot data, int year)
+    public static string Template(PortfolioSnapshot data, int year, DateOnly? through = null)
     {
-        var rows = data.Transactions.Where(t => t.Date.StartsWith($"{year}-", StringComparison.Ordinal))
+        var rows = data.Transactions.Where(t => t.Date.StartsWith($"{year}-", StringComparison.Ordinal)
+                && (through == null || string.CompareOrdinal(t.Date, through.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) <= 0))
             .Select(t => new
             {
                 transaction = t.Id,
@@ -77,16 +78,17 @@ public static class TaxReconciliation
         }, new JsonSerializerOptions { WriteIndented = true });
     }
 
-    public static TaxReport Build(PortfolioSnapshot snapshot, string uid, TaxFile15 file, DateOnly today, string? selection = null)
+    public static TaxReport Build(PortfolioSnapshot snapshot, string uid, TaxFile15 file, DateOnly today, string? selection = null, TaxInputs? inputs = null)
     {
         var year = file.Year;
-        if (year < 1900 || year >= today.Year || file.Statements is not { Length: > 0 and <= 2000 } ||
+        if (year < 1900 || year > today.Year || year == today.Year && year != 2026 || file.Statements is not { Length: > 0 and <= 2000 } ||
             file.Entries is not { Length: <= 20000 } || file.Adjustments is not { Length: <= 20000 } ||
             file.Statements.Any(s => s == null || Missing(s.Id, s.Product, s.Ticker) || InvalidText(s.Id, s.Broker, s.Issuer, s.Ticker, s.Product, s.Contract, s.PreviousDocument)) ||
-            file.Entries.Any(e => e == null || Missing(e.Statement) || InvalidText(e.Note, e.Execution, e.Mode, e.Market, e.Nature, e.Payer, e.Transfer, e.FxSource) || e.At == default || !Day(e).StartsWith($"{year}-", StringComparison.Ordinal)) ||
-            file.Adjustments.Any(a => a == null || a.Month is < 1 or > 12 || Missing(a.Statement, a.Mode, a.Document) || InvalidText(a.Mode, a.Document)))
+            file.Entries.Any(e => e == null || Missing(e.Statement) || InvalidText(e.Note, e.Execution, e.Mode, e.Market, e.Nature, e.Payer, e.Transfer, e.FxSource) || e.At == default || string.CompareOrdinal(Day(e), today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) > 0 || !Day(e).StartsWith($"{year}-", StringComparison.Ordinal)) ||
+            file.Adjustments.Any(a => a == null || a.Month is < 1 or > 12 || year == today.Year && a.Month > today.Month || Missing(a.Statement, a.Mode, a.Document) || InvalidText(a.Mode, a.Document)))
             throw new InvalidDataException();
-        var legacy = TaxReport.Build(snapshot, uid, year, today);
+        var legacy = TaxReport.Build(snapshot, uid, year, today, inputs);
+        var period = year == today.Year ? "Parcial até " + today.ToString("dd/MM", Br) : "31/12";
         if (file.Revision != legacy.Revision) throw new PortfolioConflictException("A carteira mudou. Atualize a conferência.");
         if (selection == "off") return legacy;
         var statements = file.Statements;
@@ -97,7 +99,8 @@ public static class TaxReconciliation
         var ids = statements.Select(s => s.Id).ToHashSet();
         if (file.Entries.Any(e => !ids.Contains(e.Statement)) || file.Adjustments.Any(a => !ids.Contains(a.Statement)))
             throw new InvalidDataException();
-        var ledger = snapshot.Transactions.Where(t => t.Date.StartsWith($"{year}-", StringComparison.Ordinal)).ToDictionary(t => t.Id);
+        var ledger = snapshot.Transactions.Where(t => t.Date.StartsWith($"{year}-", StringComparison.Ordinal)
+            && string.CompareOrdinal(t.Date, legacy.AsOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) <= 0).ToDictionary(t => t.Id);
         var entries = file.Entries.ToLookup(e => e.Statement);
         var linked = file.Entries.Where(e => !Missing(e.Transaction)).ToLookup(e => e.Transaction!);
         var missingKeys = ledger.Values.Where(t => !linked.Contains(t.Id)).Select(t => (t.AssetClass, t.Ticker, t.CustomProductId ?? "")).ToHashSet();
@@ -258,14 +261,21 @@ public static class TaxReconciliation
             if (CustodyUnits(s.Product) && units == 0 && basis != 0) errors.Add("Posição encerrada com custo residual");
             if (basis != s.ClosingBrl || (CustodyUnits(s.Product) && units != s.ClosingUnits)) errors.Add("Fechamento divergente");
             if (earned != s.IncomeBrl || withheld != s.WithheldBrl) errors.Add($"Informe com rendimento R$ {Money(s.IncomeBrl)} e IRRF R$ {Money(s.WithheldBrl)} divergente");
-            var annual = $"Documento anterior {s.PreviousDocument} · abertura R$ {Money(s.PreviousBrl)} · 31/12 R$ {Money(basis)} · informe R$ {Money(s.ClosingBrl)} · renda R$ {Money(earned)} · IRRF R$ {Money(withheld)}";
+            var annual = $"Documento anterior {s.PreviousDocument} · abertura R$ {Money(s.PreviousBrl)} · {period} R$ {Money(basis)} · informe R$ {Money(s.ClosingBrl)} · renda R$ {Money(earned)} · IRRF R$ {Money(withheld)}";
             if (CustodyUnits(s.Product)) annual += $" · unidades {s.OpeningUnits} → {units} (informe {s.ClosingUnits})";
             if (errors.Count > 0)
             {
                 Add(balances, label, annual + " · " + string.Join(". ", errors), origin, "incomplete");
                 Add(pending, label, string.Join(". ", errors), origin, "incomplete");
             }
-            else Add(balances, label, annual + " · Conferência documental sem diferença.", origin, "matched");
+            else
+            {
+                Add(balances, label, annual + " · Conferência documental sem diferença.", origin, "matched");
+                balances[^1] = balances[^1] with {
+                    Property = new(Issuer: s.Issuer, Opening: s.OpeningBrl, Closing: s.ClosingBrl,
+                        Units: CustodyUnits(s.Product) ? s.ClosingUnits : null)
+                };
+            }
             if (errors.Count == 0)
             {
                 foreach (var g in rows.GroupBy(e => (e.At.Month, e.Mode, e.Market)))
@@ -302,10 +312,10 @@ public static class TaxReconciliation
         }
         return legacy with
         {
-            ReconciliationTemplate = Template(snapshot, year),
+            ReconciliationTemplate = Template(snapshot, year, legacy.AsOf),
             Version = Version,
             Years = legacy.Years.Append(year).Distinct().OrderDescending().ToArray(),
-            Notice = "Conferência documental. CSV auxiliar, sem formato oficial. Regras fiscais não homologadas. Sem imposto, mínimo, vencimento, compensação ou DARF liberados.",
+            Notice = (year == today.Year ? "Conferência parcial do ano em curso. " : "") + "Conferência documental. CSV auxiliar, sem formato oficial. Regras fiscais não homologadas. Sem imposto, mínimo, vencimento, compensação ou DARF liberados.",
             Sections = [Section("Saldos",balances),Section("Operações",memory),Section("Rendimentos",income),
                 Section("Créditos",credits),Section("Pendências",pending),Section("Resumo mensal",monthly)]
         };

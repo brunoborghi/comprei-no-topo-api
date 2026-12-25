@@ -40,6 +40,8 @@ public static class PortfolioIntegrity
 public interface IPortfolioRepository
 {
     bool IsConfigured { get; }
+    Task<TaxInputs> ReadTaxInputsAsync(string uid, long epoch, CancellationToken ct) => Task.FromResult(TaxInputs.Empty);
+    Task SaveTaxInputsAsync(string uid, PortfolioCoverage coverage, TaxInputs inputs, CancellationToken ct) => throw new NotSupportedException();
     Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct);
     Task<TargetResult> SaveClassTargetsAsync(string uid, Dictionary<string, double> targets,long expected, CancellationToken ct);
     Task<OperationReceipt?> FindOperationAsync(string uid, string id, CancellationToken ct);

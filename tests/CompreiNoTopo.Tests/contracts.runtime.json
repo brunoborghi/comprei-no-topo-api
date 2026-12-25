@@ -81,7 +81,8 @@
     "POST /api/v1/portfolio/transactions": "AllowlistedInvestor",
     "PUT /api/v1/admin/market/catalog/{ticker}": "AdminInvestor",
     "PUT /api/v1/portfolio/assets/{ticker}/valuation": "AllowlistedInvestor",
-    "PUT /api/v1/portfolio/targets": "AllowlistedInvestor"
+    "PUT /api/v1/portfolio/targets": "AllowlistedInvestor",
+    "PUT /api/v1/portfolio/tax-report/inputs": "AllowlistedInvestor"
   },
   "paths": {
     "/.well-known/oauth-authorization-server": {
@@ -790,6 +791,28 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TaxScenario"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/tax-report/inputs": {
+      "put": {
+        "tags": [
+          "Carteira"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaxUpdate"
               }
             }
           },
@@ -1935,6 +1958,245 @@
         }
       }
     },
+    "TaxExecution": {
+      "required": [
+        "transaction",
+        "fees",
+        "broker",
+        "order"
+      ],
+      "type": "object",
+      "properties": {
+        "transaction": {
+          "type": "string"
+        },
+        "fees": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "broker": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "order": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "TaxInputs": {
+      "required": [
+        "version",
+        "estimateFees",
+        "openings",
+        "executions",
+        "rights"
+      ],
+      "type": "object",
+      "properties": {
+        "version": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "estimateFees": {
+          "type": "boolean"
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaxOpening"
+          }
+        },
+        "executions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaxExecution"
+          }
+        },
+        "rights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaxRight"
+          }
+        },
+        "receipts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaxReceipt"
+          }
+        }
+      }
+    },
+    "TaxOpening": {
+      "required": [
+        "year",
+        "mode",
+        "loss"
+      ],
+      "type": "object",
+      "properties": {
+        "year": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "loss": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "TaxReceipt": {
+      "required": [
+        "year",
+        "month",
+        "common",
+        "dayTrade",
+        "fii",
+        "paid",
+        "openingSmall"
+      ],
+      "type": "object",
+      "properties": {
+        "year": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "month": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "common": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "dayTrade": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "fii": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "paid": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "openingSmall": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "TaxRight": {
+      "required": [
+        "reference",
+        "date",
+        "ticker",
+        "kind",
+        "quantity",
+        "gross",
+        "fees"
+      ],
+      "type": "object",
+      "properties": {
+        "reference": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "ticker": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "gross": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "fees": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
     "TaxScenario": {
       "required": [
         "year",
@@ -2001,6 +2263,35 @@
             "string"
           ],
           "format": "double"
+        }
+      }
+    },
+    "TaxUpdate": {
+      "required": [
+        "year",
+        "revision",
+        "inputs"
+      ],
+      "type": "object",
+      "properties": {
+        "year": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "inputs": {
+          "$ref": "#/components/schemas/TaxInputs"
         }
       }
     },
