@@ -3,7 +3,7 @@ using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Domain.Services;
 
-public sealed record RiskMetric(double? Value, int N, string? Reason = null);
+public sealed record RiskMetric(double? Value, int N, string? Reason = null, string? Estimate = null);
 public sealed record RiskRow(string Scope, string Key, RiskMetric Volatility, RiskMetric Sharpe, RiskMetric Beta);
 public sealed record RiskPair(string Scope, string Left, string Right, RiskMetric Correlation);
 public sealed record RateExposure(string Key, string? Indexer, string? Maturity, double Balance,
@@ -106,8 +106,36 @@ public static class PortfolioRisk
         }
         Append(report.Classes);
         Append(report.Instruments.OrderBy(s => s.Key, StringComparer.Ordinal).Take(InstrumentLimit));
+        var portfolio = Row(Read(report.Portfolio));
+        // Keep verified metrics where possible. Never splice Dietz and TWR within a sample.
+        if (report.DailyTwr is { Months.Count: > 0 } daily && portfolio.Volatility.N < Window)
+        {
+            var values = new decimal?[Window];
+            var cdi = new decimal?[Window];
+            var seen = new bool[Window];
+            foreach (var m in daily.Months)
+            {
+                if (!index.TryGetValue(m.Month, out var i)) continue;
+                if (seen[i]) { values[i] = null; continue; }
+                seen[i] = true;
+                if (!m.Provisional && m.Blockers.Count == 0) values[i] = m.ReturnPct;
+            }
+            // The CDI is independent of the quality of the Dietz valuation.
+            foreach (var group in report.Portfolio.Points.GroupBy(p => p.Input.Month))
+                if (index.TryGetValue(group.Key, out var i) && group.Count() == 1)
+                    cdi[i] = group.Single().Input.CdiPct;
+            var twr = Row(new("portfolio", "BRL", values, cdi));
+            static RiskMetric Choose(RiskMetric verified, RiskMetric estimate) =>
+                verified.N >= Minimum || verified.N >= estimate.N ? verified : estimate with { Estimate = "daily_twr_with_rdb" };
+            portfolio = portfolio with
+            {
+                Volatility = Choose(portfolio.Volatility, twr.Volatility),
+                Sharpe = Choose(portfolio.Sharpe, twr.Sharpe),
+                Beta = Choose(portfolio.Beta, twr.Beta)
+            };
+        }
         return new(report.Revision, months[0], months[^1], Minimum, "modified_dietz_monthly/verified/BRL + CDI",
-            ibov?.Source, Row(Read(report.Portfolio)), rows, pairs, rates, Math.Max(0, report.Instruments.Count - InstrumentLimit));
+            ibov?.Source, portfolio, rows, pairs, rates, Math.Max(0, report.Instruments.Count - InstrumentLimit));
     }
 
     private enum Kind { Volatility, Sharpe, Beta, Correlation }

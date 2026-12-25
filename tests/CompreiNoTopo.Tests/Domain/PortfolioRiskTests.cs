@@ -20,6 +20,34 @@ public class PortfolioRiskTests
         series[0] with { Scope = "portfolio", Key = "BRL" }, [], series.ToList(), 1);
 
     [Fact]
+    public void TwrUsesClosedMonthsAndIndependentBenchmarkOverlap()
+    {
+        var a = Series("A", count: 14);
+        var daily = new DailyTwr("fixture", a.Points.Select((p,i) =>
+            new DailyTwrMonth(p.Input.Month, p.ReturnPct, null, null, i == 13, [], [])).ToList());
+        var report = Report(a) with { DailyTwr = daily };
+        var ibov = new MonthlyIbov("fixture", a.Points.Skip(1).ToDictionary(p => p.Input.Month, p => p.ReturnPct!.Value / 2));
+        Assert.Null(PortfolioRisk.Build(report, [], ibov)!.Portfolio.Volatility.Estimate);
+        var points = report.Portfolio.Points.Select((p,i) => p with
+        {
+            Input = p.Input with { Estimate = "curve", CdiPct = i == 0 ? null : 1 }
+        }).ToList();
+        report = report with { Portfolio = report.Portfolio with { Points = points } };
+        var row = PortfolioRisk.Build(report, [], ibov)!.Portfolio;
+        Assert.Equal(13, row.Volatility.N);
+        Assert.Equal("daily_twr_with_rdb", row.Volatility.Estimate);
+        Assert.Equal(12, row.Sharpe.N);
+        Assert.Equal(Math.Sqrt(11), row.Sharpe.Value!.Value, 8);
+        Assert.Equal(2, row.Beta.Value!.Value, 8);
+        daily.Months[1] = daily.Months[1] with { ReturnPct = null };
+        row = PortfolioRisk.Build(report, [], ibov)!.Portfolio;
+        Assert.NotNull(row.Volatility.Value);
+        Assert.Null(row.Sharpe.Value);
+        Assert.Null(row.Beta.Value);
+        Assert.Equal(11, row.Beta.N);
+    }
+
+    [Fact]
     public void IndependentOracle()
     {
         var a = Series("A");
