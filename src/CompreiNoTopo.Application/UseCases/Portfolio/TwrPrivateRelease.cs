@@ -117,6 +117,35 @@ public sealed class TwrPrivateRelease
         => Active.Value?.VerifiedHistory(owner, snapshot.Transactions, snapshot.CorporateEventOverrides,
             evidence, EquityRelease.Active.Value?.Domestic ?? []);
 
+    // Published nominal and adjusted dividends per share, not personal net amounts.
+    // https://www.bbseguridaderi.com.br/servicos-aos-acionistas/dividendos-e-recompras
+    private static readonly (string Record, string Pay, decimal Nominal, decimal Updated)[] AdjustedDividends =
+    [
+        ("2024-02-08","2024-02-22",1.241875561m,1.261288506m),
+        ("2025-02-20","2025-03-06",2.272329213m,2.320161259m),
+        ("2026-02-12","2026-03-02",2.549965016m,2.606806642m)
+    ];
+
+    private static bool MatchesAdjustedDividend(List<PortfolioTransaction> rows,
+        IGrouping<(string Ticker, string Date), ConsolidatedDividendEntry> group)
+    {
+        if (group.Key.Ticker != "BBSE3" || group.Count() != 2) return false;
+        var proof = AdjustedDividends.SingleOrDefault(d => d.Pay == group.Key.Date);
+        if (proof.Record == null) return false;
+        decimal shares = 0;
+        foreach (var row in rows.Where(r => r.Ticker == group.Key.Ticker &&
+            string.CompareOrdinal(r.Date, proof.Record) <= 0).OrderBy(r => r.Date, StringComparer.Ordinal))
+        {
+            if (row.Group != "Negociação" || row.Status != "Confirmado" || row.Currency != "BRL" ||
+                row.Type is not ("Compra" or "Venda") || row.Quantity is not (> 0 and <= 1e12)) return false;
+            shares += (row.Type == "Compra" ? 1 : -1) * (decimal)row.Quantity.Value;
+            if (shares < 0) return false;
+        }
+        var amounts = group.Select(e => (decimal)e.NetTotalBrl).Order().ToArray();
+        return shares > 0 && amounts[1] == decimal.Round(shares * proof.Nominal, 2, MidpointRounding.AwayFromZero)
+            && amounts[0] <= decimal.Round(shares * (proof.Updated - proof.Nominal), 2, MidpointRounding.AwayFromZero);
+    }
+
     public PaymentHistory? VerifiedHistory(string owner, List<PortfolioTransaction> rows,
         List<CorporateEventOverride> overrides, IncomeEvidence[] evidence, CorroboratedMonth[] domestic)
     {
@@ -150,7 +179,7 @@ public sealed class TwrPrivateRelease
         var days = payments.Entries.Where(e => symbols.Contains(e.Ticker) && e.NetTotalBrl > 0)
             .GroupBy(e => (e.Ticker, e.Date)).Select(g => new PaymentDay(g.Key.Ticker, g.Key.Date,
                 decimal.Round(g.Sum(e => (decimal)e.NetTotalBrl), 2, MidpointRounding.AwayFromZero), g.Count(),
-                dated.Contains(g.Key), blocked.Contains(g.Key) ||
+                dated.Contains(g.Key) || MatchesAdjustedDividend(rows, g), blocked.Contains(g.Key) ||
                 overrides.Any(o => o.Ticker.Equals(g.Key.Ticker, StringComparison.OrdinalIgnoreCase) &&
                     (o.PaymentDate == g.Key.Date || string.IsNullOrEmpty(o.PaymentDate) &&
                         o.Action is "ignore" or "delete")),
