@@ -132,7 +132,10 @@ public sealed class TwrPrivateRelease
         {
             var key = (e.Ticker, e.Pay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
             if (e.Status == "estimated" && e.EstimatedGross > 0) dated.Add(key);
-            else blocked.Add(key);
+            // A USD position gap prevents a gross estimate, not recognition of a
+            // separately verified net payment. Keep principal and identity holds.
+            else if (e.Currency != "USD" || e.Status != "position_review" || e.Kind != "distribution")
+                blocked.Add(key);
         }
         var days = payments.Entries.Where(e => symbols.Contains(e.Ticker) && e.NetTotalBrl > 0)
             .GroupBy(e => (e.Ticker, e.Date)).Select(g => new PaymentDay(g.Key.Ticker, g.Key.Date,
