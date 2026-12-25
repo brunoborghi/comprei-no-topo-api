@@ -141,6 +141,12 @@ public class TaxCalculationTests
         var file=new TaxFile15(2026,1,"BR",[new("S","FIIs","FUND11",null,"11111111111111","22222222222222","P",10,10,10,0,0,1,1)],[],[]);
         var report=TaxReconciliation.Build(data,"u",file,Today);
         Assert.Contains("Parcial até 25/12",report.Sections[0].Rows.Single().Detail);
+        var verified = report.Sections[0].Rows.Single().Property!;
+        Assert.Equal("22222222222222", verified.Issuer);
+        Assert.Equal(1m, verified.Units);
+        Assert.Equal(10m, verified.Closing);
+        var mismatch = file with { Statements = [file.Statements[0] with { ClosingBrl = 99 }] };
+        Assert.Null(TaxReconciliation.Build(data,"u",mismatch,Today).Sections[0].Rows.Single().Property);
         Assert.DoesNotContain("LATE11",report.ReconciliationTemplate);
         Assert.Empty(report.Sections[4].Rows);
         Assert.Empty(report.Assessment!.Holdings);

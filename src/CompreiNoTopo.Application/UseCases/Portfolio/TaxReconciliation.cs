@@ -268,7 +268,14 @@ public static class TaxReconciliation
                 Add(balances, label, annual + " · " + string.Join(". ", errors), origin, "incomplete");
                 Add(pending, label, string.Join(". ", errors), origin, "incomplete");
             }
-            else Add(balances, label, annual + " · Conferência documental sem diferença.", origin, "matched");
+            else
+            {
+                Add(balances, label, annual + " · Conferência documental sem diferença.", origin, "matched");
+                balances[^1] = balances[^1] with {
+                    Property = new(Issuer: s.Issuer, Opening: s.OpeningBrl, Closing: s.ClosingBrl,
+                        Units: CustodyUnits(s.Product) ? s.ClosingUnits : null)
+                };
+            }
             if (errors.Count == 0)
             {
                 foreach (var g in rows.GroupBy(e => (e.At.Month, e.Mode, e.Market)))

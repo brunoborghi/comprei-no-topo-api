@@ -10,8 +10,13 @@ public sealed record TaxSource(string Product, string? Ticker, string? Contract 
     int? Month = null, string? Kind = null, string? Date = null, string? Statement = null,
     string? Payer = null, string? Mode = null, List<TaxSale>? Sales = null, decimal? RecordedBrl = null);
 public sealed record TaxMonth(int Month, int Sales, decimal? RecordedBrl);
+// Metadata and balances for the declaration. Never supply a current market quote
+// or the internal contract key as historical cost or as the policy number.
+public sealed record TaxProperty(string? Name = null, string? Currency = null, string? Issuer = null,
+    decimal? Opening = null, decimal? Closing = null, decimal? Units = null);
 public sealed record TaxLine(string Title, string Status, string Detail, string Copy, decimal? AmountBrl = null)
 {
+    public TaxProperty? Property { get; init; }
     public decimal? RecordedIncome { get; init; }
     public string? DocumentUrl { get; init; }
     public TaxSource? Origin { get; init; }
@@ -86,6 +91,7 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             }
         var calc = supported ? new TaxCalculation(history, year, inputs, cut) : null;
         var products = data.CustomProducts.ToLookup(p => p.Id);
+        var instruments = data.Assets.ToLookup(a => (a.AssetClass, a.Ticker, a.CustomProductId));
         var unsupported = year != 2025 ? "Exercício sem regra homologada para declaração. " : "";
         foreach (var group in history.GroupBy(x => (x.Tx.AssetClass, x.Tx.Ticker, x.Tx.CustomProductId))
                      .OrderBy(g => g.Key.Ticker, StringComparer.Ordinal).ThenBy(g => g.Key.CustomProductId, StringComparer.Ordinal))
@@ -127,7 +133,15 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
                 detail += " Confirme vencimento ou resgate total no informe. Não equivale a imposto zero.";
             if (kind != "Direitos" && (current.Count > 0 || units != 0 || uncertain) &&
                 !(current.Count == 0 && calc?.ClosedBeforeYear(kind, ticker) == true))
-                annual.Add(new(title, year != 2025 ? "unapproved" : "incomplete", detail, title + " — " + detail) { Origin = origin });
+            {
+                var asset = instruments[(kind, ticker!, contract)].FirstOrDefault();
+                annual.Add(new(title, year != 2025 ? "unapproved" : "incomplete", detail, title + " — " + detail)
+                {
+                    Origin = origin,
+                    Property = new(missingContract ? null : product?.Name ?? asset?.Name,
+                        group.Select(x => x.Tx.Currency).Distinct().Count() == 1 ? group.First().Tx.Currency : null)
+                });
+            }
 
             foreach (var (tx, day) in current.Where(x => x.Tx.Type is "Dividendo" or "JCP" or "Rendimento"
                          || fixedIncome && x.Tx.Type == "Venda"))
@@ -184,7 +198,8 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             var note = unsupported + "Posição atual sem histórico anual. Confira o informe.";
             annual.Add(new(title, "incomplete", note, title + " — " + note)
             {
-                Origin = new(asset.AssetClass, asset.Ticker, asset.CustomProductId)
+                Origin = new(asset.AssetClass, asset.Ticker, asset.CustomProductId),
+                Property = new(asset.Name, asset.Currency)
             });
         }
 
