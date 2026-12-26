@@ -61,7 +61,7 @@ jobs:
           if ([int]$counts.passed -lt 1 -or $counts.passed -ne $counts.total) { throw 'Missing or skipped unit tests' }
 
       - name: Download Firestore emulator
-        run: curl -fsSL --retry 3 https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.19.8.jar -o "$RUNNER_TEMP/firestore.jar"
+        run: curl -fsSL --retry 3 https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.23.0.jar -o "$RUNNER_TEMP/firestore.jar"
 
       - name: Install Firebase Rules test SDK
         run: npm ci --prefix tools/firestore --ignore-scripts --no-audit --no-fund

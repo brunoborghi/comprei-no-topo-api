@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $jar = (Resolve-Path -LiteralPath $EmulatorJar).Path
 if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '05FC86A1B77FD2C2CB145B54A23755A48FDD990699AFF2916B8D560BFF55867A') {
-    throw 'Use o Firestore Emulator 1.19.8 verificado.'
+    throw 'Use o Firestore Emulator 1.23.0 verificado.'
 }
 $dir = (New-Item -ItemType Directory -Path $Output -Force).FullName
 $groups = [ordered]@{
