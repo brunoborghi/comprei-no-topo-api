@@ -13,7 +13,7 @@ using Microsoft.Extensions.Caching.Memory;
 namespace CompreiNoTopo.Api.Extensions;
 
 internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, BrazilDisclosures brazil,
-    EdgarDisclosures sec, B3OfficialMarketDataService b3, ITreasuryPriceProvider treasury,
+    EdgarDisclosures sec, B3OfficialMarketDataService b3, ITreasuryIndicatorReader treasury,
     ILiveQuoteProvider quotes, IHttpClientFactory clients,
     IMemoryCache cache, IConfiguration config, ILogger<OfficialMarketCollector> logger)
 {
@@ -103,7 +103,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
                     }
                     break;
                 case "Tesouro":
-                    var prices = await treasury.GetSecondaryMarketUnitPricesAsync(ct);
+                    var prices = await treasury.ReadRedemptionPricesAsync(ct);
                     if (prices.TryGetValue(ticker,out var pu) && pu > 0)
                     {
                         report.Add("redemptionPrice",pu,"BRL","Treasury redemption PU","reported");

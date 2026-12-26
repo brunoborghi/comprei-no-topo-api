@@ -1,4 +1,5 @@
 using CompreiNoTopo.Api.Extensions;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -32,6 +33,10 @@ public class PortfolioFundamentalsTests
         public HttpClient CreateClient(string name) => new(this, false);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri!.Host == "www.tesourotransparente.gov.br")
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent(
+                    "Tipo;Vencimento;Base;Compra;Venda;PUCompra;PUVenda;PUBase\n" +
+                    "Tesouro IPCA+;15/05/2045;04/05/2026;0;0;0;1234,56;0") });
             if (request.RequestUri!.Host=="api.mercadobitcoin.net")
                 return Task.FromResult(new HttpResponseMessage { Content = new StringContent(
                     """[{"pair":"BTC-BRL","last":"123456.78"}]""") });
@@ -60,6 +65,51 @@ public class PortfolioFundamentalsTests
                 ? $"<h1>{symbol}</h1><h2>Empresa</h2>" : $"<h1>{symbol} - Empresa</h1>";
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent(heading + " P/VP 1,21") });
         }
+    }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", "127.0.0.1:18631")]
+    public async Task ColdTreasuryJobNeverPublishesTheInteractiveSnapshot()
+    {
+        Assert.Equal("127.0.0.1:18631", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var db = new FirestoreDbBuilder { ProjectId = "demo-treasury-" + Guid.NewGuid().ToString("N")[..8],
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        var factory = new FirestoreDbFactory(db);
+        var shared = new FirestoreSharedMarketRepository(factory);
+        var indicator = db.Document("officialIndicators/bond-TESOURO-IPCA45");
+        using var pages = new Pages();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var treasury = new TreasuryPriceService(pages, cache, new DadosDeMercadoService(pages, cache), shared);
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        var official = new OfficialMarketCollector(factory, new BrazilDisclosures(pages, cache),
+            new EdgarDisclosures(pages, config, cache), new B3OfficialMarketDataService(pages, cache), treasury,
+            new MarketProxyService(pages, cache), pages, cache, config, NullLogger<OfficialMarketCollector>.Instance);
+        var jobs = new JobReservations(factory, config);
+        Task<JobLease> Reserve() => jobs.ReserveAsync("bond", "v1", TimeSpan.FromSeconds(40), ct);
+        Task<OfficialIndicators?> Sync(JobLease lease) => official.Sync(null, "TESOURO-IPCA45", "Tesouro",
+            null, lease.Step("indicators"), ct);
+
+        config["Jobs:Role"] = "rehearsal";
+        var rehearsal = await Reserve();
+        Assert.Equal(1234.56, (await Sync(rehearsal))!.Metrics["redemptionPrice"].Value);
+        Assert.Null(await shared.GetSnapshotAsync("treasury", ct));
+        Assert.False((await indicator.GetSnapshotAsync(ct)).Exists);
+
+        config["Jobs:Role"] = "compatibility";
+        var expired = await Reserve();
+        await db.Collection("jobSlots").Document(expired.Slot).UpdateAsync("until", DateTime.UnixEpoch, cancellationToken: ct);
+        await Assert.ThrowsAsync<JobUnavailableException>(() => Sync(expired));
+        Assert.Null(await shared.GetSnapshotAsync("treasury", ct));
+        Assert.False((await indicator.GetSnapshotAsync(ct)).Exists);
+
+        var live = await Reserve();
+        Assert.Equal(1234.56, (await Sync(live))!.Metrics["redemptionPrice"].Value);
+        Assert.True((await indicator.GetSnapshotAsync(ct)).Exists);
+        Assert.Null(await shared.GetSnapshotAsync("treasury", ct));
+        Assert.Equal(1234.56, (await treasury.GetSecondaryMarketUnitPricesAsync(ct))["TESOURO-IPCA45"]);
+        Assert.NotNull(await shared.GetSnapshotAsync("treasury", ct));
     }
 
     [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]

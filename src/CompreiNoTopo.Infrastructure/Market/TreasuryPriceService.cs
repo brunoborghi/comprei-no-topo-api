@@ -13,7 +13,7 @@ public sealed partial class TreasuryPriceService(
     IHttpClientFactory httpClientFactory,
     IMemoryCache cache,
     DadosDeMercadoService dadosDeMercadoService,
-    ISharedMarketRepository? sharedMarketRepository = null) : ITreasuryPriceProvider
+    ISharedMarketRepository? sharedMarketRepository = null) : ITreasuryPriceProvider, ITreasuryIndicatorReader
 {
     private const string TreasuryApiUrl =
         "https://www.tesourodireto.com.br/json/br/com/b3/tesourodireto/service/api/treasurybondsinfo.json";
@@ -40,9 +40,18 @@ public sealed partial class TreasuryPriceService(
     [GeneratedRegex(@"20(\d{2})")]
     private static partial Regex YearRegex();
 
-    public async Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct)
+    public Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct) =>
+        ReadUnitPricesAsync(publishSnapshot: true, ct);
+
+    public Task<IReadOnlyDictionary<string, double>> ReadRedemptionPricesAsync(CancellationToken ct) =>
+        ReadUnitPricesAsync(publishSnapshot: false, ct);
+
+    private async Task<IReadOnlyDictionary<string, double>> ReadUnitPricesAsync(bool publishSnapshot, CancellationToken ct)
     {
-        if (cache.TryGetValue(TreasuryCacheKey, out Dictionary<string, double>? cached) && cached is not null && cached.Count > 0)
+        // A collection running in compatibility mode shares a process with the
+        // interactive reader. It must not silently suppress the latter's refresh.
+        var cacheKey = publishSnapshot ? TreasuryCacheKey : TreasuryCacheKey + ":indicators";
+        if (cache.TryGetValue(cacheKey, out Dictionary<string, double>? cached) && cached is not null && cached.Count > 0)
         {
             return cached;
         }
@@ -72,7 +81,7 @@ public sealed partial class TreasuryPriceService(
 
                     if (fromSnap.Count > 0)
                     {
-                        cache.Set(TreasuryCacheKey, fromSnap, TimeSpan.FromHours(6));
+                        cache.Set(cacheKey, fromSnap, TimeSpan.FromHours(6));
                         return fromSnap;
                     }
                 }
@@ -103,7 +112,7 @@ public sealed partial class TreasuryPriceService(
                 {
                     map[k] = v;
                 }
-                if (csvHistory.Count > 0)
+                if (publishSnapshot && csvHistory.Count > 0)
                 {
                     cache.Set(TreasuryHistoryCacheKey, csvHistory, TimeSpan.FromHours(6));
                 }
@@ -152,9 +161,9 @@ public sealed partial class TreasuryPriceService(
             // Graceful fallback when Tesouro Direto endpoint is unreachable
         }
 
-        cache.Set(TreasuryCacheKey, map, map.Count > 0 ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(10));
+        cache.Set(cacheKey, map, map.Count > 0 ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(10));
 
-        if (map.Count > 0 && sharedMarketRepository is { IsConfigured: true })
+        if (publishSnapshot && map.Count > 0 && sharedMarketRepository is { IsConfigured: true })
         {
             try
             {

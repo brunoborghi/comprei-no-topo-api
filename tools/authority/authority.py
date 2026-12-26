@@ -62,6 +62,7 @@ def inspect_all(listing, children, map_children=map):
 CORE = {"assets", "transactions", "customProducts", "corporateEventOverrides"}
 PRIVATE = {"consolidated", "portfolioBackups", "imports", "operations", "taxInputs", "wealthHistory"}
 TARGETS = {"classTargets", "targetRevision", "fireTarget"}
+POLICIES = ("archive-legacy", "merge")
 MAX_BYTES = 7_500_000
 
 
@@ -118,9 +119,39 @@ def valid_copy(collection, data):
     return False
 
 
-def plan(data, verified_ids, batch=100, aligned=()):
+def _archive(data, people, trusted):
+    """Keep both trees intact except for explicitly owned, legacy profile targets."""
+    manifest, issues, ops = [], [], []
+    for uid, paths in people.items():
+        user = "users/" + uid
+        if uid not in trusted or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", uid):
+            issues.append((user, "unverified"))
+        for path in paths:
+            keys = path.split("/")
+            for side in ("api", "named"):
+                if path not in data[side]:
+                    continue
+                row = data[side][path]
+                owner = row.get("ownerId")
+                if (side == "named" or "ownerId" in row or
+                        len(keys) > 2 and keys[2] in CORE | {"priceAlerts"}) and owner != field(uid):
+                    issues.append((path, "owner"))
+                if path == user + "/consolidated/revision" and "transfer" in row:
+                    issues.append((path, "transfer"))
+                remove = sorted(TARGETS.intersection(row)) if side == "named" and path == user else []
+                manifest.append(dict(side=side, path=path, kind="remove_targets" if remove else "keep",
+                                     before=freeze(row), fields=remove))
+                if remove:
+                    after = {key: value for key, value in row.items() if key not in TARGETS}
+                    ops.append(dict(side="named", after={path: after}, mask=remove))
+    return manifest, issues, [] if issues else ops
+
+
+def plan(data, verified_ids, batch=100, aligned=(), *, policy=None):
     if set(data) != {"api","named"} or not 1 <= batch <= 400:
         raise Blocked("Escopo de migração inválido")
+    if policy is not None and policy not in POLICIES:
+        raise Blocked("Política de migração inválida")
     people = defaultdict(list)
     for path in sorted(set(data["api"]) | set(data["named"])):
         keys = path.split("/")
@@ -130,6 +161,10 @@ def plan(data, verified_ids, batch=100, aligned=()):
 
     manifest, issues, ops = [], [], []
     trusted = sorted(set(verified_ids))
+    if policy == "archive-legacy":
+        manifest, issues, ops = _archive(data, people, trusted)
+        return dict(version=2, policy=policy, source=copy.deepcopy(data), verified=trusted, batch=batch,
+                    aligned=sorted(set(aligned)), manifest=manifest, blocked=issues, ops=ops)
     for uid, paths in people.items():
         user = "users/" + uid
         changes = {"api": {}, "named": {}}
@@ -267,7 +302,10 @@ def plan(data, verified_ids, batch=100, aligned=()):
                     pending={}
                 pending[path]=modified[path]
             if pending: ops.append(dict(side=side,after=pending))
-    return dict(version=1,source=data,verified=trusted,batch=batch,aligned=sorted(set(aligned)),manifest=manifest,blocked=issues,ops=ops)
+    proposal = dict(version=1,source=data,verified=trusted,batch=batch,aligned=sorted(set(aligned)),manifest=manifest,blocked=issues,ops=ops)
+    if policy is not None:
+        proposal.update(version=2, policy=policy)
+    return proposal
 
 
 def destination(proposal):
@@ -277,9 +315,16 @@ def destination(proposal):
     return result
 
 
-def execute(db, proposal, reverse=False):
-    if proposal["blocked"] or freeze(plan(proposal["source"],proposal["verified"],proposal["batch"],proposal["aligned"]))!=freeze(proposal):
+def validate(proposal):
+    if proposal["blocked"] or freeze(plan(proposal["source"], proposal["verified"], proposal["batch"],
+                                          proposal["aligned"], policy=proposal.get("policy"))) != freeze(proposal):
         raise Blocked("Conflito ou manifesto alterado")
+
+
+def execute(db, proposal, reverse=False):
+    validate(proposal)
+    if proposal.get("policy") == "archive-legacy" and db.verified(proposal["source"]) != proposal["verified"]:
+        raise Blocked("Identidade alterada")
     current, ops = copy.deepcopy(proposal["source"]),proposal["ops"]
     live = freeze(db.snapshot())
     completed = None
@@ -306,7 +351,7 @@ def execute(db, proposal, reverse=False):
                     original=user+"/consolidated/"+part
                     if original in proposal["source"][side]:
                         changes[original]=proposal["source"][side][original]
-        db.commit(dict(side=side,after=changes))
+        db.commit({**op, "after": changes})
         for k,v in changes.items():
             if v is None: del current[side][k]
             else: current[side][k]=v

@@ -1,6 +1,7 @@
 """Exercise both data stores using the isolated emulator. No production flag."""
 import unittest
 import uuid
+from urllib.error import HTTPError
 
 from authority import Blocked, destination, execute, field, freeze, plan
 from firestore_cutover import Firestore
@@ -41,6 +42,29 @@ class CutoverTests(unittest.TestCase):
             self.assertEqual(before,restarted.snapshot())
             raise
         self.assertEqual(freeze(before),freeze(restarted.snapshot()))
+        # The archive policy leaves the entire API and all legacy subcollections untouched.
+        original_times = restarted.times.copy()
+        archive = plan(before, verified, policy="archive-legacy")
+        self.assertFalse(archive["blocked"])
+        op, = archive["ops"]
+        self.assertEqual("named", op["side"])
+        self.assertEqual(["classTargets", "targetRevision"], op["mask"])
+        restarted.commit(op)
+        # A stale updateTime must not pass even with exactly the same field mask.
+        with self.assertRaises(HTTPError) as failure:
+            restarted.commit(op)
+        self.assertIn(failure.exception.code, (400, 409))
+        fresh = Firestore()
+        self.assertEqual(1, execute(fresh, archive))
+        self.assertEqual(freeze(destination(archive)), freeze(fresh.snapshot()))
+        for doc, stamp in original_times.items():
+            if doc != ("named", "users/" + user):
+                self.assertEqual(stamp, fresh.times[doc])
+        self.assertEqual(1, execute(fresh, archive, reverse=True))
+        self.assertEqual(freeze(before), freeze(fresh.snapshot()))
+        for doc, stamp in original_times.items():
+            if doc != ("named", "users/" + user):
+                self.assertEqual(stamp, fresh.times[doc])
         # A subsequent edit must not be overwritten by an old manifest.
         fresh=Firestore()
         fresh.snapshot()
@@ -48,6 +72,8 @@ class CutoverTests(unittest.TestCase):
         fresh.commit({"side":"named","after":{key:dict(before["named"][key],theme=field("light"))}})
         with self.assertRaises(Blocked):
             execute(restarted,proposal)
+        with self.assertRaises(Blocked):
+            execute(restarted,archive)
 
 
 if __name__=="__main__":
