@@ -30,6 +30,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Test Cloud Run configuration and traffic gates
+        run: python3 -m unittest discover -s tools/deploy -v
+
       - name: Check dependencies and reviewed API artifact
         run: node tools/architecture/check.cjs
 

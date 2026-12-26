@@ -1,0 +1,155 @@
+"""Deploy this existing service without changing traffic before validation."""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+WEB = "https://comprei-no-topo-web.onrender.com"
+KEYS = (
+    "Market__BdiEnabled", "PUBLIC_API_ORIGIN", "OAUTH_REDIRECT_URIS",
+    "FIREBASE_PROJECT_ID", "FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID",
+    "ALLOWED_EMAILS", "ADMIN_EMAILS", "Market__OfficialOwners",
+    "FIREBASE_WEB_API_KEY", "FIREBASE_APP_ID", "CORS_ALLOWED_ORIGINS",
+)
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def gcloud(*args):
+    # Never include configuration or credentials in the workflow log.
+    result = subprocess.run([
+        "gcloud", "run", *args, "--project", os.environ["GCP_PROJECT_ID"],
+        "--region", os.environ["GCP_REGION"], "--format=json", "--quiet",
+    ], capture_output=True, text=True)
+    require(result.returncode == 0, f"gcloud run {args[0]} failed ({result.returncode})")
+    return json.loads(result.stdout or "{}")
+
+
+def plain_env(container):
+    return {v["name"]: v.get("value", "") for v in container.get("env", [])
+            if "valueFrom" not in v}
+
+
+def settings(container, env):
+    # Keep settings managed outside Actions from the serving revision only.
+    values = plain_env(container)
+    values.pop("MARKET_SYNC_SECRET", None)
+    for key in KEYS:
+        value = env[key]
+        if key == "Market__OfficialOwners" and not value:
+            continue
+        require(not any(ch in value for ch in ('"', "'", "\n", "\r")), f"Invalid {key}")
+        values[key] = value
+    require(values["ALLOWED_EMAILS"].strip(), "Empty investor list")
+    origins = [item.strip() for item in values["CORS_ALLOWED_ORIGINS"].split(",")]
+    require(WEB in origins and "*" not in origins, "Check the Flutter Web origin")
+    return values
+
+
+def secrets(env):
+    refs = {key: key for key in ("OAUTH_JWT_SECRET", "GEMINI_API_KEY", "BRAPI_TOKEN")}
+    optional = env.get("DADOSDEMERCADO_SECRET")
+    if optional:
+        require(re.fullmatch(r"[a-zA-Z0-9_-]+", optional) and optional != "MARKET_SYNC_SECRET",
+                "Unexpected optional secret reference")
+        refs["DADOSDEMERCADO_API_TOKEN"] = optional
+    return refs
+
+
+def verify_revision(spec, expected, refs, runtime):
+    require(spec["serviceAccountName"] == runtime, "Unexpected runtime identity")
+    container = spec["containers"][0]
+    require(plain_env(container) == expected, "Deployed environment differs from input")
+    actual = {v["name"]: v["valueFrom"]["secretKeyRef"]["name"]
+              for v in container["env"] if "valueFrom" in v}
+    require(actual == refs, "Unexpected secret references")
+
+
+def smoke(url):
+    require(url.startswith("https://"), "HTTPS required")
+    with urlopen(url + "/api/v1/health", timeout=60) as response:
+        require(response.status == 200, "Health check failed")
+    path = url + "/api/auth/me"
+    request = Request(path, method="OPTIONS", headers={
+        "Origin": WEB, "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization",
+    })
+    with urlopen(request, timeout=30) as response:
+        require(response.status == 204 and response.headers.get("Access-Control-Allow-Origin") == WEB,
+                "Flutter Web origin rejected")
+    try:
+        with urlopen(path, timeout=30):
+            raise RuntimeError("Anonymous profile access was allowed")
+    except HTTPError as error:
+        require(error.code == 401, "Unexpected anonymous profile response")
+
+
+def serving(routes):
+    active = [t["revisionName"] for t in routes if t.get("percent", 0) > 0]
+    require(len(active) == 1, "Expected a single serving revision")
+    return active[0]
+
+
+def release(service, url, previous, candidate, tag):
+    def routes():
+        return gcloud("services", "describe", service)["status"]["traffic"]
+
+    def switch(revision):
+        gcloud("services", "update-traffic", service, f"--to-revisions={revision}=100")
+
+    traffic = routes()
+    target = next(t for t in traffic if t.get("tag") == tag and t["revisionName"] == candidate)
+    require(serving(traffic) == previous, "Concurrent change to traffic")
+    smoke(target["url"])
+    require(serving(routes()) == previous, "Concurrent change during verification")
+    print("Tagged revision validated", candidate, flush=True)
+    try:
+        switch(candidate)
+        require(serving(routes()) == candidate, "Promotion not confirmed")
+        smoke(url)
+    except Exception:
+        if serving(routes()) == candidate:
+            switch(previous)
+            require(serving(routes()) == previous, "Rollback not confirmed")
+            smoke(url)
+            print("Restored", previous, flush=True)
+        raise
+    print("Serving", candidate, flush=True)
+
+
+def deploy(source):
+    env = os.environ
+    service = env["CLOUD_RUN_SERVICE"]
+    runtime = env["RUNTIME"]
+    suffix = f'gh-{env["GITHUB_RUN_ID"]}-{env["GITHUB_RUN_ATTEMPT"]}'
+    candidate = f"{service}-{suffix}"
+    tag = "cnt-check"
+    previous = serving(gcloud("services", "describe", service)["status"]["traffic"])
+    active = gcloud("revisions", "describe", previous)["spec"]
+    require(active["serviceAccountName"] == runtime, "Review runtime before deployment")
+    values = settings(active["containers"][0], env)
+    refs = secrets(env)
+    # JSON is valid YAML. Keep the file outside the source archive, private and ephemeral.
+    with tempfile.NamedTemporaryFile(mode="w", dir=env["RUNNER_TEMP"], suffix=".yaml") as config:
+        json.dump(values, config)
+        config.flush()
+        print("Building without traffic", candidate, flush=True)
+        gcloud("deploy", service, "--source", source, "--service-account", runtime,
+               "--no-traffic", "--tag", tag, "--revision-suffix", suffix,
+               "--env-vars-file", config.name, "--set-secrets",
+               ",".join(f"{key}={ref}:latest" for key, ref in refs.items()))
+    spec = gcloud("revisions", "describe", candidate)["spec"]
+    verify_revision(spec, values, refs, runtime)
+    release(service, values["PUBLIC_API_ORIGIN"], previous, candidate, tag)
+    gcloud("services", "update-traffic", service, f"--remove-tags={tag}")
+
+
+if __name__ == "__main__":
+    deploy(sys.argv[1])
