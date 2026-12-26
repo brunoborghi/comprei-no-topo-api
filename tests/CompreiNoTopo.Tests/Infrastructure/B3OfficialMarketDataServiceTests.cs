@@ -141,6 +141,18 @@ public sealed class B3OfficialMarketDataServiceTests
     }
 
     [Fact]
+    public void CompanySupplementSeparatesUnitsAndPreferredSharesByIsin()
+    {
+        const string json = """
+            {"code":"KLBN","cashDividends":[
+              {"isinCode":"BRKLBNACNPR9","rate":"0,12","lastDatePrior":"16/12/2025"},
+              {"isinCode":"BRKLBNCDAM18","rate":"0,61","lastDatePrior":"16/12/2025"}]}
+            """;
+        Assert.Equal(0.12, Assert.Single(B3OfficialMarketDataService.ParseCompanyDividendsJson("KLBN4", json)).AmountPerShare);
+        Assert.Equal(0.61, Assert.Single(B3OfficialMarketDataService.ParseCompanyDividendsJson("KLBN11", json)).AmountPerShare);
+    }
+
+    [Fact]
     public void ParseCompanyDividendsJson_FiltersShareClassAndDetectsJcp()
     {
         const string json = """

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Domain.Services;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
@@ -28,11 +29,12 @@ public sealed partial class B3OfficialMarketDataService(
     // BDI codes accepted: 02 standard lot, 12 FIIs, 14 certificates/ETFs, 78 options excluded, 96 fractional excluded
     private static readonly HashSet<string> AcceptedBdiCodes = new(StringComparer.Ordinal) { "02", "12", "14" };
 
-    [GeneratedRegex(@"^([A-Z]{4})(\d{1,2})$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^([A-Z][A-Z0-9]{3})([0-9]{1,2})$", RegexOptions.Compiled)]
     private static partial Regex B3TickerRegex();
 
     public static bool IsFiiTicker(string ticker) =>
-        Regex.IsMatch(ticker, @"^[A-Z]{4}11$", RegexOptions.IgnoreCase);
+        CorporateDividendCanonicalizer.LooksLikeListedFiiTicker(ticker) &&
+        B3TickerRegex().IsMatch(ticker.Trim().ToUpperInvariant());
 
     public static string? ExtractIssuerRadical(string ticker)
     {
@@ -40,11 +42,40 @@ public sealed partial class B3OfficialMarketDataService(
         return m.Success ? m.Groups[1].Value : null;
     }
 
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    // StreamReader uses Latin-1 as a byte-preserving view. B3 also emits UTF-8 in
+    // NOMRES (columns 28..39). Only that field may explain any excess bytes.
+    internal static string NormalizeRecord(string line)
+    {
+        if (line.Length == 245) return line;
+        if (line.Length is < 246 or > 257 || !line.StartsWith("01", StringComparison.Ordinal))
+            throw new InvalidDataException("Largura inválida.");
+
+        const int nameStart = 27, suffixLength = 245 - 39;
+        var encoded = line[nameStart..^suffixLength];
+        string name;
+        try
+        {
+            name = StrictUtf8.GetString(Encoding.Latin1.GetBytes(encoded));
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new InvalidDataException("Codificação do nome inválida.");
+        }
+        if (name.Length != 12 || name.Any(c => char.IsControl(c) || c > 255))
+            throw new InvalidDataException("Nome fora do layout.");
+        return string.Concat(line.AsSpan(0, nameStart), name, line.AsSpan(^suffixLength));
+    }
+
     internal sealed class VerifiedArchive(TextReader input, int year, CancellationToken ct) : TextReader
     {
-        long count;
-        bool closed;
-        readonly HashSet<int> months = [];
+        private long details;
+        private bool closed;
+        private string? stamp;
+        private readonly HashSet<int> months = [];
+        private readonly DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
+
         public override string? ReadLine()
         {
             ct.ThrowIfCancellationRequested();
@@ -54,23 +85,36 @@ public sealed partial class B3OfficialMarketDataService(
                 if (!closed) throw new InvalidDataException("Arquivo sem trailer.");
                 return null;
             }
-            if (closed || line.Length != 245) throw new InvalidDataException("Layout inválido.");
-            count++;
-            if (count == 1 && line.StartsWith("00COTAHIST", StringComparison.Ordinal)) return line;
-            if (count == 1) throw new InvalidDataException("Cabeçalho inválido.");
+            if (closed) throw new InvalidDataException("Registros após o trailer.");
+            line = NormalizeRecord(line);
+            if (stamp is null)
+            {
+                if (!line.StartsWith($"00COTAHIST.{year}BOVESPA ", StringComparison.Ordinal) ||
+                    !DateOnly.TryParseExact(line.AsSpan(23, 8), "yyyyMMdd", CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out _))
+                    throw new InvalidDataException("Cabeçalho inválido.");
+                stamp = line[2..31];
+                return line;
+            }
             if (line.StartsWith("99", StringComparison.Ordinal))
             {
-                if (count < 3 || !long.TryParse(line.AsSpan(31,11), out var total) || total != count ||
-                    Enumerable.Range(1,year < DateTime.UtcNow.Year ? 12 : DateTime.UtcNow.Month-1).Any(m => !months.Contains(m)))
+                // B3 layout §3.3 and A2015 include both envelope records.
+                // A2025 and A2026 report exactly the number of 01 records instead.
+                if (!line.AsSpan(2, 29).SequenceEqual(stamp) || details == 0 ||
+                    !long.TryParse(line.AsSpan(31, 11), NumberStyles.None, CultureInfo.InvariantCulture, out var total) ||
+                    (total != details && total != details + 2))
+                    throw new InvalidDataException("Identificação ou total do trailer inválido.");
+                if (Enumerable.Range(1, year < today.Year ? 12 : today.Month - 1).Any(m => !months.Contains(m)))
                     throw new InvalidDataException("Cobertura anual incompleta.");
                 closed = true;
                 return line;
             }
             if (!line.StartsWith("01", StringComparison.Ordinal) ||
                 !DateOnly.TryParseExact(line.AsSpan(2,8),"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day) ||
-                day.Year != year || day > DateOnly.FromDateTime(DateTime.UtcNow) ||
+                day.Year != year || day > today ||
                 !long.TryParse(line.AsSpan(108,13),NumberStyles.None,CultureInfo.InvariantCulture,out _))
                 throw new InvalidDataException("Observação inválida.");
+            details++;
             months.Add(day.Month);
             return line;
         }
@@ -150,7 +194,7 @@ public sealed partial class B3OfficialMarketDataService(
             using var req = new HttpRequestMessage(HttpMethod.Get, string.Format(CultureInfo.InvariantCulture, CotahistAnnualUrl, year));
             req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            if (!resp.IsSuccessStatusCode) return new(StringComparer.OrdinalIgnoreCase);
+            resp.EnsureSuccessStatusCode();
 
             await using (var fs = File.Create(tmp))
             {
@@ -159,14 +203,16 @@ public sealed partial class B3OfficialMarketDataService(
 
             using var zip = ZipFile.OpenRead(tmp);
             var entry = zip.Entries.FirstOrDefault(e => e.Name.StartsWith("COTAHIST", StringComparison.OrdinalIgnoreCase));
-            if (entry is null) return new(StringComparer.OrdinalIgnoreCase);
+            if (entry is null) throw new InvalidDataException("Entrada anual ausente.");
 
             await using var es = entry.Open();
             using var reader = new StreamReader(es, Encoding.Latin1);
             return ParseCotahistStream(new VerifiedArchive(reader, year, cts.Token), filterTickers);
         }
-        catch when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            logger?.LogWarning("COTAHIST {Year} rejeitado. {Reason}", year,
+                ex is InvalidDataException ? ex.Message : ex.GetType().Name);
             return new(StringComparer.OrdinalIgnoreCase);
         }
         finally
@@ -178,11 +224,14 @@ public sealed partial class B3OfficialMarketDataService(
     // ------------------------------------------------------------------ DIVIDENDS (parsers)
 
     /// <summary>Parses `cashDividends` of FII supplement payloads (rate, lastDatePrior, paymentDate, label).</summary>
-    public static List<ServerCorporateEvent> ParseFundDividendsJson(string ticker, string json)
+    public static List<ServerCorporateEvent> ParseFundDividendsJson(string ticker, string json) =>
+        ParseFundDividends(ticker, EnumerateRoots(json));
+
+    private static List<ServerCorporateEvent> ParseFundDividends(string ticker, IEnumerable<JsonElement> roots)
     {
         var clean = ticker.Trim().ToUpperInvariant();
         var events = new List<ServerCorporateEvent>();
-        foreach (var root in EnumerateRoots(json))
+        foreach (var root in roots)
         {
             if (!root.TryGetProperty("cashDividends", out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
             foreach (var item in arr.EnumerateArray())
@@ -207,13 +256,16 @@ public sealed partial class B3OfficialMarketDataService(
     /// Parses `cashDividends` of listed-company supplement payloads, keeping only share classes compatible with
     /// the requested ticker (e.g. PETR4 -> PN) when the payload exposes `typeStock`.
     /// </summary>
-    public static List<ServerCorporateEvent> ParseCompanyDividendsJson(string ticker, string json)
+    public static List<ServerCorporateEvent> ParseCompanyDividendsJson(string ticker, string json) =>
+        ParseCompanyDividends(ticker, EnumerateRoots(json));
+
+    private static List<ServerCorporateEvent> ParseCompanyDividends(string ticker, IEnumerable<JsonElement> roots)
     {
         var clean = ticker.Trim().ToUpperInvariant();
         var suffix = B3TickerRegex().Match(clean) is { Success: true } m ? m.Groups[2].Value : string.Empty;
         var events = new List<ServerCorporateEvent>();
 
-        foreach (var root in EnumerateRoots(json))
+        foreach (var root in roots)
         {
             if (!root.TryGetProperty("cashDividends", out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
             foreach (var item in arr.EnumerateArray())
@@ -265,6 +317,8 @@ public sealed partial class B3OfficialMarketDataService(
     {
         if (string.IsNullOrWhiteSpace(isin)) return true;
         var token = isin.Trim().ToUpperInvariant();
+        // A deposit certificate for a unit (e.g. BRKLBNCDAM18) is not its PN component.
+        if (token.Length == 12 && token.AsSpan(6, 4).SequenceEqual("CDAM")) return numericSuffix == "11";
         var hasClassToken = token.Contains("NOR", StringComparison.Ordinal)
             || token.Contains("NPR", StringComparison.Ordinal)
             || token.Contains("NPA", StringComparison.Ordinal)
@@ -311,7 +365,7 @@ public sealed partial class B3OfficialMarketDataService(
             .OrderBy(e => e.ExDate, StringComparer.Ordinal)
             .ToList();
 
-    private static IEnumerable<JsonElement> EnumerateRoots(string json)
+    private static IEnumerable<JsonElement> EnumerateRoots(string json, bool quoted = false)
     {
         if (string.IsNullOrWhiteSpace(json)) yield break;
         JsonDocument doc;
@@ -325,9 +379,9 @@ public sealed partial class B3OfficialMarketDataService(
             if (root.ValueKind == JsonValueKind.String)
             {
                 var inner = root.GetString();
-                if (!string.IsNullOrWhiteSpace(inner))
+                if (!quoted && !string.IsNullOrWhiteSpace(inner))
                 {
-                    foreach (var nested in EnumerateRoots(inner))
+                    foreach (var nested in EnumerateRoots(inner, quoted: true))
                     {
                         yield return nested;
                     }
@@ -337,10 +391,8 @@ public sealed partial class B3OfficialMarketDataService(
 
             if (root.ValueKind == JsonValueKind.Array)
             {
-                foreach (var el in root.EnumerateArray())
-                {
-                    if (el.ValueKind == JsonValueKind.Object) yield return el.Clone();
-                }
+                if (root.EnumerateArray().Any(el => el.ValueKind != JsonValueKind.Object)) yield break;
+                foreach (var el in root.EnumerateArray()) yield return el.Clone();
             }
             else if (root.ValueKind == JsonValueKind.Object)
             {
@@ -382,59 +434,47 @@ public sealed partial class B3OfficialMarketDataService(
         TimeSpan? timeout = null)
     {
         var clean = ticker.Trim().ToUpperInvariant();
-        var radical = ExtractIssuerRadical(clean);
-        if (radical is null) return [];
-
         var cacheKey = $"b3div:{clean}";
         if (cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null) return cached;
 
-        try
-        {
-            var isFii = IsFiiTicker(clean);
-            var payload = isFii
-                ? JsonSerializer.Serialize(new { identifierFund = radical, typeFund = 7, cnpj = "" })
-                : JsonSerializer.Serialize(new { issuingCompany = radical, language = "pt-br" });
-            var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload));
-            var url = string.Format(CultureInfo.InvariantCulture, isFii ? FundSupplementUrl : CompanySupplementUrl, b64);
+        var probe = await ProbeOfficialDividendsAsync(clean, ct, timeout);
+        var events = probe.Events.ToList();
+        if (probe.Status == "ok") cache.Set(cacheKey, events, TimeSpan.FromHours(6));
+        return events;
+    }
 
-            // Supplement calls used MarketUpstream (8s client timeout) and a 6s cancel.
-            // Production logs showed the host accepted the socket and then stalled past that window.
-            var client = httpClientFactory.CreateClient("B3OfficialUpstream");
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(timeout ?? TimeSpan.FromSeconds(12));
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36");
-            req.Headers.Accept.ParseAdd("application/json");
-            using var resp = await client.SendAsync(req, cts.Token);
-            if (!resp.IsSuccessStatusCode)
-            {
-                logger?.LogWarning(
-                    "B3 dividend supplement for {Ticker} returned HTTP {StatusCode}.",
-                    clean,
-                    (int)resp.StatusCode);
-                return [];
-            }
+    // Only the requested issuer's explicit empty array means no cash in this window.
+    // Never convert a parse failure, a class mismatch or a foreign issuer into that result.
+    private static bool ValidSupplement(JsonElement root, string radical, out bool empty)
+    {
+        empty = false;
+        if (!root.TryGetProperty("cashDividends", out var cash) || cash.ValueKind != JsonValueKind.Array)
+            return false;
 
-            var json = await resp.Content.ReadAsStringAsync(cts.Token);
-            var events = isFii ? ParseFundDividendsJson(clean, json) : ParseCompanyDividendsJson(clean, json);
-            if (events.Count == 0)
-            {
-                logger?.LogWarning(
-                    "B3 dividend supplement for {Ticker} returned HTTP {StatusCode} with no parsed cash events.",
-                    clean,
-                    (int)resp.StatusCode);
-            }
-            else
-            {
-                cache.Set(cacheKey, events, TimeSpan.FromHours(6));
-            }
-            return events;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        var code = ReadString(root, "code")?.Trim();
+        var identified = string.Equals(code, radical, StringComparison.OrdinalIgnoreCase);
+        if (!identified && root.TryGetProperty("code", out _)) return false;
+        if (cash.GetArrayLength() == 0)
         {
-            logger?.LogWarning(ex, "B3 dividend supplement for {Ticker} failed.", clean);
-            return [];
+            empty = identified;
+            return identified;
         }
+
+        foreach (var item in cash.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) return false;
+            var isin = ReadString(item, "isinCode") ?? ReadString(item, "assetIssued");
+            if (string.IsNullOrWhiteSpace(isin))
+            {
+                if (!identified) return false;
+            }
+            else if (!isin.Trim().StartsWith("BR" + radical, StringComparison.OrdinalIgnoreCase)) return false;
+            var amount = ReadDecimal(item, "rate") ?? ReadDecimal(item, "valueCash");
+            if (amount is not > 0 || !double.IsFinite(amount.Value) ||
+                (ReadDate(item, "lastDatePrior") ?? ReadDate(item, "lastDatePriorEx")) is null)
+                return false;
+        }
+        return true;
     }
 
     public async Task<DividendSourceProbeResult> ProbeOfficialDividendsAsync(
@@ -472,8 +512,16 @@ public sealed partial class B3OfficialMarketDataService(
             }
 
             var json = await resp.Content.ReadAsStringAsync(cts.Token);
-            var events = isFii ? ParseFundDividendsJson(clean, json) : ParseCompanyDividendsJson(clean, json);
-            return BuildProbe("b3", events.Count == 0 ? "empty" : "ok", started, events, events.Count == 0 ? "Nenhum provento parseado." : null);
+            var roots = EnumerateRoots(json).Take(2).ToArray();
+            if (roots.Length != 1 || !ValidSupplement(roots[0], radical, out var empty))
+                return BuildProbe("b3", "error", started, [], "Suplemento inválido ou emissor divergente.");
+            if (empty)
+                return BuildProbe("b3", "empty", started, [], null);
+
+            var events = isFii ? ParseFundDividends(clean, roots) : ParseCompanyDividends(clean, roots);
+            return events.Count == 0
+                ? BuildProbe("b3", "error", started, [], "Nenhum evento compatível no suplemento preenchido.")
+                : BuildProbe("b3", "ok", started, events, null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -481,8 +529,8 @@ public sealed partial class B3OfficialMarketDataService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger?.LogWarning(ex, "B3 dividend probe for {Ticker} failed.", clean);
-            return BuildProbe("b3", "error", started, [], ex.Message);
+            logger?.LogWarning("Falha na consulta de proventos da B3. {Reason}", ex.GetType().Name);
+            return BuildProbe("b3", "error", started, [], "Falha na consulta à B3.");
         }
     }
 

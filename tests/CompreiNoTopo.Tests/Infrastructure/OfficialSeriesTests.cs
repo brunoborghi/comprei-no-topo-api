@@ -15,11 +15,12 @@ public class OfficialSeriesTests
     }
     static string FileContents(int year,int last,bool full)
     {
-        var lines = new List<string>{"00COTAHIST".PadRight(245)};
+        var stamp = $"COTAHIST.{year}BOVESPA {year}1230";
+        var lines = new List<string>{("00"+stamp).PadRight(245)};
         for(int month=1;month<=12;month++)
             if(month!=4 && (full || month!=11)) lines.Add(Row($"{year}{month:00}01",100));
         foreach(var day in new[]{17,22,23}) lines.Add(Row($"{year}04{day}",day==23?last:101));
-        lines.Add(("99".PadRight(31)+(lines.Count+1).ToString("D11")).PadRight(245));
+        lines.Add(("99"+stamp+(lines.Count+1).ToString("D11")).PadRight(245));
         return string.Join("\n",lines);
     }
     static Dictionary<string,Dictionary<string,double>> Archive(int year,int last,bool full)
@@ -39,6 +40,53 @@ public class OfficialSeriesTests
         Assert.Single(original.Keys,k => original[k]!=corrected[k]);
         Assert.Throws<InvalidDataException>(()=>Archive(2025,125,false));
         Assert.Equal("PETR4",OfficialSeries.Symbol(" petr4.sa "));
+    }
+
+    private static double ReadApril(string content)
+    {
+        using var input = new StringReader(content);
+        var verified = new B3OfficialMarketDataService.VerifiedArchive(input, 2025, default);
+        return B3OfficialMarketDataService.ParseCotahistStream(verified)["PETR4"]["2025-04"];
+    }
+
+    [Theory]
+    [InlineData("FROTA OCEÂNI", true)]
+    [InlineData("FROTA OCEÂNI", false)]
+    [InlineData("AÇÃO TESTE  ", true)]
+    public void AnnualArchivePreservesPriceOffsetsForIssuerName(string name, bool utf8)
+    {
+        var original = Row("20250423", 12345);
+        var bytes = utf8 ? System.Text.Encoding.UTF8 : System.Text.Encoding.Latin1;
+        var encoded = System.Text.Encoding.Latin1.GetString(bytes.GetBytes(name));
+        var row = original.Remove(27, 12).Insert(27, encoded);
+        var archive = FileContents(2025, 12345, true).Replace(original, row);
+        Assert.Equal(123.45, ReadApril(archive));
+        // Newer B3 annual ZIPs count only the fourteen detail records.
+        Assert.Equal(123.45, ReadApril(archive.Replace("00000000016", "00000000014")));
+    }
+
+    [Fact]
+    public void InvalidWidthsCountsAndEnvelopesInvalidateTheEntireArchive()
+    {
+        var archive = FileContents(2025, 12345, true);
+        var original = Row("20250423", 12345);
+        foreach (var invalid in new[]
+        {
+            archive.Replace(original, original + " "),
+            archive.Replace(original, original[..^1]),
+            archive.Replace(original, original.Insert(30, "X")),
+            archive.Replace(original, original.Remove(28, 1).Insert(28, "\u00c3!")),
+            archive.Replace(original, original.Remove(109, 1).Insert(109, "\u00c3\u0082")),
+            archive.Replace(original, original.Remove(108, 1).Insert(108, "X")),
+            archive.Replace(original, original.Replace("20250423", "20250431")),
+            archive.Replace("00000000016", "00000000015"),
+            archive.Replace("00000000016", "00000000013"),
+            archive.Replace("99COTAHIST.2025", "99COTAHIST.2024"),
+            archive.Replace("COTAHIST.2025", "COTAHIST.2024"),
+            archive[..archive.LastIndexOf("99COTAHIST", StringComparison.Ordinal)],
+            archive + "\n" + original
+        })
+            Assert.Throws<InvalidDataException>(() => ReadApril(invalid));
     }
 
     sealed class Downloads : HttpMessageHandler
