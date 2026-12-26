@@ -29,6 +29,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
     // The public adapter always uses one document per transaction.
     internal interface ITransactionBlocks
     {
+        bool ReuseAfterDelete { get; }
         bool Contains(DocumentSnapshot doc, string id);
         List<PortfolioTransaction> Expand(IReadOnlyList<DocumentSnapshot> docs, string owner);
         void Delete(Transaction tx, IReadOnlyList<DocumentSnapshot> docs, string id);

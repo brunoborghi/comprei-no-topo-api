@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const [file, dir] = process.argv.slice(2);
+const [file, dir, optimized] = process.argv.slice(2);
 const read = name => JSON.parse(fs.readFileSync(name, 'utf8'));
 const histogram = read(file);
 const load = name => read(path.join(dir, 'distribution-' + name + '.json'));
@@ -104,3 +104,5 @@ console.log({reference: before.documents, current: current.documents, blocks: bl
   limit, targetMet: blocks.documents <= limit,
   reductionPct: +(100 * (1 - blocks.documents / before.documents)).toFixed(2),
   currentBytes: sum(current.samples, 'Bytes'), blockBytes: sum(blocks.samples, 'Bytes')});
+
+if (optimized) require('./check-optimized-blocks.cjs')(before, blocks, read(optimized));

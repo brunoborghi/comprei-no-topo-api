@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const [before, after, opening, ledger, commands, blocks, verifiedBlocks] = process.argv.slice(2).map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
+const [before, after, opening, ledger, commands, blocks, verifiedBlocks, optimized] = process.argv.slice(2).map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
 assert.equal(before.scenario, 'portfolio-v1');
 assert.equal(after.scenario, 'portfolio-e06-inclusion');
 assert.equal(before.close, after.close);
@@ -276,3 +276,5 @@ if (verifiedBlocks) {
     reductionPct: +(100 * (1 - documents / before.documents)).toFixed(2),
     readBytes: bytes(verifiedBlocks), writeBytes: verifiedBlocks.writeBytes});
 }
+
+if (optimized) require('./check-optimized-blocks.cjs')(before, verifiedBlocks, optimized);

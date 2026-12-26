@@ -138,7 +138,7 @@ public sealed partial class PortfolioReadWorkload
     }
 
     private static async Task MeasurePortfolio(bool combine, bool projected = false, bool paged = false, bool commands = false,
-        bool blocks = false, Distribution? distribution = null)
+        bool blocks = false, Distribution? distribution = null, bool optimized = false)
     {
         var host = distribution == null ? "127.0.0.1:18581" : "127.0.0.1:18588";
         int initialCount = distribution?.Dates.Length ?? 1725;
@@ -151,7 +151,7 @@ public sealed partial class PortfolioReadWorkload
         var db = FirestoreDb.Create("demo-e01-" + Guid.NewGuid().ToString("N")[..10], client);
         var user = db.Collection("users").Document("synthetic");
         var uid = user.Id;
-        var layout = blocks ? new DailyBlocks() : null;
+        var layout = blocks ? new DailyBlocks(optimized) : null;
         var repo = new FirestorePortfolioRepository(db, ledgerPaging: paged, reuseCommandReads: commands, blocks: layout);
         var fiscalRows = new List<int>();
         var fiscal = new List<object>();
@@ -460,7 +460,7 @@ public sealed partial class PortfolioReadWorkload
             JsonSerializer.SerializeToUtf8Bytes(value)))).ToArray();
         var variant = (blocks, commands, paged, projected, combine) switch
         {
-            (true, true, _, _, _) => "blocks-commands",
+            (true, true, _, _, _) => optimized ? "blocks-optimized" : "blocks-commands",
             (true, _, _, _, _) => "blocks",
             (_, true, _, _, _) => "commands",
             (_, _, true, _, _) => "ledger",

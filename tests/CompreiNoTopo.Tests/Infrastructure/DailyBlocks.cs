@@ -8,9 +8,10 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 // Experimental layout for synthetic data only. A block ends at its original
 // largest ID. Deleting that row does not move the remaining rows across cursors.
-internal sealed class DailyBlocks : FirestorePortfolioRepository.ITransactionBlocks
+internal sealed class DailyBlocks(bool optimized = true) : FirestorePortfolioRepository.ITransactionBlocks
 {
     internal const int Capacity = 16;
+    public bool ReuseAfterDelete => optimized;
 
     internal async Task SeedAsync(DocumentReference user, int count, Func<int, string> date, CancellationToken ct,
         Func<int, object>? createRow = null)
@@ -82,7 +83,11 @@ internal sealed class DailyBlocks : FirestorePortfolioRepository.ITransactionBlo
         var docs = new List<DocumentSnapshot>();
         while (true)
         {
-            var limit = Math.Min(range.Take + 2 - docs.Count, range.Take / Capacity + 1);
+            // The date bounds already isolate complete days. Even one row per
+            // block fits in Take documents, plus one probe for excess data.
+            // A partial day can be arbitrarily long: keep its small batches.
+            var batchSize = optimized && range.EndsDay ? range.Take + 1 : range.Take / Capacity + 1;
+            var limit = Math.Min(range.Take + 2 - docs.Count, batchSize);
             if (limit <= 0) throw Invalid();
             var page = await tx.GetSnapshotAsync(query.Limit(limit), ct);
             if (page.Documents.Any(d => d.UpdateTime!.Value.CompareTo(state.UpdateTime!.Value) > 0)) throw Invalid();

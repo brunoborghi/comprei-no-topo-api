@@ -15,10 +15,10 @@ $groups = [ordered]@{
     Rules = @(18583,2)
     Identity = @(18582,1)
     Recovery = @(18585,9)
-    Operations = @(18587,14)
+    Operations = @(18587,16)
     Fiscal = @(18581,1)
     Fundamentals = @(18631,9)
-    Workload = @(18581,7)
+    Workload = @(18581,8)
     Authority = @(18589,1)
 }
 # A local, optional replay. The standard CI workload never needs a personal profile.
@@ -102,11 +102,11 @@ foreach ($name in $groups.Keys) {
             throw "Integrações obrigatórias ausentes, ignoradas ou com falha em $name."
         }
         if ($name -eq 'Distribution') {
-            node "$PSScriptRoot/compare-portfolio-distribution.cjs" $DistributionFile $dir
+            node "$PSScriptRoot/compare-portfolio-distribution.cjs" $DistributionFile $dir "$dir/distribution-blocks-optimized.json"
             if ($LASTEXITCODE -ne 0) { throw 'Distribuição ou resultado divergente.' }
         }
         if ($name -eq 'Workload') {
-            node "$PSScriptRoot/compare-portfolio-reads.cjs" "$dir/workload.json" "$dir/workload-inclusion.json" "$dir/workload-opening.json" "$dir/workload-ledger.json" "$dir/workload-commands.json" "$dir/workload-blocks.json" "$dir/workload-blocks-commands.json"
+            node "$PSScriptRoot/compare-portfolio-reads.cjs" "$dir/workload.json" "$dir/workload-inclusion.json" "$dir/workload-opening.json" "$dir/workload-ledger.json" "$dir/workload-commands.json" "$dir/workload-blocks.json" "$dir/workload-blocks-commands.json" "$dir/workload-blocks-optimized.json"
             if ($LASTEXITCODE -ne 0) { throw 'Carga de carteira divergente.' }
         }
     } finally {

@@ -377,9 +377,7 @@ public sealed partial class FirestorePortfolioRepository
 
         // RunTransactionAsync may retry the callback. Only its successful result
         // can supply immutable snapshots for the next revision.
-        // Deleting a block member changes the stamp of surviving siblings.
-        // Never promote that revision with pre-commit block snapshots.
-        if (reuseCommandReads && (blocks == null || deleteId == null) &&
+        if (reuseCommandReads && (deleteId == null || blocks?.ReuseAfterDelete != false) &&
             committed.Current && publication == null && additions.Count == 0 &&
             (receipt == null || receipt.Action is "reconcile" or "delete"))
             await RememberPublicationAsync(committed, deleteId, assets.Count, summary, ct);

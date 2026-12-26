@@ -22,7 +22,7 @@ public sealed partial class PortfolioReadWorkload
             AsyncServerStreamingCallContinuation<TRequest, TResponse> continuation)
         {
             if (Armed && request is BatchGetDocumentsRequest read && read.Transaction.IsEmpty &&
-                read.Documents.Count == 1 && read.Documents[0].EndsWith("/consolidated/revision", StringComparison.Ordinal))
+                read.Documents.Any(path => path.EndsWith("/consolidated/revision", StringComparison.Ordinal)))
             {
                 Armed = false;
                 throw new RpcException(new Status(StatusCode.PermissionDenied, "stamp unavailable"));

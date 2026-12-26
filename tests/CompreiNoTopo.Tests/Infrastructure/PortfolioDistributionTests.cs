@@ -68,5 +68,7 @@ public sealed partial class PortfolioReadWorkload
         await MeasurePortfolio(combine: false, distribution: sample);
         await MeasurePortfolio(combine: true, projected: true, paged: true, commands: true, distribution: sample);
         await MeasurePortfolio(combine: true, projected: true, paged: true, commands: true, blocks: true, distribution: sample);
+        await MeasurePortfolio(combine: true, projected: true, paged: true, commands: true, blocks: true,
+            distribution: sample, optimized: true);
     }
 }
