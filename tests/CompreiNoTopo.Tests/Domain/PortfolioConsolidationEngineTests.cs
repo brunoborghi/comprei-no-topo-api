@@ -29,7 +29,7 @@ public sealed class PortfolioConsolidationEngineTests
             new("tx3", "uid-1", "2026-03-10", "Negociação", "Venda", "ITUB4", "Ações BR", 50, 45.0, 2250.0, 0, "Confirmado", "")
         };
 
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs);
 
         var itub = Assert.Single(assets);
         Assert.Equal("ITUB4", itub.Ticker);
@@ -47,7 +47,7 @@ public sealed class PortfolioConsolidationEngineTests
             new("tx2", "uid-1", "2026-02-10", "Negociação", "Venda", "WEGE3", "Ações BR", 10, 55.0, 550.0, 0, "Confirmado", "")
         };
 
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs);
         Assert.Empty(assets);
     }
 
@@ -100,7 +100,7 @@ public sealed class PortfolioConsolidationEngineTests
             new("tx4", "uid-1", "2024-09-10", "Evento corporativo", "Grupamento", "BPAC11", "Ações BR", 20, 0, 0, 0, "Confirmado", "De 2 para 1", EventFactor: 0.5)
         };
 
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs);
         var bpac = Assert.Single(assets);
         Assert.Equal(20, bpac.Quantity);
         Assert.Equal(1000.0, bpac.InvestedBrl, precision: 2);
@@ -117,7 +117,7 @@ public sealed class PortfolioConsolidationEngineTests
             new("tx3", "uid-1", "2025-01-12", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 1500.0, 1500.0, 0, "Confirmado", "")
         };
 
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs);
         Assert.Equal(3, assets.Count);
         Assert.Equal("USD", assets.Single(a => a.Ticker == "NVDA").Currency);
         Assert.Equal("Tesouro", assets.Single(a => a.Ticker == "TESOURO-IPCA45").AssetClass);
@@ -133,7 +133,7 @@ public sealed class PortfolioConsolidationEngineTests
             new("tx2", "uid-1", "2025-12-10", "Negociação", "Venda", "RDB-NU-CLT", "Renda Fixa", 1125.50, 1.0, 1125.50, 0, "Confirmado", "Resgate com rendimento")
         };
 
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs);
         Assert.Empty(assets);
     }
 
@@ -146,7 +146,7 @@ public sealed class PortfolioConsolidationEngineTests
             new("tx2", "uid-1", "2026-12-15", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 2733.68, 2733.68, 0, "Confirmado", "")
         };
 
-        var withoutManual = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
+        var withoutManual = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs);
         var prev = Assert.Single(withoutManual);
         Assert.Equal(3136.62, prev.InvestedBrl, precision: 2);
         Assert.Null(prev.Pricing!.ValueBrl);
@@ -156,7 +156,7 @@ public sealed class PortfolioConsolidationEngineTests
         {
             ["PREV-IFM-B3"] = prev with { ManualBalanceBrl = 82058.66 }
         };
-        var withManual = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, existingWithManual);
+        var withManual = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, existingWithManual);
         Assert.Equal(82058.66, Assert.Single(withManual).BalanceBrl, precision: 2);
     }
 
@@ -178,7 +178,7 @@ public sealed class PortfolioConsolidationEngineTests
             },
             AsOfDate: new DateOnly(2026, 1, 2));
 
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, null, ctx);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, null, ctx);
         var rdb = assets.Single(a => a.Ticker == "RDB-NU-TURBOUV");
         Assert.True(rdb.BalanceBrl > 11300.0, $"Expected > 11300 for 120% CDI over 1y, got {rdb.BalanceBrl}");
         Assert.Equal(120, rdb.YieldCurve?.RateValue);
@@ -197,8 +197,8 @@ public sealed class PortfolioConsolidationEngineTests
             new("tx2", "uid-1", "2026-12-01", "Negociação", "Compra", "ITUB4", "Ações BR", 100, 40, 4000, 0, "Confirmado", "")
         };
 
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, assets, new DateOnly(2026, 12, 20));
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, txs, assets, new DateOnly(2026, 12, 20));
 
         Assert.Equal("2020-04-01", summary.FirstTransactionDate);
         Assert.Empty(summary.MonthlyHistory);

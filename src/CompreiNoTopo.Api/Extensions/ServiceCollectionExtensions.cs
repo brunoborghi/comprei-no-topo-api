@@ -54,6 +54,8 @@ public static class ServiceCollectionExtensions
         var oauthService = new OAuthPkceService(config);
         services.AddSingleton(oauthService);
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(sp => PortfolioReportOptions.Read(
+            sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<PortfolioReportOptions>>()));
         services.AddSingleton<IPortfolioProducts>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddScoped<CreateProductHandler>();
         services.AddSingleton<FirestoreAccessStore>();

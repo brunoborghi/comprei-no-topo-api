@@ -86,7 +86,7 @@ public class ObservedReturnsTests
             }, RawCloseBasis: true);
     }
     static PortfolioConsolidatedSummary Build(PortfolioTransaction[] txs, ConsolidationMarketContext m, ReturnReport? prior = null)
-        => PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, [], marketContext: m, previous: prior);
+        => PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, txs, [], marketContext: m, previous: prior);
 
     [Theory]
     [InlineData(2)]
@@ -115,7 +115,7 @@ public class ObservedReturnsTests
         var next = buy with { Id = "s2", Type = "Venda", Date = "2025-03-01", TotalBrl = 99 };
         var received = next with { Id = "b2", Type = "Compra", Ticker = "CCC3", Quantity = 1 };
         PortfolioTransaction[] rows = [received, next, buy, sale, Book[0]];
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions("u", rows);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "u", rows);
         Assert.Equal(2, assets.Count);
         Assert.Equal(40, assets.Single(a => a.Ticker == "CCC3").InvestedBrl);
         Assert.Equal(60, assets.Single(a => a.Ticker == "ABC3").InvestedBrl);
@@ -124,7 +124,7 @@ public class ObservedReturnsTests
         Assert.Equal("conversion_basis", point.Gap);
         Assert.Equal(0m, point.Input.Flow);
         Assert.Null(point.ReturnPct);
-        var incomplete = Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions("u", [Book[0], sale]));
+        var incomplete = Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "u", [Book[0], sale]));
         Assert.Equal(10, incomplete.Quantity);
         Assert.Equal("conversion_pending", incomplete.Pricing!.Reason);
     }
@@ -171,7 +171,7 @@ public class ObservedReturnsTests
         var pricing = new PricingBasis("manual", "2025-06-30", 120, 100, null, 2, null,
             [new PricingRevision(1, "Plano", null, 105, 105, "manual", "2025-02-28", null, null)]);
         var asset = new PortfolioAsset("a", "u", "ABC3", "Plano", tx.AssetClass, "Outros", "BRL", 10, 10, 12, 1, 120, 100, Pricing: pricing);
-        var points = PortfolioConsolidationEngine.BuildConsolidatedSummary([tx], [asset], End, Market()).Returns!.Instruments.Single().Points;
+        var points = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [tx], [asset], End, Market()).Returns!.Instruments.Single().Points;
         Assert.Equal(105m, points[1].Input.Balance);
         Assert.Null(points[2].Input.Balance);
         Assert.Equal(120m, points[^1].Input.Balance);

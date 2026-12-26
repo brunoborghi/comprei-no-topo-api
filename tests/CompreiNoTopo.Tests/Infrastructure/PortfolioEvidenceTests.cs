@@ -45,7 +45,7 @@ public partial class PortfolioOperationTests
         // Pin the persisted report, including its technical timestamp, across both reads.
         var basis = await repo.ReadCompleteAsync("user@test.com", default);
         var summary = CompreiNoTopo.Domain.Services.PortfolioConsolidationEngine
-            .BuildConsolidatedSummary(basis.Transactions, basis.Assets, new(2026, 12, 26));
+            .BuildConsolidatedSummary(TestConsolidation.Time, basis.Transactions, basis.Assets, new(2026, 12, 26));
         await repo.CommitAsync(basis, [], null, [], summary, default);
         var before = repo.SnapshotCalls;
         DateOnly pay = new(2025, 2, 10);

@@ -22,7 +22,7 @@ public sealed class PortfolioProfitabilityEngineTests
                 45000, 1, 45000, 0, "Confirmado", "100% CDI", YieldCurve: new YieldCurveConfig("pct_cdi", 100, "CDI")),
         };
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time,
             "uid-1",
             txs,
             marketContext: new ConsolidationMarketContext(
@@ -65,7 +65,7 @@ public sealed class PortfolioProfitabilityEngineTests
                 5, 1210.00, 6050.00, 0, "Confirmado", "")
         };
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time,
             "uid-1",
             txs,
             marketContext: new ConsolidationMarketContext(
@@ -98,7 +98,7 @@ public sealed class PortfolioProfitabilityEngineTests
                 100, 30.0, 33.0, 1.0, 3300.0, 3000.0)
         };
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time,
             "uid-1",
             txs,
             existing,
@@ -113,7 +113,7 @@ public sealed class PortfolioProfitabilityEngineTests
         Assert.Equal(20.0, itub.ProfitabilityPct!.Value, precision: 2);
 
         // Consolidated summary exposes classSummaries and monthlyProfitability vs CDI
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time,
             txs,
             consolidated,
             asOfDate: new DateOnly(2026, 1, 10),
@@ -167,7 +167,7 @@ public sealed class PortfolioProfitabilityEngineTests
                 ["HGRU11"] = monthlyCloses
             });
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, existing, ctx);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, existing, ctx);
         var hgru = Assert.Single(consolidated);
 
         Assert.Equal("twr_monthly", hgru.ProfitabilityMethod);
@@ -214,7 +214,7 @@ public sealed class PortfolioProfitabilityEngineTests
             },
             MonthlyUsdBrl: monthlyFx);
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, existing, ctx);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, existing, ctx);
         var goog = Assert.Single(consolidated);
 
         Assert.Equal("twr_monthly", goog.ProfitabilityMethod);
@@ -234,8 +234,8 @@ public sealed class PortfolioProfitabilityEngineTests
                 10000, 1, 10000, 0, "Confirmado", "120% CDI", YieldCurve: new YieldCurveConfig("pct_cdi", 120, "CDI"))
         };
         var ctx = new ConsolidationMarketContext(CdiAnnualPct: 13.0, AsOfDate: new DateOnly(2026, 1, 15));
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, consolidated, asOfDate: new DateOnly(2026, 1, 15), marketContext: ctx);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, marketContext: ctx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, txs, consolidated, asOfDate: new DateOnly(2026, 1, 15), marketContext: ctx);
 
         var rfClass = Assert.Single(summary.ClassSummaries!);
         Assert.Equal("Renda Fixa", rfClass.AssetClass);
@@ -295,8 +295,8 @@ public sealed class PortfolioProfitabilityEngineTests
             AsOfDate: new DateOnly(2022, 4, 30),
             MonthlyClosesByTicker: closes);
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, consolidated, asOfDate: new DateOnly(2022, 4, 30), marketContext: ctx);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, marketContext: ctx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, txs, consolidated, asOfDate: new DateOnly(2022, 4, 30), marketContext: ctx);
 
         var acoesClass = Assert.Single(summary.ClassSummaries!);
         Assert.True(acoesClass.ProfitabilityPct > 80.0, $"Expected class TWR ~100% (preserving closed OLD1 gain), got {acoesClass.ProfitabilityPct}");
@@ -322,8 +322,8 @@ public sealed class PortfolioProfitabilityEngineTests
             CorporateDividendsByTicker: divs,
             MonthlyUsdBrl: fx);
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(txs, consolidated, asOfDate: new DateOnly(2025, 7, 1), marketContext: ctx);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, marketContext: ctx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, txs, consolidated, asOfDate: new DateOnly(2025, 7, 1), marketContext: ctx);
 
         Assert.NotNull(summary.DividendsSummary);
         // PETR4 (2025 JCP 15% IR): 100 * 1.0 * 0.85 = 85.00 BRL
@@ -365,9 +365,9 @@ public sealed class PortfolioProfitabilityEngineTests
             },
             MonthlyClosesByTicker: closes);
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, marketContext: ctx);
         var visc = Assert.Single(consolidated);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time,
             txs, consolidated, asOfDate: new DateOnly(2026, 6, 30), marketContext: ctx);
 
         Assert.Equal(302.40, visc.TotalDividendsBrl!.Value, precision: 2);
@@ -383,8 +383,8 @@ public sealed class PortfolioProfitabilityEngineTests
                 ["VISC11"] = [duplicateDivs[0]]
             }
         };
-        var singleConsolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: singleCtx);
-        var singleSummary = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+        var singleConsolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, marketContext: singleCtx);
+        var singleSummary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time,
             txs, singleConsolidated, asOfDate: new DateOnly(2026, 6, 30), marketContext: singleCtx);
         Assert.Equal(singleConsolidated[0].ProfitabilityPct, visc.ProfitabilityPct);
         Assert.Equal(
@@ -410,8 +410,8 @@ public sealed class PortfolioProfitabilityEngineTests
             AsOfDate: new DateOnly(2026, 12, 21),
             CorporateDividendsByTicker: divs);
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions("uid-1", txs, marketContext: ctx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, marketContext: ctx);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time,
             txs, consolidated, asOfDate: new DateOnly(2026, 12, 21), marketContext: ctx);
 
         var entry = Assert.Single(summary.DividendsSummary!.Entries);

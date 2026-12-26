@@ -42,6 +42,29 @@ public sealed class PortfolioUseCasesTests
         Assert.Empty(repo.Transactions);
     }
 
+    private sealed class MidnightClock : TimeProvider
+    {
+        public int Reads { get; private set; }
+        public override DateTimeOffset GetUtcNow() =>
+            new DateTimeOffset(2026, 2, 1, 2, 59, 59, TimeSpan.Zero).AddSeconds(Reads++);
+    }
+
+    [Fact]
+    public async Task ImportUsesOneInstantAcrossSaoPauloMidnight()
+    {
+        var clock = new MidnightClock();
+        var repo = new FakePortfolioRepository();
+        var import = new ImportPortfolioUseCase(repo, repo, repo, clock: clock);
+        var request = new ImportPortfolioRequest(
+            [new AddTransactionRequest("2026-01-10", "Negociação", "Compra", "PETR4", "Ações BR", 10, 38, 380)]);
+        var (ok, error, _) = await import.ExecuteAsync("uid-1", request, default);
+        Assert.True(ok, error);
+        Assert.Equal(1, clock.Reads);
+        Assert.Equal("2026-02-01T02:59:59.0000000+00:00", repo.Summary!.UpdatedAt);
+        Assert.Equal(repo.Summary.UpdatedAt, Assert.Single(repo.Assets).UpdatedAt);
+        Assert.Equal("2026-01-31", repo.Summary.Returns!.Through);
+    }
+
     [Fact]
     public async Task ImportPortfolio_SkipsDuplicatesAndConsolidatesAssets()
     {

@@ -24,6 +24,12 @@ public sealed record CorroboratedMonth(string Symbol,string Isin,string Month,Mo
 public sealed record BankMark(string Owner,string Symbol,DateOnly Day,double Gross,double Net,string Digest,
     FixedIncomeStatement? Statement = null);
 
+/// One instant for a whole operation. Explicit market cutoffs take precedence.
+public readonly record struct ConsolidationTime(DateTimeOffset Instant, DateOnly BusinessDate)
+{
+    public string Timestamp => Instant.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+}
+
 public sealed record ConsolidationMarketContext(
     double CdiAnnualPct = FixedIncomeYieldEngine.DefaultCdiAnnualPct,
     double IpcaAnnualPct = FixedIncomeYieldEngine.DefaultIpcaAnnualPct,
@@ -147,6 +153,7 @@ public static partial class PortfolioConsolidationEngine
     };
 
     public static List<PortfolioAsset> ConsolidatePositions(
+        ConsolidationTime time,
         string ownerId,
         IEnumerable<PortfolioTransaction> transactions,
         IReadOnlyDictionary<string, PortfolioAsset>? existingAssets = null,
@@ -320,14 +327,14 @@ public static partial class PortfolioConsolidationEngine
             }
         }
 
-        var asOfDate = marketContext?.AsOfDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow,"America/Sao_Paulo"));
+        var asOfDate = marketContext?.AsOfDate ?? time.BusinessDate;
         var cdiPct = marketContext?.CdiAnnualPct ?? FixedIncomeYieldEngine.DefaultCdiAnnualPct;
         var ipcaPct = marketContext?.IpcaAnnualPct ?? FixedIncomeYieldEngine.DefaultIpcaAnnualPct;
         var historicalCdi = marketContext?.HistoricalDailyCdiPct;
         var historicalIpca = marketContext?.HistoricalMonthlyIpcaPct;
         var treasuryPrices = marketContext?.TreasuryUnitPrices;
 
-        var now = DateTimeOffset.UtcNow.ToString("O");
+        var now = time.Timestamp;
         var result = new List<PortfolioAsset>();
         foreach (var acc in accumulators.Values)
         {
@@ -560,12 +567,13 @@ public static partial class PortfolioConsolidationEngine
     }
 
     public static PortfolioConsolidatedSummary BuildConsolidatedSummary(
+        ConsolidationTime time,
         IEnumerable<PortfolioTransaction> transactions,
         IReadOnlyList<PortfolioAsset> consolidatedAssets,
         DateOnly? asOfDate = null,
         ConsolidationMarketContext? marketContext = null, ReturnReport? previous = null)
     {
-        var now = DateTimeOffset.UtcNow.ToString("O");
+        var now = time.Timestamp;
         var totalBalance = Math.Round(consolidatedAssets.Sum(a => a.BalanceBrl), 2);
         var totalInvested = Math.Round(consolidatedAssets.Sum(a => a.InvestedBrl), 2);
         var comparable=consolidatedAssets.Where(a=>a.Pricing is not {Reason:not null}).ToList();
@@ -573,7 +581,7 @@ public static partial class PortfolioConsolidationEngine
         var comparableCost=comparable.Sum(a=>a.InvestedBrl);
         var totalProfit = Math.Round(comparable.Sum(a=>a.BalanceBrl-a.InvestedBrl), 2);
         var totalProfitPct = comparableCost > 0 ? Math.Round((totalProfit / comparableCost) * 100.0, 2) : 0.0;
-        var effectiveAsOf = asOfDate ?? marketContext?.AsOfDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow,"America/Sao_Paulo"));
+        var effectiveAsOf = asOfDate ?? marketContext?.AsOfDate ?? time.BusinessDate;
         var txList = ConversionLedger.Resolve(transactions);
         var classTwrOverrides = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var fiAssets = consolidatedAssets

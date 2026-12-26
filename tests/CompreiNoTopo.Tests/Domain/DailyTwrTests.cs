@@ -22,16 +22,16 @@ public class DailyTwrTests
     [Fact]
     public void OpenMonthUsesOverviewTotalsWithoutChangingPerformanceOrClosedMonths()
     {
-        var position = PortfolioConsolidationEngine.ConsolidatePositions("owner",[Buy]).Single()
+        var position = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "owner",[Buy]).Single()
             with { BalanceBrl=81.25, InvestedBrl=95, Pricing=new("market","2024-02-01",81.25,95,null,0,null,[]) };
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[position],End,Market);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [Buy],[position],End,Market);
         Assert.Equal(new[] {120d,81.25},summary.MonthlyHistory.Select(p=>p.WealthBrl));
         Assert.Equal(summary.TotalInvestedBrl,summary.MonthlyHistory[^1].InvestedBrl);
         Assert.Equal(81.25m,summary.Returns!.DailyTwr!.Months[^1].ClosingBalanceBrl);
         Assert.Equal(90m,summary.Returns.DailyTwr.Months[^1].PerformanceBalanceBrl);
         Assert.Equal(-8.75m,summary.Returns.DailyTwr.ClosingAdjustmentsBrl!["A"]);
         Assert.Equal(-25m,summary.Returns.DailyTwr.Months[^1].ReturnPct);
-        var closed = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[position],End.AddDays(-1),Market);
+        var closed = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [Buy],[position],End.AddDays(-1),Market);
         Assert.Equal(120,closed.MonthlyHistory.Single().WealthBrl);
     }
 
@@ -42,7 +42,7 @@ public class DailyTwrTests
             DailyBrlPrices=Market.DailyBrlPrices!.Where(p=>p.Key.Day<End).ToDictionary(),
             HistoricalDailyCdiPct=new Dictionary<DateOnly,double>{{End,0.05}}
         };
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],End,original);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [Buy],[],End,original);
         var report = summary.Returns!;
         var daily = report.DailyTwr!;
         var legacy = daily with { Months=daily.Months.Select(m=>m with {ClosingBalanceBrl=null}).ToList() };
@@ -61,7 +61,7 @@ public class DailyTwrTests
     [Fact]
     public void LegacyChartPreservesObservedCloseAndStopsAtFirstMismatch()
     {
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],End,Market);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [Buy],[],End,Market);
         var report = summary.Returns!;
         var replay = report.DailyTwr!;
         var legacy = replay with { Months=replay.Months.Select(m=>m with {ClosingBalanceBrl=null}).ToList() };
@@ -78,7 +78,7 @@ public class DailyTwrTests
         var end = new DateOnly(2024,3,1);
         var market = Market with { HistoricalMonthlyIpcaPct = new Dictionary<(int,int),double>
             { [(2024,1)] = 1, [(2024,2)] = -0.4, [(2024,3)] = 2 } };
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],end,market);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [Buy],[],end,market);
         var report = summary.Returns!;
         var months = report.DailyTwr!.Months;
         Assert.Null(months[0].IpcaPct);
@@ -104,7 +104,7 @@ public class DailyTwrTests
         var months = report.DailyTwr!.Months;
         Assert.Equal(120m,months[0].ClosingBalanceBrl);
         Assert.Equal(90m,months[1].ClosingBalanceBrl);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([Buy],[],End,Market);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [Buy],[],End,Market);
         Assert.Equal(new[] {120d,90d},summary.MonthlyHistory.Select(p=>p.WealthBrl));
         Assert.Equal(20m,months[0].ReturnPct!.Value,8);
         Assert.Equal(310m,months[0].DietzPct!.Value,8);

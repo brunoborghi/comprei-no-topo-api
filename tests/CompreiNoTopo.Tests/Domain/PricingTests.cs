@@ -19,7 +19,7 @@ public class PricingTests
     static readonly ConsolidationMarketContext Market = new(AsOfDate: new(2025, 5, 2),
         HistoricalDailyCdiPct: new Dictionary<DateOnly, double> { { new(2025, 4, 30), 0.1 }, { new(2025, 5, 2), 0.1 } });
     static PortfolioAsset Price(PortfolioTransaction tx, PortfolioAsset? old = null, ConsolidationMarketContext? ctx = null) =>
-        Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions("u", [tx], old == null ? null :
+        Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "u", [tx], old == null ? null :
             new Dictionary<string, PortfolioAsset> { { tx.Ticker!, old } }, ctx ?? Market));
 
     [Fact]
@@ -45,11 +45,11 @@ public class PricingTests
         Assert.Equal("missing_rate", Price(tx, ctx: Market with { HistoricalDailyCdiPct = null }).Pricing!.Reason);
         var pension = Buy("PREV", "Previdência / Outros");
         var second = pension with { Id = "2", Date = "2025-04-30", TotalBrl = 500, Quantity = 5 };
-        var result = PortfolioConsolidationEngine.ConsolidatePositions("u", [pension, second], marketContext: Market);
+        var result = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "u", [pension, second], marketContext: Market);
         Assert.Equal(1502.50, Assert.Single(result).BalanceBrl, 2);
         var fixedTx = tx with { YieldCurve = new("prefixado", 0) };
         var sale = fixedTx with { Id = "3", Date = "2025-04-30", Type = "Venda", TotalBrl = 200, Quantity = 2 };
-        Assert.Equal(800, Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions("u", [fixedTx, sale], marketContext: Market)).BalanceBrl, 2);
+        Assert.Equal(800, Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "u", [fixedTx, sale], marketContext: Market)).BalanceBrl, 2);
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public class PricingTests
     {
         var first = Buy("RDB") with { CustomProductId = "A" };
         var other = first with { Id = "second", CustomProductId = "B" };
-        var result = PortfolioConsolidationEngine.ConsolidatePositions("u", [first, other], marketContext: Market);
+        var result = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "u", [first, other], marketContext: Market);
         Assert.Equal("contract_conflict", Assert.Single(result).Pricing!.Reason);
         var original = Price(first);
         var expired = Price(first, original with { Pricing = original.Pricing! with { Maturity = "2025-05-02" } });

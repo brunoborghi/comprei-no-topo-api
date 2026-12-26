@@ -229,7 +229,7 @@ public sealed partial class PortfolioReadWorkload
             Assert.Equal(n,snapshot.Transactions.Count);
             Assert.Equal(n*10d,snapshot.ConsolidatedSummary?.TotalInvestedBrl ?? 0);
             int legacy = meter.Documents-initial;
-            var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions,snapshot.Assets,close);
+            var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, snapshot.Transactions,snapshot.Assets,close);
             await repo.CommitAsync(snapshot,[],null,snapshot.Assets,summary,ct);
             var docs = owner.Collection("consolidated");
             var state = await docs.Document("revision").GetSnapshotAsync(ct);

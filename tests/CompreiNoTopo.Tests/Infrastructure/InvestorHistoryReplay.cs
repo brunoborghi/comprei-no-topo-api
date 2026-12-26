@@ -257,8 +257,8 @@ public partial class InvestorHistoryReplay
         {
             var mem = GC.GetAllocatedBytesForCurrentThread();
             watch.Restart();
-            assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, basis.Transactions, null, ctx);
-            summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(basis.Transactions, assets, Cut, ctx);
+            assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, uid, basis.Transactions, null, ctx);
+            summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, basis.Transactions, assets, Cut, ctx);
             if (i > 0) { times.Add(watch.Elapsed.TotalMilliseconds); allocations.Add(GC.GetAllocatedBytesForCurrentThread() - mem); }
         }
         if (DividendArchive.Version is {} release)
@@ -343,8 +343,8 @@ public partial class InvestorHistoryReplay
                 estimates.Add(estimate);
                 return t;
             }).ToList();
-            var holdings = PortfolioConsolidationEngine.ConsolidatePositions(uid, scenario, null, ctx);
-            var simulated = PortfolioConsolidationEngine.BuildConsolidatedSummary(scenario, holdings, Cut, ctx).Returns!;
+            var holdings = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, uid, scenario, null, ctx);
+            var simulated = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, scenario, holdings, Cut, ctx).Returns!;
             Assert.Equal(87, estimates.Count);
             Assert.Equal(report.Revision, simulated.Revision);
             var fxRows = report.Instruments.SelectMany(s => s.Points)
@@ -367,7 +367,7 @@ public partial class InvestorHistoryReplay
             }));
         }
         var fullIncome = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(basis.Transactions, assets, Cut, ctx, int.MaxValue);
-        var again = PortfolioConsolidationEngine.BuildConsolidatedSummary(basis.Transactions, assets, Cut, ctx, report);
+        var again = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, basis.Transactions, assets, Cut, ctx, report);
         Assert.Equal(report.Revision, again.Returns!.Revision);
         Assert.True(JsonElement.DeepEquals(scopeJson, JsonSerializer.SerializeToElement(again.Returns.ManagementScope, JsonSerializerOptions.Web)));
         watch.Restart();

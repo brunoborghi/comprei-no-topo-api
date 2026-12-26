@@ -46,8 +46,7 @@ public static class PortfolioRisk
     public static PortfolioSnapshot Attach(PortfolioSnapshot snapshot, RiskInputs? inputs = null, bool enabled = true)
     {
         if (!enabled || snapshot.ConsolidatedSummary?.Returns is not { } report ||
-            snapshot.Coverage is { Status: not "current" } ||
-            Environment.GetEnvironmentVariable("CNT_DISABLE_RISK") == "1") return snapshot with { Risk = null };
+            snapshot.Coverage is { Status: not "current" }) return snapshot with { Risk = null };
         inputs ??= new(null, null);
         var rates = snapshot.Assets.Where(a => a.AssetClass is "Renda Fixa" or "Tesouro")
             .Where(a => a.BalanceBrl > 0 && double.IsFinite(a.BalanceBrl))

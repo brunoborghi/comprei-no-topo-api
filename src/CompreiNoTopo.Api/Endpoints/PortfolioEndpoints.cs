@@ -11,20 +11,6 @@ namespace CompreiNoTopo.Api.Endpoints;
 
 public static partial class PortfolioEndpoints
 {
-    private static readonly Lazy<CompreiNoTopo.Domain.Services.RiskInputs?> RiskInputs = new(() =>
-    {
-        var json = Environment.GetEnvironmentVariable("CNT_RISK_INPUTS");
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        try
-        {
-            return System.Text.Json.JsonSerializer.Deserialize<CompreiNoTopo.Domain.Services.RiskInputs>(json, System.Text.Json.JsonSerializerOptions.Web);
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            Console.Error.WriteLine("CNT_RISK_INPUTS inválido. Referências de risco desativadas.");
-            return null;
-        }
-    });
     public static void MapPortfolioEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/v1/portfolio")
@@ -73,7 +59,7 @@ public static partial class PortfolioEndpoints
             })).Produces<PortfolioPositionPage>().Produces(400).Produces(409).Produces(503);
 
         group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, BenchmarkHistory history,
-            ProjectIncomeEvidence evidence, bool? includeIncomeEvidence, string? returnsRevision, bool? useProjection, CancellationToken ct) =>
+            ProjectIncomeEvidence evidence, PortfolioReportOptions reports, bool? includeIncomeEvidence, string? returnsRevision, bool? useProjection, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
@@ -89,9 +75,10 @@ public static partial class PortfolioEndpoints
                             snapshot.ConsolidatedSummary with { PriorReturns = snapshot.ConsolidatedSummary.Returns }, prior)
                     };
                 }
-                var inputs = snapshot.ConsolidatedSummary?.Returns == null || Environment.GetEnvironmentVariable("CNT_DISABLE_RISK") == "1"
-                    ? RiskInputs.Value : await history.ForRiskAsync(RiskInputs.Value, ct);
-                var book = ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot, inputs)));
+                var inputs = snapshot.ConsolidatedSummary?.Returns == null || !reports.RiskEnabled
+                    ? null : await history.ForRiskAsync(reports.Inputs, ct);
+                var withRisk = PortfolioRisk.Attach(snapshot, inputs, reports.RiskEnabled);
+                var book = ManagementComparison.Attach(FireReference.Attach(withRisk, reports.FireEnabled));
                 if (includeIncomeEvidence != true) return Results.Ok(book);
                 var projection = await evidence.OptionalAsync(book, ct);
                 return Results.Ok(PortfolioReadResponse.From(book, projection));

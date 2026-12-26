@@ -19,7 +19,7 @@ public class ManagementScopeTests
             MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>> { ["ABC3"] = prices },
             CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>> { ["ABC3"] = [] },
             RawCloseBasis: true);
-        return PortfolioConsolidationEngine.BuildConsolidatedSummary(rows, [], marketContext: market, previous: previous).Returns!;
+        return PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, rows, [], marketContext: market, previous: previous).Returns!;
     }
 
     [Fact]

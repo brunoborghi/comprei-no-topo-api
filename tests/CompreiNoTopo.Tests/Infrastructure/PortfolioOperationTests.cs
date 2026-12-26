@@ -88,7 +88,7 @@ public partial class PortfolioOperationTests
     {
         var repo=new PortfolioUseCasesTests.FakePortfolioRepository();
         var basis=await repo.ReadCompleteAsync("test",default);
-        var summary=CompreiNoTopo.Domain.Services.PortfolioConsolidationEngine.BuildConsolidatedSummary([],[]);
+        var summary=CompreiNoTopo.Domain.Services.PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [],[]);
         var prior=summary.Returns! with {Revision="prior"};
         await repo.CommitAsync(basis,[],null,[],summary with {PriorReturns=prior},default);
         var revision=repo.Revision;
