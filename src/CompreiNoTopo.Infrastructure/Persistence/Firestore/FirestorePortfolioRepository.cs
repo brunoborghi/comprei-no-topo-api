@@ -10,22 +10,27 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
     IOperationReceipts, IImportProgress, IPortfolioRecovery, IClassTargets, ITaxInputsStore, IPortfolioMaintenance
 {
     private readonly Func<FirestoreDb> database;
+    private readonly bool reuseCommandReads;
     public FirestorePortfolioRepository(FirestoreDbFactory factory, Microsoft.Extensions.Configuration.IConfiguration config)
     {
         resetDays = () => config["Portfolio:ResetEnabled"] == "true" &&
             int.TryParse(config["Portfolio:ApprovedRetentionDays"], out var days) ? days : 0;
         useOpeningCache = bool.TryParse(config["Portfolio:RequireVersionedCommands"], out var strict) && strict &&
             !string.Equals(config["Portfolio:DisableOpeningCache"], "true", StringComparison.OrdinalIgnoreCase);
+        reuseCommandReads = useOpeningCache &&
+            !string.Equals(config["Portfolio:DisableCommandCache"], "true", StringComparison.OrdinalIgnoreCase);
         useLedgerPaging = strict &&
             !string.Equals(config["Portfolio:DisableLedgerPagination"], "true", StringComparison.OrdinalIgnoreCase);
         database = factory.GetRequiredDb;
         IsConfigured = factory.IsConfigured;
     }
 
-    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null, bool ledgerPaging = true)
+    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null, bool ledgerPaging = true,
+        bool reuseCommandReads = false)
     {
         resetDays = retention ?? (() => 0);
         useLedgerPaging = ledgerPaging;
+        this.reuseCommandReads = reuseCommandReads;
         database = () => emulator;
         IsConfigured = true;
     }

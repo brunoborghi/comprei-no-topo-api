@@ -36,10 +36,12 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
         public DocumentSnapshot[]? Find(DocumentSnapshot state, PortfolioSummaryView view) =>
             entries.Get(Key(state)) is Verified saved && saved.View == view ? saved.Rows : null;
 
-        public void Remember(Book book, PortfolioSummaryView view)
+        public void Remember(Book book, PortfolioSummaryView view) =>
+            Remember(book.State, book.Groups["transactions"], view);
+
+        public void Remember(DocumentSnapshot state, IReadOnlyList<DocumentSnapshot> docs, PortfolioSummaryView view)
         {
-            var docs = book.Groups["transactions"];
-            if (docs.Count is 0 or > 20000 || Suspended(book.State) || Find(book.State, view) != null) return;
+            if (docs.Count is 0 or > 20000 || Suspended(state) || Find(state, view) != null) return;
             long weight = 0;
             try
             {
@@ -52,8 +54,8 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
             catch (PortfolioConflictException) { return; }
             lock (gate)
             {
-                if (Suspended(book.State)) return;
-                entries.Set(Key(book.State), new Verified(view, docs.ToArray()), new MemoryCacheEntryOptions()
+                if (Suspended(state)) return;
+                entries.Set(Key(state), new Verified(view, docs.ToArray()), new MemoryCacheEntryOptions()
                     .SetSize(weight).SetAbsoluteExpiration(TimeSpan.FromMinutes(5)));
             }
         }

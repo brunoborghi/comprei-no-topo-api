@@ -213,6 +213,9 @@ public sealed class PortfolioUseCasesTests
 
         public int SnapshotCalls { get; private set; }
 
+        public Task<PortfolioSnapshot> ReadRecalculationBasisAsync(string uid, string? deleteId, CancellationToken ct) =>
+            ReadCompleteAsync(uid, ct);
+
         public Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct)
         {
             SnapshotCalls++;

@@ -14,7 +14,7 @@ using Xunit;
 namespace CompreiNoTopo.Tests.Infrastructure;
 
 // Mede mensagens efetivas do SDK no emulador. Não infere faturamento por consulta.
-public sealed class PortfolioReadWorkload
+public sealed partial class PortfolioReadWorkload
 {
     private sealed class Tap<T>(IAsyncStreamReader<T> source, Action<T> count) : IAsyncStreamReader<T>
     {
@@ -31,6 +31,8 @@ public sealed class PortfolioReadWorkload
     {
         public int Documents, Missing, Queries, Writes;
         public long Bytes, IndexBytes;
+        private readonly Dictionary<Google.Protobuf.ByteString, int> rowsByTransaction = [];
+        public int CommittedRows;
         public readonly List<object> DateQueries = [];
         public readonly Dictionary<string,int> Collections = [];
         private void Observe(object? response)
@@ -69,7 +71,13 @@ public sealed class PortfolioReadWorkload
                 }
             }
             var call = continuation(request, context);
-            return new(new Tap<TResponse>(call.ResponseStream, x => Observe(x)), call.ResponseHeadersAsync,
+            return new(new Tap<TResponse>(call.ResponseStream, x =>
+            {
+                Observe(x);
+                if (request is RunQueryRequest query && !query.Transaction.IsEmpty &&
+                    x is RunQueryResponse { Document: { } row } && row.Name.Split('/')[^2] == "transactions")
+                    rowsByTransaction[query.Transaction] = rowsByTransaction.GetValueOrDefault(query.Transaction) + 1;
+            }), call.ResponseHeadersAsync,
                 call.GetStatus, call.GetTrailers, call.Dispose);
         }
         public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest,TResponse>(TRequest request,
@@ -77,6 +85,8 @@ public sealed class PortfolioReadWorkload
         {
             if (request is CommitRequest commit)
             {
+                if (commit.Writes.Count > 0 && !commit.Transaction.IsEmpty)
+                    CommittedRows += rowsByTransaction.GetValueOrDefault(commit.Transaction);
                 Writes += commit.Writes.Count;
                 foreach (var write in commit.Writes)
                     if (write.Update?.Fields.TryGetValue("ledgerDaysV1", out var value) == true)
@@ -104,6 +114,10 @@ public sealed class PortfolioReadWorkload
     [IntegrationFact("E01_REPORT", null)]
     public Task PagedLedger() => MeasurePortfolio(combine: true, projected: true, paged: true);
 
+    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [IntegrationFact("E01_REPORT", null)]
+    public Task VerifiedCommands() => MeasurePortfolio(combine: true, projected: true, paged: true, commands: true);
+
     private sealed class FixtureClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => new(2026,12,26,12,0,0,TimeSpan.Zero);
@@ -115,7 +129,7 @@ public sealed class PortfolioReadWorkload
             CancellationToken ct) => throw new InvalidOperationException("Movimentos não consultam o mercado.");
     }
 
-    private static async Task MeasurePortfolio(bool combine, bool projected = false, bool paged = false)
+    private static async Task MeasurePortfolio(bool combine, bool projected = false, bool paged = false, bool commands = false)
     {
         const string host = "127.0.0.1:18581";
         Assert.Equal(host, Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
@@ -127,7 +141,8 @@ public sealed class PortfolioReadWorkload
         var db = FirestoreDb.Create("demo-e01-" + Guid.NewGuid().ToString("N")[..10], client);
         var user = db.Collection("users").Document("synthetic");
         var uid = user.Id;
-        var repo = new FirestorePortfolioRepository(db, ledgerPaging: paged);
+        var repo = new FirestorePortfolioRepository(db, ledgerPaging: paged, reuseCommandReads: commands);
+        var verifiedRows = new List<int>();
         var ledger = new QueryLedgerHandler(new LedgerReader(repo, repo), new NoMarket(), new FixtureClock());
         var ledgerSizes = new List<object>();
         var get = new GetPortfolioUseCase(repo, overview: repo);
@@ -157,8 +172,15 @@ public sealed class PortfolioReadWorkload
         async Task Measure(string action, Func<Task> execute)
         {
             var (docs, missing, pages, bytes, writes) = (meter.Documents,meter.Missing,meter.Queries,meter.Bytes,meter.Writes);
+            var audited = meter.CommittedRows;
             var start = Stopwatch.GetTimestamp();
             await execute();
+            if (commands && action is "reconcile" or "delete")
+            {
+                // A fast result cannot compensate for missing the in-transaction audit.
+                verifiedRows.Add(meter.CommittedRows - audited);
+                Assert.Equal(1725 - (verifiedRows.Count - 1) / 2, verifiedRows[^1]);
+            }
             samples.Add(new(action,meter.Documents-docs,meter.Missing-missing,meter.Queries-pages,
                 meter.Bytes-bytes,meter.Writes-writes,Stopwatch.GetElapsedTime(start).TotalMilliseconds));
         }
@@ -366,11 +388,11 @@ public sealed class PortfolioReadWorkload
         });
         var ledgerMetrics = new { path = paged ? "page" : "full.unavailable", indexBytes, pageQueries, ledgerSizes,
             boundaryQueries = meter.DateQueries.Skip(pageQueries.Length).ToArray() };
-        var report = new { ledgerMetrics, scenario=paged ? "portfolio-e06-ledger" : projected ? "portfolio-e06-opening" : combine ? "portfolio-e06-inclusion" : "portfolio-v1", close, sizes, pure, replicas, documents=samples.Sum(s=>s.Reads),
+        var report = new { ledgerMetrics, verifiedRows, scenario=commands ? "portfolio-e06-commands" : paged ? "portfolio-e06-ledger" : projected ? "portfolio-e06-opening" : combine ? "portfolio-e06-inclusion" : "portfolio-v1", close, sizes, pure, replicas, documents=samples.Sum(s=>s.Reads),
             collections, grouped, samples };
         var path = Environment.GetEnvironmentVariable("E01_REPORT")!;
         if (combine) path = Path.Combine(Path.GetDirectoryName(path)!,
-            paged ? "workload-ledger.json" : projected ? "workload-opening.json" : "workload-inclusion.json");
+            commands ? "workload-commands.json" : paged ? "workload-ledger.json" : projected ? "workload-opening.json" : "workload-inclusion.json");
         await File.WriteAllTextAsync(path,
             JsonSerializer.Serialize(report,new JsonSerializerOptions { WriteIndented=true }),ct);
 

@@ -44,6 +44,10 @@ public interface IPortfolioReader
 {
     bool IsConfigured { get; }
     Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct);
+
+    // A calculation may start from a verified snapshot. Only the committer can
+    // authorize publication, after re-reading the full book and matching its token.
+    Task<PortfolioSnapshot> ReadRecalculationBasisAsync(string uid, string? deleteId, CancellationToken ct);
 }
 
 public interface ITaxInputsStore
