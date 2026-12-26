@@ -6,7 +6,8 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed partial class FirestorePortfolioRepository : IPortfolioRepository
+public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPortfolioCommitter, IPortfolioProjection,
+    IOperationReceipts, IImportProgress, IPortfolioRecovery, IClassTargets, ITaxInputsStore, IPortfolioMaintenance
 {
     private readonly Func<FirestoreDb> database;
     public FirestorePortfolioRepository(FirestoreDbFactory factory, Microsoft.Extensions.Configuration.IConfiguration config)
@@ -36,8 +37,12 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioRepository
         return db.RunTransactionAsync(async tx =>
         {
             var doc = await tx.GetSnapshotAsync(profile, ct);
-            if (!doc.Exists || (doc.TryGetValue<string>("ownerId", out var owner) && owner != uid)) throw new PortfolioConflictException("Perfil indisponível. Recarregue a conta.");
-            var revision = doc.TryGetValue<long>("targetRevision", out var v) ? v : 0;
+            var state = await tx.GetSnapshotAsync(profile.Collection("consolidated").Document("revision"), ct);
+            if ((doc.Exists && doc.TryGetValue<string>("ownerId", out var owner) && owner != uid) ||
+                state.Exists && (state.ContainsField("transfer") ||
+                    !state.TryGetValue<string>("ownerId", out var portfolioOwner) || portfolioOwner != uid))
+                throw new PortfolioConflictException("Perfil indisponível. Recarregue a conta.");
+            var revision = doc.Exists && doc.TryGetValue<long>("targetRevision", out var v) ? v : 0;
             if (expected != revision)
             {
                 var current = new Dictionary<string, double>();
@@ -537,7 +542,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioRepository
             Notes: GetNullableString(data, "notes"));
     }
 
-    private static PriceAlert? MapPriceAlert(DocumentSnapshot doc, string uid)
+    internal static PriceAlert? MapPriceAlert(DocumentSnapshot doc, string uid)
     {
         var data = doc.ToDictionary();
         var ticker = GetString(data, "ticker");

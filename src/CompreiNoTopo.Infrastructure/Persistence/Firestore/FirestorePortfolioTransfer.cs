@@ -1,4 +1,5 @@
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.Abstractions;
 using Google.Cloud.Firestore;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -75,7 +76,7 @@ public sealed partial class FirestorePortfolioRepository
     // Keep the old revision fenced until all regular documents match the verified backup.
     // Projections must share the final revision's commit timestamp.
     private async Task<ResetStatus> FinishTransfer(DocumentReference user, ResetStatus saved,
-        VerifiedCopy copy, bool restore, CancellationToken ct, int budget = int.MaxValue)
+        VerifiedCopy copy, bool restore, CancellationToken ct, int budget = int.MaxValue, JobLease? lease = null)
     {
         var phase = restore ? "restoring" : "clearing";
         var done = restore ? "restored" : "cleared";
@@ -113,6 +114,7 @@ public sealed partial class FirestorePortfolioRepository
                     var batch = normal.GetRange(offsets[cursor], chunks[cursor]);
                     var refs = batch.Select(r => user.Collection(r.Group).Document(r.Id)).ToList();
                     var docs = await tx.GetAllSnapshotsAsync(refs, ct);
+                    if (lease != null) await JobReservations.CheckAsync(tx, user.Database, lease, ct);
                     for (int i = 0; i < batch.Count; i++)
                     {
                         Check(docs[i].Reference.Equals(refs[i]));
@@ -142,6 +144,7 @@ public sealed partial class FirestorePortfolioRepository
                     Digest(EncodeRow(pair.First)) == Digest(EncodeRow(pair.Second))));
                 MeasureTransfer?.Invoke("compare", System.Diagnostics.Stopwatch.GetElapsedTime(started));
                 var next = checked(revision + 1);
+                if (lease != null) await JobReservations.CheckAsync(tx, user.Database, lease, ct);
                 foreach (var row in projection)
                 {
                     var target = user.Collection(row.Group).Document(row.Id);

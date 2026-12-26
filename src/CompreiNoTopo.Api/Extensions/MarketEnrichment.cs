@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CompreiNoTopo.Application.Abstractions;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -12,7 +13,8 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     private sealed record Pages(MarketReading[] Readings, string[] Unavailable, DateTimeOffset RetryAt);
     private readonly SemaphoreSlim[] locks = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1)).ToArray();
 
-    public async Task<ConsolidatedMarket?> Find(string ticker, string? category, CancellationToken ct)
+    public async Task<ConsolidatedMarket?> Find(string ticker, string? category, CancellationToken ct,
+        JobPublication? publication = null)
     {
         if (!Regex.IsMatch(ticker, @"^[A-Z0-9]{4}[0-9]{1,2}$") ||
             category is not (null or "FIIs" or "Ações BR") || !config.GetValue("Fundamentals:Enabled", true) ||
@@ -38,7 +40,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
         await gate.WaitAsync(ct);
         try
         {
-            var pages = await Load(key, ticker, fund, ct);
+            var pages = await Load(key, ticker, fund, ct, publication);
             var readings = new List<MarketReading>();
             if (baseline is { } b) readings.Add(new("fundamentus", b.CollectedAt, b.Data));
             readings.AddRange(pages.Readings);
@@ -55,11 +57,11 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
         finally { gate.Release(); }
     }
 
-    private async Task<Pages> Load(string key, string ticker, bool fund, CancellationToken ct)
+    private async Task<Pages> Load(string key, string ticker, bool fund, CancellationToken ct, JobPublication? publication)
     {
         var now = DateTimeOffset.UtcNow;
         var sources = new[] { "investidor10", "statusinvest" };
-        if (cache.TryGetValue<Pages>(key, out var cached) && cached != null) return cached;
+        if (publication == null && cache.TryGetValue<Pages>(key, out var cached) && cached != null) return cached;
         var pages = new Pages([], sources, now.AddMinutes(10));
         try
         {
@@ -68,7 +70,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             if (saved.Exists && saved.TryGetValue<string>("json", out var json))
                 pages = JsonSerializer.Deserialize<Pages>(json) ?? throw new InvalidDataException();
             bool Legacy(MarketReading row) => row.Source == "investidor10" && row.Cash == null;
-            if (!saved.Exists || pages.RetryAt <= now || pages.Readings.Any(Legacy))
+            if (publication is { Completed: false } && (!saved.Exists || pages.RetryAt <= now || pages.Readings.Any(Legacy)))
             {
                 async Task<MarketReading?> Fetch(string source)
                 {
@@ -101,16 +103,16 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
                 pages = new(rows, missing, retry);
                 var values = new Dictionary<string, object> { ["ticker"] = ticker, ["json"] = JsonSerializer.Serialize(pages),
                     ["updatedAt"] = now.UtcDateTime, ["assetClass"] = fund ? "FIIs" : "Ações BR" };
-                if (saved.Exists)
-                    await doc.UpdateAsync(values, Google.Cloud.Firestore.Precondition.LastUpdated(saved.UpdateTime!.Value), ct);
-                else await doc.CreateAsync(values, ct);
+                await JobDocuments.SaveAsync(saved, values, publication, ct);
             }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not JobUnavailableException)
         {
+            if (publication != null) throw;
             logger.LogWarning(ex, "Market enrichment storage failed for {Ticker}", ticker);
             pages = pages with { RetryAt = now.AddMinutes(10) };
         }
-        return cache.Set(key, pages, pages.RetryAt);
+        if (publication?.Lease.Rehearsal == true) return pages;
+        return cache.Set(key, pages, pages.RetryAt <= now ? now.AddMinutes(5) : pages.RetryAt);
     }
 }

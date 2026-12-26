@@ -70,6 +70,7 @@ POST /api/v1/ai/analyze-import,AllowlistedInvestor,ai:analyze,token
 POST /api/v1/ai/market-briefing,AllowlistedInvestor,ai:analyze,token
 POST /api/v1/oauth/authorize/issue,AllowlistedInvestor,firebase,current
 POST /api/v1/oauth/token,Public,public,token
+POST /api/v1/portfolio/custom-products,AllowlistedInvestor,portfolio:write,token
 POST /api/v1/portfolio/import,AllowlistedInvestor,portfolio:write,token
 POST /api/v1/portfolio/imports/{id},AllowlistedInvestor,portfolio:write,token
 POST /api/v1/portfolio/reconcile,AllowlistedInvestor,portfolio:write,token

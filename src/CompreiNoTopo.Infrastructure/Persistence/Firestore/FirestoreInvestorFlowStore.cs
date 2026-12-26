@@ -1,4 +1,5 @@
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.Abstractions;
 using Google.Cloud.Firestore;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -67,7 +68,7 @@ public sealed class FirestoreInvestorFlowStore(FirestoreDbFactory factory)
     // A bounded, shared document keeps a cold read to one RPC. Concurrent revisions
     // and historical imports merge inside the transaction, never replacing a whole window.
     internal Task<FlowHistory> SaveAsync(string source, List<InvestorFlowPoint> points,
-        DateTimeOffset collected, CancellationToken ct)
+        DateTimeOffset collected, CancellationToken ct, JobPublication? publication = null)
     {
         var doc = History;
         return doc.Database.RunTransactionAsync(async tx =>
@@ -76,6 +77,23 @@ public sealed class FirestoreInvestorFlowStore(FirestoreDbFactory factory)
             if (saved.Sessions.Count == 0 && points.Count == 0) return saved;
             if (DateTimeOffset.TryParse(saved.UpdatedAt, out var stamp) && stamp > collected) return saved;
             var merged = saved.Merge(source, points, collected.ToString("O"));
+            if (publication != null)
+            {
+                if (merged.Retained || points.Count == 0 || !DateOnly.TryParseExact(merged.Latest, "yyyy-MM-dd", out var last) ||
+                    last < DateOnly.FromDateTime(collected.UtcDateTime).AddDays(-7))
+                {
+                    // A cold reader must see the outage. Do not advance the data
+                    // cursor or replace any session until the provider recovers.
+                    var run = await JobReservations.CheckAsync(tx, doc.Database, publication.Lease, ct);
+                    if (run.GetValue<List<string>>("cursor").Contains(publication.Id)) return saved;
+                    if (!publication.Lease.Rehearsal && saved.Sessions.Count > 0 && !saved.Retained)
+                        tx.Update(doc, nameof(FlowHistory.Retained), true);
+                    return new FlowHistory { Sessions = saved.Sessions, MissingSessions = saved.MissingSessions,
+                        UpdatedAt = saved.UpdatedAt, Retained = true };
+                }
+                if (!await JobReservations.StageAsync(tx, doc.Database, publication, ct))
+                    return publication.Lease.Rehearsal ? merged : saved;
+            }
             if (saved.Retained != merged.Retained || !saved.Sessions.SequenceEqual(merged.Sessions))
                 tx.Set(doc, merged);
             return merged;

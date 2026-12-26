@@ -9,12 +9,19 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
-public sealed class GetPortfolioUseCase(IPortfolioRepository repository)
+public interface IPortfolioAlerts
 {
-    public async Task<PortfolioSnapshot> ExecuteAsync(string uid, CancellationToken ct)
+    Task<List<PriceAlert>> ReadAsync(string uid, CancellationToken ct);
+}
+
+public sealed class GetPortfolioUseCase(IPortfolioReader repository, IPortfolioAlerts? alerts = null)
+{
+    public async Task<PortfolioSnapshot> ExecuteAsync(string uid, CancellationToken ct, bool includeAlerts = false)
     {
         var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
         snapshot.RequireCurrent();
+        if (includeAlerts && alerts is not null)
+            snapshot = (snapshot with { PriceAlerts = await alerts.ReadAsync(uid, ct) }).RequireComplete(uid);
         if (snapshot.ConsolidatedSummary is null && snapshot.Transactions.Count > 0)
         {
             if (snapshot.Coverage!.Status == "legacy")
@@ -67,7 +74,7 @@ internal static class ConsolidationContextHelper
 }
 
 public sealed class AddTransactionUseCase(
-    IPortfolioRepository repository,
+    IPortfolioReader reader, IPortfolioCommitter committer, IOperationReceipts receipts,
     ITreasuryPriceProvider? treasuryProvider = null, ILiveQuoteProvider? liveQuoteProvider = null)
 {
     public async Task<(bool Ok, string? Error, AddTransactionResponse? Data)> ExecuteAsync(
@@ -75,7 +82,6 @@ public sealed class AddTransactionUseCase(
         AddTransactionRequest req,
         CancellationToken ct, PortfolioAttempt? attempt = null)
     {
-        if (attempt != null) attempt.Check(await repository.FindOperationAsync(uid, attempt.Id, ct));
         if (string.IsNullOrWhiteSpace(req.Date) || req.Date.Trim().Length != 10)
             return (false, "Data da transação deve estar no formato YYYY-MM-DD.", null);
 
@@ -114,13 +120,11 @@ public sealed class AddTransactionUseCase(
             ExternalId: string.IsNullOrWhiteSpace(req.ExternalId) ? null : req.ExternalId.Trim(),
             EventFactor: req.EventFactor);
 
-        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
-        if (attempt != null)
-        {
-            attempt.Check(await repository.FindOperationAsync(uid, attempt.Id, ct));
-            if (attempt.ExpectedRevision is long expected && snapshot.Coverage!.Revision != expected)
-                throw new PortfolioConflictException("Revisão desatualizada. Atualize a carteira.");
-        }
+        var snapshot = (await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "add", req, ct)).RequireCurrent();
+        if (transaction.Type == "Compra" && !string.IsNullOrWhiteSpace(transaction.CustomProductId) &&
+            !snapshot.CustomProducts.Any(product => product.Id == transaction.CustomProductId &&
+                product.OwnerId == uid && string.Equals(product.Code.Trim(), cleanTicker, StringComparison.OrdinalIgnoreCase)))
+            throw new PortfolioConflictException("Produto personalizado ausente ou divergente. Atualize a carteira.");
         if (transaction.Type == "Venda" && transaction.Quantity is > 0)
         {
             var held = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions)
@@ -138,7 +142,7 @@ public sealed class AddTransactionUseCase(
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated, marketContext: marketCtx) with { DividendRelease = DividendArchive.Version };
 
         var receipt = attempt?.Confirm(transaction.Id, checked(snapshot.Coverage!.Revision + 1), consolidated.Count);
-        await repository.CommitAsync(snapshot, [transaction], null, consolidated, summary, ct, receipt);
+        await committer.CommitAsync(snapshot, [transaction], null, consolidated, summary, ct, receipt);
         return (true, null, new AddTransactionResponse(transaction, consolidated.Count, now, receipt));
     }
 
@@ -152,7 +156,8 @@ public sealed class AddTransactionUseCase(
     };
 }
 
-public sealed class DeleteTransactionUseCase(IPortfolioRepository repository, ITreasuryPriceProvider? treasuryProvider = null,
+public sealed class DeleteTransactionUseCase(IPortfolioReader reader, IPortfolioCommitter committer,
+    IOperationReceipts receipts, ITreasuryPriceProvider? treasuryProvider = null,
     ILiveQuoteProvider? liveQuoteProvider = null)
 {
     public async Task<(bool Found, DeleteTransactionResponse? Data)> ExecuteAsync(
@@ -160,14 +165,7 @@ public sealed class DeleteTransactionUseCase(IPortfolioRepository repository, IT
         string transactionId,
         CancellationToken ct, PortfolioAttempt? attempt = null)
     {
-        if (attempt != null) attempt.Check(await repository.FindOperationAsync(uid, attempt.Id, ct));
-        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
-        if (attempt != null)
-        {
-            attempt.Check(await repository.FindOperationAsync(uid, attempt.Id, ct));
-            if (attempt.ExpectedRevision is long expected && snapshot.Coverage!.Revision != expected)
-                throw new PortfolioConflictException("Revisão desatualizada. Atualize a carteira.");
-        }
+        var snapshot = (await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "delete", transactionId, ct)).RequireCurrent();
         var remaining = snapshot.Transactions.Where(t => t.Id != transactionId).ToList();
         if (remaining.Count == snapshot.Transactions.Count) return (false, null);
         var context = DailyPriceRelease.Active.Value != null
@@ -179,7 +177,7 @@ public sealed class DeleteTransactionUseCase(IPortfolioRepository repository, IT
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(remaining, assets, marketContext: context)
             with { DividendRelease = DividendArchive.Version };
         var receipt = attempt?.Confirm(transactionId, checked(snapshot.Coverage!.Revision + 1), assets.Count);
-        await repository.CommitAsync(snapshot, [], transactionId, assets, summary, ct, receipt);
+        await committer.CommitAsync(snapshot, [], transactionId, assets, summary, ct, receipt);
         var remainingAssets = assets.Count;
         return (true, new DeleteTransactionResponse(transactionId, remainingAssets, DateTimeOffset.UtcNow.ToString("O"), receipt));
     }
@@ -187,7 +185,7 @@ public sealed class DeleteTransactionUseCase(IPortfolioRepository repository, IT
 
 public sealed record TargetResult(bool Updated, long TargetRevision, Dictionary<string,double> ClassTargets, string? Error=null);
 
-public sealed class UpdateClassTargetsUseCase(IPortfolioRepository repository)
+public sealed class UpdateClassTargetsUseCase(IClassTargets repository)
 {
     public static readonly IReadOnlyList<string> Classes = Array.AsReadOnly(new[]{"Ações BR","FIIs","ETFs","BDRs","Stocks EUA","Cripto","Tesouro","Renda Fixa","Previdência / Outros"});
 
@@ -218,7 +216,7 @@ public sealed class UpdateClassTargetsUseCase(IPortfolioRepository repository)
 }
 
 public sealed class ImportPortfolioUseCase(
-    IPortfolioRepository repository,
+    IPortfolioReader reader, IPortfolioCommitter committer, IOperationReceipts receipts,
     ITreasuryPriceProvider? treasuryProvider = null, ILiveQuoteProvider? liveQuoteProvider = null)
 {
     internal static PortfolioTransaction Map(string uid, AddTransactionRequest item, string now, string txId)
@@ -253,7 +251,7 @@ public sealed class ImportPortfolioUseCase(
     public async Task<(bool Ok, string? Error, ImportPortfolioResult? Data)> ExecuteAsync(
         string uid,
         ImportPortfolioRequest req,
-        CancellationToken ct)
+        CancellationToken ct, PortfolioAttempt? attempt = null)
     {
         if (req.Transactions is null || req.Transactions.Count == 0)
             return (false, "Informe ao menos uma transação para importar.", null);
@@ -276,7 +274,7 @@ public sealed class ImportPortfolioUseCase(
             idx++;
         }
 
-        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        var snapshot = (await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "import", req, ct)).RequireCurrent();
         var (newItems, skipped) = PortfolioConsolidationEngine.DeduplicateTransactions(snapshot.Transactions, incoming);
 
         var allTransactions = snapshot.Transactions.Concat(newItems).ToList();
@@ -287,16 +285,17 @@ public sealed class ImportPortfolioUseCase(
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, allTransactions, existingByTicker, marketCtx);
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(allTransactions, consolidated, marketContext: marketCtx) with { DividendRelease = DividendArchive.Version };
 
-        if (newItems.Count > 0)
+        var receipt = attempt?.Confirm("import", checked(snapshot.Coverage!.Revision + 1), consolidated.Count);
+        if (newItems.Count > 0 || receipt != null)
         {
-            await repository.CommitAsync(snapshot, newItems, null, consolidated, summary, ct);
+            await committer.CommitAsync(snapshot, newItems, null, consolidated, summary, ct, receipt);
         }
 
-        return (true, null, new ImportPortfolioResult(newItems.Count, skipped, consolidated.Count, now));
+        return (true, null, new ImportPortfolioResult(newItems.Count, skipped, consolidated.Count, now, receipt));
     }
 }
 
-public sealed class ExportPortfolioUseCase(IPortfolioRepository repository)
+public sealed class ExportPortfolioUseCase(IPortfolioReader repository, IPortfolioAlerts? alerts = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -335,6 +334,8 @@ public sealed class ExportPortfolioUseCase(IPortfolioRepository repository)
                 Content: sb.ToString());
         }
 
+        if (alerts is not null)
+            snapshot = (snapshot with { PriceAlerts = await alerts.ReadAsync(uid, ct) }).RequireComplete(uid);
         var json = JsonSerializer.Serialize(snapshot, JsonOptions);
         return new PortfolioExportResult(
             Format: "json",
@@ -353,7 +354,7 @@ public sealed class ExportPortfolioUseCase(IPortfolioRepository repository)
     }
 }
 
-public sealed class ResetPortfolioUseCase(IPortfolioRepository repository)
+public sealed class ResetPortfolioUseCase(IPortfolioReader reader, IPortfolioRecovery recovery)
 {
     public async Task<(bool Ok, string? Error, ResetPortfolioResult? Data)> ExecuteAsync(
         string uid,
@@ -366,10 +367,10 @@ public sealed class ResetPortfolioUseCase(IPortfolioRepository repository)
         }
 
         // Captura snapshot completo de backup ANTES de apagar qualquer coleção
-        var backup = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        var backup = (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
         if (preview == null || preview != backup.Coverage!.ResetPreview || expected != backup.Coverage.Revision)
             throw new PortfolioConflictException("Prévia ausente ou desatualizada. Atualize a carteira e confira a revisão.");
-        var deletedCounts = await repository.ResetPortfolioCollectionsAsync(backup.RequireCurrent(), ct);
+        var deletedCounts = await recovery.ResetPortfolioCollectionsAsync(backup.RequireCurrent(), ct);
 
         return (true, null, new ResetPortfolioResult(
             Cleared: true,
@@ -380,7 +381,7 @@ public sealed class ResetPortfolioUseCase(IPortfolioRepository repository)
 }
 
 public sealed class ReconcilePortfolioUseCase(
-    IPortfolioRepository repository,
+    IPortfolioReader reader, IPortfolioProjection projection, IOperationReceipts receipts,
     ITreasuryPriceProvider? treasuryProvider = null,
     ILiveQuoteProvider? liveQuoteProvider = null)
 {
@@ -391,9 +392,9 @@ public sealed class ReconcilePortfolioUseCase(
         "Previdência / Outros"
     };
 
-    public async Task<ReconcilePortfolioResult> ExecuteAsync(string uid, CancellationToken ct)
+    public async Task<ReconcilePortfolioResult> ExecuteAsync(string uid, CancellationToken ct, PortfolioAttempt? attempt = null)
     {
-        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        var snapshot = await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "reconcile", "reconcile", ct);
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
 
@@ -517,14 +518,16 @@ public sealed class ReconcilePortfolioUseCase(
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: attached, previous: previous)
             with { DividendRelease = version };
 
-        await repository.CommitAsync(snapshot, [], null, consolidated, summary, ct);
+        var receipt = attempt?.Confirm("reconcile", checked(snapshot.Coverage!.Revision + 1), consolidated.Count);
+        await projection.PublishProjectionAsync(snapshot, consolidated, summary, receipt, ct);
 
         return new ReconcilePortfolioResult(
             ConsolidatedAssetsCount: consolidated.Count,
             MonthlyHistoryPoints: summary.MonthlyHistory.Count,
             TotalBalanceBrl: summary.TotalBalanceBrl,
             TotalInvestedBrl: summary.TotalInvestedBrl,
-            ReconciledAt: summary.UpdatedAt);
+            ReconciledAt: summary.UpdatedAt,
+            Receipt: receipt);
     }
 
     private static async Task<List<PortfolioAsset>> EnrichWithLiveQuotesAsync(
@@ -640,48 +643,50 @@ public sealed class ReconcilePortfolioUseCase(
 }
 
 public sealed class UpdateAssetValuationUseCase(
-    IPortfolioRepository repository,
+    IPortfolioReader reader, IPortfolioProjection projection, IOperationReceipts receipts,
     ITreasuryPriceProvider? treasuryProvider = null, ILiveQuoteProvider? liveQuoteProvider = null)
 {
-    public async Task<(bool Ok, string? Error, PortfolioAsset? Asset)> ExecuteAsync(
+    public async Task<ValuationResult> ExecuteAsync(
         string uid,
         string ticker,
         UpdateAssetValuationRequest req,
-        CancellationToken ct, bool preview=false, long? restore=null, long? expected=null, string? maturity=null)
+        CancellationToken ct, bool preview=false, long? restore=null, long? expected=null, string? maturity=null, PortfolioAttempt? attempt = null)
     {
         if (string.IsNullOrWhiteSpace(ticker))
-            return (false, "Ticker obrigatório.", null);
+            return new(false, "Ticker obrigatório.", null);
 
         if (req.ManualBalanceBrl is < 0)
-            return (false, "Saldo manual não pode ser negativo.", null);
+            return new(false, "Saldo manual não pode ser negativo.", null);
 
         var cleanTicker = ticker.Trim().ToUpperInvariant();
-        var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        var intent = new ValuationIntent(cleanTicker, req, restore, expected, maturity);
+        var snapshot = (await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, preview ? null : attempt,
+            "valuation", intent, ct)).RequireCurrent();
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
 
         if (!existingByTicker.TryGetValue(cleanTicker, out var current))
-            return (false, $"Ativo '{cleanTicker}' não encontrado na carteira.", null);
+            return new(false, $"Ativo '{cleanTicker}' não encontrado na carteira.", null);
 
         if(snapshot.Transactions.Where(t=>string.Equals(t.Ticker?.Trim(),cleanTicker,StringComparison.OrdinalIgnoreCase))
             .Select(t=>t.CustomProductId).Where(id=>!string.IsNullOrWhiteSpace(id)).Distinct().Take(2).Count()>1)
-            return(false,"Código associado a mais de um contrato. Separe os lançamentos.",null);
+            return new(false,"Código associado a mais de um contrato. Separe os lançamentos.",null);
         if(current.OwnerId!=uid || current.AssetClass is not ("Renda Fixa" or "Previdência / Outros" or "Tesouro"))
-            return (false,"A classe não permite ajustes manuais.",null);
+            return new(false,"A classe não permite ajustes manuais.",null);
         var version=current.Pricing?.Version??0;
         if(expected.HasValue && expected!=version) throw new PortfolioConflictException("Avaliação alterada. Recarregue.");
         var history=current.Pricing?.History.ToList()??[];
         if(restore is {} wanted)
         {
             var prior=history.SingleOrDefault(x=>x.Version==wanted && x.ProductId==current.CustomProductId);
-            if(prior==null) return (false,"Versão inexistente.",null);
+            if(prior==null) return new(false,"Versão inexistente.",null);
             req=new(prior.ManualBrl,prior.Curve,prior.Name,prior.ManualBrl==null);
             maturity=prior.Maturity;
         }
         if(req.ClearManualBalance && req.ManualBalanceBrl.HasValue ||
             req.YieldCurve is {} curve && (!AssetPricing.Valid(curve) || current.AssetClass=="Tesouro") ||
             maturity!=null && !DateOnly.TryParseExact(maturity,"yyyy-MM-dd",out _))
-            return (false,"Parâmetros de avaliação inválidos.",null);
-        if(history.Count>=200) return (false,"Histórico cheio. Preserve as versões antes de continuar.",null);
+            return new(false,"Parâmetros de avaliação inválidos.",null);
+        if(history.Count>=200) return new(false,"Histórico cheio. Preserve as versões antes de continuar.",null);
         history.Add(AssetPricing.Capture(current));
         var date=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow,"America/Sao_Paulo")).ToString("yyyy-MM-dd");
         var basis=new PricingBasis("manual",restore.HasValue?history.Single(x=>x.Version==restore).AsOf:
@@ -699,12 +704,13 @@ public sealed class UpdateAssetValuationUseCase(
         marketCtx = DividendArchive.ForMutation(snapshot.Transactions, marketCtx);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(uid, snapshot.Transactions, existingByTicker, marketCtx);
         var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));
-        if(updated==null || updated.CustomProductId!=current.CustomProductId) return(false,"Contrato divergente ou encerrado.",null);
-        if(preview) return(true,null,updated);
+        if(updated==null || updated.CustomProductId!=current.CustomProductId) return new(false,"Contrato divergente ou encerrado.",null);
+        if(preview) return new(true,null,updated);
         marketCtx = await TwrMarketRefresh.ExtendAsync(marketCtx, snapshot.Transactions, liveQuoteProvider, ct);
         consolidated=snapshot.Assets.Select(a=>a.Id==current.Id?updated:a).ToList();
         var summary=PortfolioConsolidationEngine.BuildConsolidatedSummary(snapshot.Transactions, consolidated, marketContext: marketCtx) with { DividendRelease = DividendArchive.Version };
-        await repository.CommitAsync(snapshot, [], null, consolidated, summary, ct);
-        return (true, null, updated);
+        var receipt = attempt?.Confirm(cleanTicker, checked(snapshot.Coverage!.Revision + 1), consolidated.Count);
+        await projection.PublishProjectionAsync(snapshot, consolidated, summary, receipt, ct);
+        return new(true, null, updated, receipt);
     }
 }

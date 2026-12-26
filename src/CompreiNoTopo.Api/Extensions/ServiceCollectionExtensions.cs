@@ -21,7 +21,10 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddCompreiNoTopoCore(this IServiceCollection services, IConfiguration config)
     {
         services.AddMemoryCache();
-        services.AddHostedService<PortfolioMaintenanceWorker>();
+        services.AddSingleton<JobReservations>();
+        services.AddScoped<PortfolioMaintenanceWorker>();
+        services.AddScoped<WealthHistoryBackfill>();
+        services.AddScoped<MarketRoutines>();
         services.AddSingleton<MarketEnrichment>();
         services.AddSingleton<OfficialMarketCollector>();
         services.AddSingleton<BrazilDisclosures>();
@@ -32,8 +35,7 @@ public static class ServiceCollectionExtensions
             client.Timeout = TimeSpan.FromSeconds(45);
             client.MaxResponseContentBufferSize = 64_000_000;
         });
-        services.AddSingleton<PortfolioFundamentalsWorker>();
-        services.AddHostedService(sp => sp.GetRequiredService<PortfolioFundamentalsWorker>());
+        services.AddScoped<PortfolioFundamentalsWorker>();
         services.AddHttpClient("MarketPages", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(6);
@@ -41,7 +43,6 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
         });
         services.AddSingleton<FundamentalsWorker>();
-        services.AddHostedService(sp => sp.GetRequiredService<FundamentalsWorker>());
         services.AddHttpClient("Fundamentus", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);
@@ -53,6 +54,8 @@ public static class ServiceCollectionExtensions
         var oauthService = new OAuthPkceService(config);
         services.AddSingleton(oauthService);
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IPortfolioProducts>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddScoped<CreateProductHandler>();
         services.AddSingleton<FirestoreAccessStore>();
         services.AddSingleton<ICodeStore>(sp => sp.GetRequiredService<FirestoreAccessStore>());
         services.AddSingleton<IJobReceipts>(sp => sp.GetRequiredService<FirestoreAccessStore>());
@@ -85,13 +88,26 @@ public static class ServiceCollectionExtensions
 
         // Firestore Persistence (Named Database via ADC)
         services.AddSingleton<FirestoreDbFactory>();
-        services.AddSingleton<IPortfolioRepository, FirestorePortfolioRepository>();
+        services.AddSingleton<FirestorePortfolioRepository>();
+        services.AddSingleton<IPortfolioReader>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<IPortfolioCommitter>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<IPortfolioProjection>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<IOperationReceipts>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<IImportProgress>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<IPortfolioRecovery>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<IClassTargets>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<ITaxInputsStore>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<IPortfolioMaintenance>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddSingleton<ISharedMarketRepository, FirestoreSharedMarketRepository>();
 
         // Application UseCases (Portfolio)
+        if (config.GetValue<bool>("Portfolio:NamedAlerts"))
+            services.AddSingleton<IPortfolioAlerts>(_ => new NamedPortfolioAlerts());
         services.AddScoped<GetPortfolioUseCase>();
         services.AddScoped<ILedgerReader, LedgerReader>();
+        services.AddScoped<IMarketEvidenceReader, MarketEvidenceReader>();
         services.AddScoped<QueryLedgerHandler>();
+        services.AddScoped<TaxPortfolioHandler>();
         services.AddScoped<AddTransactionUseCase>();
         services.AddScoped<DeleteTransactionUseCase>();
         services.AddScoped<UpdateClassTargetsUseCase>();
@@ -147,6 +163,12 @@ public static class ServiceCollectionExtensions
             client.Timeout = TimeSpan.FromSeconds(30);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo-DotNet10/3.0");
         });
+
+        services.AddSingleton<JobProviderLimits>();
+        services.AddTransient<JobProviderHandler>();
+        foreach (var name in new[] { "OfficialDisclosures", "MarketPages", "Fundamentus", "B3InvestorFlow",
+            "MarketUpstream", "B3OfficialUpstream", "DadosDeMercadoUpstream" })
+            services.AddHttpClient(name).AddHttpMessageHandler<JobProviderHandler>();
 
         services.AddCompreiNoTopoAuth(oauthService);
         services.AddCompreiNoTopoCors(oauthService);

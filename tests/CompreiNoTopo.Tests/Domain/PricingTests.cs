@@ -99,7 +99,7 @@ public class PricingTests
         repo.Transactions.AddRange([first, other]);
         var b = Price(other) with { Name = "Banco" };
         repo.Assets.AddRange([Price(first) with { ManualBalanceBrl = 500, Name = "Banco", BalanceBrl = 500 }, b]);
-        var update = new UpdateAssetValuationUseCase(repo);
+        var update = new UpdateAssetValuationUseCase(repo, repo, repo);
         var preview = await update.ExecuteAsync("u", "CDB-A", new(0), default, true, maturity: "2030-01-01");
         Assert.Equal(0, preview.Asset!.Pricing!.ValueBrl);
         Assert.Equal(500, repo.Assets[0].BalanceBrl);

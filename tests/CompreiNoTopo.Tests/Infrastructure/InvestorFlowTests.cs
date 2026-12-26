@@ -34,6 +34,54 @@ public class InvestorFlowTests(ITestOutputHelper log)
         }
     });
 
+    private sealed class CalendarProbe(bool denied) : HttpMessageHandler, IHttpClientFactory
+    {
+        public int Calls { get; private set; }
+        public HttpClient CreateClient(string name) => new(this, false)
+        {
+            BaseAddress = new Uri("https://bdi.example.test/")
+        };
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            if (request.Method == HttpMethod.Get)
+                return Task.FromResult(denied ? new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden)
+                    : new HttpResponseMessage { Content = System.Net.Http.Json.JsonContent.Create(new[]
+                    {
+                        "2026-12-17","2026-12-18","2026-12-21","2026-12-22","2026-12-23","2026-12-24"
+                    }) });
+            var issue = request.RequestUri!.Segments[2].Trim('/');
+            var result = issue switch
+            {
+                "2026-12-23" => Bulletin("21/12/2026"),
+                "2026-12-22" => Bulletin("18/12/2026"),
+                _ => JsonSerializer.SerializeToElement(new
+                {
+                    status = 3, table = new { name = "SharesInvesVolum", values = Array.Empty<object>(),
+                        texts = new[] { new { textPt = "Dados acumulados do início do mês até o dia 22/12/2026." } } }
+                })
+            };
+            return Task.FromResult(new HttpResponseMessage { Content = System.Net.Http.Json.JsonContent.Create(result) });
+        }
+    }
+
+    [Fact]
+    public async Task ForbiddenCalendarStopsBeforeBulletinsAndAnEmptyEditionDoesNotAdvanceTheSession()
+    {
+        var day = new DateOnly(2026,12,26);
+        using var denied = new CalendarProbe(true);
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(
+            () => new B3InvestorFlow(denied).FetchAsync(day, "2026-12-21", default));
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, failure.StatusCode);
+        Assert.Contains("calendar", failure.Message);
+        Assert.Equal(1, denied.Calls);
+
+        using var available = new CalendarProbe(false);
+        var points = await new B3InvestorFlow(available).FetchAsync(day, "2026-12-21", default);
+        Assert.Equal("2026-12-21", Assert.Single(points).Date);
+        Assert.Equal(5, available.Calls);
+    }
+
     [Fact]
     public void ReadsEffectiveDateAndRejectsUnbalancedOrFutureReports()
     {

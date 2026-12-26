@@ -1,6 +1,6 @@
 # Comprei no Topo — Backend `.NET 10` + Scalar Sandbox
 
-[Diretrizes de arquitetura](AGENTS.md) · [Identidade, segurança e ativação](docs/E02.md)
+[Diretrizes de arquitetura](AGENTS.md) · [Autoridade financeira e corte da E05](docs/E05.md) · [Identidade, segurança e ativação](docs/E02.md)
 
 API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de contrato](docs/E01.md) registra métodos e aliases em uso. O destino de implantação é o Google Cloud Run no projeto `comprei-no-topo-api`, região `us-west2`. Ver [identidade e ativação](docs/E02.md), [retirada das operações manuais](docs/E03.md) e [consulta de extrato](docs/E04.md).
 

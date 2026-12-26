@@ -8,6 +8,27 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
 {
     private readonly Dictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IReadOnlyDictionary<string, double>> _monthly = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct) =>
+        Task.FromResult(_monthly.GetValueOrDefault(ticker));
+
+    public Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthly, CancellationToken ct)
+    {
+        _monthly[ticker] = monthly;
+        return Task.CompletedTask;
+    }
+
+    public Task<CorporateEventsCacheDocument?> ReadDividendBaseAsync(string ticker, CancellationToken ct) =>
+        GetCorporateEventsCacheDocumentAsync(ticker, ct);
+
+    public Task PublishOfficialEventsAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, string? revision,
+        CorporateEventsCacheWriteMeta? meta, CancellationToken ct, JobPublication? publication = null)
+    {
+        if (publication != null) throw new InvalidOperationException("Use o emulador para testar reservas.");
+        if (Peek(ticker)?.Revision != revision) throw new InvalidOperationException("Revisão divergente.");
+        return SaveCachedCorporateEventsAsync(ticker, events, ct, meta);
+    }
 
     public bool IsConfigured => true;
     public int SaveCount { get; private set; }

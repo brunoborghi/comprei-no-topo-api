@@ -1,6 +1,7 @@
 using CompreiNoTopo.Api.Endpoints;
 using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Infrastructure.Auth;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Scalar.AspNetCore;
 
 // Fail before opening the Cloud Run port if the runtime lacks tzdata or ICU.
@@ -10,12 +11,19 @@ _ = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddCompreiNoTopoCore(builder.Configuration);
-builder.Services.AddHostedService<WealthHistoryBackfill>();
-
 var app = builder.Build();
+if (args is ["jobs-switch", var from, var to])
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    await app.Services.GetRequiredService<JobReservations>().SwitchAsync(from, to, timeout.Token);
+    return;
+}
+var role = app.Configuration["Jobs:Role"] ?? "compatibility";
+if (role is not ("worker" or "rehearsal" or "compatibility" or "http"))
+    throw new InvalidOperationException("Jobs:Role inválido.");
 
 var auth = app.Services.GetRequiredService<OAuthPkceService>();
-if (!app.Environment.IsDevelopment() && (!auth.Enabled || !auth.HasInvestors ||
+if (role is not ("worker" or "rehearsal") && !app.Environment.IsDevelopment() && (!auth.Enabled || !auth.HasInvestors ||
     string.IsNullOrWhiteSpace(auth.FirebaseProjectId) || !Uri.TryCreate(auth.PublicOrigin, UriKind.Absolute, out var origin) ||
     origin.Scheme != "https" || origin.UserInfo.Length != 0 || origin.GetLeftPart(UriPartial.Authority) != auth.PublicOrigin))
     throw new InvalidOperationException("Configure identidade, lista de acesso, chave OAuth e PUBLIC_API_ORIGIN HTTPS.");
@@ -25,33 +33,58 @@ app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
 
-// OpenAPI 3.1 JSON + Scalar Interactive Sandbox (/scalar)
-app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
-if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Security:ScalarEnabled"))
+// During a frozen reconciliation, reject authenticated traffic before entering any writer or reader.
+// Health, OpenAPI and anonymous denials keep their original behavior.
+if (app.Configuration.GetValue<bool>("Portfolio:FreezeForMigration"))
 {
-    app.MapScalarApiReference("/scalar", options =>
+    app.Use(async (context, next) =>
     {
-        options
-            .WithTitle("Comprei no Topo — .NET 10 API Sandbox")
-            .WithTheme(ScalarTheme.Kepler)
-            .WithDarkMode(true)
-            .WithOpenApiRoutePattern("/openapi/{documentName}.json")
-            .AddPreferredSecuritySchemes("oauth2Pkce")
-            .AddAuthorizationCodeFlow("oauth2Pkce", flow =>
-            {
-                flow.ClientId = "scalar-sandbox";
-                flow.Pkce = Pkce.Sha256;
-                flow.SelectedScopes = ["market:read", "portfolio:read", "ai:analyze"];
-            });
-    }).AllowAnonymous();
+        if (context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAuthorizeData>() != null)
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await context.Response.WriteAsJsonAsync(new { code = "portfolio_migration" }, context.RequestAborted);
+            return;
+        }
+        await next(context);
+    });
 }
 
-// Modularized Minimal API Endpoints (/api/v1/* + legacy /api/* aliases)
-app.MapSystemAndAuthEndpoints();
-app.MapMarketAndIntelligenceEndpoints();
-app.MapPortfolioEndpoints();
-app.MapAiEndpoints();
-app.MapAdminEndpoints();
+if (role is "worker" or "rehearsal")
+{
+    app.MapGet("/api/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+    app.MapMarketJobs();
+}
+else
+{
+    // OpenAPI 3.1 JSON + Scalar Interactive Sandbox (/scalar)
+    app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
+    if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Security:ScalarEnabled"))
+    {
+        app.MapScalarApiReference("/scalar", options =>
+        {
+            options
+                .WithTitle("Comprei no Topo — .NET 10 API Sandbox")
+                .WithTheme(ScalarTheme.Kepler)
+                .WithDarkMode(true)
+                .WithOpenApiRoutePattern("/openapi/{documentName}.json")
+                .AddPreferredSecuritySchemes("oauth2Pkce")
+                .AddAuthorizationCodeFlow("oauth2Pkce", flow =>
+                {
+                    flow.ClientId = "scalar-sandbox";
+                    flow.Pkce = Pkce.Sha256;
+                    flow.SelectedScopes = ["market:read", "portfolio:read", "ai:analyze"];
+                });
+        }).AllowAnonymous();
+    }
+
+    // Modularized Minimal API Endpoints (/api/v1/* + legacy /api/* aliases)
+    app.MapSystemAndAuthEndpoints();
+    app.MapMarketAndIntelligenceEndpoints();
+    app.MapPortfolioEndpoints();
+    app.MapAiEndpoints();
+    app.MapAdminEndpoints();
+}
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "5080";
 app.Urls.Add($"http://0.0.0.0:{port}");

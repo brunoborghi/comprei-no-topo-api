@@ -43,7 +43,8 @@ public sealed record ImportPortfolioResult(
     int ImportedCount,
     int SkippedDuplicatesCount,
     int ConsolidatedAssetsCount,
-    string ImportedAt);
+    string ImportedAt,
+    OperationReceipt? Receipt = null);
 
 public sealed record PortfolioExportResult(
     string Format,
@@ -75,9 +76,15 @@ public sealed record UpdateAssetValuationRequest(
     string? Name = null,
     bool ClearManualBalance = false);
 
+public sealed record ValuationIntent(string Ticker, UpdateAssetValuationRequest Changes,
+    long? Restore, long? Expected, string? Maturity);
+
+public sealed record ValuationResult(bool Ok, string? Error, PortfolioAsset? Asset, OperationReceipt? Receipt = null);
+
 public sealed record ReconcilePortfolioResult(
     int ConsolidatedAssetsCount,
     int MonthlyHistoryPoints,
     double TotalBalanceBrl,
     double TotalInvestedBrl,
-    string ReconciledAt);
+    string ReconciledAt,
+    OperationReceipt? Receipt = null);

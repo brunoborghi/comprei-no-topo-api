@@ -3,26 +3,19 @@ using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
 namespace CompreiNoTopo.Api.Extensions;
 
-internal sealed class PortfolioMaintenanceWorker(IPortfolioRepository repository, IConfiguration config,
-    ILogger<PortfolioMaintenanceWorker> logger) : BackgroundService
+internal sealed class PortfolioMaintenanceWorker(IPortfolioMaintenance repository, IConfiguration config,
+    JobReservations jobs, ILogger<PortfolioMaintenanceWorker> logger)
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    public async Task Sweep(CancellationToken ct)
     {
-        if (repository is not FirestorePortfolioRepository { IsConfigured: true } store) return;
-        do
+        var mode = config["Portfolio:Maintenance"];
+        if (mode is not ("diagnose" or "recover" or "purge")) return;
+        var period = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 21600;
+        await jobs.RunAsync("maintenance", $"{mode}/{period}", TimeSpan.FromSeconds(90), async (lease, token) =>
         {
-            try
-            {
-                var mode = config["Portfolio:Maintenance"];
-                if (mode is "diagnose" or "recover" or "purge")
-                    await store.RunMaintenanceAsync(mode != "diagnose", mode == "purge",
-                        message => logger.LogInformation("Portfolio maintenance {Result}", message), stoppingToken);
-            }
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-            {
-                logger.LogWarning("Portfolio maintenance failed {Kind}", ex.GetType().Name);
-            }
-            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
-        } while (!stoppingToken.IsCancellationRequested);
+            await repository.RunReservedMaintenanceAsync(lease, mode != "diagnose", mode == "purge",
+                message => logger.LogInformation("Portfolio maintenance {Result}", message), token);
+            return true;
+        }, ok => ok, ct);
     }
 }

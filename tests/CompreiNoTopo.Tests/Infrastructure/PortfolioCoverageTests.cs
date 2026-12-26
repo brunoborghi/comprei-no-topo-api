@@ -24,9 +24,9 @@ public sealed class PortfolioCoverageTests
             repo.Transactions.Add(new($"tx{n}", "test", "2025-01-01", "Negociação", "Compra", "TEST3", "Ações BR", 1, 10, 10, 0, "Confirmado", ""));
         repo.CoverageOverride = new(17, 17, count, 0, rejected, complete, "current");
         await Assert.ThrowsAsync<PortfolioConflictException>(() => new ExportPortfolioUseCase(repo).ExecuteAsync("test", "json", default));
-        await Assert.ThrowsAsync<PortfolioConflictException>(() => new ResetPortfolioUseCase(repo).ExecuteAsync("test", new("ZERAR"), default));
-        await Assert.ThrowsAsync<PortfolioConflictException>(() => new ReconcilePortfolioUseCase(repo).ExecuteAsync("test", default));
-        await Assert.ThrowsAsync<PortfolioConflictException>(() => new DeleteTransactionUseCase(repo).ExecuteAsync("test", "tx0", default));
+        await Assert.ThrowsAsync<PortfolioConflictException>(() => new ResetPortfolioUseCase(repo, repo).ExecuteAsync("test", new("ZERAR"), default));
+        await Assert.ThrowsAsync<PortfolioConflictException>(() => new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync("test", default));
+        await Assert.ThrowsAsync<PortfolioConflictException>(() => new DeleteTransactionUseCase(repo, repo, repo).ExecuteAsync("test", "tx0", default));
         Assert.False(repo.ResetCalled);
         Assert.Equal(17, repo.Revision);
         Assert.Equal(250, repo.Transactions.Count);
@@ -44,11 +44,11 @@ public sealed class PortfolioCoverageTests
     public async Task DeleteLastTransactionPublishesEmptySummary()
     {
         var repo = new PortfolioUseCasesTests.FakePortfolioRepository();
-        var add = await new AddTransactionUseCase(repo).ExecuteAsync("test",
+        var add = await new AddTransactionUseCase(repo, repo, repo).ExecuteAsync("test",
             new("2025-01-10", "Negociação", "Compra", "TEST3", "Ações BR", 1, 38, 38), default);
         Assert.True(add.Ok);
         Assert.Equal(38, repo.Summary!.TotalInvestedBrl);
-        await new DeleteTransactionUseCase(repo).ExecuteAsync("test", repo.Transactions.Single().Id, default);
+        await new DeleteTransactionUseCase(repo, repo, repo).ExecuteAsync("test", repo.Transactions.Single().Id, default);
         Assert.Empty(repo.Assets);
         Assert.Equal(0, repo.Summary!.TotalInvestedBrl);
         Assert.Equal(19, repo.Revision);
@@ -130,13 +130,13 @@ public sealed class PortfolioCoverageTests
             Assert.Contains("1 documento(s) inválido(s) em 5001", error.Message);
             Assert.Equal(17, (await state.GetSnapshotAsync()).GetValue<long>("revision"));
             await invalid.UpdateAsync("date", "2025-01-02");
-            await new ReconcilePortfolioUseCase(repo).ExecuteAsync(uid, default);
+            await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, default);
             var basis = await repo.ReadCompleteAsync(uid, default);
             Assert.Equal(18, basis.Coverage!.ProjectionRevision);
             Assert.Equal(expected, basis.ConsolidatedSummary!.TotalInvestedBrl);
             Assert.Equal(size, basis.Assets.Single().Quantity);
 
-            await new DeleteTransactionUseCase(repo).ExecuteAsync(uid, "a000001", default);
+            await new DeleteTransactionUseCase(repo, repo, repo).ExecuteAsync(uid, "a000001", default);
             await Assert.ThrowsAsync<PortfolioConflictException>(() => repo.ResetPortfolioCollectionsAsync(basis, default));
             var after = await repo.ReadCompleteAsync(uid, default);
             Assert.Equal(19, after.Coverage!.ProjectionRevision);
@@ -145,9 +145,9 @@ public sealed class PortfolioCoverageTests
                 assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10});
             await Assert.ThrowsAsync<PortfolioConflictException>(() => new GetPortfolioUseCase(repo).ExecuteAsync(uid, default));
             await Assert.ThrowsAsync<PortfolioConflictException>(() => repo.ResetPortfolioCollectionsAsync(after, default));
-            await new ReconcilePortfolioUseCase(repo).ExecuteAsync(uid, default);
+            await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, default);
             var preview = (await repo.ReadCompleteAsync(uid, default)).Coverage!;
-            var reset = await new ResetPortfolioUseCase(repo).ExecuteAsync(uid, new("ZERAR"), default, preview.ResetPreview, preview.Revision);
+            var reset = await new ResetPortfolioUseCase(repo, repo).ExecuteAsync(uid, new("ZERAR"), default, preview.ResetPreview, preview.Revision);
             Assert.Equal(size, reset.Data!.Backup.Transactions.Count);
             var empty = await new GetPortfolioUseCase(repo).ExecuteAsync(uid, default);
             Assert.Equal("empty", empty.Coverage!.Status);

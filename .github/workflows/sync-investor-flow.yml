@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Atualizar histórico no Firestore
         env:
-          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          API_BASE_URL: ${{ vars.JOBS_BASE_URL || secrets.API_BASE_URL }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main

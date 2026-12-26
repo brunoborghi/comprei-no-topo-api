@@ -1,0 +1,53 @@
+import unittest
+
+from render_worker import manifest
+
+
+class WorkerManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.api = {
+            "serviceAccountName": "api@test.invalid",
+            "containers": [{
+                "image": "example.invalid/application@sha256:" + "1" * 64,
+                "env": [
+                    {"name": "FIRESTORE_PROJECT_ID", "value": "test"},
+                    {"name": "FIRESTORE_DATABASE_ID", "value": "(default)"},
+                    {"name": "ALLOWED_EMAILS", "value": "private"},
+                    {"name": "Market__OfficialOwners", "value": "private"},
+                    {"name": "OAUTH_JWT_SECRET", "valueFrom": {"secretKeyRef": {"name": "private"}}},
+                    {"name": "BRAPI_TOKEN", "valueFrom": {"secretKeyRef": {"name": "BRAPI_TOKEN"}}},
+                    {"name": "RETURN_PRICE_SHA256", "value": "price-release"},
+                    {"name": "Jobs__Role", "value": "compatibility"},
+                ],
+            }]
+        }
+
+    def test_dedicated_service_starts_in_rehearsal_without_investor_credentials(self):
+        data = manifest(self.api, "worker@test.invalid")
+        spec = data["spec"]["template"]["spec"]
+        self.assertEqual(spec["serviceAccountName"], "worker@test.invalid")
+        self.assertNotIn("private", str(data))
+        self.assertEqual(spec["containerConcurrency"], 1)
+        env = {v["name"]: v for v in spec["containers"][0]["env"]}
+        self.assertEqual(env["Jobs__Role"]["value"], "rehearsal")
+        self.assertEqual(env["RETURN_PRICE_SHA256"]["value"], "price-release")
+        self.assertIn("valueFrom", env["Market__OfficialOwners"])
+        self.assertIn("valueFrom", env["BRAPI_TOKEN"])
+        self.assertEqual(env["FIRESTORE_DATABASE_ID"]["value"], "(default)")
+
+    def test_rejects_api_identity_unknown_role_or_mutable_image(self):
+        with self.assertRaises(ValueError):
+            manifest(self.api, "api@test.invalid")
+        with self.assertRaises(ValueError):
+            manifest(self.api, "worker@test.invalid", "compatibility")
+        self.api["containers"][0]["image"] = "example.invalid/app:latest"
+        with self.assertRaises(ValueError):
+            manifest(self.api, "worker@test.invalid")
+
+    def test_mounts_must_be_read_only(self):
+        self.api["volumes"] = [{"name": "release", "csi": {"driver": "gcsfuse.run.googleapis.com"}}]
+        with self.assertRaises(ValueError):
+            manifest(self.api, "worker@test.invalid", "worker")
+        self.api["volumes"][0]["csi"]["readOnly"] = True
+        spec = manifest(self.api, "worker@test.invalid", "worker")["spec"]["template"]["spec"]
+        self.assertEqual(spec["volumes"], self.api["volumes"])

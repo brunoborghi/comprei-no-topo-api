@@ -14,7 +14,7 @@ namespace CompreiNoTopo.Api.Extensions;
 
 internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, BrazilDisclosures brazil,
     EdgarDisclosures sec, B3OfficialMarketDataService b3, ITreasuryPriceProvider treasury,
-    ILiveQuoteProvider quotes, IHttpClientFactory clients, IPortfolioRepository portfolios,
+    ILiveQuoteProvider quotes, IHttpClientFactory clients,
     IMemoryCache cache, IConfiguration config, ILogger<OfficialMarketCollector> logger)
 {
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
@@ -51,18 +51,22 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         return Filter(saved);
     }
 
-    public async Task<OfficialIndicators?> Sync(string uid, string ticker, string category,
-        string? cnpj, CancellationToken ct, MarketReading? reference = null)
+    public async Task<OfficialIndicators?> Sync(PortfolioSnapshot? book, string ticker, string category,
+        string? cnpj, JobPublication publication, CancellationToken ct, MarketReading? reference = null)
     {
         await gate.WaitAsync(ct);
         try
         {
             var now = DateTimeOffset.UtcNow;
             var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now,Zone).DateTime);
-            if (Private(category)) return await Personal(uid,ticker,category,today,ct);
+            if (Private(category))
+            {
+                if (book == null) return null;
+                return (await PersonalBatch(book, today, ct)).GetValueOrDefault((ticker, category));
+            }
             var key = Key(ticker,category);
             var previous = await Read(ticker,category,ct);
-            if (previous != null && previous.CollectedAt.AddHours(6)>now) return previous;
+            if (publication.Completed || previous != null && previous.CollectedAt.AddHours(6)>now) return previous;
             if (cache.TryGetValue("retry:"+key,out _)) return previous;
             var doc = factory.GetRequiredDb().Collection("officialIndicators").Document(key);
             var report = new OfficialIndicators(ticker,category,category switch
@@ -131,13 +135,14 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
             {
                 var saved = await tx.GetSnapshotAsync(doc,ct);
                 if (saved.Exists && saved.GetValue<Timestamp>("collectedAt").ToDateTimeOffset() >= now) return;
+                if (!await JobReservations.StageAsync(tx, doc.Database, publication, ct)) return;
                 tx.Set(doc,new Dictionary<string,object> { ["ticker"]=ticker, ["assetClass"]=category,
                     ["collectedAt"]=now.UtcDateTime, ["json"]=JsonSerializer.Serialize(report) });
             },cancellationToken:ct);
-            cache.Set("official:"+key,report,TimeSpan.FromMinutes(15));
+            if (!publication.Lease.Rehearsal) cache.Set("official:"+key,report,TimeSpan.FromMinutes(15));
             return Filter(report);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not JobUnavailableException)
         {
             logger.LogWarning("Official indicators failed for {Category}: {Kind}",category,ex.GetType().Name);
             return null;
@@ -217,30 +222,11 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
     }
 
     // Do not replicate balances or plan identifiers into the shared market collection.
-    private async Task<OfficialIndicators?> Personal(string uid,string ticker,string category,DateOnly today,CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(uid) || uid.Contains('/')) return null;
-        var state = await factory.GetRequiredDb().Collection("users").Document(uid).Collection("consolidated")
-            .Document("revision").GetSnapshotAsync(ct);
-        if (state.Exists && state.ContainsField("transfer")) return null;
-        var revision = state.Exists ? state.GetValue<long>("revision") : 0;
-        if (cache.TryGetValue<OfficialIndicators>((uid,revision,ticker,category),out var saved)) return saved;
-        var snapshot = (await portfolios.ReadCompleteAsync(uid,ct)).RequireComplete(uid).RequireCurrent();
-        var data = await PersonalBatch(snapshot,today,ct);
-        logger.LogInformation("Private indicators: positions={Count}, CDI contracts={Contracts}, balances estimated={Estimated}, promotional checks={Promo}, contributions={Plans}, statement required={Statements}",
-            data.Count, data.Values.Count(x => x.Metrics.ContainsKey("cdiPct")),
-            data.Values.Count(x => x.Metrics.ContainsKey("estimatedGrossBalance")),
-            data.Values.Count(x => x.Issues.Contains("verify_promotional_terms")),
-            data.Values.Count(x => x.Metrics.ContainsKey("contributions")),
-            data.Values.Count(x => x.Issues.Contains("participant_statement_required")));
-        return data.GetValueOrDefault((ticker,category));
-    }
-
     private async Task<Dictionary<(string,string),OfficialIndicators>> PersonalBatch(PortfolioSnapshot snapshot,
         DateOnly today,CancellationToken ct)
     {
         var uid = snapshot.OwnerId;
-        var revision = snapshot.Coverage!.Revision;
+        var revision = (snapshot.Coverage!.Revision, JobLease.Digest(snapshot.Coverage.ReadToken ?? ""));
         var output = new Dictionary<(string,string),OfficialIndicators>();
         var bankMarks = TwrPrivateRelease.Attach(snapshot.Transactions,
             ReturnPriceRelease.Attach(new ConsolidationMarketContext())).BankMarks;
@@ -287,8 +273,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         var result = new List<OfficialIndicators>();
         foreach (var asset in snapshot.Assets.Where(a=>a.OwnerId==snapshot.OwnerId && a.Quantity>0))
         {
-            var position = PortfolioFundamentalsWorker.Position(snapshot.OwnerId,new Dictionary<string,object>
-                { ["ticker"]=asset.Ticker,["assetClass"]=asset.AssetClass,["quantity"]=asset.Quantity,["ownerId"]=asset.OwnerId });
+            var position = PortfolioFundamentalsWorker.Position(snapshot.OwnerId, asset);
             if (position is not { } symbol) continue;
             var report = Private(symbol.Category) ? personal.GetValueOrDefault(symbol) :
                 await Read(symbol.Ticker,symbol.Category,ct);

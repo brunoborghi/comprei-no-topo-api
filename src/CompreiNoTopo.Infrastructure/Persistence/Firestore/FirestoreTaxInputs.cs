@@ -30,11 +30,10 @@ public sealed partial class FirestorePortfolioRepository
         var reference = FiscalBook(user, coverage.ImportEpoch);
         return db.RunTransactionAsync(async tx =>
         {
-            var state = await tx.GetSnapshotAsync(user.Collection("consolidated").Document("revision"), ct);
+            var book = await ReadBookAsync(tx, user, ct);
             var current = DecodeInputs(await tx.GetSnapshotAsync(reference, ct), uid);
-            if ((state.Exists && state.GetValue<string>("ownerId") != uid) ||
-                (state.Exists && state.TryGetValue<long>("revision", out var revision) ? revision : 0) != coverage.Revision ||
-                (state.Exists && state.TryGetValue<long>("importEpoch", out var epoch) ? epoch : 0) != coverage.ImportEpoch ||
+            if (book.Revision != coverage.Revision || book.Token != coverage.ReadToken ||
+                ImportEpoch(book) != coverage.ImportEpoch ||
                 current.Version != inputs.Version)
                 throw new PortfolioConflictException("A carteira ou os ajustes mudaram. Reabra a conferência.");
             tx.Set(reference, new Dictionary<string,object> {

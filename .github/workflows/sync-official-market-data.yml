@@ -18,13 +18,17 @@ on:
 permissions:
   id-token: write
 
+concurrency:
+  group: official-market-data
+  cancel-in-progress: false
+
 jobs:
   sync-official:
     runs-on: ubuntu-latest
     steps:
       - name: Trigger BFF official market data sync
         env:
-          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          API_BASE_URL: ${{ vars.JOBS_BASE_URL || secrets.API_BASE_URL }}
           INPUT_TICKERS: ${{ github.event.inputs.tickers }}
           INPUT_YEARS: ${{ github.event.inputs.years }}
         run: |

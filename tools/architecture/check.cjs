@@ -35,6 +35,18 @@ assert.equal(scan([['src/CompreiNoTopo.Domain/Rule.cs','using CompreiNoTopo.Infr
 const files = sources('src','.cs');
 assert.ok(files.some(([p])=>p.includes('/CompreiNoTopo.Domain/')));
 
+function checkFinancialBoundary(file,source) {
+  if(file.includes('/Persistence/Firestore/') || file.endsWith('/Extensions/ServiceCollectionExtensions.cs')) return;
+  assert.doesNotMatch(source,/\b(?:IPortfolioRepository|FirestorePortfolioRepository)\b/,
+    file+' deve depender somente da porta financeira necessária');
+  if(file.includes('CompreiNoTopo.Api/'))
+    assert.doesNotMatch(source,/\.Collection\s*\(\s*"users"\s*\)/,
+      file+' deve obter a carteira pela porta da aplicação');
+}
+assert.throws(()=>checkFinancialBoundary('src/CompreiNoTopo.Api/Endpoints/A.cs','FirestorePortfolioRepository repo'));
+assert.throws(()=>checkFinancialBoundary('src/CompreiNoTopo.Api/Extensions/Worker.cs','db.Collection("users")'));
+for(const [file,source] of files) checkFinancialBoundary(file,source);
+
 const current = scan(files);
 if(process.argv[2]==='--candidate'){
   console.log(JSON.stringify(current,null,2));

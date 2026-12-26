@@ -19,8 +19,10 @@ public sealed partial class FirestorePortfolioRepository
         public long Revision => State.Exists ? State.GetValue<long>("revision") : 0;
 
         // Also compare unversioned writes from legacy SDKs, including deletes and same-size replacements.
+        // Equal timestamps are already represented by State. Preserve existing reset previews in that case.
         public string Token => string.Concat(Groups.Values.SelectMany(g => g).Prepend(Profile).Prepend(State)
-            .Prepend(Summary).Select(d => $"{d.Reference.Path.Length}:{d.Reference.Path}@{d.UpdateTime};"));
+            .Prepend(Summary).Select(d => $"{d.Reference.Path.Length}:{d.Reference.Path}@{d.UpdateTime};")) +
+            (History != null && History.UpdateTime != State.UpdateTime ? $"returns@{History.UpdateTime};" : "");
 
         public bool Current => State.Exists && Summary.Exists &&
             Summary.TryGetValue<long>("projectionRevision", out var projection) && projection == Revision &&
@@ -179,6 +181,9 @@ public sealed partial class FirestorePortfolioRepository
             DocumentReference? operation = null;
             if (receipt != null)
             {
+                if (publication != null || !PortfolioAttempt.Valid(receipt.OperationId) ||
+                    receipt.Status != "confirmed" || string.IsNullOrWhiteSpace(receipt.Signature))
+                    throw new PortfolioConflictException("Recibo de confirmação inválido.");
                 operation = user.Collection("operations").Document(receipt.OperationId);
                 var prior = await tx.GetSnapshotAsync(operation, ct);
                 if (prior.Exists)
@@ -194,7 +199,10 @@ public sealed partial class FirestorePortfolioRepository
                 var reference = user.Collection("imports").Document(manifest.Id);
                 var prior = DecodeImport(await tx.GetSnapshotAsync(reference, ct), user.Id);
                 if ((prior?.Batches.Count ?? 0) != publication.ExpectedIndex || manifest.Revision != next ||
-                    prior != null && (prior.Revision != book.Revision || !prior.Batches.SequenceEqual(manifest.Batches.Take(publication.ExpectedIndex))))
+                    manifest.Version != 1 || manifest.Batches.Count != publication.ExpectedIndex + 1 ||
+                    manifest.Batches[^1].Revision != next || manifest.Batches[^1].Index != publication.ExpectedIndex ||
+                    prior != null && (prior.Revision != book.Revision || prior.Total != manifest.Total ||
+                        !prior.Batches.SequenceEqual(manifest.Batches.Take(publication.ExpectedIndex))))
                     throw new PortfolioConflictException("Progresso alterado. Consulte a importação.");
                 tx.Set(reference, new { ownerId = user.Id, manifest = System.Text.Json.JsonSerializer.Serialize(manifest) });
             }
@@ -231,12 +239,35 @@ public sealed partial class FirestorePortfolioRepository
         tx.Set(book.State.Reference, fields);
     }
 
+    public Task PublishProjectionAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioAsset> assets,
+        PortfolioConsolidatedSummary summary, OperationReceipt? receipt, CancellationToken ct) =>
+        CommitAsync(basis, [], null, assets, summary, ct, receipt);
+
     public Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions,
         string? deleteId, IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt = null, ImportPublication? publication = null)
         => PublishAsync(basis, (tx, book, revision) =>
         {
             var user = book.Profile.Reference;
             var ledger = user.Collection("transactions");
+            if (additions.Any(entry => entry.OwnerId != user.Id) || assets.Any(asset => asset.OwnerId != user.Id) ||
+                deleteId != null && (additions.Count > 0 || !book.Groups["transactions"].Any(d => d.Id == deleteId)))
+                throw new PortfolioConflictException("Lançamento ou posição incompatível com a carteira.");
+            if (receipt != null && (receipt.AssetCount != assets.Count || receipt.Action switch
+            {
+                "add" => additions.Count != 1 || receipt.TransactionId != additions[0].Id,
+                "delete" => deleteId == null || receipt.TransactionId != deleteId,
+                "valuation" => deleteId != null || additions.Count != 0 ||
+                    !assets.Any(a => string.Equals(a.Ticker, receipt.TransactionId, StringComparison.OrdinalIgnoreCase) &&
+                        basis.Assets.Any(old => old.Id == a.Id && (old.Pricing?.Version ?? 0) + 1 == a.Pricing?.Version)),
+                "reconcile" => deleteId != null || additions.Count != 0 || receipt.TransactionId != "reconcile",
+                "import" => deleteId != null || receipt.TransactionId != "import",
+                _ => true
+            }))
+                throw new PortfolioConflictException("A alteração não corresponde ao recibo.");
+            if (publication != null && (deleteId != null || publication.Progress.Batches[^1].Imported != additions.Count ||
+                publication.Progress.Batches[^1].Assets != assets.Count))
+                throw new PortfolioConflictException("A alteração não corresponde ao lote.");
+
             foreach (var entry in additions)
                 tx.Create(ledger.Document(entry.Id), ToFirestoreTransaction(entry, user.Id));
             if (deleteId != null)
