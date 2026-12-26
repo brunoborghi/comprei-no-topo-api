@@ -14,10 +14,10 @@ $groups = [ordered]@{
     Rules = @(18583,2)
     Identity = @(18582,1)
     Recovery = @(18585,9)
-    Operations = @(18587,11)
+    Operations = @(18587,12)
     Fiscal = @(18581,1)
     Fundamentals = @(18631,9)
-    Workload = @(18581,3)
+    Workload = @(18581,4)
     Authority = @(18589,1)
 }
 function Test-LocalPort([int]$Port) {
@@ -43,6 +43,7 @@ foreach ($name in $groups.Keys) {
         TEST_TAX_INPUTS = '1'
         ACCEPTANCE_23 = "$dir/23-http.json"
         ACCEPTANCE_BACKUP = $dir
+        LEDGER_PAGES_FIXTURE = "$dir/ledger-pages.json"
         E01_REPORT = "$dir/workload.json"
     }
     $old = @{}
@@ -93,7 +94,7 @@ foreach ($name in $groups.Keys) {
             throw "Integrações obrigatórias ausentes, ignoradas ou com falha em $name."
         }
         if ($name -eq 'Workload') {
-            node "$PSScriptRoot/compare-portfolio-reads.cjs" "$dir/workload.json" "$dir/workload-inclusion.json" "$dir/workload-opening.json"
+            node "$PSScriptRoot/compare-portfolio-reads.cjs" "$dir/workload.json" "$dir/workload-inclusion.json" "$dir/workload-opening.json" "$dir/workload-ledger.json"
             if ($LASTEXITCODE -ne 0) { throw 'Carga de carteira divergente.' }
         }
     } finally {

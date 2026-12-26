@@ -29,6 +29,12 @@ public sealed class LedgerRestartException : Exception;
 
 public static class LedgerQuery
 {
+    public static LedgerRow TransactionRow(PortfolioTransaction t) => new(t.Id, t.Date, t.Ticker ?? t.CustomProductId ?? "",
+        t.AssetClass, t.Type, "manual", t.Status, (decimal)t.TotalBrl);
+
+    internal static string Tag(object value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        JsonSerializer.SerializeToUtf8Bytes(value)));
+
     internal static void ValidateSnapshot(PortfolioSnapshot data, string uid)
     {
         data.RequireComplete(uid).RequireCurrent();
@@ -47,8 +53,7 @@ public static class LedgerQuery
         bool complete = true;
         IEnumerable<LedgerRow> source;
         if (filter.View == "transactions")
-            source = data.Transactions.Select(t => new LedgerRow(t.Id, t.Date, t.Ticker ?? t.CustomProductId ?? "",
-                t.AssetClass, t.Type, "manual", t.Status, (decimal)t.TotalBrl));
+            source = data.Transactions.Select(TransactionRow);
         else
         {
             var summary = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(data.Transactions,
@@ -71,33 +76,43 @@ public static class LedgerQuery
                 .Any(v => v.Contains(filter.Q, StringComparison.OrdinalIgnoreCase))))
             .OrderByDescending(r => r.Date, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal).ThenBy(r => r.Instrument, StringComparer.Ordinal).ToArray();
         var revision = data.Coverage!.Revision;
-        static string Tag(object value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            JsonSerializer.SerializeToUtf8Bytes(value)));
-        var id = Tag(new { uid, revision, data.Coverage.ReadToken, filter, today, complete, start, rows });
+        // Exports always hydrate the authoritative book and independently reconstruct
+        // the identity of the paged query before releasing any rows.
+        var id = LedgerIndex.IsPaged(exportQuery)
+            ? LedgerIndex.ExportId(data, today, filter)
+            : Tag(new { uid, revision, data.Coverage.ReadToken, filter, today, complete, start, rows });
         string Token(int index) => index + "." + Tag(new { id, index });
         var offset = 0;
         if (cursor != null && (!int.TryParse(cursor.Split('.')[0], out offset) || offset <= 0 ||
             offset >= rows.Length || cursor != Token(offset) || exportQuery != null)) throw new LedgerRestartException();
         if (exportQuery != null && (exportQuery != id || !complete)) throw new LedgerRestartException();
         var page = exportQuery == null ? rows.Skip(offset).Take(filter.Size).ToArray() : rows;
-        var groups = rows.GroupBy(r => r.Date[..7]).ToDictionary(g => g.Key);
+        var groups = rows.GroupBy(r => r.Date[..7]).ToDictionary(g => g.Key, g =>
+            new LedgerMonth(g.Key, g.Count(), g.Any(r => r.AmountBrl == null) ? null : g.Sum(r => r.AmountBrl)));
+        var months = Calendar(filter, start, today, rows.FirstOrDefault()?.Date, complete, groups);
+        return new(revision, id, "BRL", start, complete, rows.Length, complete ? rows.Length : null, complete ? rows.Length - page.Length : null,
+            rows.Sum(r => r.AmountBrl ?? 0), rows.Count(r => r.AmountBrl == null), months, page,
+            offset + page.Length < rows.Length ? Token(offset + page.Length) : null);
+    }
+
+    internal static LedgerMonth[] Calendar(LedgerFilter filter, string? start, DateOnly today, string? newest,
+        bool complete, Dictionary<string, LedgerMonth> groups)
+    {
         var months = new List<LedgerMonth>();
         var first = filter.From ?? start;
-        var last = filter.To ?? (rows.Length > 0 && string.CompareOrdinal(rows[0].Date, today.ToString("yyyy-MM-dd")) > 0
-            ? rows[0].Date : today.ToString("yyyy-MM-dd"));
+        var current = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var last = filter.To ?? (string.CompareOrdinal(newest, current) > 0 ? newest! : current);
         if (first != null && DateOnly.TryParseExact(first, "yyyy-MM-dd", out var begin))
         {
             for (var day = new DateOnly(begin.Year, begin.Month, 1); string.CompareOrdinal(day.ToString("yyyy-MM-dd"), last) <= 0; day = day.AddMonths(1))
             {
                 var key = day.ToString("yyyy-MM", CultureInfo.InvariantCulture);
                 var group = groups.GetValueOrDefault(key);
-                months.Add(new(key, group?.Count() ?? 0, complete && start != null && string.CompareOrdinal(key, start[..7]) >= 0 &&
-                    group?.Any(r => r.AmountBrl == null) != true ? group?.Sum(r => r.AmountBrl) ?? 0m : null));
+                var covered = complete && start != null && string.CompareOrdinal(key, start[..7]) >= 0;
+                months.Add(new(key, group?.Count ?? 0, covered ? (group == null ? 0m : group.AmountBrl) : null));
                 if (day.Year == 9999 && day.Month == 12) break;
             }
         }
-        return new(revision, id, "BRL", start, complete, rows.Length, complete ? rows.Length : null, complete ? rows.Length - page.Length : null,
-            rows.Sum(r => r.AmountBrl ?? 0), rows.Count(r => r.AmountBrl == null), months.ToArray(), page,
-            offset + page.Length < rows.Length ? Token(offset + page.Length) : null);
+        return months.ToArray();
     }
 }

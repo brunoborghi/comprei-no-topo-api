@@ -111,6 +111,12 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
         if (state.Exists && (state.ContainsField("transfer") || openingCache.Suspended(state))) throw InvalidView();
         var history = await ReadHistoryAsync(tx, user, summary, ct);
         var view = CurrentSummary(user.Id, state, summary, history) ?? throw InvalidView();
+        ValidateHistory(summary, history);
+        return (view, state.UpdateTime!.Value);
+    }
+
+    private static void ValidateHistory(DocumentSnapshot summary, DocumentSnapshot? history)
+    {
         if ((history ?? summary).ContainsField("returnsV1"))
         {
             try
@@ -122,7 +128,6 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
                 throw InvalidView();
             }
         }
-        return (view, state.UpdateTime!.Value);
     }
 
     public Task<PortfolioSummaryView> ReadSummaryAsync(string owner, CancellationToken ct)

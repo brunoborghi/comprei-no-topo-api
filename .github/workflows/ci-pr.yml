@@ -83,6 +83,7 @@ jobs:
             ${{ runner.temp }}/contracts.runtime.json
             ${{ runner.temp }}/financial.json
             artifacts/integration/23-*.json
+            artifacts/integration/ledger-pages.json
 
       - name: Test reports
         if: always()
@@ -95,3 +96,4 @@ jobs:
             artifacts/integration/workload.json
             artifacts/integration/workload-inclusion.json
             artifacts/integration/workload-opening.json
+            artifacts/integration/workload-ledger.json

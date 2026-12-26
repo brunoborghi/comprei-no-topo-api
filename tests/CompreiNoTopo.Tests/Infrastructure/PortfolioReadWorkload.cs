@@ -30,7 +30,8 @@ public sealed class PortfolioReadWorkload
     private sealed class Meter : Interceptor
     {
         public int Documents, Missing, Queries, Writes;
-        public long Bytes;
+        public long Bytes, IndexBytes;
+        public readonly List<object> DateQueries = [];
         public readonly Dictionary<string,int> Collections = [];
         private void Observe(object? response)
         {
@@ -51,7 +52,22 @@ public sealed class PortfolioReadWorkload
             TRequest request, ClientInterceptorContext<TRequest,TResponse> context,
             AsyncServerStreamingCallContinuation<TRequest,TResponse> continuation)
         {
-            if (request is RunQueryRequest) Queries++;
+            if (request is RunQueryRequest run)
+            {
+                Queries++;
+                var query = run.StructuredQuery;
+                if (query.OrderBy.Any(o => o.Field.FieldPath == "date"))
+                {
+                    Assert.Equal(0, query.Offset);
+                    Assert.InRange(query.Limit!.Value, 1, 201);
+                    DateQueries.Add(new
+                    {
+                        fields = query.OrderBy.Select(o => o.Field.FieldPath).ToArray(),
+                        directions = query.OrderBy.Select(o => o.Direction.ToString()).ToArray(),
+                        query.Limit, query.Offset, resumed = query.StartAt != null
+                    });
+                }
+            }
             var call = continuation(request, context);
             return new(new Tap<TResponse>(call.ResponseStream, x => Observe(x)), call.ResponseHeadersAsync,
                 call.GetStatus, call.GetTrailers, call.Dispose);
@@ -59,7 +75,13 @@ public sealed class PortfolioReadWorkload
         public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest,TResponse>(TRequest request,
             ClientInterceptorContext<TRequest,TResponse> context, AsyncUnaryCallContinuation<TRequest,TResponse> continuation)
         {
-            if (request is CommitRequest commit) Writes += commit.Writes.Count;
+            if (request is CommitRequest commit)
+            {
+                Writes += commit.Writes.Count;
+                foreach (var write in commit.Writes)
+                    if (write.Update?.Fields.TryGetValue("ledgerDaysV1", out var value) == true)
+                        IndexBytes += System.Text.Encoding.UTF8.GetByteCount(value.StringValue);
+            }
             return continuation(request, context);
         }
     }
@@ -78,7 +100,22 @@ public sealed class PortfolioReadWorkload
     [IntegrationFact("E01_REPORT", null)]
     public Task PortfolioOpening() => MeasurePortfolio(combine: true, projected: true);
 
-    private static async Task MeasurePortfolio(bool combine, bool projected = false)
+    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [IntegrationFact("E01_REPORT", null)]
+    public Task PagedLedger() => MeasurePortfolio(combine: true, projected: true, paged: true);
+
+    private sealed class FixtureClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026,12,26,12,0,0,TimeSpan.Zero);
+    }
+
+    private sealed class NoMarket : IMarketEvidenceReader
+    {
+        public Task<ConsolidationMarketContext> ReadMarketAsync(CompreiNoTopo.Domain.Entities.PortfolioSnapshot data,
+            CancellationToken ct) => throw new InvalidOperationException("Movimentos não consultam o mercado.");
+    }
+
+    private static async Task MeasurePortfolio(bool combine, bool projected = false, bool paged = false)
     {
         const string host = "127.0.0.1:18581";
         Assert.Equal(host, Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
@@ -90,7 +127,9 @@ public sealed class PortfolioReadWorkload
         var db = FirestoreDb.Create("demo-e01-" + Guid.NewGuid().ToString("N")[..10], client);
         var user = db.Collection("users").Document("synthetic");
         var uid = user.Id;
-        var repo = new FirestorePortfolioRepository(db);
+        var repo = new FirestorePortfolioRepository(db, ledgerPaging: paged);
+        var ledger = new QueryLedgerHandler(new LedgerReader(repo, repo), new NoMarket(), new FixtureClock());
+        var ledgerSizes = new List<object>();
         var get = new GetPortfolioUseCase(repo, overview: repo);
         var pure = new List<object>();
         var close = new DateOnly(2026,12,26);
@@ -188,12 +227,35 @@ public sealed class PortfolioReadWorkload
                 Assert.Equal(n*10d, view.TotalInvestedBrl);
                 Assert.Equal(embedded.ConsolidatedSummary.TotalBalanceBrl, view.TotalBalanceBrl);
                 pure.Add(new { n, embeddedSummary, separateSummary });
+                if (paged)
+                {
+                    var initialDocs = meter.Documents;
+                    var head = await ledger.ExecuteAsync(owner.Id, new(), null, null, ct);
+                    var reads = meter.Documents - initialDocs;
+                    Assert.StartsWith("p1.", head.QueryId);
+                    Assert.Equal(n, head.KnownCount);
+                    Assert.Equal(n * 10m, head.KnownAmountBrl);
+                    Assert.Equal(Math.Min(50, n), head.Rows.Length);
+                    Assert.Equal(2 + Math.Min(51, n), reads);
+                    var nextReads = 0;
+                    if (head.NextCursor != null)
+                    {
+                        initialDocs = meter.Documents;
+                        var secondPage = await ledger.ExecuteAsync(owner.Id, new(), head.NextCursor, null, ct);
+                        nextReads = meter.Documents - initialDocs;
+                        Assert.Equal(head.QueryId, secondPage.QueryId);
+                        Assert.Equal("t000050", secondPage.Rows.First().Id);
+                        Assert.Equal(2 + Math.Min(51, n - 50), nextReads);
+                    }
+                    ledgerSizes.Add(new { n, reads, nextReads });
+                }
             }
         }
 
         await Seed(user,0,1725);
         await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid,ct);
         meter.Collections.Clear();
+        meter.IndexBytes = 0;
         int count = 1725;
         for (int i=0;i<49;i++)
         {
@@ -232,8 +294,16 @@ public sealed class PortfolioReadWorkload
             });
             if (i is 10 or 38) await Measure("ledger", async () =>
             {
-                var data = await repo.ReadCompleteAsync(uid,ct);
-                Assert.Equal(count, LedgerQuery.Build(data,uid,close,new()).KnownCount);
+                var page = await ledger.ExecuteAsync(uid, new(), null, null, ct);
+                Assert.Equal(paged, LedgerIndex.IsPaged(page.QueryId));
+                Assert.Equal(count, page.KnownCount);
+                Assert.Equal(count, page.TotalCount);
+                Assert.Equal(count * 10m, page.KnownAmountBrl);
+                Assert.Equal(count * 10m, page.Months.Sum(m => m.AmountBrl));
+                Assert.Equal(24, page.Months.Length);
+                Assert.Equal(0m, page.Months.Last().AmountBrl);
+                Assert.Equal(Enumerable.Range(0,50).Select(x => $"t{x:D6}"), page.Rows.Select(r => r.Id));
+                Assert.NotNull(page.NextCursor);
             });
             if (i%12==11)
             {
@@ -255,6 +325,10 @@ public sealed class PortfolioReadWorkload
         Assert.Equal(1721,count);
         Assert.True(samples.Sum(s=>s.Reads)>0);
         var collections = new Dictionary<string,int>(meter.Collections);
+        var indexBytes = meter.IndexBytes;
+        var pageQueries = meter.DateQueries.ToArray();
+        Assert.Equal(paged ? 2 : 0, pageQueries.Length);
+        if (paged) Assert.InRange(indexBytes, 1, 8 * 65536);
         if (combine)
         {
             var evidence = samples.Where(s => s.Action == "income-evidence").ToList();
@@ -290,11 +364,13 @@ public sealed class PortfolioReadWorkload
             return new { action=g.Key, calls=g.Count(), reads=g.Sum(x=>x.Reads), misses=g.Sum(x=>x.Misses),
                 pages=g.Sum(x=>x.Pages), bytes=g.Sum(x=>x.Bytes), writes=g.Sum(x=>x.Writes), p50=P(.50), p95=P(.95) };
         });
-        var report = new { scenario=projected ? "portfolio-e06-opening" : combine ? "portfolio-e06-inclusion" : "portfolio-v1", close, sizes, pure, replicas, documents=samples.Sum(s=>s.Reads),
+        var ledgerMetrics = new { path = paged ? "page" : "full.unavailable", indexBytes, pageQueries, ledgerSizes,
+            boundaryQueries = meter.DateQueries.Skip(pageQueries.Length).ToArray() };
+        var report = new { ledgerMetrics, scenario=paged ? "portfolio-e06-ledger" : projected ? "portfolio-e06-opening" : combine ? "portfolio-e06-inclusion" : "portfolio-v1", close, sizes, pure, replicas, documents=samples.Sum(s=>s.Reads),
             collections, grouped, samples };
         var path = Environment.GetEnvironmentVariable("E01_REPORT")!;
         if (combine) path = Path.Combine(Path.GetDirectoryName(path)!,
-            projected ? "workload-opening.json" : "workload-inclusion.json");
+            paged ? "workload-ledger.json" : projected ? "workload-opening.json" : "workload-inclusion.json");
         await File.WriteAllTextAsync(path,
             JsonSerializer.Serialize(report,new JsonSerializerOptions { WriteIndented=true }),ct);
 

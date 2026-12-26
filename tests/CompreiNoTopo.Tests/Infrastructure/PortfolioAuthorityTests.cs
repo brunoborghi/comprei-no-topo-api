@@ -38,7 +38,7 @@ public partial class PortfolioOperationTests
     {
         Type[] ports = [typeof(IPortfolioReader), typeof(IPortfolioCommitter), typeof(IPortfolioProjection),
             typeof(IOperationReceipts), typeof(IImportProgress), typeof(IPortfolioRecovery), typeof(IClassTargets),
-            typeof(ITaxInputsStore), typeof(IPortfolioMaintenance), typeof(ILedgerReader), typeof(IMarketEvidenceReader),
+            typeof(ITaxInputsStore), typeof(IPortfolioMaintenance), typeof(ILedgerReader), typeof(ITransactionPageReader), typeof(IMarketEvidenceReader),
             typeof(ILiveQuoteProvider), typeof(ITreasuryPriceProvider), typeof(ISharedMarketRepository)];
         foreach (var port in ports)
             Assert.All(port.GetMethods(), method => Assert.True(method.IsAbstract, $"{port.Name}.{method.Name}"));

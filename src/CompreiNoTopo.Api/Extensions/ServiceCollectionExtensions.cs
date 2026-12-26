@@ -112,6 +112,7 @@ public static class ServiceCollectionExtensions
             () => InstrumentRelease.Active,
             ct => sp.GetRequiredService<ITreasuryPriceProvider>().GetDailyPtaxSalesAsync(ct),
             TimeProvider.System));
+        services.AddSingleton<ITransactionPageReader>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddScoped<ILedgerReader, LedgerReader>();
         services.AddScoped<IMarketEvidenceReader, MarketEvidenceReader>();
         services.AddScoped<QueryLedgerHandler>();

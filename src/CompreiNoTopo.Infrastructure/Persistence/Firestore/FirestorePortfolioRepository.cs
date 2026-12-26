@@ -16,13 +16,16 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
             int.TryParse(config["Portfolio:ApprovedRetentionDays"], out var days) ? days : 0;
         useOpeningCache = bool.TryParse(config["Portfolio:RequireVersionedCommands"], out var strict) && strict &&
             !string.Equals(config["Portfolio:DisableOpeningCache"], "true", StringComparison.OrdinalIgnoreCase);
+        useLedgerPaging = strict &&
+            !string.Equals(config["Portfolio:DisableLedgerPagination"], "true", StringComparison.OrdinalIgnoreCase);
         database = factory.GetRequiredDb;
         IsConfigured = factory.IsConfigured;
     }
 
-    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null)
+    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null, bool ledgerPaging = true)
     {
         resetDays = retention ?? (() => 0);
+        useLedgerPaging = ledgerPaging;
         database = () => emulator;
         IsConfigured = true;
     }

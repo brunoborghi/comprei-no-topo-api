@@ -8,10 +8,13 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed class LedgerReader(IPortfolioReader portfolios) : ILedgerReader
+public sealed class LedgerReader(IPortfolioReader portfolios, ITransactionPageReader pages) : ILedgerReader, ITransactionPageReader
 {
     public Task<PortfolioSnapshot> ReadPortfolioAsync(string ownerId, CancellationToken ct) =>
         portfolios.ReadCompleteAsync(ownerId, ct);
+
+    public Task<LedgerPage?> ReadPageAsync(string ownerId, DateOnly today, LedgerFilter filter, string? cursor,
+        CancellationToken ct) => pages.ReadPageAsync(ownerId, today, filter, cursor, ct);
 }
 
 public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasuryPriceProvider treasury) : IMarketEvidenceReader

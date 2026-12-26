@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const [before, after, opening] = process.argv.slice(2).map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
+const [before, after, opening, ledger] = process.argv.slice(2).map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
 assert.equal(before.scenario, 'portfolio-v1');
 assert.equal(after.scenario, 'portfolio-e06-inclusion');
 assert.equal(before.close, after.close);
@@ -59,4 +59,45 @@ if (opening) {
   assert.ok(opening.documents < after.documents);
   console.log('E06 · abertura', {before: before.documents, after: opening.documents,
     reductionPct: +(100 * (1 - opening.documents / before.documents)).toFixed(2)});
+}
+
+if (ledger) {
+  assert.equal(ledger.scenario, 'portfolio-e06-ledger');
+  assert.equal(ledger.close, opening.close);
+  assert.equal(ledger.samples.length, opening.samples.length);
+  for (const key of ['sizes', 'pure', 'replicas']) assert.deepEqual(ledger[key], opening[key]);
+  const metrics = ledger.ledgerMetrics;
+  assert.equal(metrics.path, 'page');
+  assert.ok(metrics.indexBytes > 0 && metrics.indexBytes <= 8 * 65536);
+  assert.equal(metrics.pageQueries.length, 2);
+  for (const query of [...metrics.pageQueries, ...metrics.boundaryQueries]) {
+    assert.deepEqual(query.fields, ['date', '__name__']);
+    assert.deepEqual(query.directions, ['Ascending', 'Ascending']);
+    assert.equal(query.Offset, 0);
+  }
+  assert.ok(metrics.pageQueries.every(q => !q.resumed && q.Limit === 51));
+  const bounds = ledger.sizes.flatMap(({n}) => [
+    ...(n > 0 ? [[1 + Math.min(n, 50), false]] : []),
+    ...(n > 50 ? [[1 + Math.min(n - 50, 50), true]] : [])
+  ]);
+  assert.deepEqual(metrics.boundaryQueries.map(q => [q.Limit, q.resumed]), bounds);
+  assert.deepEqual(metrics.ledgerSizes, ledger.sizes.map(({n}) => ({
+    n, reads: 2 + Math.min(n, 51), nextReads: n > 50 ? 2 + Math.min(n - 50, 51) : 0
+  })));
+  assert.equal(ledger.documents, ledger.samples.reduce((n, row) => n + row.Reads, 0));
+  assert.equal(ledger.samples.filter(s => s.Action === 'ledger').length, 2);
+  for (const [i, previous] of opening.samples.entries()) {
+    const row = ledger.samples[i];
+    assert.equal(row.Action, previous.Action);
+    assert.equal(row.Writes, previous.Writes);
+    if (row.Action === 'ledger') {
+      assert.deepEqual([row.Reads, row.Misses, row.Pages], [54, 0, 1]);
+      assert.ok(row.Bytes > 0 && row.Bytes < previous.Bytes);
+    } else {
+      for (const field of ['Reads', 'Misses', 'Pages']) assert.equal(row[field], previous[field]);
+    }
+  }
+  assert.ok(ledger.documents < opening.documents);
+  console.log('E06 · extrato', {before: before.documents, after: ledger.documents,
+    reductionPct: +(100 * (1 - ledger.documents / before.documents)).toFixed(2)});
 }

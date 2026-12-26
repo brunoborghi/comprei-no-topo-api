@@ -248,7 +248,8 @@ public sealed partial class FirestorePortfolioRepository
     private static long ImportEpoch(Book book) => book.State.Exists &&
         book.State.TryGetValue<long>("importEpoch", out var epoch) ? epoch : 0;
 
-    private static void SetRevision(Transaction tx, Book book, long revision, int transactions, int assets, bool reset, string? restoreId = null, bool restoring = false)
+    private void SetRevision(Transaction tx, Book book, long revision, int transactions, int assets, bool reset, string? restoreId = null, bool restoring = false,
+        IReadOnlyList<PortfolioTransaction>? additions = null, string? deleteId = null)
     {
         var fields = new Dictionary<string, object>
         {
@@ -266,6 +267,9 @@ public sealed partial class FirestorePortfolioRepository
             book.State.TryGetValue<bool>("reset", out var wasReset) && wasReset && restoring)
             epoch = previous;
         fields["importEpoch"] = epoch;
+        if (useLedgerPaging && !reset && transactions <= LedgerIndex.MaxRows &&
+            EncodeLedgerDays(book, revision, transactions, additions, deleteId) is { } ledger)
+            fields["ledgerDaysV1"] = ledger;
         tx.Set(book.State.Reference, fields);
     }
 
@@ -341,7 +345,7 @@ public sealed partial class FirestorePortfolioRepository
             projection["projectionRevision"] = revision;
             tx.Set(book.Summary.Reference, projection);
             SetRevision(tx, book, revision, book.Groups["transactions"].Count + additions.Count -
-                (deleteId == null ? 0 : 1), assets.Count, false);
+                (deleteId == null ? 0 : 1), assets.Count, false, additions: additions, deleteId: deleteId);
             return revision;
         }, ct, receipt, publication);
 
