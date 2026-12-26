@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Update="Infrastructure/HistoricalFiles/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="contracts.runtime.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\src\CompreiNoTopo.Domain\CompreiNoTopo.Domain.csproj" />
     <ProjectReference Include="..\..\src\CompreiNoTopo.Application\CompreiNoTopo.Application.csproj" />

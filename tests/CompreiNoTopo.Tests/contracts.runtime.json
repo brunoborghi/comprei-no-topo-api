@@ -1327,14 +1327,58 @@
         }
       }
     },
+    "/api/v1/admin/market/dividends/{ticker}/preview": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "410": {
+            "description": "Gone"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/dividends/{ticker}/confirm": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "410": {
+            "description": "Gone"
+          }
+        }
+      }
+    },
     "/api/v1/admin/market/dumps/ingest": {
       "post": {
         "tags": [
           "Administra\u00E7\u00E3o"
         ],
         "responses": {
-          "200": {
-            "description": "OK"
+          "410": {
+            "description": "Gone"
           }
         }
       }
@@ -1345,8 +1389,8 @@
           "Administra\u00E7\u00E3o"
         ],
         "responses": {
-          "200": {
-            "description": "OK"
+          "410": {
+            "description": "Gone"
           }
         }
       }
@@ -1410,70 +1454,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/market/dividends/{ticker}/preview": {
-      "post": {
-        "tags": [
-          "Administra\u00E7\u00E3o"
-        ],
-        "parameters": [
-          {
-            "name": "ticker",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DividendReconciliationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/market/dividends/{ticker}/confirm": {
-      "post": {
-        "tags": [
-          "Administra\u00E7\u00E3o"
-        ],
-        "parameters": [
-          {
-            "name": "ticker",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DividendReconciliationRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "description": "OK"
@@ -2496,21 +2476,6 @@
               "$ref": "#/components/schemas/PaymentComparison"
             }
           ]
-        }
-      }
-    },
-    "DividendReconciliationRequest": {
-      "required": [
-        "chosenSource"
-      ],
-      "type": "object",
-      "properties": {
-        "chosenSource": {
-          "type": "string"
-        },
-        "acceptEventCap": {
-          "type": "boolean",
-          "default": false
         }
       }
     },

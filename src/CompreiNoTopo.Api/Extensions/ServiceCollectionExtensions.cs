@@ -90,6 +90,8 @@ public static class ServiceCollectionExtensions
 
         // Application UseCases (Portfolio)
         services.AddScoped<GetPortfolioUseCase>();
+        services.AddScoped<ILedgerReader, LedgerReader>();
+        services.AddScoped<QueryLedgerHandler>();
         services.AddScoped<AddTransactionUseCase>();
         services.AddScoped<DeleteTransactionUseCase>();
         services.AddScoped<UpdateClassTargetsUseCase>();

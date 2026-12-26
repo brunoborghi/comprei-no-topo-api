@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.IO.Compression;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.DTOs;
@@ -15,10 +13,6 @@ namespace CompreiNoTopo.Infrastructure.Intelligence;
 public sealed partial class DadosDeMercadoService
 {
     private const string DadosApiBase = "https://api.dadosdemercado.com.br/v1";
-    private const long MaxCompressedBytes = 50L * 1024 * 1024;
-    private const long MaxUncompressedBytes = 150L * 1024 * 1024;
-    private const int MaxZipEntries = 10;
-
     private static readonly (string Key, string Label, string Description, string Prefix)[] DatasetCatalog =
     [
         ("financial-statements-10y", "Demonstrativos CVM (10 anos)", "DRE, Balanço Patrimonial, DFC e indicadores fundamentalistas oficiais de empresas B3.", "financial-statements-10y"),
@@ -52,13 +46,18 @@ public sealed partial class DadosDeMercadoService
     public DadosDeMercadoService(IHttpClientFactory httpClientFactory, IMemoryCache cache,
         FirestoreInvestorFlowStore? flowStore = null, B3InvestorFlow? bdi = null,
         ILogger<DadosDeMercadoService>? logger = null)
+        : this(Path.Combine(Path.GetTempPath(), "comprei-no-topo-dadosdemercado"), httpClientFactory, cache)
     {
-        _httpClientFactory = httpClientFactory;
-        _cache = cache;
         _flowStore = flowStore;
         _bdi = bdi;
         _logger = logger;
-        _dataDir = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "comprei-no-topo-dadosdemercado"));
+    }
+
+    internal DadosDeMercadoService(string dataDir, IHttpClientFactory httpClientFactory, IMemoryCache cache)
+    {
+        _httpClientFactory = httpClientFactory;
+        _cache = cache;
+        _dataDir = Path.GetFullPath(dataDir);
 
         foreach (var (key, label, desc, prefix) in DatasetCatalog)
         {
@@ -324,348 +323,6 @@ public sealed partial class DadosDeMercadoService
         if (reference is not null)
             _cache.Set(cacheKey, reference, TimeSpan.FromMinutes(15));
         return reference;
-    }
-
-    public async Task<(bool Ok, string? Error, object? Result)> IngestPayloadAsync(
-        string fileName,
-        string? requestedDatasetType,
-        byte[]? rawBytes,
-        List<JsonElement>? preParsedLines, CancellationToken ct)
-    {
-        var safeFileName = Path.GetFileName(string.IsNullOrWhiteSpace(fileName) ? "dump.jsonl" : fileName);
-        if (safeFileName.Length > 120) safeFileName = safeFileName[..120];
-
-        var records = new List<JsonElement>();
-        try
-        {
-            if (rawBytes is { Length: > 0 })
-            {
-                if (rawBytes.Length > MaxCompressedBytes)
-                    return (false, "Arquivo excede o limite de 50 MB comprimidos.", null);
-
-                var isZip = rawBytes.Length >= 4 && rawBytes[0] == 0x50 && rawBytes[1] == 0x4B && rawBytes[2] == 0x03 && rawBytes[3] == 0x04;
-                IEnumerable<string> lines = isZip
-                    ? ExtractLinesFromZip(rawBytes)
-                    : Encoding.UTF8.GetString(rawBytes).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-
-                foreach (var ln in lines)
-                {
-                    if (records.Count >= 250_000) break;
-                    TryParseJsonRecord(ln, records);
-                }
-            }
-            else if (preParsedLines is { Count: > 0 })
-            {
-                foreach (var item in preParsedLines.Take(200_000))
-                {
-                    if (item.ValueKind == JsonValueKind.String)
-                        TryParseJsonRecord(item.GetString() ?? "", records);
-                    else if (item.ValueKind == JsonValueKind.Object)
-                        records.Add(item.Clone());
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            return (false, ex.Message, null);
-        }
-
-        if (records.Count == 0)
-            return (false, "Nenhum registro JSONL/JSON válido encontrado no arquivo.", null);
-
-        var datasetKey = !string.IsNullOrWhiteSpace(requestedDatasetType) && _datasets.ContainsKey(requestedDatasetType)
-            ? requestedDatasetType
-            : DetectDatasetType(safeFileName, records);
-
-        if (datasetKey is null)
-            return (false, "Não foi possível detectar o tipo de dump automaticamente. Selecione o dataset antes de enviar.", null);
-
-        List<InvestorFlowPoint>? flow = null;
-        if (datasetKey == "investor-flow-5y")
-        {
-            flow = ParseFlow(records);
-            if (flow.Count == 0) return (false, "Nenhum pregão válido no arquivo de fluxo.", null);
-            if (_flowStore?.IsConfigured == true)
-                await PublishAsync("dump", flow, DateTimeOffset.UtcNow, ct);
-            else
-                _cache.Remove(HistoryKey);
-        }
-        var (tickersIndexed, bytesStored) = ApplyIngestedRecords(datasetKey, safeFileName, records, flow);
-        return (true, null, new
-        {
-            ok = true,
-            fileName = safeFileName,
-            dataset = datasetKey,
-            datasetType = datasetKey,
-            recordCount = records.Count,
-            tickersIndexed,
-            bytesStored,
-            status = GetDumpStatus()
-        });
-    }
-
-    private static List<string> ExtractLinesFromZip(byte[] zipBytes)
-    {
-        using var ms = new MemoryStream(zipBytes, writable: false);
-        using var archive = new ZipArchive(ms, ZipArchiveMode.Read, leaveOpen: false);
-        if (archive.Entries.Count == 0 || archive.Entries.Count > MaxZipEntries)
-            throw new InvalidOperationException($"Quantidade de entradas ZIP não permitida ({archive.Entries.Count}).");
-
-        long totalRead = 0;
-        var lines = new List<string>();
-        foreach (var entry in archive.Entries)
-        {
-            if (entry.FullName.EndsWith('/') || entry.FullName.StartsWith("__MACOSX/", StringComparison.Ordinal))
-                continue;
-            if (entry.Length > MaxUncompressedBytes || totalRead + entry.Length > MaxUncompressedBytes)
-                throw new InvalidOperationException("Arquivo excede o limite de segurança de 150 MB descomprimidos.");
-
-            using var stream = entry.Open();
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            string? line;
-            while ((line = reader.ReadLine()) is not null)
-            {
-                totalRead += Encoding.UTF8.GetByteCount(line) + 1;
-                if (totalRead > MaxUncompressedBytes)
-                    throw new InvalidOperationException("Limite máximo descomprimido (150 MB) atingido.");
-                var trimmed = line.Trim();
-                if (trimmed.Length > 0) lines.Add(trimmed);
-            }
-        }
-        return lines;
-    }
-
-    private static void TryParseJsonRecord(string rawLine, List<JsonElement> target)
-    {
-        var trimmed = rawLine.Trim();
-        if (trimmed.Length < 2) return;
-        try
-        {
-            using var doc = JsonDocument.Parse(trimmed);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                target.Add(doc.RootElement.Clone());
-            }
-            else if (doc.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var el in doc.RootElement.EnumerateArray())
-                {
-                    if (el.ValueKind == JsonValueKind.Object) target.Add(el.Clone());
-                }
-            }
-        }
-        catch
-        {
-            // Ignore malformed lines
-        }
-    }
-
-    private static string? DetectDatasetType(string fileName, List<JsonElement> records)
-    {
-        var lower = fileName.ToLowerInvariant();
-        if (lower.Contains("financial") || lower.Contains("statement") || lower.Contains("dre") || lower.Contains("cvm"))
-            return "financial-statements-10y";
-        if (lower.Contains("dividend") || lower.Contains("provento")) return "dividends-5y";
-        if (lower.Contains("corporate-action") || lower.Contains("split") || lower.Contains("bonus")) return "corporate-actions-10y";
-        if (lower.Contains("macro") || lower.Contains("focus")) return "macro-indicators-10y";
-        if (lower.Contains("yield") || lower.Contains("ettj") || lower.Contains("curve")) return "yield-curves-10y";
-        if (lower.Contains("investor") || lower.Contains("flow") || lower.Contains("fluxo")) return "investor-flow-5y";
-        if (lower.Contains("ibov")) return "ibov-composition-10y";
-        if (lower.Contains("quote") || lower.Contains("cotac")) return "quotes-5y";
-
-        if (records.Count == 0) return null;
-        var props = records[0].EnumerateObject().Select(p => p.Name.ToLowerInvariant()).ToHashSet();
-        if (props.Contains("foreign") || props.Contains("institutional")) return "investor-flow-5y";
-        if (props.Contains("pre_rate") || props.Contains("ipca_rate") || props.Contains("maturity_months")) return "yield-curves-10y";
-        if (props.Contains("revenue") || props.Contains("net_income") || props.Contains("receita_liquida")) return "financial-statements-10y";
-        if (props.Contains("adj_amount") || props.Contains("dividend_type") || props.Contains("payment_date")) return "dividends-5y";
-        if (props.Contains("split_ratio") || props.Contains("factor") || props.Contains("action_type")) return "corporate-actions-10y";
-        if (props.Contains("selic") || props.Contains("ipca")) return "macro-indicators-10y";
-        if (props.Contains("weight") && props.Contains("ticker")) return "ibov-composition-10y";
-        if (props.Contains("close") && props.Contains("ticker")) return "quotes-5y";
-        return null;
-    }
-
-    private (int TickersIndexed, long BytesStored) ApplyIngestedRecords(string datasetKey, string fileName,
-        List<JsonElement> records, List<InvestorFlowPoint>? flow)
-    {
-        var nowIso = DateTimeOffset.UtcNow.ToString("O");
-        int tickersIndexed = 0;
-        long bytesStored = 0;
-
-        if (datasetKey == "financial-statements-10y")
-        {
-            var grouped = new Dictionary<string, List<JsonElement>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var r in records)
-            {
-                var tk = (PickString(r, "ticker", "symbol", "codigo") ?? "").ToUpperInvariant().Replace(".SA", "");
-                if (!IsValidB3Ticker(tk)) continue;
-                if (!grouped.TryGetValue(tk, out var list)) grouped[tk] = list = [];
-                list.Add(r);
-            }
-            foreach (var (tk, rows) in grouped)
-            {
-                var cfs = new Dictionary<int, CvmCashFlowRow>();
-                var companyName = tk;
-                int? cvmCode = null;
-
-                foreach (var r in rows)
-                {
-                    companyName = PickString(r, "company_name", "company", "name", "razao_social") ?? companyName;
-                    var cvm = PickDouble(r, "cvm_code", "cd_cvm");
-                    if (cvm.HasValue) cvmCode = (int)Math.Round(cvm.Value);
-                    var dateStr = PickString(r, "reference_date", "period_end", "date") ?? "";
-                    var yr = (int)(PickDouble(r, "year", "ano") ?? (dateStr.Length >= 4 && int.TryParse(dateStr[..4], out var parsedYr) ? parsedYr : 0));
-                    if (yr < 2005 || yr > 2035) continue;
-
-                    var op = PickDouble(r, "operating_cash_flow", "fco");
-                    if (op.HasValue)
-                    {
-                        var opBn = ToBillions(op);
-                        var invBn = ToBillions(PickDouble(r, "investing_cash_flow", "fci"));
-                        var finBn = ToBillions(PickDouble(r, "financing_cash_flow", "fcf_fin"));
-                        cfs[yr] = new CvmCashFlowRow(yr, opBn, invBn, finBn, Math.Round(opBn + invBn, 3));
-                    }
-                }
-                _dumpFinancials[tk] = Annual(new CvmFinancialsPayload(tk, companyName, cvmCode, "dump", nowIso,
-                    MissingRatios, [], [], cfs.Values.OrderBy(x => x.Year).TakeLast(10).ToList(), []), rows, rows);
-            }
-            tickersIndexed = _dumpFinancials.Count;
-            bytesStored = PersistSnapshot("financials.json", _dumpFinancials);
-        }
-        else if (datasetKey is "dividends-5y" or "corporate-actions-10y")
-        {
-            foreach (var r in records)
-            {
-                var tk = (PickString(r, "ticker", "symbol", "codigo") ?? "").ToUpperInvariant().Replace(".SA", "");
-                var exDate = NormalizeIsoDate(PickString(r, "ex_date", "record_date", "approval_date", "date", "data_com"));
-                if (!IsValidB3Ticker(tk) || exDate is null) continue;
-                var list = _dumpEvents.GetOrAdd(tk, _ => []);
-                lock (list)
-                {
-                    if (datasetKey == "dividends-5y")
-                    {
-                        var amt = PickDouble(r, "adj_amount", "amount", "value", "valor");
-                        if (!amt.HasValue || amt.Value <= 0) continue;
-                        var rawType = (PickString(r, "type", "dividend_type", "kind") ?? "dividend").ToLowerInvariant();
-                        var kind = rawType.Contains("jcp") || rawType.Contains("juros") ? "jcp" : "dividend";
-                        var id = $"ddm-{tk}-{kind}-{exDate}-{amt.Value:F4}";
-                        if (list.All(e => e.Id != id))
-                        {
-                            list.Add(new ServerCorporateEvent(id, tk, kind, exDate, NormalizeIsoDate(PickString(r, "payment_date", "pay_date")), Math.Round(amt.Value, 6), null, null, null, "BRL", "dadosdemercado", kind == "jcp" ? "JCP (B3 Oficial)" : "Dividendo / Rendimento (B3 Oficial)"));
-                        }
-                    }
-                    else
-                    {
-                        var rawType = (PickString(r, "type", "action_type", "kind") ?? "split").ToLowerInvariant();
-                        var kind = rawType.Contains("bon") ? "bonus" : "split";
-                        var num = PickDouble(r, "numerator", "factor", "ratio") ?? 2;
-                        var den = PickDouble(r, "denominator") ?? 1;
-                        var ratio = PickString(r, "split_ratio", "ratio_label") ?? $"{num}:{den}";
-                        var id = $"ddm-{tk}-{kind}-{exDate}-{ratio}";
-                        if (list.All(e => e.Id != id))
-                        {
-                            list.Add(new ServerCorporateEvent(id, tk, kind, exDate, null, null, num, den, ratio, "BRL", "dadosdemercado", kind == "bonus" ? $"Bonificação {ratio} (B3)" : $"Desdobramento {ratio} (B3)"));
-                        }
-                    }
-                    list.Sort((a, b) => string.CompareOrdinal(b.ExDate, a.ExDate));
-                }
-            }
-            tickersIndexed = _dumpEvents.Count;
-            bytesStored = PersistSnapshot("events.json", _dumpEvents);
-        }
-        else if (flow != null)
-        {
-            _flowCollectedAt = nowIso;
-            _dumpFlowSeries = flow;
-            tickersIndexed = _dumpFlowSeries.Count;
-            bytesStored = PersistSnapshot("investor-flow.json", _dumpFlowSeries);
-        }
-        else if (datasetKey is "macro-indicators-10y" or "yield-curves-10y")
-        {
-            var current = _dumpMacro ?? EmptyMacro();
-            var sources = new Dictionary<string, Observation>(current.RateSources ?? []);
-            var rates = current.CurrentRates;
-            var curves = current.YieldCurves;
-            if (datasetKey == "yield-curves-10y")
-            {
-                var pts = new List<YieldCurvePoint>();
-                foreach (var r in records.TakeLast(24))
-                {
-                    var m = PickDouble(r, "maturity_months", "months", "du");
-                    var pre = PickDouble(r, "pre_rate", "ettj_pre", "taxa_pre");
-                    var ipca = PickDouble(r, "ipca_rate", "ettj_ipca", "taxa_ipca");
-                    if (!m.HasValue || (!pre.HasValue && !ipca.HasValue)) continue;
-                    var months = m.Value > 600 ? (int)Math.Round(m.Value / 21d) : (int)Math.Round(m.Value);
-                    if (pre == null || ipca == null || ipca <= -100) continue;
-                    var pVal = pre.Value;
-                    var iVal = ipca.Value;
-                    var implied = Math.Round((((1 + pVal / 100d) / (1 + iVal / 100d)) - 1) * 100d, 2);
-                    var label = months >= 12 ? $"{(months / 12d).ToString(months % 12 == 0 ? "0" : "0.0", CultureInfo.InvariantCulture)}a" : $"{months}m";
-                    pts.Add(new YieldCurvePoint(months, label, Math.Round(pVal, 2), Math.Round(iVal, 2), implied) { Provenance = RateStamp("dump", "daily", PickString(r, "date", "reference_date"), nowIso, PickString(r, "revision")) });
-                }
-                if (pts.Count > 0) curves = pts.OrderBy(p => p.MaturityMonths).Take(12).ToList();
-            }
-            else
-            {
-                foreach (var r in records.TakeLast(120))
-                {
-                    double? Field(string key, double? value, double? old)
-                    {
-                        if (!value.HasValue) return old;
-                        var stamp = RateStamp("dump", key == "ipca12mPct" ? "monthly" : "daily", PickString(r, "date", "reference_date"), nowIso, PickString(r, "revision"));
-                        if (sources.TryGetValue(key, out var prior) && string.CompareOrdinal(prior.ReferenceDate, stamp.ReferenceDate) > 0) return old;
-                        sources[key] = stamp;
-                        return value;
-                    }
-                    rates = new(Field("selicPct", PickDouble(r, "selic"), rates.SelicPct), Field("cdiPct", PickDouble(r, "cdi"), rates.CdiPct),
-                        Field("ipca12mPct", PickDouble(r, "ipca_12m", "ipca"), rates.Ipca12mPct), Field("usdBrl", PickDouble(r, "usd_brl", "ptax", "cambio"), rates.UsdBrl));
-                }
-            }
-            _dumpMacro = current with { Source = "dump", UpdatedAt = nowIso, CurrentRates = rates, YieldCurves = curves, RateSources = sources };
-            _cache.Remove($"ddm:macro:{Disabled("rates")}:{Disabled("focus")}:{Disabled("curve")}");
-            tickersIndexed = curves.Count;
-            bytesStored = PersistSnapshot("macro.json", _dumpMacro);
-        }
-        else
-        {
-            tickersIndexed = records.Count;
-        }
-
-        lock (_storeLock)
-        {
-            var prev = _datasets[datasetKey];
-            _datasets[datasetKey] = prev with
-            {
-                Loaded = true,
-                FileName = fileName,
-                IngestedAt = nowIso,
-                RecordCount = records.Count,
-                TickersIndexed = tickersIndexed,
-                BytesStored = bytesStored
-            };
-            _manifestUpdatedAt = nowIso;
-            PersistSnapshot("manifest.json", _datasets);
-        }
-
-        return (tickersIndexed, bytesStored);
-    }
-
-    private long PersistSnapshot(string fileName, object data)
-    {
-        try
-        {
-            Directory.CreateDirectory(_dataDir);
-            var safePath = Path.GetFullPath(Path.Combine(_dataDir, Path.GetFileName(fileName)));
-            if (!safePath.StartsWith(_dataDir, StringComparison.Ordinal)) return 0;
-            var json = JsonSerializer.Serialize(data, JsonOpts);
-            File.WriteAllText(safePath, json, Encoding.UTF8);
-            return Encoding.UTF8.GetByteCount(json);
-        }
-        catch
-        {
-            return 0;
-        }
     }
 
     private void HydrateFromDisk()

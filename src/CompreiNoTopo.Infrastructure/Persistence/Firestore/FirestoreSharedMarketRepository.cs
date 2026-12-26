@@ -269,28 +269,6 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         }
     }
 
-    public async Task ReplaceCorporateEventsCacheDocumentAsync(
-        string ticker,
-        IReadOnlyList<ServerCorporateEvent> events,
-        CorporateEventsCacheWriteMeta? meta,
-        CancellationToken ct)
-    {
-        if (!IsConfigured)
-        {
-            throw new FirestoreUnavailableException("Firestore compartilhado indisponível para gravar o cache de proventos.");
-        }
-
-        if (string.IsNullOrWhiteSpace(ticker))
-        {
-            throw new ArgumentException("Ticker obrigatório.", nameof(ticker));
-        }
-
-        var db = factory.GetRequiredDb();
-        var clean = ticker.Trim().ToUpperInvariant();
-        var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
-        await docRef.SetAsync(DividendPayload(clean, events, meta), SetOptions.MergeAll, ct);
-    }
-
     public async Task<CorporateEventsCacheDocument?> ReadDividendBaseAsync(string ticker, CancellationToken ct)
     {
         var snapshot = await CorporateEventsCollection(factory.GetRequiredDb()).Document(ticker).GetSnapshotAsync(ct);
@@ -309,42 +287,9 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
     private DocumentReference ReviewRef(string ticker, string version) =>
         CorporateEventsCollection(factory.GetRequiredDb()).Document(ticker).Collection("reviews").Document(version);
 
-    public async Task StageDividendAsync(DividendReview review, CancellationToken ct)
-    {
-        var serialized = System.Text.Json.JsonSerializer.Serialize(review);
-        if (System.Text.Encoding.UTF8.GetByteCount(serialized) > 850000)
-            throw new DividendReconciliationException("Prévia acima do tamanho seguro.", 409);
-        await ReviewRef(review.Preview.Ticker, review.Preview.Version!).CreateAsync(new { review = serialized }, ct);
-    }
-
-    public Task<DividendReconciliationConfirmResult> PublishDividendAsync(string ticker, string source, string actor,
-        string version, string key, Func<DateTimeOffset> clock, CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var reference = ReviewRef(ticker, version);
-        var cache = CorporateEventsCollection(db).Document(ticker);
-        var operation = cache.Collection("confirmations").Document(key);
-        return db.RunTransactionAsync(async tx =>
-        {
-            var stored = await tx.GetSnapshotAsync(reference, ct);
-            if (!stored.Exists) throw new DividendReconciliationException("Prévia inexistente.", 409);
-            var review = System.Text.Json.JsonSerializer.Deserialize<DividendReview>(stored.GetValue<string>("review"))!;
-            var current = await tx.GetSnapshotAsync(cache, ct);
-            var prior = await tx.GetSnapshotAsync(operation, ct);
-            var result = review.Validate(ticker, source, actor, version, key,
-                current.Exists ? current.UpdateTime.ToString()! : "absent", clock());
-            if (prior.Exists && prior.GetValue<string>("version") != version)
-                throw new DividendReconciliationException("Chave já utilizada.", 409);
-            if (result.Replayed) return result;
-            var stamp = result.Cache.ChosenAt!;
-            if (current.Exists && current.TryGetValue<string>("chosenBy", out var previousActor))
-                tx.Update(reference, "previousActor", previousActor);
-            tx.Create(operation, new { version, actor, source, stamp });
-            tx.Update(reference, "review", System.Text.Json.JsonSerializer.Serialize(review with { Key = key, AppliedAt = stamp }));
-            tx.Set(cache, DividendPayload(ticker, result.Cache.Events, new(source, actor, stamp)), SetOptions.MergeAll);
-            return result;
-        }, cancellationToken: ct);
-    }
+    // Only the fields needed to recover a previously confirmed window are deserialized.
+    private sealed record HistoricalReview(HistoricalWindow Preview, CorporateEventsCacheDocument? Before, string? AppliedAt);
+    private sealed record HistoricalWindow(string WindowStart, string WindowEnd, IReadOnlyList<ServerCorporateEvent> ProposedEvents);
 
     // Operator-only recovery. Never expose an unconditional cache replacement.
     internal Task RestoreDividendWindowAsync(string ticker, string version, CancellationToken ct)
@@ -357,7 +302,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var stored = await tx.GetSnapshotAsync(reference, ct);
             var current = await tx.GetSnapshotAsync(cache, ct);
             if (!stored.Exists || !current.Exists) throw new DividendReconciliationException("Versão ausente.", 409);
-            var review = System.Text.Json.JsonSerializer.Deserialize<DividendReview>(stored.GetValue<string>("review"))!;
+            var review = System.Text.Json.JsonSerializer.Deserialize<HistoricalReview>(stored.GetValue<string>("review"))!;
             var preview = review.Preview;
             bool Inside(ServerCorporateEvent e) => e.Kind.ToLowerInvariant() is "dividend" or "jcp" &&
                 string.CompareOrdinal(e.ExDate, preview.WindowStart) >= 0 && string.CompareOrdinal(e.ExDate, preview.WindowEnd) <= 0;

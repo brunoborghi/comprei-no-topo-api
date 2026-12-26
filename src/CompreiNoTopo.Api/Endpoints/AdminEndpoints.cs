@@ -1,8 +1,6 @@
 using CompreiNoTopo.Api.Contracts;
 using System.Security.Claims;
 using CompreiNoTopo.Api.Extensions;
-using System.Security.Cryptography;
-using System.Text;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
@@ -10,7 +8,6 @@ using CompreiNoTopo.Infrastructure.Ai;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
-using Microsoft.AspNetCore.Authorization;
 
 namespace CompreiNoTopo.Api.Endpoints;
 
@@ -23,146 +20,18 @@ public static class AdminEndpoints
             .RequireRateLimiting("api")
             .WithTags("Administração");
 
-        // Ingestão administrativa de dumps de mercado (v1 + rota legada também protegida por AdminInvestor)
-        Delegate ingestHandler = async (HttpRequest req, ClaimsPrincipal user, DadosDeMercadoService ddm, ISharedMarketRepository sharedRepo, CancellationToken ct) =>
-        {
-            var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email");
-            var contentType = (req.ContentType ?? string.Empty).ToLowerInvariant();
-            bool ok;
-            string? err;
-            object? result;
-
-            if (contentType.Contains("application/json"))
-            {
-                var body = await req.ReadFromJsonAsync<DumpIngestJsonRequest>(ct);
-                if (body is null)
-                    return Results.BadRequest(new { error = "Payload JSON inválido." });
-
-                byte[]? bytes = null;
-                if (!string.IsNullOrWhiteSpace(body.ContentBase64))
-                {
-                    try { bytes = Convert.FromBase64String(body.ContentBase64); }
-                    catch { return Results.BadRequest(new { error = "Conteúdo Base64 inválido." }); }
-                }
-                (ok, err, result) = await ddm.IngestPayloadAsync(body.FileName ?? "dump.jsonl", body.DatasetType, bytes, body.Lines, ct);
-            }
-            else
-            {
-                if (req.ContentLength is > 50L * 1024 * 1024)
-                    return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-
-                using var ms = new MemoryStream();
-                await req.Body.CopyToAsync(ms, ct);
-                var fileName = req.Headers["X-File-Name"].FirstOrDefault() ?? "dump.jsonl.zip";
-                var datasetType = req.Headers["X-Dataset-Type"].FirstOrDefault();
-                (ok, err, result) = await ddm.IngestPayloadAsync(fileName, datasetType, ms.ToArray(), null, ct);
-            }
-
-            if (!ok) return Results.BadRequest(new { error = err });
-
-            // Persiste manifesto compartilhado em /market/shared/snapshots/dump_manifest quando ADC disponível
-            if (sharedRepo.IsConfigured)
-            {
-                var status = ddm.GetDumpStatus();
-                await sharedRepo.SaveSnapshotAsync(new SharedMarketSnapshot(
-                    SnapshotKey: "dump_manifest",
-                    Source: "dump",
-                    Summary: new Dictionary<string, object?>
-                    {
-                        ["loadedCount"] = status.LoadedCount,
-                        ["totalRecordsIndexed"] = status.TotalRecordsIndexed,
-                        ["updatedAt"] = status.UpdatedAt
-                    },
-                    RecordCount: status.TotalRecordsIndexed,
-                    UpdatedBy: adminEmail,
-                    UpdatedAt: DateTimeOffset.UtcNow.ToString("O")), ct);
-            }
-
-            return Results.Ok(result);
-        };
-
-        adminGroup.MapPost("/market/dumps/ingest", ingestHandler);
-        app.MapPost("/api/market/dumps/ingest", ingestHandler)
+        // Older clients still send these URLs. Authorize them first, without binding a body
+        // or resolving any service that can probe, stage or publish market data.
+        adminGroup.MapPost("/market/dividends/{ticker}/preview", (string ticker, HttpContext context) => Retired(context)).Produces(StatusCodes.Status410Gone);
+        adminGroup.MapPost("/market/dividends/{ticker}/confirm", (string ticker, HttpContext context) => Retired(context)).Produces(StatusCodes.Status410Gone);
+        adminGroup.MapPost("/market/dumps/ingest", Retired).Produces(StatusCodes.Status410Gone);
+        adminGroup.MapPost("/market/snapshots/refresh", Retired).Produces(StatusCodes.Status410Gone);
+        app.MapPost("/api/market/dumps/ingest", Retired)
             .RequireAuthorization("AdminInvestor")
             .RequireRateLimiting("api")
             .WithTags("Administração")
+            .Produces(StatusCodes.Status410Gone)
             .ExcludeFromDescription();
-
-        // Atualizar snapshots globais compartilhados em /market/shared/snapshots/*
-        adminGroup.MapPost("/market/snapshots/refresh", async (
-            ClaimsPrincipal user,
-            DadosDeMercadoService ddm,
-            ISharedMarketRepository sharedRepo,
-            CancellationToken ct) =>
-        {
-            var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email");
-            var macroTask = ddm.GetMacroAsync(ct);
-            var treasuryTask = ddm.GetTreasuryAsync(ct);
-            var flowTask = ddm.GetInvestorFlowAsync("12m", ct);
-            await Task.WhenAll(macroTask, treasuryTask, flowTask);
-
-            var persisted = false;
-            if (sharedRepo.IsConfigured)
-            {
-                var now = DateTimeOffset.UtcNow.ToString("O");
-                await sharedRepo.SaveSnapshotAsync(new SharedMarketSnapshot(
-                    "macro",
-                    macroTask.Result.Source,
-                    new Dictionary<string, object?>
-                    {
-                        ["selicPct"] = macroTask.Result.CurrentRates.SelicPct,
-                        ["cdiPct"] = macroTask.Result.CurrentRates.CdiPct,
-                        ["ipca12mPct"] = macroTask.Result.CurrentRates.Ipca12mPct,
-                        ["usdBrl"] = macroTask.Result.CurrentRates.UsdBrl,
-                        ["referenceDate"] = macroTask.Result.ReferenceDate
-                    },
-                    macroTask.Result.Focus.Count,
-                    adminEmail,
-                    now), ct);
-
-                await sharedRepo.SaveSnapshotAsync(new SharedMarketSnapshot(
-                    "treasury",
-                    treasuryTask.Result.Source,
-                    new Dictionary<string, object?>
-                    {
-                        ["bondsCount"] = treasuryTask.Result.Bonds.Count,
-                        ["updatedAt"] = treasuryTask.Result.UpdatedAt
-                    },
-                    treasuryTask.Result.Bonds.Count,
-                    adminEmail,
-                    now), ct);
-
-                if (flowTask.Result is { Series.Count: > 0 } flow)
-                {
-                    await sharedRepo.SaveSnapshotAsync(new SharedMarketSnapshot(
-                        "investor_flow",
-                        flow.Source,
-                        new Dictionary<string, object?>
-                        {
-                            ["foreignMn"] = flow.TotalsMn.ForeignMn,
-                            ["institutionalMn"] = flow.TotalsMn.InstitutionalMn,
-                            ["individualMn"] = flow.TotalsMn.IndividualMn,
-                            ["othersMn"] = flow.TotalsMn.OthersMn,
-                            ["pointsCount"] = flow.Series.Count,
-                            ["sessionCount"] = flow.SessionCount,
-                            ["referenceDate"] = flow.ReferenceDate,
-                            ["retained"] = flow.Retained
-                        },
-                        flow.Series.Count,
-                        adminEmail,
-                        flow.UpdatedAt), ct);
-                }
-                persisted = true;
-            }
-
-            return Results.Ok(new
-            {
-                refreshed = true,
-                persistedToFirestore = persisted,
-                updatedBy = adminEmail,
-                updatedAt = DateTimeOffset.UtcNow.ToString("O")
-            });
-        });
 
         // Curadoria manual de ativo no catálogo compartilhado
         adminGroup.MapPut("/market/catalog/{ticker}", async (
@@ -236,58 +105,6 @@ public static class AdminEndpoints
             catch (DividendReconciliationException ex)
             {
                 return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
-            }
-        });
-
-        adminGroup.MapPost("/market/dividends/{ticker}/preview", async (
-            string ticker,
-            DividendReconciliationRequest body,
-            IDividendSourceReconciliationService reconciliation,
-            HttpContext context,
-            CancellationToken ct) =>
-        {
-            context.Response.Headers.CacheControl = "private, no-store";
-            try
-            {
-                var author = context.User.FindFirstValue(ClaimTypes.Email) ?? context.User.FindFirstValue("email") ?? "";
-                var preview = await reconciliation.PreviewAsync(ticker, body.ChosenSource, author, ct);
-                return Results.Ok(preview);
-            }
-            catch (DividendReconciliationException ex)
-            {
-                return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
-            }
-        });
-
-        adminGroup.MapPost("/market/dividends/{ticker}/confirm", async (
-            string ticker,
-            DividendReconciliationRequest body,
-            ClaimsPrincipal user, HttpContext context, IConfiguration config,
-            IDividendSourceReconciliationService reconciliation,
-            CancellationToken ct) =>
-        {
-            try
-            {
-                var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email");
-                context.Response.Headers.CacheControl = "private, no-store";
-                if (config.GetValue<bool>("Market:PauseDividendConfirm"))
-                    return Results.Json(new { error = "Confirmação pausada." }, statusCode: 503);
-                var result = await reconciliation.ConfirmAsync(
-                    ticker,
-                    body.ChosenSource,
-                    adminEmail ?? "",
-                    context.Request.Headers["If-Match"].ToString().Trim('"'),
-                    context.Request.Headers["Idempotency-Key"].ToString(),
-                    ct);
-                return Results.Ok(result);
-            }
-            catch (DividendReconciliationException ex)
-            {
-                return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
-            }
-            catch (FirestoreUnavailableException ex)
-            {
-                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         });
 
@@ -582,6 +399,11 @@ public static class AdminEndpoints
         .WithTags("Administração");
     }
 
+    private static IResult Retired(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.StatusCode(StatusCodes.Status410Gone);
+    }
 }
 
 public sealed record SyncOfficialMarketDataRequest(
@@ -593,7 +415,3 @@ public sealed record SyncOfficialMarketDataRequest(
     bool? IncludePortfolioTickers = null,
     bool SyncCvmFii = true,
     bool SyncUsCloses = true);
-
-public sealed record DividendReconciliationRequest(
-    string ChosenSource,
-    bool AcceptEventCap = false);

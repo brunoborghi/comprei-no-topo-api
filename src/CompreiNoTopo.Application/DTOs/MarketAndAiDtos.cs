@@ -109,23 +109,6 @@ public sealed record DividendSourceDiagnosisPayload(
     DividendSourceProbeResult Dump,
     CorporateEventsCacheDocument? Cache, string CacheStatus = "ok", int CacheElapsedMs = 0);
 
-public sealed record DividendReconciliationPreview(
-    string Ticker,
-    string ChosenSource,
-    string WindowStart,
-    string WindowEnd,
-    IReadOnlyList<ServerCorporateEvent> ProposedEvents,
-    IReadOnlyList<ServerCorporateEvent> KeptEvents,
-    IReadOnlyList<ServerCorporateEvent> RemovedEvents,
-    IReadOnlyList<ServerCorporateEvent> UnreplacedExits,
-    bool ExceedsEventCap,
-    int ProposedCount, string? Version = null, string? BaseRevision = null, DateTimeOffset? ExpiresAt = null);
-
-public sealed record DividendReconciliationConfirmResult(
-    DividendReconciliationPreview Preview,
-    CorporateEventsCacheDocument Cache,
-    bool MemoryInvalidated, bool Replayed = false);
-
 public sealed record DynamicAssetFundamentals(
     double? Pl,
     double? Pvp,
@@ -245,12 +228,6 @@ public sealed record DumpStatusSummary(
     int TotalRecordsIndexed,
     string UpdatedAt,
     List<DumpDatasetMeta> Datasets);
-
-public sealed record DumpIngestJsonRequest(
-    string? FileName,
-    string? DatasetType,
-    string? ContentBase64,
-    List<JsonElement>? Lines);
 
 public sealed record MacroCurrentRates(
     double? SelicPct,

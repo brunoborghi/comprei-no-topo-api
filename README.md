@@ -2,7 +2,7 @@
 
 [Diretrizes de arquitetura](AGENTS.md) · [Identidade, segurança e ativação](docs/E02.md)
 
-API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de contrato](docs/E01.md) registra métodos e aliases em uso. O destino de implantação é o Google Cloud Run no projeto `comprei-no-topo-api`, região `us-west2`. A ativação da [E02](docs/E02.md) depende das verificações de IAM e dos testes da revisão publicada.
+API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de contrato](docs/E01.md) registra métodos e aliases em uso. O destino de implantação é o Google Cloud Run no projeto `comprei-no-topo-api`, região `us-west2`. Ver [identidade e ativação](docs/E02.md), [retirada das operações manuais](docs/E03.md) e [consulta de extrato](docs/E04.md).
 
 ## Principais endpoints
 
@@ -23,7 +23,7 @@ API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de
 - `GET /api/market/profile/{ticker}` — Perfil fundamentalista completo on-demand + sparkline + eventos
 - `GET /api/market/events` — Proventos (dividendos/JCP) e desdobramentos/grupamentos em lote
 - `GET /api/market/macro`, `GET /api/market/treasury`, `GET /api/market/investor-flow`, `GET /api/market/financials/{ticker}` — Motor híbrido Dados de Mercado (CVM 10a, Focus, ETTJ, Tesouro, Fluxo B3)
-- `GET /api/market/dumps/status` e `POST /api/market/dumps/ingest` — Ingestão de dumps semanais
+- `GET /api/market/dumps/status` e `GET /api/v1/intelligence/dumps/status` — Estado dos arquivos históricos. Os [comandos encerrados na E03](docs/E03.md) retornam 410 após autorização.
 - `GET /api/market/news` — Feed de notícias (Google News BR RSS + Yahoo Finance) com classificação por carteira
 - `GET /api/market/logo/{ticker}` — Proxy seguro de logos (CoinCap/Brapi/FMP/Google S2) com sanitizador SVG e cache 24h
 

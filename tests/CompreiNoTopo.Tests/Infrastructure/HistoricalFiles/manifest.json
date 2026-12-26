@@ -1,0 +1,98 @@
+{
+  "financial-statements-10y": {
+    "key": "financial-statements-10y",
+    "label": "Demonstrativos CVM (10 anos)",
+    "description": "DRE, Balanço Patrimonial, DFC e indicadores fundamentalistas oficiais de empresas B3.",
+    "expectedFilePrefix": "financial-statements-10y",
+    "loaded": true,
+    "fileName": "financial-statements-10y.jsonl",
+    "ingestedAt": "2025-05-02T12:00:00+00:00",
+    "recordCount": 1,
+    "tickersIndexed": 1,
+    "bytesStored": 840
+  },
+  "dividends-5y": {
+    "key": "dividends-5y",
+    "label": "Dividendos & FIIs B3 (5 anos)",
+    "description": "Proventos, JCP e rendimentos oficiais com data-com e data de pagamento.",
+    "expectedFilePrefix": "dividends-5y",
+    "loaded": true,
+    "fileName": "dividends-5y.jsonl",
+    "ingestedAt": "2025-05-02T12:00:00+00:00",
+    "recordCount": 1,
+    "tickersIndexed": 1,
+    "bytesStored": 367
+  },
+  "corporate-actions-10y": {
+    "key": "corporate-actions-10y",
+    "label": "Eventos Corporativos (10 anos)",
+    "description": "Desdobramentos (splits), grupamentos e bonificações oficiais da B3.",
+    "expectedFilePrefix": "corporate-actions-10y",
+    "loaded": true,
+    "fileName": "corporate-actions-10y.jsonl",
+    "ingestedAt": "2025-05-02T12:00:00+00:00",
+    "recordCount": 1,
+    "tickersIndexed": 1,
+    "bytesStored": 717
+  },
+  "macro-indicators-10y": {
+    "key": "macro-indicators-10y",
+    "label": "Indicadores Macro & Focus (10 anos)",
+    "description": "Selic, IPCA, CDI, PTAX e medianas históricas do Boletim Focus BCB.",
+    "expectedFilePrefix": "macro-indicators-10y",
+    "loaded": true,
+    "fileName": "macro-indicators-10y.jsonl",
+    "ingestedAt": "2025-05-02T12:00:00+00:00",
+    "recordCount": 1,
+    "tickersIndexed": 0,
+    "bytesStored": 976
+  },
+  "yield-curves-10y": {
+    "key": "yield-curves-10y",
+    "label": "Curvas de Juros ETTJ (10 anos)",
+    "description": "Estrutura a termo das taxas prefixadas (ETTJ Pré) e juro real (ETTJ IPCA+).",
+    "expectedFilePrefix": "yield-curves-10y",
+    "loaded": true,
+    "fileName": "yield-curves-10y.jsonl",
+    "ingestedAt": "2025-05-02T12:00:00+00:00",
+    "recordCount": 1,
+    "tickersIndexed": 1,
+    "bytesStored": 1259
+  },
+  "investor-flow-5y": {
+    "key": "investor-flow-5y",
+    "label": "Fluxo de Investidores B3 (5 anos)",
+    "description": "Saldo líquido diário/mensal de Estrangeiros, Institucionais e Pessoa Física na B3.",
+    "expectedFilePrefix": "investor-flow-5y",
+    "loaded": true,
+    "fileName": "investor-flow-5y.jsonl",
+    "ingestedAt": "2025-05-02T12:00:00+00:00",
+    "recordCount": 1,
+    "tickersIndexed": 1,
+    "bytesStored": 89
+  },
+  "quotes-5y": {
+    "key": "quotes-5y",
+    "label": "Cotações Históricas B3 (5 anos)",
+    "description": "Fechamentos ajustados e volume histórico de ações, FIIs e BDRs.",
+    "expectedFilePrefix": "quotes-5y",
+    "loaded": true,
+    "fileName": "quotes-5y.jsonl",
+    "ingestedAt": "2025-05-02T12:00:00+00:00",
+    "recordCount": 1,
+    "tickersIndexed": 1,
+    "bytesStored": 0
+  },
+  "ibov-composition-10y": {
+    "key": "ibov-composition-10y",
+    "label": "Composição Ibovespa (10 anos)",
+    "description": "Pesos históricos teóricos dos papéis na carteira do Ibovespa.",
+    "expectedFilePrefix": "ibov-composition-10y",
+    "loaded": true,
+    "fileName": "ibov-composition-10y.jsonl",
+    "ingestedAt": "2025-05-02T12:00:00+00:00",
+    "recordCount": 1,
+    "tickersIndexed": 1,
+    "bytesStored": 0
+  }
+}

@@ -10,26 +10,8 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     private readonly Dictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsConfigured => true;
-    internal readonly Dictionary<string, DividendReview> Reviews = [];
-    public Task StageDividendAsync(DividendReview review, CancellationToken ct)
-    {
-        Reviews.Add(review.Preview.Version!, review);
-        return Task.CompletedTask;
-    }
-    public async Task<DividendReconciliationConfirmResult> PublishDividendAsync(string ticker, string source, string actor,
-        string version, string key, Func<DateTimeOffset> clock, CancellationToken ct)
-    {
-        if (!Reviews.TryGetValue(version, out var review)) throw new DividendReconciliationException("Prévia ausente.", 409);
-        var result = review.Validate(ticker, source, actor, version, key, Peek(ticker)?.UpdatedAt ?? "absent", clock());
-        if (!result.Replayed)
-        {
-            await ReplaceCorporateEventsCacheDocumentAsync(ticker, result.Cache.Events, new(source, actor, result.Cache.ChosenAt), ct);
-            Reviews[version] = review with { Key = key, AppliedAt = result.Cache.ChosenAt };
-        }
-        return result;
-    }
     public int SaveCount { get; private set; }
-    public int ReplaceCount { get; private set; }
+    public int SnapshotWrites { get; private set; }
 
     public void Seed(CorporateEventsCacheDocument document) =>
         _docs[document.Ticker] = document;
@@ -43,9 +25,18 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     public Task<IReadOnlyList<SharedMarketSnapshot>> ListSnapshotsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<SharedMarketSnapshot>>([]);
 
-    public Task SaveSnapshotAsync(SharedMarketSnapshot snapshot, CancellationToken ct) => Task.CompletedTask;
+    public Task SaveSnapshotAsync(SharedMarketSnapshot snapshot, CancellationToken ct)
+    {
+        SnapshotWrites++;
+        return Task.CompletedTask;
+    }
 
-    public Task UpsertCatalogEntryAsync(SharedCatalogEntry entry, CancellationToken ct) => Task.CompletedTask;
+    public List<SharedCatalogEntry> CatalogWrites { get; } = [];
+    public Task UpsertCatalogEntryAsync(SharedCatalogEntry entry, CancellationToken ct)
+    {
+        CatalogWrites.Add(entry);
+        return Task.CompletedTask;
+    }
 
     public Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct) =>
         Task.FromResult<SystemConfigSnapshot?>(null);
@@ -80,17 +71,6 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         CorporateEventsCacheWriteMeta? meta)
     {
         SaveCount++;
-        Write(ticker, events, meta);
-        return Task.CompletedTask;
-    }
-
-    public Task ReplaceCorporateEventsCacheDocumentAsync(
-        string ticker,
-        IReadOnlyList<ServerCorporateEvent> events,
-        CorporateEventsCacheWriteMeta? meta,
-        CancellationToken ct)
-    {
-        ReplaceCount++;
         Write(ticker, events, meta);
         return Task.CompletedTask;
     }

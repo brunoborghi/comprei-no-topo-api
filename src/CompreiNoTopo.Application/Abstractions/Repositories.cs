@@ -99,9 +99,6 @@ public interface ISharedMarketRepository
         SaveCachedCorporateEventsAsync(ticker,events,ct,meta);
     Task<CorporateEventsCacheDocument?> ReadDividendBaseAsync(string ticker, CancellationToken ct) =>
         GetCorporateEventsCacheDocumentAsync(ticker, ct);
-    Task StageDividendAsync(DividendReview review, CancellationToken ct);
-    Task<DividendReconciliationConfirmResult> PublishDividendAsync(string ticker, string source, string actor,
-        string version, string key, Func<DateTimeOffset> clock, CancellationToken ct);
     bool IsConfigured { get; }
     Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct);
     Task<IReadOnlyList<SharedMarketSnapshot>> ListSnapshotsAsync(CancellationToken ct);
@@ -118,12 +115,6 @@ public interface ISharedMarketRepository
         CancellationToken ct,
         CorporateEventsCacheWriteMeta? meta) =>
         SaveCachedCorporateEventsAsync(ticker, events, ct);
-    Task ReplaceCorporateEventsCacheDocumentAsync(
-        string ticker,
-        IReadOnlyList<ServerCorporateEvent> events,
-        CorporateEventsCacheWriteMeta? meta,
-        CancellationToken ct) =>
-        SaveCachedCorporateEventsAsync(ticker, events, ct, meta);
     Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, double>?>(null);
     Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct) =>

@@ -1,0 +1,44 @@
+{
+  "DEMO3": {
+    "ticker": "DEMO3",
+    "companyName": "Exemplo",
+    "cvmCode": 987,
+    "source": "dump",
+    "updatedAt": "2025-05-02T12:00:00+00:00",
+    "ratios": {
+      "roePct": null,
+      "roicPct": null,
+      "netMarginPct": null,
+      "ebitdaMarginPct": null,
+      "netDebtToEbitda": null,
+      "currentLiquidity": null,
+      "cagrRevenue5yPct": null,
+      "cagrNetIncome5yPct": null
+    },
+    "incomes": [],
+    "balances": [],
+    "cashFlows": [
+      {
+        "year": 2024,
+        "operatingCfBn": 2,
+        "investingCfBn": -0.5,
+        "financingCfBn": 0,
+        "freeCashFlowBn": 1.5
+      }
+    ],
+    "documents": [],
+    "method": "annual.v1",
+    "fiscalYear": null,
+    "reasons": {
+      "roicPct": "missing_nopat_or_invested_capital",
+      "cagrRevenue5yPct": "six_consecutive_years_required",
+      "cagrNetIncome5yPct": "six_consecutive_years_required",
+      "roePct": "missing_input",
+      "netMarginPct": "missing_input",
+      "ebitdaMarginPct": "missing_input",
+      "netDebtToEbitda": "missing_input",
+      "currentLiquidity": "missing_input"
+    },
+    "revisions": {}
+  }
+}
