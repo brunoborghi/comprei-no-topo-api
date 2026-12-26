@@ -4,8 +4,6 @@ using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
-using CompreiNoTopo.Infrastructure.Ai;
-using CompreiNoTopo.Infrastructure.Intelligence;
 
 namespace CompreiNoTopo.Api.Endpoints;
 
@@ -64,8 +62,8 @@ public static class AdminEndpoints
 
         // Diagnóstico completo do sistema (admin)
         adminGroup.MapGet("/system/status", async (
-            DadosDeMercadoService ddm,
-            GeminiAiService ai,
+            IMarketIntelligence ddm,
+            IInvestorAnalysis ai,
             IPortfolioReader portfolioRepo,
             ISharedMarketRepository sharedRepo,
             CancellationToken ct) =>

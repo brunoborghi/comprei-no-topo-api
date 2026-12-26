@@ -1,3 +1,6 @@
+using CompreiNoTopo.Application;
+using CompreiNoTopo.Application.UseCases.Market;
+using CompreiNoTopo.Application.Abstractions;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -9,8 +12,21 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace CompreiNoTopo.Infrastructure.Market;
 
-public sealed partial class NewsAndLogoService
+public sealed partial class NewsAndLogoService : IMarketMedia
 {
+    public async Task<NewsPage> ReadNewsAsync(string[] tickers, DateOnly? from, DateOnly? to,
+        bool includeUnlinked, int? page, int? limit, CancellationToken ct)
+    {
+        var window = new FeedWindow(tickers, from, to);
+        var (items, cached) = await GetNewsAsync(window, ct);
+        if (!includeUnlinked) items = items.Where(n => n.Link != null).ToList();
+        var dates = items.Select(n => DateTimeOffset.TryParse(n.PublishedAt, out var d)
+            ? DateOnly.FromDateTime(d.UtcDateTime) : (DateOnly?)null).ToList();
+        var (safePage, safeLimit) = MarketFeedPaging.Normalize(page, limit);
+        return new(MarketFeedPaging.Slice(items, safePage, safeLimit), safePage, safeLimit, items.Count,
+            cached, window.Coverage(true, dates.Min(), dates.Max()), DateTimeOffset.UtcNow.ToString("O"));
+    }
+
     private static readonly string[] YahooHosts =
     [
         "https://query1.finance.yahoo.com",
@@ -29,11 +45,6 @@ public sealed partial class NewsAndLogoService
         "image/png",
         "image/jpeg",
         "image/webp"
-    };
-
-    private static readonly HashSet<string> KnownShortTickers = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "O", "KO", "PG", "V", "MA", "GE", "GM", "HD", "BA", "GS", "F", "T", "MU", "NU", "XP"
     };
 
     private static readonly HashSet<string> CryptoIconTickers = new(StringComparer.OrdinalIgnoreCase)
@@ -119,9 +130,6 @@ public sealed partial class NewsAndLogoService
         _cache = cache;
     }
 
-    [GeneratedRegex(@"^[A-Z0-9.-]{1,14}$", RegexOptions.Compiled)]
-    private static partial Regex LogoTickerRegex();
-
     [GeneratedRegex(@"^[A-Z]{4}\d{1,2}$", RegexOptions.Compiled)]
     private static partial Regex B3LogoRegex();
 
@@ -172,12 +180,6 @@ public sealed partial class NewsAndLogoService
 
     [GeneratedRegex(@"\bheight\s*=\s*[""'](\d+(?:\.\d+)?)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex HeightAttrRegex();
-
-    public static bool IsValidLogoTicker(string ticker) => LogoTickerRegex().IsMatch(ticker);
-
-    public static bool IsSkippedLogoTicker(string ticker) =>
-        MarketProxyService.IsNonExchangeTicker(ticker) ||
-        (ticker.Length <= 2 && !KnownShortTickers.Contains(ticker));
 
     public static string? Canonical(string? link)
     {

@@ -1,12 +1,1 @@
-[
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/AdminEndpoints.cs | CompreiNoTopo.Infrastructure.Ai",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/AdminEndpoints.cs | CompreiNoTopo.Infrastructure.Intelligence",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/AiEndpoints.cs | CompreiNoTopo.Infrastructure.Ai",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/AiEndpoints.cs | CompreiNoTopo.Infrastructure.Intelligence",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/MarketAndIntelligenceEndpoints.cs | CompreiNoTopo.Infrastructure.Intelligence",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/MarketAndIntelligenceEndpoints.cs | CompreiNoTopo.Infrastructure.Market",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/SystemAndAuthEndpoints.cs | CompreiNoTopo.Infrastructure.Ai",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/SystemAndAuthEndpoints.cs | CompreiNoTopo.Infrastructure.Auth",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/SystemAndAuthEndpoints.cs | CompreiNoTopo.Infrastructure.Intelligence",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/SystemAndAuthEndpoints.cs | CompreiNoTopo.Infrastructure.Market"
-]
+[]

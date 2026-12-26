@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -9,8 +10,14 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace CompreiNoTopo.Infrastructure.Market;
 
-public sealed partial class MarketProxyService : ILiveQuoteProvider
+public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDiscovery
 {
+    Task<List<ServerCorporateEvent>> IMarketDiscovery.ReadEventsAsync(string ticker, string range, CancellationToken ct)
+        => GetCorporateEventsAsync(ticker, range, ct);
+
+    public static bool IsSafeSymbol(string? symbol) => MarketSymbols.IsSafeSymbol(symbol);
+    public static bool IsNonExchangeTicker(string ticker) => MarketSymbols.IsNonExchangeTicker(ticker);
+
     private static readonly string[] YahooHosts =
     [
         "https://query1.finance.yahoo.com",
@@ -21,11 +28,6 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
     {
         "PETR4", "VALE3", "ITUB4", "MGLU3"
     };
-
-    private static readonly string[] NonExchangePrefixes =
-    [
-        "TD-", "TESOURO-", "RDB-", "CDB-", "LCI-", "LCA-", "LFT", "NTN", "LTN", "VGBL", "PGBL", "PREV", "CRI-", "CRA-"
-    ];
 
     private static readonly HashSet<string> CryptoBaseTickers = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -38,21 +40,6 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         "B5P211", "XFIX11", "FIXA11", "LFTS11", "QBTC11", "QETH11", "WRLD11", "NDIV11", "IRFM11",
         "TECK11", "MATB11", "FIND11", "BRAX11", "PIBB11", "SMALL11", "GOVE11", "ECOO11", "EURP11",
         "XINA11", "ACWI11", "SVAL11", "BOVV11", "BOVB11", "BBSD11", "DEFI11", "WEB311"
-    };
-
-    public static readonly HashSet<string> AllowedRanges = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "ytd"
-    };
-
-    public static readonly HashSet<string> AllowedEventRanges = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "1y", "2y", "5y", "10y", "max"
-    };
-
-    public static readonly HashSet<string> AllowedIntervals = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "1m", "2m", "5m", "15m", "30m", "60m", "1h", "1d", "1wk", "1mo"
     };
 
     private static readonly HashSet<string> IntradayIntervals = new(StringComparer.OrdinalIgnoreCase)
@@ -107,9 +94,6 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
         return string.IsNullOrWhiteSpace(token) || token == "MY_BRAPI_TOKEN" ? null : token;
     }
 
-    [GeneratedRegex(@"^[\^A-Z0-9.=_-]{1,16}$", RegexOptions.Compiled)]
-    private static partial Regex SafeSymbolRegex();
-
     [GeneratedRegex(@"^[A-Z][A-Z0-9]{3}(3|4|5|6|7|8|11|12|13|31|32|33|34|35|39)$", RegexOptions.Compiled)]
     private static partial Regex B3TickerRegex();
 
@@ -121,14 +105,6 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
 
     [GeneratedRegex(@"^[A-Z]{4}\d{1,2}F$", RegexOptions.Compiled)]
     private static partial Regex FractionalB3Regex();
-
-    public static bool IsSafeSymbol(string? symbol) =>
-        !string.IsNullOrWhiteSpace(symbol) &&
-        !symbol.Contains("..", StringComparison.Ordinal) &&
-        SafeSymbolRegex().IsMatch(symbol.Trim().ToUpperInvariant());
-
-    public static bool IsNonExchangeTicker(string ticker) =>
-        NonExchangePrefixes.Any(p => ticker.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
     public static bool IsBrazilianExchangeTicker(string ticker) =>
         B3TickerRegex().IsMatch(ticker.Trim().ToUpperInvariant());
@@ -1283,7 +1259,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider
     public void InvalidateCorporateEventsMemoryCache(string ticker)
     {
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
-        foreach (var range in AllowedEventRanges)
+        foreach (var range in MarketSymbols.AllowedEventRanges)
         {
             _cache.Remove($"events:{clean}|{range}");
         }

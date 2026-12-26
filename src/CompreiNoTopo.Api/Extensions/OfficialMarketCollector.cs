@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using System.Globalization;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
@@ -16,7 +17,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
     EdgarDisclosures sec, B3OfficialMarketDataService b3, ITreasuryIndicatorReader treasury,
     ILiveQuoteProvider quotes, IHttpClientFactory clients,
     IMemoryCache cache, IConfiguration config, ILogger<OfficialMarketCollector> logger,
-    PortfolioReleases releases)
+    PortfolioReleases releases) : IOfficialIndicatorsReader
 {
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
     private readonly SemaphoreSlim gate = new(1);

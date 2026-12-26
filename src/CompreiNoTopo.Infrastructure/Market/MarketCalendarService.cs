@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.Abstractions;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -25,7 +26,7 @@ public sealed record MarketCalendarItemDto(
     public DateTimeOffset CollectedAt { get; init; } = DateTimeOffset.UtcNow;
 }
 
-public sealed class MarketCalendarService
+public sealed class MarketCalendarService : IMarketCalendar
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(6);
     private readonly MarketProxyService _market;

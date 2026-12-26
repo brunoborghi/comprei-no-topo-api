@@ -32,6 +32,9 @@ function scan(files) {
   return [...findings].sort();
 }
 assert.equal(scan([['src/CompreiNoTopo.Domain/Rule.cs','using CompreiNoTopo.Infrastructure;']]).length,1);
+assert.deepEqual(scan([['src/CompreiNoTopo.Api/Endpoints/A.cs',
+  'using Alias = global::CompreiNoTopo.Infrastructure.Auth.OAuthPkceService;']]),
+  ['endpoint | src/CompreiNoTopo.Api/Endpoints/A.cs | CompreiNoTopo.Infrastructure.Auth.OAuthPkceService']);
 const files = sources('src','.cs');
 assert.ok(files.some(([p])=>p.includes('/CompreiNoTopo.Domain/')));
 
@@ -48,6 +51,9 @@ assert.throws(()=>checkFinancialBoundary('src/CompreiNoTopo.Api/Extensions/Worke
 for(const [file,source] of files) checkFinancialBoundary(file,source);
 
 const current = scan(files);
+assert.deepEqual(current.filter(x=>x.startsWith('endpoint | ')), [],
+  'Endpoints devem consumir portas da aplicação, sem referência direta à infraestrutura');
+
 if(process.argv[2]==='--candidate'){
   console.log(JSON.stringify(current,null,2));
 } else {

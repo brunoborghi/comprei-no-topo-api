@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.Abstractions;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -8,15 +9,8 @@ using CompreiNoTopo.Infrastructure.Market;
 
 namespace CompreiNoTopo.Infrastructure.Ai;
 
-public sealed class GeminiApiException : Exception
-{
-    public int StatusCode { get; }
-
-    public GeminiApiException(int statusCode, string message) : base(message)
-    {
-        StatusCode = statusCode;
-    }
-}
+public sealed class GeminiApiException(int statusCode, string message)
+    : AnalysisUnavailableException(statusCode, message);
 
 public sealed record GeminiJsonResult(
     JsonElement Data,
@@ -25,7 +19,7 @@ public sealed record GeminiJsonResult(
     bool Cached,
     string GeneratedAt);
 
-public sealed partial class GeminiAiService
+public sealed partial class GeminiAiService : IInvestorAnalysis
 {
     private const long PrimaryCooldownMs = 5 * 60 * 1000;
     private readonly IHttpClientFactory _httpClientFactory;

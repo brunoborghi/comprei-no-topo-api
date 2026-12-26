@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using System.IO.Compression;
 using System.Text.Json;
 using CompreiNoTopo.Api.Extensions;

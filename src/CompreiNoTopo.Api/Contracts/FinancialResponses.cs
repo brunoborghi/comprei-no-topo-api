@@ -1,6 +1,6 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using System.Text.Json.Serialization;
 using CompreiNoTopo.Api.Extensions;
-using CompreiNoTopo.Infrastructure.Intelligence;
 
 namespace CompreiNoTopo.Api.Contracts;
 

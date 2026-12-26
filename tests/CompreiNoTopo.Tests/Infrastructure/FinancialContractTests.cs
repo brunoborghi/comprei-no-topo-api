@@ -1,8 +1,8 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using System.Text.Json;
 using CompreiNoTopo.Api.Contracts;
 using CompreiNoTopo.Domain.Services;
-using CompreiNoTopo.Infrastructure.Intelligence;
 using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;

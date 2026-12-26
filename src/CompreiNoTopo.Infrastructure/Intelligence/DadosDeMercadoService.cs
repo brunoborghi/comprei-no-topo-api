@@ -1,3 +1,5 @@
+using CompreiNoTopo.Application.UseCases.Market;
+using CompreiNoTopo.Application.Abstractions;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Http.Headers;
@@ -10,7 +12,7 @@ using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
 namespace CompreiNoTopo.Infrastructure.Intelligence;
 
-public sealed partial class DadosDeMercadoService
+public sealed partial class DadosDeMercadoService : IMarketIntelligence
 {
     private const string DadosApiBase = "https://api.dadosdemercado.com.br/v1";
     private static readonly (string Key, string Label, string Description, string Prefix)[] DatasetCatalog =
@@ -40,9 +42,6 @@ public sealed partial class DadosDeMercadoService
     private string _flowCollectedAt = "";
     private string _manifestUpdatedAt = DateTimeOffset.UtcNow.ToString("O");
 
-    [GeneratedRegex(@"^[A-Z][A-Z0-9]{3,7}$", RegexOptions.Compiled)]
-    private static partial Regex SafeB3TickerRegex();
-
     public DadosDeMercadoService(IHttpClientFactory httpClientFactory, IMemoryCache cache,
         FirestoreInvestorFlowStore? flowStore = null, B3InvestorFlow? bdi = null,
         ILogger<DadosDeMercadoService>? logger = null)
@@ -66,9 +65,6 @@ public sealed partial class DadosDeMercadoService
 
         HydrateFromDisk();
     }
-
-    public static bool IsValidB3Ticker(string? ticker) =>
-        !string.IsNullOrWhiteSpace(ticker) && SafeB3TickerRegex().IsMatch(ticker.Trim().ToUpperInvariant());
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(GetApiToken());
 
@@ -261,7 +257,7 @@ public sealed partial class DadosDeMercadoService
     private async Task<CvmFinancialsPayload?> ReadFinancials(string rawTicker, CancellationToken ct)
     {
         var ticker = rawTicker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
-        if (!IsValidB3Ticker(ticker)) return null;
+        if (!MarketSymbols.IsValidB3Ticker(ticker)) return null;
 
         if (_dumpFinancials.TryGetValue(ticker, out var fromDump))
             return fromDump;

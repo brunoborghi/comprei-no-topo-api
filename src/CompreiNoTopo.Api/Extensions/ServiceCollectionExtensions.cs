@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Api.Security;
 using Microsoft.AspNetCore.Authorization;
 using System.IdentityModel.Tokens.Jwt;
@@ -53,6 +54,8 @@ public static class ServiceCollectionExtensions
 
         var oauthService = new OAuthPkceService(config);
         services.AddSingleton(oauthService);
+        services.AddSingleton<IInvestorSignIn>(sp => sp.GetRequiredService<OAuthPkceService>());
+        services.AddScoped<IAuthorizationCodes, AuthorizationCodes>();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp => PortfolioReportOptions.Read(
             sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<PortfolioReportOptions>>()));
@@ -86,6 +89,18 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
         });
         services.AddSingleton<DadosDeMercadoService>();
+        // Reuse each provider's cache, locks and cooldown state across the read ports and workers.
+        services.AddSingleton<IMarketDiscovery>(sp => sp.GetRequiredService<MarketProxyService>());
+        services.AddSingleton<IMarketIntelligence>(sp => sp.GetRequiredService<DadosDeMercadoService>());
+        services.AddSingleton<IMarketMedia>(sp => sp.GetRequiredService<NewsAndLogoService>());
+        services.AddSingleton<IMarketCalendar>(sp => sp.GetRequiredService<MarketCalendarService>());
+        services.AddSingleton<IInvestorAnalysis>(sp => sp.GetRequiredService<GeminiAiService>());
+        services.AddSingleton<IOfficialIndicatorsReader>(sp => sp.GetRequiredService<OfficialMarketCollector>());
+        services.AddSingleton<IConsolidatedMarketReader>(sp => sp.GetRequiredService<MarketEnrichment>());
+        services.AddScoped<QueryMarketQuotes>();
+        services.AddScoped<QueryCorporateEvents>();
+        services.AddScoped<QueryAssetProfile>();
+        services.AddScoped<AnalyzeAsset>();
         services.AddSingleton<TreasuryPriceService>();
         services.AddSingleton<ITreasuryPriceProvider>(sp => sp.GetRequiredService<TreasuryPriceService>());
         services.AddSingleton<ITreasuryIndicatorReader>(sp => sp.GetRequiredService<TreasuryPriceService>());

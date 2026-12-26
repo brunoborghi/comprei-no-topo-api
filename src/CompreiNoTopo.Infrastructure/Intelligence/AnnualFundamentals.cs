@@ -5,19 +5,6 @@ namespace CompreiNoTopo.Infrastructure.Intelligence;
 
 public sealed partial class DadosDeMercadoService
 {
-    public static AnalyzeAssetRequest AnalysisContext(AnalyzeAssetRequest request, CvmFinancialsPayload? report)
-    {
-        bool trusted = request.AssetClass == "Ações BR" && report is { Method: "annual.v1", Source: "dump" or "dadosdemercado_api" } &&
-            string.Equals(report.Ticker, request.Ticker?.Trim(), StringComparison.OrdinalIgnoreCase);
-        return request with
-        {
-            Score = null,
-            Valuation = null,
-            DreSummary = trusted ? JsonSerializer.SerializeToElement(report!.Incomes.TakeLast(6), JsonSerializerOptions.Web) : null,
-            Fundamentals = trusted ? JsonSerializer.SerializeToElement(new { report!.Ticker, report.Source, report.Method, report.FiscalYear, report.UpdatedAt, report.Ratios, report.Reasons }, JsonSerializerOptions.Web) : null
-        };
-    }
-
     private static readonly CvmRatios MissingRatios = new(null, null, null, null, null, null, null, null);
 
     public static CvmFinancialsPayload Publish(CvmFinancialsPayload report, string? disabled)

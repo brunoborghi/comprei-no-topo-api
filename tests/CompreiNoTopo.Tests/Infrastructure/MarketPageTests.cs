@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using Xunit;
 

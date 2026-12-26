@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Application.Abstractions;
