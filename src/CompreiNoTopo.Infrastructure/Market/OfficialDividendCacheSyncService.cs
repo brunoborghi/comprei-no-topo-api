@@ -1,12 +1,14 @@
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using Microsoft.Extensions.Logging;
 
 namespace CompreiNoTopo.Infrastructure.Market;
 
 public sealed class OfficialDividendCacheSyncService(
     ISharedMarketRepository sharedRepo,
     B3OfficialMarketDataService b3Service,
-    MarketProxyService marketProxy) : IOfficialDividendCacheSyncService
+    MarketProxyService marketProxy,
+    ILogger<OfficialDividendCacheSyncService>? logger = null) : IOfficialDividendCacheSyncService
 {
     public async Task<bool> HasAdminChoiceAsync(string ticker, CancellationToken ct)
     {
@@ -16,19 +18,24 @@ public sealed class OfficialDividendCacheSyncService(
 
     public async Task<bool> SyncTickerAsync(string ticker, CancellationToken ct)
     {
-        var document = sharedRepo.IsConfigured
-            ? await sharedRepo.ReadDividendBaseAsync(ticker, ct)
-            : null;
+        if (!sharedRepo.IsConfigured) return false;
+        var document = await sharedRepo.ReadDividendBaseAsync(ticker, ct);
         var existing = document?.Events.ToList() ?? [];
         var adminChoice = !string.IsNullOrWhiteSpace(document?.ChosenSource);
-        var b3Events = MarketProxyService.IsBrazilianExchangeTicker(ticker)
-            ? await b3Service.FetchOfficialDividendsAsync(ticker, ct, TimeSpan.FromSeconds(12))
-            : [];
-
-        var b3HasPaymentDate = b3Events.Count > 0 && !MarketProxyService.CashEventsLackPaymentDate(b3Events);
-        var canApplyB3 = b3Events.Count > 0 && (!adminChoice || b3HasPaymentDate);
-        if (canApplyB3 && sharedRepo.IsConfigured)
+        if (MarketProxyService.IsBrazilianExchangeTicker(ticker))
         {
+            // Each official run needs fresh evidence. Interactive caches and alternative
+            // providers cannot attest to the result of a B3 request.
+            var probe = await b3Service.ProbeOfficialDividendsAsync(ticker, ct);
+            if (probe.Status == "empty") return true;
+            if (probe.Status != "ok")
+            {
+                logger?.LogWarning("Suplemento de proventos da B3 pendente. {Status}", probe.Status);
+                return false;
+            }
+
+            var b3Events = probe.Events;
+            if (adminChoice && MarketProxyService.CashEventsLackPaymentDate(b3Events)) return false;
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, b3Events);
             if (merged.Count > 250) return false;
             if (existing.SequenceEqual(merged)) return true;
@@ -53,7 +60,7 @@ public sealed class OfficialDividendCacheSyncService(
                 includeOfficialDividends: false, publish:false);
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, warmed);
             if (merged.Count > 250 || warmed.Count == 0) return false;
-            if (sharedRepo.IsConfigured && merged.Count > 0)
+            if (merged.Count > 0)
             {
                 await sharedRepo.PublishOfficialEventsAsync(ticker,merged,document?.Revision,null,ct);
                 marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
@@ -62,6 +69,6 @@ public sealed class OfficialDividendCacheSyncService(
             return merged.Count > 0;
         }
 
-        return !MarketProxyService.IsBrazilianExchangeTicker(ticker);
+        return true;
     }
 }
