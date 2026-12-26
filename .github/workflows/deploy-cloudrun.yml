@@ -32,6 +32,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Require a dedicated runtime identity and reviewed IAM
+        env:
+          RUNTIME: ${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
+          DEPLOYER: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "$RUNTIME"
+          test "$RUNTIME" != "$DEPLOYER"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$RUNTIME" = 'cnt-api-runtime@comprei-no-topo-api.iam.gserviceaccount.com'
       - name: Authenticate to Google Cloud via Workload Identity Federation
         uses: google-github-actions/auth@v2
         with:
@@ -46,24 +56,27 @@ jobs:
           region: ${{ env.GCP_REGION }}
           project_id: ${{ env.GCP_PROJECT_ID }}
           source: .
-          flags: '--allow-unauthenticated'
+          flags: '--allow-unauthenticated --service-account=${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}'
           env_vars: |
             Market__BdiEnabled=${{ vars.BDI_ENABLED || 'true' }}
+            PUBLIC_API_ORIGIN=${{ vars.PUBLIC_API_ORIGIN || 'https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' }}
+            OAUTH_REDIRECT_URIS="${{ vars.OAUTH_REDIRECT_URIS }}"
             FIREBASE_PROJECT_ID=${{ vars.FIREBASE_PROJECT_ID || 'manifest-camera-vlhpf' }}
             FIRESTORE_PROJECT_ID=${{ vars.FIRESTORE_PROJECT_ID || 'comprei-no-topo-api' }}
             FIRESTORE_DATABASE_ID=${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
-            ALLOWED_EMAILS=${{ secrets.ALLOWED_EMAILS }}
-            ADMIN_EMAILS=${{ secrets.ADMIN_EMAILS }}
-            ${{ secrets.MARKET_OFFICIAL_OWNERS && format('Market__OfficialOwners={0}', secrets.MARKET_OFFICIAL_OWNERS) || '' }}
+            ALLOWED_EMAILS="${{ secrets.ALLOWED_EMAILS }}"
+            ADMIN_EMAILS="${{ secrets.ADMIN_EMAILS }}"
+            ${{ secrets.MARKET_OFFICIAL_OWNERS && format('Market__OfficialOwners="{0}"', secrets.MARKET_OFFICIAL_OWNERS) || '' }}
             FIREBASE_WEB_API_KEY=${{ vars.FIREBASE_WEB_API_KEY }}
             FIREBASE_APP_ID=${{ vars.FIREBASE_APP_ID }}
-            CORS_ALLOWED_ORIGINS=${{ vars.CORS_ALLOWED_ORIGINS }}
+            CORS_ALLOWED_ORIGINS="${{ vars.CORS_ALLOWED_ORIGINS }}"
+          # Remove o vínculo anterior de MARKET_SYNC_SECRET na nova revisão.
+          secrets_update_strategy: overwrite
           secrets: |
             OAUTH_JWT_SECRET=OAUTH_JWT_SECRET:latest
             BRAPI_TOKEN=BRAPI_TOKEN:latest
             ${{ vars.DADOSDEMERCADO_SECRET && format('DADOSDEMERCADO_API_TOKEN={0}:latest', vars.DADOSDEMERCADO_SECRET) || '' }}
             GEMINI_API_KEY=GEMINI_API_KEY:latest
-            MARKET_SYNC_SECRET=MARKET_SYNC_SECRET:latest
 
       - name: Verify /api/v1/health endpoint
         run: |

@@ -349,7 +349,7 @@ public static class PortfolioEndpoints
         : Results.Ok(new { receipt });
 
     private static string GetUid(ClaimsPrincipal user) =>
-        user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub") ?? string.Empty;
+        Security.AccessMatrix.Subject(user) ?? throw new InvalidOperationException("Titular ausente.");
 
     private static async Task<IResult> ExecuteSafeAsync(Func<Task<IResult>> action)
     {

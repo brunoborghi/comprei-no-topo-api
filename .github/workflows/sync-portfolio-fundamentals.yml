@@ -5,7 +5,8 @@ on:
     - cron: '23 */6 * * *'
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  id-token: write
 concurrency: portfolio-fundamentals
 
 jobs:
@@ -14,13 +15,15 @@ jobs:
     timeout-minutes: 6
     env:
       API_BASE_URL: ${{ secrets.API_BASE_URL }}
-      MARKET_SYNC_SECRET: ${{ secrets.MARKET_SYNC_SECRET }}
     steps:
       - name: Atualizar posições ativas
         run: |
           set -euo pipefail
-          : "${MARKET_SYNC_SECRET:?Configure MARKET_SYNC_SECRET}"
+          test "$GITHUB_REF" = refs/heads/main
+          token=$(curl -fsS --max-time 20 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=urn%3Acomprei-no-topo%3Amarket-sync" | jq -er '.value')
+          echo "::add-mask::$token"
           api="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
           curl --fail --silent --show-error --max-time 290 \
             -X POST "${api%/}/api/v1/admin/market/sync-fundamentals" \
-            -H "X-Sync-Secret: ${MARKET_SYNC_SECRET}" | jq -e '.missing == 0'
+            -H "Authorization: Bearer $token" | jq -e '.missing == 0'

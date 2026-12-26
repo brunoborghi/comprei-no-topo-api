@@ -63,6 +63,9 @@ jobs:
       - name: Download Firestore emulator
         run: curl -fsSL --retry 3 https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.19.8.jar -o "$RUNNER_TEMP/firestore.jar"
 
+      - name: Install Firebase Rules test SDK
+        run: npm ci --prefix tools/firestore --ignore-scripts --no-audit --no-fund
+
       - name: Mandatory integrations on loopback
         shell: pwsh
         timeout-minutes: 20
@@ -85,4 +88,5 @@ jobs:
           name: api-tests-${{ github.sha }}
           path: |
             artifacts/**/*.trx
+            artifacts/integration/rules.tap
             artifacts/integration/workload.json

@@ -29,6 +29,7 @@ public partial class PortfolioOperationTests
             builder.UseSetting("Security:AllowedEmails", "user@test.com,admin@test.com");
             builder.ConfigureTestServices(services =>
             {
+                services.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>();
                 services.AddSingleton(repo);
                 services.ConfigureHttpClientDefaults(client =>
                     client.ConfigurePrimaryHttpMessageHandler(() => new OfflineHandler()));

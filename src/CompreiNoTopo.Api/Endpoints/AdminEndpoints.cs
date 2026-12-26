@@ -291,11 +291,9 @@ public static class AdminEndpoints
             }
         });
 
-        app.MapPost("/api/v1/admin/market/sync-investor-flow", async (HttpContext context,
-            IAuthorizationService auth, DadosDeMercadoService ddm, IConfiguration config,
+        app.MapPost("/api/v1/admin/market/sync-investor-flow", async (DadosDeMercadoService ddm, IConfiguration config,
             ILogger<DadosDeMercadoService> logger, CancellationToken ct) =>
         {
-            if (!await IsAuthorizedForSyncAsync(context, auth)) return Results.Unauthorized();
             if (config.GetValue<bool>("Market:PauseOfficialPublication"))
                 return Results.Json(new { synced = false, reason = "publication_paused" }, statusCode: 503);
             try
@@ -312,24 +310,20 @@ public static class AdminEndpoints
                 logger.LogWarning(ex, "Sincronização de fluxo B3 indisponível.");
                 return Results.Json(new { synced = false, reason = "flow_unavailable" }, statusCode: 503);
             }
-        }).RequireRateLimiting("api").WithTags("Administração");
+        }).RequireAuthorization("MarketJob").RequireRateLimiting("api").WithTags("Administração");
 
-        app.MapPost("/api/v1/admin/market/sync-fundamentals", async (HttpContext context,
-            IAuthorizationService auth, PortfolioFundamentalsWorker worker, CancellationToken ct) =>
+        app.MapPost("/api/v1/admin/market/sync-fundamentals", async (PortfolioFundamentalsWorker worker, CancellationToken ct) =>
         {
-            if (!await IsAuthorizedForSyncAsync(context, auth)) return Results.Unauthorized();
             var result = await worker.Sweep(ct);
             return result is { } batch
                 ? Results.Ok(new FundamentalsSyncResponse(batch.Total, batch.Missing))
                 : Results.Json(new { error = "Verifique Market:OfficialOwners, Firestore e Fundamentals:Enabled." }, statusCode: 503);
-        }).RequireRateLimiting("api").WithTags("Administração")
+        }).RequireAuthorization("MarketJob").RequireRateLimiting("api").WithTags("Administração")
             .Produces<FundamentalsSyncResponse>().Produces(StatusCodes.Status401Unauthorized).Produces(StatusCodes.Status503ServiceUnavailable);
 
         // Sincronização oficial gratuita (BCB PTAX + B3 COTAHIST + Proventos oficiais B3)
-        // Aceita AdminInvestor (JWT) OU header X-Sync-Secret igual a MARKET_SYNC_SECRET (para cron GitHub Actions).
         app.MapPost("/api/v1/admin/market/sync-official", async (
             HttpContext httpContext,
-            IAuthorizationService authService,
             ITreasuryPriceProvider treasuryProvider,
             B3OfficialMarketDataService b3Service,
             CvmFiiDividendsService cvmFiiService,
@@ -339,10 +333,6 @@ public static class AdminEndpoints
             FirestoreDbFactory firestoreFactory,
             CancellationToken ct) =>
         {
-            if (!await IsAuthorizedForSyncAsync(httpContext, authService))
-            {
-                return Results.Unauthorized();
-            }
 
             SyncOfficialMarketDataRequest? body = null;
             if (httpContext.Request.ContentLength is > 0)
@@ -588,32 +578,10 @@ public static class AdminEndpoints
                 syncedAt = DateTimeOffset.UtcNow.ToString("O")
             });
         })
-        .RequireRateLimiting("api")
+        .RequireAuthorization("MarketJob").RequireRateLimiting("api")
         .WithTags("Administração");
     }
 
-    private static async Task<bool> IsAuthorizedForSyncAsync(HttpContext httpContext, IAuthorizationService authService)
-    {
-        var expectedSecret = Environment.GetEnvironmentVariable("MARKET_SYNC_SECRET")?.Trim();
-        var providedSecret = httpContext.Request.Headers["X-Sync-Secret"].FirstOrDefault()?.Trim();
-        if (!string.IsNullOrWhiteSpace(expectedSecret) && !string.IsNullOrWhiteSpace(providedSecret))
-        {
-            var a = Encoding.UTF8.GetBytes(expectedSecret);
-            var b = Encoding.UTF8.GetBytes(providedSecret);
-            if (a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b))
-            {
-                return true;
-            }
-        }
-
-        if (httpContext.User.Identity?.IsAuthenticated == true)
-        {
-            var res = await authService.AuthorizeAsync(httpContext.User, "AdminInvestor");
-            return res.Succeeded;
-        }
-
-        return false;
-    }
 }
 
 public sealed record SyncOfficialMarketDataRequest(

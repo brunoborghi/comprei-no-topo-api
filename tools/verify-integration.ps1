@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string] $EmulatorJar,
-    [ValidateSet('All','Recovery','Operations','Fiscal','Fundamentals','Workload')]
+    [ValidateSet('All','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload')]
     [string] $Suite = 'All',
     [string] $Output = 'artifacts/integration'
 )
@@ -11,6 +11,8 @@ if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '05FC86A1B77FD2C
 }
 $dir = (New-Item -ItemType Directory -Path $Output -Force).FullName
 $groups = [ordered]@{
+    Rules = @(18583,2)
+    Identity = @(18582,1)
     Recovery = @(18585,9)
     Operations = @(18587,5)
     Fiscal = @(18581,1)
@@ -30,6 +32,7 @@ foreach ($name in $groups.Keys) {
     if (Test-LocalPort $port) { throw "Porta $port em uso. O ensaio exige um emulador novo." }
     $settings = @{
         FIRESTORE_EMULATOR_HOST = "127.0.0.1:$port"
+        TEST_IDENTITY = '1'
         TEST_BACKUP = '1'
         RECOVERY_24 = '1'
         TEST_OPERATIONS = '1'
@@ -44,7 +47,7 @@ foreach ($name in $groups.Keys) {
     $old = @{}
     $params = @{
         FilePath = 'java'
-        ArgumentList = @('-Xmx1g','-jar',('"'+$jar+'"'),'--host','127.0.0.1','--port',$port)
+        ArgumentList = @('-Xmx1g','-Duser.language=en','-Duser.country=US','-jar',('"'+$jar+'"'),'--host','127.0.0.1','--port',$port)
         RedirectStandardOutput = "$dir/$name-emulator.out"
         RedirectStandardError = "$dir/$name-emulator.err"
         PassThru = $true
@@ -60,6 +63,13 @@ foreach ($name in $groups.Keys) {
         while (-not (Test-LocalPort $port)) {
             if ($process.HasExited -or [datetime]::UtcNow -gt $end) { throw "Falha ao iniciar $name." }
             Start-Sleep -Milliseconds 250
+        }
+        if ($name -eq 'Rules') {
+            node --test --test-reporter=tap tools/firestore/rules.test.cjs | Tee-Object -FilePath "$dir/rules.tap"
+            $report = Get-Content -Raw "$dir/rules.tap"
+            if ($LASTEXITCODE -ne 0 -or $report -notmatch "(?m)^# pass $minimum\s*$" -or
+                $report -notmatch '(?m)^# skipped 0\s*$') { throw 'Regras de acesso sem validação completa.' }
+            continue
         }
         dotnet test CompreiNoTopo.sln -c Release --no-build --filter "Suite=$name" --results-directory $dir --logger "trx;LogFileName=$name.trx"
         if ($LASTEXITCODE -ne 0) { throw "Falha em $name." }

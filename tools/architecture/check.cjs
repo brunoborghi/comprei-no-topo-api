@@ -54,3 +54,22 @@ const snapshot = fs.readFileSync(path.join(root,'tests/CompreiNoTopo.Tests/contr
 const digest = require('node:crypto').createHash('sha256').update(snapshot).digest('hex');
 assert.equal(digest,fs.readFileSync(path.join(__dirname,'runtime.sha256'),'utf8').trim(),
   'Capture a API novamente e revise o contrato nos dois projetos');
+
+// A project reference creates a dependency even before any type is imported.
+const allowed = {
+  Domain: [], Application: ['Domain'], Infrastructure: ['Application','Domain'],
+  Api: ['Application','Infrastructure']
+};
+function projectReferences(file, xml) {
+  const project = file.split('/')[1].replace('CompreiNoTopo.','');
+  assert.ok(Object.hasOwn(allowed,project), 'Projeto sem classificação: '+file);
+  for (const tag of xml.matchAll(/<ProjectReference\b[^>]*>/gi)) {
+    const include = tag[0].match(/\bInclude\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (!include) throw new Error('Referência sem caminho auditável: '+file);
+    const target = path.posix.normalize(path.posix.join(path.posix.dirname(file),include.replaceAll('\\','/')));
+    assert.ok(allowed[project].some(name => target === 'src/CompreiNoTopo.'+name+'/CompreiNoTopo.'+name+'.csproj'),
+      file+' -> '+target);
+  }
+}
+assert.throws(()=>projectReferences('src/CompreiNoTopo.Domain/test.csproj','<ProjectReference Include="../CompreiNoTopo.Api/CompreiNoTopo.Api.csproj" />'));
+for (const [file,xml] of sources('src','.csproj')) projectReferences(file,xml);

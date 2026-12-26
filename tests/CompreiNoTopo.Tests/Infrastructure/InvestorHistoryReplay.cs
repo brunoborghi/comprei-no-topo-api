@@ -537,7 +537,7 @@ public partial class InvestorHistoryReplay
         {
             b.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
             b.UseSetting("Security:AllowedEmails", uid);
-            b.ConfigureTestServices(s => s.AddSingleton<IPortfolioRepository>(repo).AddSingleton<ITreasuryPriceProvider>(new EmptyMarkets(dailyPtax)));
+            b.ConfigureTestServices(s => s.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>().AddSingleton<IPortfolioRepository>(repo).AddSingleton<ITreasuryPriceProvider>(new EmptyMarkets(dailyPtax)));
         });
         host.UseKestrel(options => options.Listen(IPAddress.Loopback, 18615));
         using var client = host.CreateClient();
