@@ -13,7 +13,7 @@ public sealed partial class FirestorePortfolioRepository
         PortfolioConsolidatedSummary summary, CancellationToken ct)
     {
         var source = previous.Groups["transactions"];
-        var count = source.Count - (deleteId == null ? 0 : 1);
+        var count = previous.TransactionCount - (deleteId == null ? 0 : 1);
         if (count is <= 0 or > 20000 || ct.IsCancellationRequested) return;
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);

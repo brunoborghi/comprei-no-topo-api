@@ -25,9 +25,25 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
         IsConfigured = factory.IsConfigured;
     }
 
-    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null, bool ledgerPaging = true,
-        bool reuseCommandReads = false)
+    // Only the emulator constructor accepts an alternative physical layout.
+    // The public adapter always uses one document per transaction.
+    internal interface ITransactionBlocks
     {
+        bool Contains(DocumentSnapshot doc, string id);
+        List<PortfolioTransaction> Expand(IReadOnlyList<DocumentSnapshot> docs, string owner);
+        void Delete(Transaction tx, IReadOnlyList<DocumentSnapshot> docs, string id);
+        Task<IReadOnlyList<PortfolioTransaction>> ReadRangeAsync(Transaction tx, Query query,
+            DocumentSnapshot state, string owner, LedgerRange range, CancellationToken ct);
+    }
+
+    private readonly ITransactionBlocks? blocks;
+
+    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null, bool ledgerPaging = true,
+        bool reuseCommandReads = false, ITransactionBlocks? blocks = null)
+    {
+        if (blocks != null && !emulator.ProjectId.StartsWith("demo-", StringComparison.Ordinal))
+            throw new ArgumentException("Blocos restritos ao ensaio local.", nameof(blocks));
+        this.blocks = blocks;
         resetDays = retention ?? (() => 0);
         useLedgerPaging = ledgerPaging;
         this.reuseCommandReads = reuseCommandReads;
@@ -310,15 +326,17 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
                 System.Text.Json.JsonSerializer.Deserialize<PricingBasis>(json, System.Text.Json.JsonSerializerOptions.Web) : null);
     }
 
-    private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid)
+    private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid) =>
+        MapTransaction(doc.Id, doc.ToDictionary(), uid);
+
+    internal static PortfolioTransaction? MapTransaction(string id, Dictionary<string, object> data, string uid)
     {
-        var data = doc.ToDictionary();
         var date = GetString(data, "date");
         var type = GetString(data, "type");
         if (string.IsNullOrWhiteSpace(date) || string.IsNullOrWhiteSpace(type)) return null;
 
         return new PortfolioTransaction(
-            Id: doc.Id,
+            Id: id,
             OwnerId: GetString(data, "ownerId", uid),
             Date: date,
             Group: GetString(data, "group", "Negociação"),

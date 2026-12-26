@@ -98,3 +98,5 @@ jobs:
             artifacts/integration/workload-opening.json
             artifacts/integration/workload-ledger.json
             artifacts/integration/workload-commands.json
+            artifacts/integration/workload-blocks.json
+            artifacts/integration/workload-blocks-commands.json

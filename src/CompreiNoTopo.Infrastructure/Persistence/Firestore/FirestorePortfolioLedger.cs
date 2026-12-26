@@ -18,13 +18,18 @@ public sealed partial class FirestorePortfolioRepository : ITransactionPageReade
         string? deleteId)
     {
         var rows = new List<PortfolioTransaction>(expected);
-        foreach (var doc in book.Groups["transactions"])
+        if (book.Expanded != null)
+            rows.AddRange(book.Expanded.Where(t => t.Id != deleteId));
+        else
         {
-            if (doc.Id == deleteId) continue;
-            if (doc.ToDictionary().GetValueOrDefault("date") is not string ||
-                !doc.TryGetValue<string>("ownerId", out var owner) || owner != book.Profile.Id ||
-                MapTransaction(doc, owner) is not { } row) return null;
-            rows.Add(row);
+            foreach (var doc in book.Groups["transactions"])
+            {
+                if (doc.Id == deleteId) continue;
+                if (doc.ToDictionary().GetValueOrDefault("date") is not string ||
+                    !doc.TryGetValue<string>("ownerId", out var owner) || owner != book.Profile.Id ||
+                    MapTransaction(doc, owner) is not { } row) return null;
+                rows.Add(row);
+            }
         }
         foreach (var row in additions ?? [])
         {
@@ -75,6 +80,13 @@ public sealed partial class FirestorePortfolioRepository : ITransactionPageReade
                             .OrderBy("date").OrderBy(FieldPath.DocumentId);
                         if (range.After != null)
                             query = query.StartAfter(range.From, collection.Document(range.After));
+                        if (blocks != null)
+                        {
+                            var rows = await blocks.ReadRangeAsync(tx, query, state, ownerId, range, ct);
+                            if (rows.Count != range.Take + (range.EndsDay ? 0 : 1)) throw InvalidView();
+                            result.AddRange(rows.Take(range.Take).Select(LedgerQuery.TransactionRow));
+                            continue;
+                        }
                         var page = await tx.GetSnapshotAsync(query.Limit(range.Take + 1), ct);
                         if (page.Count != range.Take + (range.EndsDay ? 0 : 1)) throw InvalidView();
                         for (int i = 0; i < page.Count; i++)

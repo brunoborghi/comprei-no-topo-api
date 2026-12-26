@@ -14,8 +14,11 @@ public sealed partial class FirestorePortfolioRepository
     private static readonly string[] Collections = ["transactions", "assets", "customProducts", "priceAlerts", "corporateEventOverrides"];
 
     private sealed record Book(DocumentSnapshot Profile, DocumentSnapshot State, DocumentSnapshot Summary, DocumentSnapshot? History,
-        Dictionary<string, List<DocumentSnapshot>> Groups)
+        Dictionary<string, List<DocumentSnapshot>> Groups, List<PortfolioTransaction>? Expanded)
     {
+        public int TransactionCount => Expanded?.Count ?? Groups["transactions"].Count;
+        public bool ContainsTransaction(string id) =>
+            Expanded?.Any(t => t.Id == id) ?? Groups["transactions"].Any(d => d.Id == id);
         public long Revision => State.Exists ? State.GetValue<long>("revision") : 0;
 
         // Also compare unversioned writes from legacy SDKs, including deletes and same-size replacements.
@@ -30,7 +33,7 @@ public sealed partial class FirestorePortfolioRepository
             (History == null || History.Exists && History.UpdateTime == State.UpdateTime &&
                 History.TryGetValue<long>("projectionRevision", out var historyRevision) && historyRevision == Revision) &&
             new[] { "transactions", "assets" }.All(name =>
-                State.TryGetValue<long>(name, out var count) && count == Groups[name].Count &&
+                State.TryGetValue<long>(name, out var count) && count == (name == "transactions" ? TransactionCount : Groups[name].Count) &&
                 Groups[name].All(d => d.UpdateTime!.Value.CompareTo(State.UpdateTime!.Value) <= 0));
     }
 
@@ -89,7 +92,8 @@ public sealed partial class FirestorePortfolioRepository
         {
             var collection = user.Collection(name);
             if (name == "transactions" && header != null && openings!.Find(state, header) is { } rows &&
-                (requiredTransaction == null || rows.Any(row => row.Id == requiredTransaction)))
+                (requiredTransaction == null || rows.Any(row =>
+                    blocks?.Contains(row, requiredTransaction) ?? row.Id == requiredTransaction)))
             {
                 groups[name] = rows.ToList();
             }
@@ -111,7 +115,14 @@ public sealed partial class FirestorePortfolioRepository
                 openingCache.Suspend(state);
                 throw new PortfolioConflictException("Titular divergente na carteira.");
             }
-        var book = new Book(profile, state, summary, history, groups);
+        List<PortfolioTransaction>? expanded;
+        try { expanded = blocks?.Expand(groups["transactions"], user.Id); }
+        catch (PortfolioConflictException)
+        {
+            openingCache.Suspend(state);
+            throw;
+        }
+        var book = new Book(profile, state, summary, history, groups, expanded);
         if (state.Exists && summary.Exists && transfer == null && !book.Current)
             openingCache.Suspend(state);
         return book;
@@ -156,7 +167,7 @@ public sealed partial class FirestorePortfolioRepository
     private PortfolioSnapshot MapSnapshot(string uid, Book book, OpeningCache? openings)
     {
         var assets = MapChecked(book, "assets", MapAsset);
-        var transactions = MapChecked(book, "transactions", MapTransaction);
+        var transactions = book.Expanded ?? MapChecked(book, "transactions", MapTransaction);
         var targets = new Dictionary<string, double>(StringComparer.Ordinal);
         if (book.Profile.Exists && book.Profile.TryGetValue<Dictionary<string, object>>("classTargets", out var raw))
             foreach (var (key, value) in raw)
@@ -293,8 +304,10 @@ public sealed partial class FirestorePortfolioRepository
         {
             var user = book.Profile.Reference;
             var ledger = user.Collection("transactions");
+            if (blocks != null && (additions.Count != 0 || publication != null))
+                throw new NotSupportedException("O ensaio não implementa inserções nem importações.");
             if (additions.Any(entry => entry.OwnerId != user.Id) || assets.Any(asset => asset.OwnerId != user.Id) ||
-                deleteId != null && (additions.Count > 0 || !book.Groups["transactions"].Any(d => d.Id == deleteId)))
+                deleteId != null && (additions.Count > 0 || !book.ContainsTransaction(deleteId)))
                 throw new PortfolioConflictException("Lançamento ou posição incompatível com a carteira.");
             if (receipt != null && (receipt.AssetCount != assets.Count || receipt.Action switch
             {
@@ -315,7 +328,10 @@ public sealed partial class FirestorePortfolioRepository
             foreach (var entry in additions)
                 tx.Create(ledger.Document(entry.Id), ToFirestoreTransaction(entry, user.Id));
             if (deleteId != null)
-                tx.Delete(book.Groups["transactions"].Single(d => d.Id == deleteId).Reference);
+            {
+                if (blocks != null) blocks.Delete(tx, book.Groups["transactions"], deleteId);
+                else tx.Delete(book.Groups["transactions"].Single(d => d.Id == deleteId).Reference);
+            }
 
             var keep = new HashSet<string>(StringComparer.Ordinal);
             foreach (var asset in assets)
@@ -354,14 +370,17 @@ public sealed partial class FirestorePortfolioRepository
             else if (book.History != null) tx.Delete(book.History.Reference);
             projection["projectionRevision"] = revision;
             tx.Set(book.Summary.Reference, projection);
-            SetRevision(tx, book, revision, book.Groups["transactions"].Count + additions.Count -
+            SetRevision(tx, book, revision, book.TransactionCount + additions.Count -
                 (deleteId == null ? 0 : 1), assets.Count, false, additions: additions, deleteId: deleteId);
             return book;
         }, ct, receipt, publication);
 
         // RunTransactionAsync may retry the callback. Only its successful result
         // can supply immutable snapshots for the next revision.
-        if (reuseCommandReads && committed.Current && publication == null && additions.Count == 0 &&
+        // Deleting a block member changes the stamp of surviving siblings.
+        // Never promote that revision with pre-commit block snapshots.
+        if (reuseCommandReads && (blocks == null || deleteId == null) &&
+            committed.Current && publication == null && additions.Count == 0 &&
             (receipt == null || receipt.Action is "reconcile" or "delete"))
             await RememberPublicationAsync(committed, deleteId, assets.Count, summary, ct);
     }
