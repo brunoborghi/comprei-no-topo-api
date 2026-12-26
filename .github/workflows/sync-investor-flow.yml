@@ -22,16 +22,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      - name: Autenticar a entrada privada do Cloud Run
+        if: github.ref == 'refs/heads/main' && vars.JOBS_BASE_URL == 'https://comprei-no-topo-market-worker-i6znx5ibea-wl.a.run.app'
+        id: invoker
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: cnt-market-invoker@comprei-no-topo-api.iam.gserviceaccount.com
+          token_format: id_token
+          id_token_audience: https://comprei-no-topo-market-worker-i6znx5ibea-wl.a.run.app
+          id_token_include_email: true
+          create_credentials_file: false
+          export_environment_variables: false
       - name: Atualizar histórico no Firestore
         env:
+          CLOUD_RUN_TOKEN: ${{ steps.invoker.outputs.id_token }}
           API_BASE_URL: ${{ vars.JOBS_BASE_URL || secrets.API_BASE_URL }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
+          edge=()
+          case "${API_BASE_URL%/}" in
+            'https://comprei-no-topo-market-worker-i6znx5ibea-wl.a.run.app')
+              test -n "$CLOUD_RUN_TOKEN"
+              edge=(-H "X-Serverless-Authorization: Bearer $CLOUD_RUN_TOKEN")
+              ;;
+            ''|'https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app')
+              test -z "$CLOUD_RUN_TOKEN"
+              ;;
+            *) exit 1 ;;
+          esac
           token=$(curl -fsS --max-time 20 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=urn%3Acomprei-no-topo%3Amarket-sync" | jq -er '.value')
           echo "::add-mask::$token"
           api="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
           curl --silent --show-error --fail-with-body --max-time 240 \
             -X POST "${api%/}/api/v1/admin/market/sync-investor-flow" \
-            -H "Authorization: Bearer $token" | jq -e 'select(.synced == true and .count > 0)'
+            "${edge[@]}" -H "Authorization: Bearer $token" | jq -e 'select(.synced == true and .count > 0)'
