@@ -1,3 +1,13 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using CompreiNoTopo.Infrastructure.Auth;
+using CompreiNoTopo.Tests.Infrastructure;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
@@ -10,6 +20,140 @@ public class LedgerQueryTests
         new(uid, [], Enumerable.Range(0, count).Select(i => new PortfolioTransaction(i.ToString("D5"), uid,
             "2025-01-02", "Renda", "Dividendo", "ABC" + (i % assets), "Ações BR", 1, 1.23, 1.23, 0, "Pago", "")).ToList(),
             [], [], [], new(), "", Coverage: new(revision, revision, count, 0, 0, true, "current"));
+
+    sealed class FixedClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2025, 3, 1, 1, 15, 0, TimeSpan.Zero);
+    }
+
+    sealed class Reader(PortfolioSnapshot snapshot, string expectedOwner = "a") : ILedgerReader
+    {
+        public int PortfolioReads { get; private set; }
+        public int MarketReads { get; private set; }
+        public ConsolidationMarketContext Market { get; } = new(CorporateDividendsByTicker:
+            new Dictionary<string, List<HistoricalDividendEvent>> { ["ABC0"] = [] });
+
+        public Task<PortfolioSnapshot> ReadPortfolioAsync(string ownerId, CancellationToken ct)
+        {
+            Assert.Equal(expectedOwner, ownerId);
+            ct.ThrowIfCancellationRequested();
+            PortfolioReads++;
+            return Task.FromResult(snapshot);
+        }
+
+        public Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct)
+        {
+            Assert.Same(snapshot, data);
+            ct.ThrowIfCancellationRequested();
+            MarketReads++;
+            return Task.FromResult(Market);
+        }
+    }
+
+    [Fact]
+    public async Task EndpointKeepsPrivateContractAndRejectsExpiredCursors()
+    {
+        const string owner = "user@test.com";
+        const string path = "/api/v1/portfolio/ledger";
+        var reader = new Reader(Data(3, owner), owner);
+        using var root = new WebApplicationFactory<Program>();
+        using var host = root.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
+            builder.UseSetting("Security:AllowedEmails", owner);
+            builder.UseSetting("Firebase:ProjectId", "demo-ledger");
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IAccountStatus, ActiveAccount>();
+                services.AddSingleton<ILedgerReader>(reader);
+            });
+        });
+        using var client = host.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(path)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", AdminDividendHttpTests.MintToken(owner, false, "portfolio:read"));
+        using var invalid = await client.GetAsync(path + "?from=2025-03-02&to=2025-02-01");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal("invalid_ledger_filter", (await invalid.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal(0, reader.PortfolioReads);
+
+        using var initial = await client.GetAsync(path + "?size=2&uid=foreign");
+        Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
+        Assert.True(initial.Headers.CacheControl!.Private && initial.Headers.CacheControl.NoStore);
+        var first = (await initial.Content.ReadFromJsonAsync<LedgerPage>())!;
+        Assert.Equal(2, first.Rows.Length);
+        Assert.Equal(3, first.KnownCount);
+        var export = await client.GetFromJsonAsync<LedgerPage>(path + "?size=2&exportQuery=" + first.QueryId);
+        Assert.Equal(3, export!.Rows.Length);
+        Assert.Equal(first.QueryId, export.QueryId);
+        Assert.Null(export.NextCursor);
+        using var stale = await client.GetAsync(path + "?size=1&cursor=" + first.NextCursor);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("ledger_restart_required", (await stale.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal(0, reader.MarketReads);
+    }
+
+    [Theory]
+    [InlineData("transactions", 0)]
+    [InlineData("income", 1)]
+    [InlineData("rights", 1)]
+    public async Task HandlerUsesBrazilianDateAndPreservesTheWholePage(string view, int marketReads)
+    {
+        var snapshot = Data(3);
+        var reader = new Reader(snapshot);
+        var handler = new QueryLedgerHandler(reader, new FixedClock());
+        var filter = new LedgerFilter(view, From: "2025-01-01", Size: 2);
+        var expected = LedgerQuery.Build(snapshot, "a", Today, filter, marketReads == 0 ? null : reader.Market);
+        var actual = await handler.ExecuteAsync("a", filter, null, null, default);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected), System.Text.Json.JsonSerializer.Serialize(actual));
+        Assert.Equal(1, reader.PortfolioReads);
+        Assert.Equal(marketReads, reader.MarketReads);
+        Assert.Equal("2025-02", actual.Months.Last().Month);
+    }
+
+    [Fact]
+    public async Task HandlerRejectsForeignAndStaleBooksBeforeLookingUpTickers()
+    {
+        var snapshot = Data(1);
+        var foreignRow = Data(1);
+        foreignRow.Transactions[0] = foreignRow.Transactions[0] with { OwnerId = "b" };
+        foreach (var invalid in new[]
+        {
+            Data(1, uid: "b"),
+            foreignRow,
+            snapshot with { Coverage = null },
+            snapshot with { Coverage = snapshot.Coverage! with { Complete = false } },
+            snapshot with { Coverage = snapshot.Coverage! with { ProjectionRevision = 0 } }
+        })
+        {
+            var reader = new Reader(invalid);
+            var handler = new QueryLedgerHandler(reader, new FixedClock());
+            await Assert.ThrowsAsync<PortfolioConflictException>(() =>
+                handler.ExecuteAsync("a", new("rights"), null, null, default));
+            Assert.Equal(0, reader.MarketReads);
+        }
+    }
+
+    [Fact]
+    public async Task HandlerForwardsCursorAndExportWithoutMixingGenerations()
+    {
+        var reader = new Reader(Data(3));
+        var handler = new QueryLedgerHandler(reader, new FixedClock());
+        var filter = new LedgerFilter(Size: 2);
+        var page = await handler.ExecuteAsync("a", filter, null, null, default);
+        var next = await handler.ExecuteAsync("a", filter, page.NextCursor, null, default);
+        var export = await handler.ExecuteAsync("a", filter, null, page.QueryId, default);
+        Assert.Equal(page.Rows.Concat(next.Rows), export.Rows);
+        Assert.Equal(page.QueryId, next.QueryId);
+        Assert.Equal(page.Revision, next.Revision);
+        await Assert.ThrowsAsync<LedgerRestartException>(() =>
+            handler.ExecuteAsync("a", filter, "invalid", null, default));
+        await Assert.ThrowsAsync<LedgerRestartException>(() =>
+            handler.ExecuteAsync("a", filter with { Q = "other" }, null, page.QueryId, default));
+        var empty = await handler.ExecuteAsync("a", filter with { Q = "other" }, null, null, default);
+        Assert.Empty(empty.Rows);
+        Assert.Equal(0, empty.TotalCount);
+        Assert.False(new LedgerFilter(From: "2025-02-01", To: "2025-01-31").Valid);
+    }
 
     [Theory]
     [InlineData(499, 60)]

@@ -93,8 +93,7 @@ public static class PortfolioEndpoints
                 }, inputs))));
             })).Produces<CompreiNoTopo.Domain.Entities.PortfolioSnapshot>().Produces(StatusCodes.Status409Conflict);
 
-        group.MapGet("/ledger", async (HttpContext context, IPortfolioRepository repository,
-            ISharedMarketRepository market, ITreasuryPriceProvider treasury, CancellationToken ct) =>
+        group.MapGet("/ledger", async (HttpContext context, QueryLedgerHandler handler, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
@@ -103,13 +102,10 @@ public static class PortfolioEndpoints
                     Param("status"), Param("assetClass"), Param("source"), Param("instrument"), Param("q"),
                     int.TryParse(Param("size") ?? "50", out var size) ? size : 0);
                 if (!filter.Valid) return Results.BadRequest(new { code = "invalid_ledger_filter" });
-                var uid = GetUid(context.User);
-                var data = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
-                var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Sao_Paulo"));
                 try
                 {
-                    var sources = filter.View == "transactions" ? null : await LedgerQuery.ReadMarketAsync(data, market, treasury, ct);
-                    return Results.Ok(LedgerQuery.Build(data, uid, today, filter, sources, Param("cursor"), Param("exportQuery")));
+                    return Results.Ok(await handler.ExecuteAsync(
+                        GetUid(context.User), filter, Param("cursor"), Param("exportQuery"), ct));
                 }
                 catch (LedgerRestartException) { return Results.Conflict(new { code = "ledger_restart_required" }); }
             }));
