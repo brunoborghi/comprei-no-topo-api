@@ -29,6 +29,14 @@ A manutenção passou do laço por réplica para uma página por janela da agend
 - A recomposição grava somente o histórico mensal validado e marca a mesma transação nos documentos de revisão e retorno. Isso preserva a revisão numérica, a série e a coerência dos horários da projeção. O adaptador confronta o `ReadToken` e rejeita transferências ou revisões divergentes.
 - Cada versão admite três reservas. O limite HTTP por executor é de duas chamadas simultâneas por provedor e três tentativas por método e URI dentro de cada reserva. O prazo para receber cabeçalhos é de até 45 s, ou 240 s para COTAHIST. Valem também os limites inferiores dos clientes e os prazos de leitura e cancelamento dos adaptadores. Não há fila depois da resposta. O manifesto limita o serviço a uma instância com uma requisição por vez. A reserva transacional continua obrigatória inclusive durante trocas de revisão.
 
+## Entrada privada do executor
+
+O Cloud Run do executor exige IAM. A única identidade de invocação é `cnt-market-invoker`, sem chaves ou papéis de projeto. A federação pelo provedor já usado no CI permite somente o sujeito com IDs imutáveis do proprietário e do repositório da API em `refs/heads/main`. Manter esse vínculo restrito ao invocador. A conta de execução `cnt-market-worker` é separada e não é impersonada pelo GitHub.
+
+Os três workflows só pedem o token Google quando `JOBS_BASE_URL` coincide com a URL canônica do executor. A audiência é essa mesma URL. O [cabeçalho X-Serverless-Authorization](https://docs.cloud.google.com/run/docs/authenticating/service-to-service#use) é validado pelo Cloud Run. O cabeçalho Authorization original mantém o token OIDC da tarefa para conferir o repositório, workflow, evento, capacidade, execução e tentativa na aplicação. O modo compatível da API continua aceitando apenas a segunda credencial específica do workflow. Outro destino interrompe o acionamento antes de transmitir as credenciais.
+
+Sem autenticação, inclusive na saúde, o perímetro privado deve devolver 403. Com somente o token de invocação a aplicação deve recusar o POST. A ativação exige também conferir as três execuções autenticadas, o estado das reservas e as versões dos documentos. Não criar um vínculo de invocação pública. Uma troca de URL exige revisão da audiência e do destino nos três workflows antes de mudar a variável.
+
 ## Ensaio e corte com uma agenda
 
 1. Validar localmente a suíte unitária, `Fundamentals`, `Operations`, `Recovery`, `Identity` e os testes de configuração com `python -m unittest discover -s tools/deploy -v`. Seguir [E01](E01.md) para o emulador. Registrar versões, contagens, pendências e início e fim de cada ciclo.
