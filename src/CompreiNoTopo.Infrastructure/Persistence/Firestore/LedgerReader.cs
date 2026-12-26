@@ -1,0 +1,58 @@
+using System.Globalization;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Domain.Enums;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.UseCases.Portfolio;
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+
+namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
+
+public sealed class LedgerReader(
+    IPortfolioRepository portfolios, ISharedMarketRepository market, ITreasuryPriceProvider treasury) : ILedgerReader
+{
+    public Task<PortfolioSnapshot> ReadPortfolioAsync(string ownerId, CancellationToken ct) =>
+        portfolios.ReadCompleteAsync(ownerId, ct);
+
+    public async Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct)
+    {
+        var tickers = data.Transactions.Where(t => !string.IsNullOrWhiteSpace(t.Ticker) &&
+            PortfolioConstants.NormalizeAssetClass(t.AssetClass) is not ("Renda Fixa" or "Tesouro" or "Previdência / Outros"))
+            .Select(t => t.Ticker!.Trim().ToUpperInvariant()).Distinct();
+        var events = new System.Collections.Concurrent.ConcurrentDictionary<string, List<HistoricalDividendEvent>>();
+        var missing = 0;
+        await Parallel.ForEachAsync(tickers, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+            async (ticker, token) =>
+            {
+                if (ticker.Contains('/')) { Interlocked.Increment(ref missing); return; }
+                CorporateEventsCacheDocument? cached;
+                try { cached = await market.ReadDividendBaseAsync(ticker, token); }
+                catch (DividendReconciliationException) { Interlocked.Increment(ref missing); return; }
+                if (cached == null)
+                {
+                    Interlocked.Increment(ref missing);
+                    var partial = new List<HistoricalDividendEvent>();
+                    if (DividendArchive.Supplement(ticker, partial)) events[ticker] = partial;
+                    return;
+                }
+                var list = new List<HistoricalDividendEvent>();
+                foreach (var ev in cached.Events)
+                {
+                    var kind = ev.Kind.ToLowerInvariant();
+                    if (kind is not ("dividend" or "jcp")) continue;
+                    DateOnly? payment = DateOnly.TryParseExact(ev.PaymentDate, "yyyy-MM-dd", out var date) ? date : null;
+                    if (ev.AmountPerShare is not > 0 || payment == null && !string.IsNullOrEmpty(ev.PaymentDate))
+                    { Interlocked.Increment(ref missing); continue; }
+                    list.Add(new(DateOnly.ParseExact(ev.ExDate, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                        ev.AmountPerShare.Value, ev.Currency, kind == "jcp", payment, ev.Source, ev.Label,
+                        ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate));
+                }
+                if (DividendArchive.Supplement(ticker, list)) Interlocked.Increment(ref missing);
+                events[ticker] = CorporateDividendCanonicalizer.Canonicalize(list, ticker: ticker);
+            });
+        var fx = events.Values.SelectMany(v => v).Any(v => v.Currency == "USD")
+            ? await treasury.GetHistoricalMonthlyPtaxUsdBrlAsync(ct) : null;
+        return new(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx, IncomeOverrides: data.CorporateEventOverrides,
+            IncomeUnavailable: missing > 0);
+    }
+}

@@ -383,7 +383,8 @@ public partial class InvestorHistoryReplay
             Assert.Equal(DividendArchive.Version, stored.ConsolidatedSummary.DividendRelease);
             var stale = stored with { ConsolidatedSummary = stored.ConsolidatedSummary with { DividendRelease = "prior" } };
             Assert.Throws<PortfolioConflictException>(() => stale.RequireCurrent());
-            var ledger = await LedgerQuery.ReadMarketAsync(stored, new InMemorySharedMarketRepository(), new EmptyMarkets(), ct);
+            var ledger = await new LedgerReader(repo, new InMemorySharedMarketRepository(), new EmptyMarkets())
+                .ReadMarketAsync(stored, ct);
             Assert.True(ledger.IncomeUnavailable);
             Assert.NotEmpty(ledger.CorporateDividendsByTicker!);
             Assert.Contains(ledger.CorporateDividendsByTicker!.Values.SelectMany(x => x), x => x.Source == "cvm-ipe");

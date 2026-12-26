@@ -1,8 +1,6 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
-using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Enums;
 using CompreiNoTopo.Domain.Services;
@@ -31,55 +29,18 @@ public sealed class LedgerRestartException : Exception;
 
 public static class LedgerQuery
 {
-    public static async Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data,
-        ISharedMarketRepository market, ITreasuryPriceProvider treasury, CancellationToken ct)
+    internal static void ValidateSnapshot(PortfolioSnapshot data, string uid)
     {
-        var tickers = data.Transactions.Where(t => !string.IsNullOrWhiteSpace(t.Ticker) &&
-            PortfolioConstants.NormalizeAssetClass(t.AssetClass) is not ("Renda Fixa" or "Tesouro" or "Previdência / Outros"))
-            .Select(t => t.Ticker!.Trim().ToUpperInvariant()).Distinct();
-        var events = new System.Collections.Concurrent.ConcurrentDictionary<string, List<HistoricalDividendEvent>>();
-        var missing = 0;
-        await Parallel.ForEachAsync(tickers, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
-            async (ticker, token) =>
-            {
-                if (ticker.Contains('/')) { Interlocked.Increment(ref missing); return; }
-                CorporateEventsCacheDocument? cached;
-                try { cached = await market.ReadDividendBaseAsync(ticker, token); }
-                catch (DividendReconciliationException) { Interlocked.Increment(ref missing); return; }
-                if (cached == null)
-                {
-                    Interlocked.Increment(ref missing);
-                    var partial = new List<HistoricalDividendEvent>();
-                    if (DividendArchive.Supplement(ticker, partial)) events[ticker] = partial;
-                    return;
-                }
-                var list = new List<HistoricalDividendEvent>();
-                foreach (var ev in cached.Events)
-                {
-                    var kind = ev.Kind.ToLowerInvariant();
-                    if (kind is not ("dividend" or "jcp")) continue;
-                    DateOnly? payment = DateOnly.TryParseExact(ev.PaymentDate, "yyyy-MM-dd", out var date) ? date : null;
-                    if (ev.AmountPerShare is not > 0 || payment == null && !string.IsNullOrEmpty(ev.PaymentDate))
-                    { Interlocked.Increment(ref missing); continue; }
-                    list.Add(new(DateOnly.ParseExact(ev.ExDate, "yyyy-MM-dd", CultureInfo.InvariantCulture),
-                        ev.AmountPerShare.Value, ev.Currency, kind == "jcp", payment, ev.Source, ev.Label,
-                        ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate));
-                }
-                if (DividendArchive.Supplement(ticker, list)) Interlocked.Increment(ref missing);
-                events[ticker] = CorporateDividendCanonicalizer.Canonicalize(list, ticker: ticker);
-            });
-        var fx = events.Values.SelectMany(v => v).Any(v => v.Currency == "USD")
-            ? await treasury.GetHistoricalMonthlyPtaxUsdBrlAsync(ct) : null;
-        return new(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx, IncomeOverrides: data.CorporateEventOverrides,
-            IncomeUnavailable: missing > 0);
+        data.RequireComplete(uid).RequireCurrent();
+        if (data.Transactions.Any(t => t.OwnerId != uid) || data.Assets.Any(a => a.OwnerId != uid)
+            || data.CorporateEventOverrides.Any(o => o.OwnerId != uid)) throw new PortfolioConflictException("Carteira inconsistente.");
     }
 
     public static LedgerPage Build(PortfolioSnapshot data, string uid, DateOnly today, LedgerFilter filter,
         ConsolidationMarketContext? market = null, string? cursor = null, string? exportQuery = null)
     {
-        data.RequireComplete(uid).RequireCurrent();
-        if (!filter.Valid || data.Transactions.Any(t => t.OwnerId != uid) || data.Assets.Any(a => a.OwnerId != uid)
-            || data.CorporateEventOverrides.Any(o => o.OwnerId != uid)) throw new PortfolioConflictException("Carteira inconsistente.");
+        ValidateSnapshot(data, uid);
+        if (!filter.Valid) throw new PortfolioConflictException("Carteira inconsistente.");
         if (data.Transactions.Any(t => !DateOnly.TryParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
             throw new PortfolioConflictException("Data de lançamento inconsistente.");
         var start = data.Transactions.Select(t => t.Date).Min(StringComparer.Ordinal);
