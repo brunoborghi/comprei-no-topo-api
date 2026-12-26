@@ -369,10 +369,10 @@ public sealed class AdminDividendReconciliationTests
         Assert.Equal(1, repo.ReplaceCount);
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_DIVIDENDS")]
     public async Task LocalDividendWindow()
     {
-        if (Environment.GetEnvironmentVariable("TEST_DIVIDENDS") != "1") return;
         Assert.Equal("127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new Google.Cloud.Firestore.FirestoreDbBuilder {
             ProjectId = "demo-div-" + Guid.NewGuid().ToString("N")[..10],

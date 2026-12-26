@@ -9,10 +9,10 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 public partial class PortfolioOperationTests
 {
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Fiscal")]
+    [IntegrationFact("TEST_TAX_INPUTS")]
     public async Task LocalTaxInputsAreIsolatedConditionalAndSurviveRestart()
     {
-        if (Environment.GetEnvironmentVariable("TEST_TAX_INPUTS") != "1") return;
         Assert.Equal("127.0.0.1:18581", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {

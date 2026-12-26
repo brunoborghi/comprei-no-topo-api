@@ -1,6 +1,7 @@
 name: CI (Pull Request)
 
 on:
+  workflow_call:
   pull_request:
     branches:
       - main
@@ -9,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-pr-api-${{ github.ref }}
+  group: ci-pr-api-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,7 +24,19 @@ jobs:
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '10.0.405'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check dependencies and reviewed API artifact
+        run: node tools/architecture/check.cjs
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
       - name: Restore dependencies
         run: dotnet restore CompreiNoTopo.sln
@@ -31,5 +44,45 @@ jobs:
       - name: Build (.NET 10 Release)
         run: dotnet build CompreiNoTopo.sln -c Release --no-restore
 
-      - name: Run unit tests (xUnit)
-        run: dotnet test CompreiNoTopo.sln -c Release --no-build --verbosity normal
+      - name: Unit tests and HTTP contract
+        env:
+          CONTRACT_CAPTURE: ${{ runner.temp }}/contracts.runtime.json
+          FINANCIAL_FIXTURE: ${{ runner.temp }}/financial.json
+        run: |
+          dotnet test CompreiNoTopo.sln -c Release --no-build --filter 'Category!=Integration' --results-directory artifacts/unit --logger 'trx;LogFileName=unit.trx'
+          test -s "$CONTRACT_CAPTURE" && test -s "$FINANCIAL_FIXTURE"
+          node -e "const fs=require('fs');require('assert/strict').deepEqual(JSON.parse(fs.readFileSync(process.env.CONTRACT_CAPTURE)),require('./tests/CompreiNoTopo.Tests/contracts.runtime.json'))"
+
+      - name: Require completed unit suite
+        shell: pwsh
+        run: |
+          $report = [xml](Get-Content -Raw artifacts/unit/unit.trx)
+          $counts = $report.TestRun.ResultSummary.Counters
+          if ([int]$counts.passed -lt 1 -or $counts.passed -ne $counts.total) { throw 'Missing or skipped unit tests' }
+
+      - name: Download Firestore emulator
+        run: curl -fsSL --retry 3 https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.19.8.jar -o "$RUNNER_TEMP/firestore.jar"
+
+      - name: Mandatory integrations on loopback
+        shell: pwsh
+        timeout-minutes: 20
+        run: ./tools/verify-integration.ps1 -EmulatorJar "$env:RUNNER_TEMP/firestore.jar"
+
+      - name: Publish reviewed contract and synthetic samples
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-contract-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/contracts.runtime.json
+            ${{ runner.temp }}/financial.json
+            artifacts/integration/23-*.json
+
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-tests-${{ github.sha }}
+          path: |
+            artifacts/**/*.trx
+            artifacts/integration/workload.json

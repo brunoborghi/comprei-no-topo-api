@@ -43,6 +43,16 @@ public class ContractBaselineTests : IClassFixture<WebApplicationFactory<Program
         Assert.Equal("AdminInvestor", routes["PUT /api/v1/admin/market/catalog/{ticker}"]);
         Assert.Equal("AllowlistedInvestor",routes["GET /api/v1/portfolio/income-evidence"]);
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized,(await http.GetAsync("/api/v1/portfolio/income-evidence")).StatusCode);
+        foreach (var path in new[] { "/api/v1/market/fundamentals/TEST3", "/api/market/fundamentals/TEST3", "/api/v1/portfolio/benchmarks" })
+            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await http.GetAsync(path)).StatusCode);
+        foreach (var key in new[] { "GET /api/market/fundamentals/{ticker}", "GET /api/v1/market/fundamentals/{ticker}",
+            "GET /api/v1/portfolio/fundamentals", "GET /api/v1/portfolio/benchmarks" })
+            Assert.Equal("AllowlistedInvestor",routes[key]);
+        var schemas = spec["components"]!["schemas"]!;
+        Assert.NotNull(schemas["RiskMetric"]!["properties"]!["estimate"]);
+        Assert.Null(schemas["TickerFundamentalsResponse"]!["discriminator"]);
+        Assert.Null(schemas["PortfolioCoverage"]!["properties"]!["readToken"]);
+        Assert.Null(schemas["PortfolioConsolidatedSummary"]!["properties"]!["priorReturns"]);
         // Host and OAuth authorities vary by deployment. Retain paths and schema semantics.
         var snapshot = new JsonObject {
             ["routes"] = JsonSerializer.SerializeToNode(routes),

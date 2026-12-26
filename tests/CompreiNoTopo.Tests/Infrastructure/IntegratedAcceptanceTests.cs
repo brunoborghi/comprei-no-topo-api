@@ -31,7 +31,8 @@ public partial class PortfolioOperationTests
         Assert.Equal(18, repo.Revision);
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Recovery")]
+    [IntegrationFact("ACCEPTANCE_23", null)]
     public async Task SyntheticSnapshotToFlutter()
     {
         var repo = new PortfolioUseCasesTests.FakePortfolioRepository();

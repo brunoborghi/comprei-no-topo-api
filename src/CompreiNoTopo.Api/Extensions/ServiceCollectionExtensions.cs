@@ -290,6 +290,13 @@ public static class ServiceCollectionExtensions
     {
         services.AddOpenApi("v1", options =>
         {
+            options.AddSchemaTransformer((schema, context, _) =>
+            {
+                // These subtypes are identified by shape. JSON v1 never writes a $type tag.
+                if (context.JsonTypeInfo.Type == typeof(Contracts.TickerFundamentalsResponse))
+                    schema.Discriminator = null;
+                return Task.CompletedTask;
+            });
             options.AddDocumentTransformer((document, context, _) =>
             {
                 var httpContext = context.ApplicationServices.GetService<IHttpContextAccessor>()?.HttpContext;

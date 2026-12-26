@@ -1,3 +1,4 @@
+using CompreiNoTopo.Api.Contracts;
 using System.Security.Claims;
 using CompreiNoTopo.Api.Extensions;
 using System.Security.Cryptography;
@@ -319,9 +320,10 @@ public static class AdminEndpoints
             if (!await IsAuthorizedForSyncAsync(context, auth)) return Results.Unauthorized();
             var result = await worker.Sweep(ct);
             return result is { } batch
-                ? Results.Ok(new { batch.Total, batch.Missing })
+                ? Results.Ok(new FundamentalsSyncResponse(batch.Total, batch.Missing))
                 : Results.Json(new { error = "Verifique Market:OfficialOwners, Firestore e Fundamentals:Enabled." }, statusCode: 503);
-        }).RequireRateLimiting("api").WithTags("Administração");
+        }).RequireRateLimiting("api").WithTags("Administração")
+            .Produces<FundamentalsSyncResponse>().Produces(StatusCodes.Status401Unauthorized).Produces(StatusCodes.Status503ServiceUnavailable);
 
         // Sincronização oficial gratuita (BCB PTAX + B3 COTAHIST + Proventos oficiais B3)
         // Aceita AdminInvestor (JWT) OU header X-Sync-Secret igual a MARKET_SYNC_SECRET (para cron GitHub Actions).

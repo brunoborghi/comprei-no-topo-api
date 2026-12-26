@@ -51,10 +51,11 @@ public class PortfolioFundamentalsTests
         }
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", "127.0.0.1:18631")]
     public async Task InitialAndNewPositionsAreSavedWithoutProfileRequests()
     {
-        if (Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST") != "127.0.0.1:18631") return;
+        Assert.Equal("127.0.0.1:18631", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ct = timeout.Token;
         var db = new FirestoreDbBuilder { ProjectId = "demo-fund-" + Guid.NewGuid().ToString("N")[..8],

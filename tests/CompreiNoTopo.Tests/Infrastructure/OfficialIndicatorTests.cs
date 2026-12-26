@@ -154,10 +154,11 @@ public class OfficialIndicatorTests
         Assert.Null(PortfolioFundamentalsWorker.Position("x",asset));
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Optional")]
+    [IntegrationFact("OFFICIAL_FIXTURES", null)]
     public void VerifyPublicArchivesWhenProvided()
     {
-        if (Environment.GetEnvironmentVariable("OFFICIAL_FIXTURES") is not { } folder) return;
+        var folder = Environment.GetEnvironmentVariable("OFFICIAL_FIXTURES")!;
         ZipArchive Open(string key) => ZipFile.OpenRead(Path.Combine(folder,key+".bin"));
         var date=new DateOnly(2026,12,23);
         using var prices=Open("b3");

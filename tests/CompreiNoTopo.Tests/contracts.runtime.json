@@ -237,7 +237,20 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundamentalsSyncResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "503": {
+            "description": "Service Unavailable"
           }
         }
       }
@@ -414,7 +427,20 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickerFundamentalsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
           }
         }
       }
@@ -728,7 +754,17 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OfficialIndicators"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -740,7 +776,17 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncomeEvidenceResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
           }
         }
       }
@@ -752,7 +798,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -764,7 +817,17 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioSnapshot"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict"
           }
         }
       }
@@ -1684,6 +1747,758 @@
         }
       }
     },
+    "AssetClassPerformanceSummary": {
+      "required": [
+        "assetClass",
+        "assetCount",
+        "balanceBrl",
+        "investedBrl",
+        "weightPct",
+        "variationPct",
+        "profitabilityPct"
+      ],
+      "type": "object",
+      "properties": {
+        "assetClass": {
+          "type": "string"
+        },
+        "assetCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "balanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "investedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "weightPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "variationPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "profitabilityPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "AssetDisplayProfile": {
+      "required": [
+        "profileKind",
+        "hasUnitPrice",
+        "hasQuantity",
+        "hasAvgPrice",
+        "hasDailyChange",
+        "hasGrossAndNetYield",
+        "hasScore",
+        "hasValuation",
+        "hasMultiples",
+        "hasDividends",
+        "hasAiAnalysis",
+        "hasLiveChart",
+        "tabs"
+      ],
+      "type": "object",
+      "properties": {
+        "profileKind": {
+          "type": "string"
+        },
+        "hasUnitPrice": {
+          "type": "boolean"
+        },
+        "hasQuantity": {
+          "type": "boolean"
+        },
+        "hasAvgPrice": {
+          "type": "boolean"
+        },
+        "hasDailyChange": {
+          "type": "boolean"
+        },
+        "hasGrossAndNetYield": {
+          "type": "boolean"
+        },
+        "hasScore": {
+          "type": "boolean"
+        },
+        "hasValuation": {
+          "type": "boolean"
+        },
+        "hasMultiples": {
+          "type": "boolean"
+        },
+        "hasDividends": {
+          "type": "boolean"
+        },
+        "hasAiAnalysis": {
+          "type": "boolean"
+        },
+        "hasLiveChart": {
+          "type": "boolean"
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "BenchmarkResponse": {
+      "required": [
+        "indices"
+      ],
+      "type": "object",
+      "properties": {
+        "indices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/IndexHistory"
+          }
+        }
+      }
+    },
+    "CashObservation": {
+      "required": [
+        "record",
+        "payment",
+        "gross",
+        "jcp"
+      ],
+      "type": "object",
+      "properties": {
+        "record": {
+          "type": "string",
+          "format": "date"
+        },
+        "payment": {
+          "type": "string",
+          "format": "date"
+        },
+        "gross": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "jcp": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ComparableMonth": {
+      "required": [
+        "month",
+        "subsetReturnPct",
+        "included",
+        "excluded",
+        "estimated",
+        "exclusionReasons"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "subsetReturnPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "included": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "excluded": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "estimated": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "exclusionReasons": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      }
+    },
+    "ConsolidatedDividendEntry": {
+      "required": [
+        "id",
+        "date",
+        "exDate",
+        "ticker",
+        "assetClass",
+        "type",
+        "quantity",
+        "unitAmountNative",
+        "currency",
+        "fxRate",
+        "netTotalBrl",
+        "source",
+        "label"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "exDate": {
+          "type": "string"
+        },
+        "ticker": {
+          "type": "string"
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "unitAmountNative": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "fxRate": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "netTotalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "source": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "default": "Pago"
+        }
+      }
+    },
+    "ConsolidatedDividendsByTicker": {
+      "required": [
+        "ticker",
+        "assetClass",
+        "totalAllTimeBrl",
+        "total12mBrl",
+        "sharePct",
+        "eventsCount"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "totalAllTimeBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "total12mBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "sharePct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "eventsCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "ConsolidatedMonthlyDividend": {
+      "required": [
+        "month",
+        "totalBrl",
+        "byClass"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "totalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "byClass": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      }
+    },
+    "CorporateEventOverride": {
+      "required": [
+        "id",
+        "ownerId",
+        "eventKey",
+        "ticker",
+        "kind",
+        "action",
+        "exDate",
+        "paymentDate",
+        "amountPerShare",
+        "totalOverrideBrl",
+        "numerator",
+        "denominator",
+        "taxRatePct",
+        "notes"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "eventKey": {
+          "type": "string"
+        },
+        "ticker": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "exDate": {
+          "type": "string"
+        },
+        "paymentDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "amountPerShare": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalOverrideBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "numerator": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "denominator": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "taxRatePct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "CustomProduct": {
+      "required": [
+        "id",
+        "ownerId",
+        "code",
+        "name",
+        "category",
+        "institution",
+        "curveType",
+        "rateValue"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "institution": {
+          "type": "string"
+        },
+        "curveType": {
+          "type": "string"
+        },
+        "rateValue": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "taxRegime": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "notes": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "DailyTwr": {
+      "required": [
+        "rdbSource",
+        "months"
+      ],
+      "type": "object",
+      "properties": {
+        "rdbSource": {
+          "type": "string"
+        },
+        "months": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DailyTwrMonth"
+          }
+        },
+        "method": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "scope": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "managementOnly": {
+          "type": "boolean"
+        },
+        "lastQuoteDate": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "lastPtaxDate": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "lastCdiDate": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "referencePaymentsThrough": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "closingAdjustmentsBrl": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      }
+    },
+    "DailyTwrMonth": {
+      "required": [
+        "month",
+        "returnPct",
+        "linkedPct",
+        "dietzPct",
+        "provisional",
+        "estimates",
+        "blockers"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "returnPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "linkedPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "dietzPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "provisional": {
+          "type": "boolean"
+        },
+        "estimates": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
+        "blockers": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
+        "quality": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "closingBalanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "performanceBalanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "ipcaPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "dietzLinkedPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "missingCdiDates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "paymentComparison": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/PaymentComparison"
+            }
+          ]
+        }
+      }
+    },
     "DividendReconciliationRequest": {
       "required": [
         "chosenSource"
@@ -1696,6 +2511,604 @@
         "acceptEventCap": {
           "type": "boolean",
           "default": false
+        }
+      }
+    },
+    "DividendsConsolidatedSummary": {
+      "required": [
+        "totalAllTimeBrl",
+        "total12mBrl",
+        "monthlyAverage12mBrl",
+        "yoyGrowthPct",
+        "projectedAnnualBrl",
+        "monthlySeries",
+        "byTicker",
+        "entries"
+      ],
+      "type": "object",
+      "properties": {
+        "totalAllTimeBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "total12mBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "monthlyAverage12mBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "yoyGrowthPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "projectedAnnualBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "monthlySeries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ConsolidatedMonthlyDividend"
+          }
+        },
+        "byTicker": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ConsolidatedDividendsByTicker"
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ConsolidatedDividendEntry"
+          }
+        },
+        "upcomingTotalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "default": 0
+        },
+        "incomeBook": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/IncomeBook"
+            }
+          ]
+        }
+      }
+    },
+    "FireGoal": {
+      "required": [
+        "monthlyIncomeBrl",
+        "swrPct",
+        "revision"
+      ],
+      "type": "object",
+      "properties": {
+        "monthlyIncomeBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "swrPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        }
+      }
+    },
+    "FireIncome": {
+      "required": [
+        "source",
+        "fromExclusive",
+        "through",
+        "complete",
+        "receivedBrl",
+        "paidCount",
+        "announcedBrl",
+        "announcedCount",
+        "unresolved",
+        "estimatedTaxCount",
+        "origins",
+        "fxReferences"
+      ],
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "fromExclusive": {
+          "type": "string"
+        },
+        "through": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "receivedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "paidCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "announcedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "announcedCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "unresolved": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "estimatedTaxCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fxReferences": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FireReference": {
+      "required": [
+        "goal",
+        "income"
+      ],
+      "type": "object",
+      "properties": {
+        "goal": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/FireGoal"
+            }
+          ]
+        },
+        "income": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/FireIncome"
+            }
+          ]
+        }
+      }
+    },
+    "FixedIncomeLedger": {
+      "required": [
+        "asOf",
+        "lots",
+        "withdrawals",
+        "statements",
+        "estimatedIrBrl",
+        "estimatedIofBrl",
+        "officialDeductionBrl",
+        "incompleteBasis"
+      ],
+      "type": "object",
+      "properties": {
+        "asOf": {
+          "type": "string",
+          "format": "date"
+        },
+        "lots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FixedIncomeLot"
+          }
+        },
+        "withdrawals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FixedIncomeWithdrawal"
+          }
+        },
+        "statements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/StatementClose"
+          }
+        },
+        "estimatedIrBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedIofBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "officialDeductionBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "incompleteBasis": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FixedIncomeLot": {
+      "required": [
+        "id",
+        "recorded",
+        "acquired",
+        "originalPrincipalBrl",
+        "remainingBasisBrl",
+        "grossBrl",
+        "gainBrl",
+        "estimatedIrBrl",
+        "estimatedIofBrl",
+        "estimatedNetBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "recorded": {
+          "type": "string",
+          "format": "date"
+        },
+        "acquired": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "originalPrincipalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "remainingBasisBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "gainBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedIrBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedIofBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedNetBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "FixedIncomeWithdrawal": {
+      "required": [
+        "id",
+        "day",
+        "statement",
+        "allocations"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "day": {
+          "type": "string",
+          "format": "date"
+        },
+        "statement": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/Withholding"
+            }
+          ]
+        },
+        "allocations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LotRedemption"
+          }
+        }
+      }
+    },
+    "FundamentalsSyncResponse": {
+      "required": [
+        "total",
+        "missing"
+      ],
+      "type": "object",
+      "properties": {
+        "total": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "missing": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "FundamentusRow": {
+      "required": [
+        "pl",
+        "pvp",
+        "roePct",
+        "dividendYieldPct",
+        "evEbitda",
+        "roicPct",
+        "ffoYieldPct",
+        "vacancyPct"
+      ],
+      "type": "object",
+      "properties": {
+        "pl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "pvp": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "roePct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "dividendYieldPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "evEbitda": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "roicPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "ffoYieldPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "vacancyPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "lpa": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "vpa": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "GrossMonth": {
+      "required": [
+        "ticker",
+        "month",
+        "grossBrl",
+        "returnPct"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "month": {
+          "type": "string"
+        },
+        "grossBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "returnPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
         }
       }
     },
@@ -1831,6 +3244,614 @@
         }
       }
     },
+    "IncomeBook": {
+      "required": [
+        "version",
+        "fromExclusive",
+        "through",
+        "complete",
+        "projectionMethod",
+        "rights"
+      ],
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "fromExclusive": {
+          "type": "string"
+        },
+        "through": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "projectionMethod": {
+          "type": "string"
+        },
+        "rights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/IncomeRight"
+          }
+        }
+      }
+    },
+    "IncomeContribution": {
+      "required": [
+        "ticker",
+        "pay",
+        "fxDay",
+        "fxRate",
+        "grossBrl",
+        "percentagePoints",
+        "basisGap"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "pay": {
+          "type": "string",
+          "format": "date"
+        },
+        "fxDay": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "fxRate": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "percentagePoints": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "basisGap": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "IncomeEvidence": {
+      "required": [
+        "ticker",
+        "isin",
+        "kind",
+        "eligibilityDay",
+        "pay",
+        "rate",
+        "currency",
+        "quantity",
+        "estimatedGross",
+        "status",
+        "sources"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "isin": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "eligibilityDay": {
+          "type": "string",
+          "format": "date"
+        },
+        "pay": {
+          "type": "string",
+          "format": "date"
+        },
+        "rate": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedGross": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "status": {
+          "type": "string"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "IncomeEvidenceResponse": {
+      "required": [
+        "version",
+        "parent",
+        "through",
+        "instruments",
+        "transitions",
+        "review",
+        "evidence",
+        "revision",
+        "paymentHistory",
+        "stockPayments",
+        "contributions",
+        "liquidations",
+        "configuredPriceVersion",
+        "configuredMonthVersion",
+        "equityVersion",
+        "estimatedGrossMonths"
+      ],
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "parent": {
+          "type": "string"
+        },
+        "through": {
+          "type": "string",
+          "format": "date"
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/InstrumentObservation"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/InstrumentChange"
+          }
+        },
+        "review": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/IncomeEvidence"
+          }
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "paymentHistory": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/PaymentHistory"
+            }
+          ]
+        },
+        "stockPayments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/StockPaymentResponse"
+          }
+        },
+        "contributions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/IncomeContribution"
+          }
+        },
+        "liquidations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LiquidationBreakdown"
+          }
+        },
+        "configuredPriceVersion": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "configuredMonthVersion": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "equityVersion": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "estimatedGrossMonths": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/GrossMonth"
+          }
+        },
+        "managementOnly": {
+          "type": "boolean"
+        }
+      }
+    },
+    "IncomeRight": {
+      "required": [
+        "eventId",
+        "installment",
+        "revision",
+        "ticker",
+        "type",
+        "source",
+        "announcement",
+        "recordDate",
+        "exDate",
+        "paymentDate",
+        "quantity",
+        "unitNative",
+        "grossNative",
+        "withholdingNative",
+        "feesNative",
+        "netNative",
+        "currency",
+        "fx",
+        "fxSource",
+        "fxMonth",
+        "netBrl",
+        "status",
+        "transactionId",
+        "overrideId",
+        "estimatedTax"
+      ],
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string"
+        },
+        "installment": {
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "ticker": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "announcement": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "recordDate": {
+          "type": "string"
+        },
+        "exDate": {
+          "type": "string"
+        },
+        "paymentDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "unitNative": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossNative": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "withholdingNative": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "feesNative": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "netNative": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "fx": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "fxSource": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "fxMonth": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "netBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "status": {
+          "type": "string"
+        },
+        "transactionId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "overrideId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "estimatedTax": {
+          "type": "boolean"
+        }
+      }
+    },
+    "IndexHistory": {
+      "required": [
+        "symbol",
+        "name",
+        "currency",
+        "returnsPct"
+      ],
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "returnsPct": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      }
+    },
+    "Indicator": {
+      "required": [
+        "value",
+        "unit",
+        "formula"
+      ],
+      "type": "object",
+      "properties": {
+        "value": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "formula": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "default": "calculated"
+        }
+      }
+    },
+    "IndicatorCheck": {
+      "required": [
+        "selected",
+        "status",
+        "values"
+      ],
+      "type": "object",
+      "properties": {
+        "selected": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      }
+    },
+    "InstrumentChange": {
+      "required": [
+        "issuer",
+        "last",
+        "first"
+      ],
+      "type": "object",
+      "properties": {
+        "issuer": {
+          "type": "string"
+        },
+        "last": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "first": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "InstrumentObservation": {
+      "required": [
+        "symbol",
+        "day",
+        "identities"
+      ],
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string"
+        },
+        "day": {
+          "type": "string",
+          "format": "date"
+        },
+        "identities": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "IssueCodeRequest": {
       "required": [
         "clientId",
@@ -1865,6 +3886,416 @@
       }
     },
     "JsonElement": {},
+    "LiquidationBreakdown": {
+      "required": [
+        "cashPerUnit",
+        "assetsPerUnit",
+        "totalPerUnit",
+        "receiptFactor",
+        "wholeUnits",
+        "fraction",
+        "grossCash",
+        "grossAssets",
+        "fiscalCostConfirmed",
+        "document"
+      ],
+      "type": "object",
+      "properties": {
+        "cashPerUnit": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "assetsPerUnit": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalPerUnit": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "receiptFactor": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "wholeUnits": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "fraction": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossCash": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossAssets": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "fiscalCostConfirmed": {
+          "type": "boolean"
+        },
+        "document": {
+          "type": "string"
+        },
+        "fractionUnitBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "fractionPaymentDay": {
+          "type": "string",
+          "format": "date"
+        },
+        "estimatedFractionBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "fractionCreditConfirmed": {
+          "type": "boolean"
+        },
+        "fractionDocument": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "LotRedemption": {
+      "required": [
+        "lotId",
+        "acquired",
+        "originalPrincipalBrl",
+        "grossBrl",
+        "releasedBasisBrl",
+        "allocatedIrBrl",
+        "allocatedIofBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "lotId": {
+          "type": "string"
+        },
+        "acquired": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "originalPrincipalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "releasedBasisBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "allocatedIrBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "allocatedIofBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "ManagementComparison": {
+      "required": [
+        "revision",
+        "months"
+      ],
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string"
+        },
+        "months": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ComparableMonth"
+          }
+        },
+        "managementOnly": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ManagementMonth": {
+      "required": [
+        "month",
+        "returnPct",
+        "linkedPct",
+        "quality",
+        "provisional",
+        "instruments",
+        "deferredRdb",
+        "estimates",
+        "blockers",
+        "commonPortfolioPct",
+        "commonCdiPct",
+        "linkedQuality"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "returnPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "linkedPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "quality": {
+          "type": "string"
+        },
+        "provisional": {
+          "type": "boolean"
+        },
+        "instruments": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "deferredRdb": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "estimates": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
+        "blockers": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
+        "commonPortfolioPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "commonCdiPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "linkedQuality": {
+          "type": "string"
+        }
+      }
+    },
+    "ManagementPrimary": {
+      "required": [
+        "method",
+        "scope",
+        "series",
+        "month",
+        "returnPct",
+        "linkedPct",
+        "quality",
+        "provisional",
+        "comparisonMethod",
+        "comparisonPct",
+        "comparisonLinkedPct"
+      ],
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "series": {
+          "type": "string"
+        },
+        "month": {
+          "type": "string"
+        },
+        "returnPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "linkedPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "quality": {
+          "type": "string"
+        },
+        "provisional": {
+          "type": "boolean"
+        },
+        "comparisonMethod": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "comparisonPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "comparisonLinkedPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "ManagementScope": {
+      "required": [
+        "months"
+      ],
+      "type": "object",
+      "properties": {
+        "months": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ManagementMonth"
+          }
+        },
+        "scope": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "managementOnly": {
+          "type": "boolean"
+        }
+      }
+    },
     "MarketBriefingRequest": {
       "required": [
         "headlines",
@@ -1944,6 +4375,1365 @@
         }
       }
     },
+    "MarketReading": {
+      "required": [
+        "source",
+        "collectedAt",
+        "values"
+      ],
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "values": {
+          "$ref": "#/components/schemas/FundamentusRow"
+        },
+        "name": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "cnpj": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "legalName": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "cash": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/CashObservation"
+          }
+        },
+        "firmValue": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "MonthlyProfitabilityPoint": {
+      "required": [
+        "month",
+        "label",
+        "portfolioTwrPct",
+        "cdiTwrPct"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "portfolioTwrPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "cdiTwrPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "MonthlyWealthPoint": {
+      "required": [
+        "month",
+        "label",
+        "wealthBrl",
+        "investedBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "wealthBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "investedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "OfficialIndicators": {
+      "required": [
+        "ticker",
+        "assetClass",
+        "source",
+        "collectedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "name": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "issuerId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "period": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "published": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "filing": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "latestDisclosure": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "latestDisclosureDate": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "latestForm": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "priceDate": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date"
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/Indicator"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "method": {
+          "type": "string"
+        }
+      }
+    },
+    "PaymentComparison": {
+      "required": [
+        "matched",
+        "referenceOnly",
+        "bookOnly",
+        "differentAmount"
+      ],
+      "type": "object",
+      "properties": {
+        "matched": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "referenceOnly": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "bookOnly": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "differentAmount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "PaymentDay": {
+      "required": [
+        "ticker",
+        "date",
+        "netBrl",
+        "count",
+        "dated",
+        "blocked",
+        "installments",
+        "principal"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "netBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "count": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "dated": {
+          "type": "boolean"
+        },
+        "blocked": {
+          "type": "boolean"
+        },
+        "installments": {
+          "type": "array",
+          "items": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        },
+        "principal": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PaymentHistory": {
+      "required": [
+        "from",
+        "through",
+        "symbols",
+        "days"
+      ],
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "through": {
+          "type": "string",
+          "format": "date"
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PaymentDay"
+          }
+        }
+      }
+    },
+    "PortfolioAsset": {
+      "required": [
+        "id",
+        "ownerId",
+        "ticker",
+        "name",
+        "assetClass",
+        "sector",
+        "currency",
+        "quantity",
+        "avgPrice",
+        "currentPrice",
+        "fxRate",
+        "balanceBrl",
+        "investedBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "ticker": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "sector": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "avgPrice": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "currentPrice": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "fxRate": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "balanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "investedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "targetPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "customProductId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "yieldCurve": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/YieldCurveConfig"
+            }
+          ]
+        },
+        "updatedAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "manualBalanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "displayProfile": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/AssetDisplayProfile"
+            }
+          ]
+        },
+        "dailyChangePct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "investedNative": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "balanceNative": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossProfitBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossProfitPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedIrRatePct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedIrBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "netBalanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "netProfitBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "netProfitPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "variationPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "profitabilityPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalDividendsBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "profitabilityMethod": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "pricing": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/PricingBasis"
+            }
+          ]
+        },
+        "fixedIncome": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/FixedIncomeLedger"
+            }
+          ]
+        }
+      }
+    },
+    "PortfolioConsolidatedSummary": {
+      "required": [
+        "totalBalanceBrl",
+        "totalInvestedBrl",
+        "totalProfitBrl",
+        "totalProfitPct",
+        "firstTransactionDate",
+        "monthlyHistory",
+        "updatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "totalBalanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalInvestedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalProfitBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalProfitPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "firstTransactionDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "monthlyHistory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/MonthlyWealthPoint"
+          }
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "totalVariationPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalProfitabilityPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "classSummaries": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/AssetClassPerformanceSummary"
+          }
+        },
+        "monthlyProfitability": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/MonthlyProfitabilityPoint"
+          }
+        },
+        "dividendsSummary": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/DividendsConsolidatedSummary"
+            }
+          ]
+        },
+        "returns": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/ReturnReport"
+            }
+          ]
+        },
+        "previousReturnsRevision": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "returnMethod": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "PortfolioCoverage": {
+      "required": [
+        "revision",
+        "projectionRevision",
+        "transactionCount",
+        "assetCount",
+        "rejected",
+        "complete",
+        "status"
+      ],
+      "type": "object",
+      "properties": {
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "projectionRevision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "transactionCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "assetCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "rejected": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string"
+        },
+        "targetRevision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "lastProjectionAt": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date-time"
+        },
+        "importEpoch": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "restoreId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "resetEnabled": {
+          "type": "boolean"
+        },
+        "resetPreview": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "PortfolioSnapshot": {
+      "required": [
+        "ownerId",
+        "assets",
+        "transactions",
+        "customProducts",
+        "priceAlerts",
+        "corporateEventOverrides",
+        "classTargets",
+        "exportedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string"
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PortfolioAsset"
+          }
+        },
+        "transactions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PortfolioTransaction"
+          }
+        },
+        "customProducts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/CustomProduct"
+          }
+        },
+        "priceAlerts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PriceAlert"
+          }
+        },
+        "corporateEventOverrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/CorporateEventOverride"
+          }
+        },
+        "classTargets": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        },
+        "exportedAt": {
+          "type": "string"
+        },
+        "consolidatedSummary": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/PortfolioConsolidatedSummary"
+            }
+          ]
+        },
+        "coverage": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/PortfolioCoverage"
+            }
+          ]
+        },
+        "managementComparison": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/ManagementComparison"
+            }
+          ]
+        },
+        "fire": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/FireReference"
+            }
+          ]
+        },
+        "risk": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/RiskReport"
+            }
+          ]
+        }
+      }
+    },
+    "PortfolioTransaction": {
+      "required": [
+        "id",
+        "ownerId",
+        "date",
+        "group",
+        "type",
+        "ticker",
+        "assetClass",
+        "quantity",
+        "unitPrice",
+        "totalBrl",
+        "feesBrl",
+        "status",
+        "notes"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "ticker": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "unitPrice": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "feesBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "status": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "customProductId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "yieldCurve": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/YieldCurveConfig"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "updatedAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "default": "BRL"
+        },
+        "externalId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "eventFactor": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "PriceAlert": {
+      "required": [
+        "id",
+        "ownerId",
+        "ticker",
+        "ruleType",
+        "targetValue",
+        "note",
+        "active"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "ticker": {
+          "type": "string"
+        },
+        "ruleType": {
+          "type": "string"
+        },
+        "targetValue": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "note": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PricingBasis": {
+      "required": [
+        "method",
+        "asOf",
+        "valueBrl",
+        "costBrl",
+        "reason",
+        "version",
+        "maturity",
+        "history"
+      ],
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "asOf": {
+          "type": "string"
+        },
+        "valueBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "costBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "reason": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "version": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "maturity": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PricingRevision"
+          }
+        },
+        "currency": {
+          "type": "string",
+          "default": "BRL"
+        },
+        "model": {
+          "type": "string",
+          "default": "pricing.v1"
+        },
+        "estimatedAfter": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "PricingRevision": {
+      "required": [
+        "version",
+        "name",
+        "curve",
+        "manualBrl",
+        "valueBrl",
+        "method",
+        "asOf",
+        "maturity",
+        "productId"
+      ],
+      "type": "object",
+      "properties": {
+        "version": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "name": {
+          "type": "string"
+        },
+        "curve": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/YieldCurveConfig"
+            }
+          ]
+        },
+        "manualBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "valueBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "type": "string"
+        },
+        "asOf": {
+          "type": "string"
+        },
+        "maturity": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "productId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "RateExposure": {
+      "required": [
+        "key",
+        "indexer",
+        "maturity",
+        "balance"
+      ],
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "indexer": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "maturity": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "balance": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "duration": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "vertex": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "source": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "impact200Bp": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
     "ResetPortfolioRequest": {
       "required": [
         "confirmPhrase"
@@ -1955,6 +5745,526 @@
             "null",
             "string"
           ]
+        }
+      }
+    },
+    "ReturnInput": {
+      "required": [
+        "month",
+        "balance",
+        "capital",
+        "flow",
+        "weightedFlow",
+        "income",
+        "cdiPct",
+        "gap",
+        "source"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "balance": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "capital": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "flow": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "weightedFlow": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "income": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "cdiPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "gap": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "estimate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "fxEvidence": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "ReturnPoint": {
+      "required": [
+        "input",
+        "changeBrl",
+        "resultBrl",
+        "returnPct",
+        "linkedPct",
+        "commonPortfolioPct",
+        "commonCdiPct",
+        "gap"
+      ],
+      "type": "object",
+      "properties": {
+        "input": {
+          "$ref": "#/components/schemas/ReturnInput"
+        },
+        "changeBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "resultBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "returnPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "linkedPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "commonPortfolioPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "commonCdiPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "gap": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "linkedEstimate": {
+          "type": "boolean",
+          "default": false
+        },
+        "quality": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "linkedQuality": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "ReturnReport": {
+      "required": [
+        "version",
+        "revision",
+        "through",
+        "method",
+        "portfolio",
+        "classes",
+        "instruments"
+      ],
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "through": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "portfolio": {
+          "$ref": "#/components/schemas/ReturnSeries"
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ReturnSeries"
+          }
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ReturnSeries"
+          }
+        },
+        "qualityVersion": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32",
+          "default": 0
+        },
+        "managementScope": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/ManagementScope"
+            }
+          ]
+        },
+        "dailyTwr": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/DailyTwr"
+            }
+          ]
+        },
+        "primaryManagement": {
+          "$ref": "#/components/schemas/ManagementPrimary"
+        },
+        "quality": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "ReturnSeries": {
+      "required": [
+        "scope",
+        "key",
+        "points",
+        "windows"
+      ],
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "points": {
+          "$ref": "#/components/schemas/PortfolioSnapshot/properties/consolidatedSummary/properties/returns/properties/portfolio/properties/points"
+        },
+        "windows": {
+          "$ref": "#/components/schemas/PortfolioSnapshot/properties/consolidatedSummary/properties/returns/properties/portfolio/properties/windows"
+        }
+      }
+    },
+    "ReturnWindow": {
+      "required": [
+        "from",
+        "through"
+      ],
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "through": {
+          "type": "string"
+        }
+      }
+    },
+    "RiskMetric": {
+      "required": [
+        "value",
+        "n"
+      ],
+      "type": "object",
+      "properties": {
+        "value": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "n": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "reason": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "estimate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "RiskPair": {
+      "required": [
+        "scope",
+        "left",
+        "right",
+        "correlation"
+      ],
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "left": {
+          "type": "string"
+        },
+        "right": {
+          "type": "string"
+        },
+        "correlation": {
+          "$ref": "#/components/schemas/RiskMetric"
+        }
+      }
+    },
+    "RiskReport": {
+      "required": [
+        "revision",
+        "from",
+        "through",
+        "minimum",
+        "source",
+        "benchmarkSource",
+        "portfolio",
+        "rows",
+        "pairs",
+        "rates",
+        "omittedInstruments"
+      ],
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "through": {
+          "type": "string"
+        },
+        "minimum": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "source": {
+          "type": "string"
+        },
+        "benchmarkSource": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "portfolio": {
+          "$ref": "#/components/schemas/RiskRow"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RiskRow"
+          }
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RiskPair"
+          }
+        },
+        "rates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RateExposure"
+          }
+        },
+        "omittedInstruments": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "RiskRow": {
+      "required": [
+        "scope",
+        "key",
+        "volatility",
+        "sharpe",
+        "beta"
+      ],
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "volatility": {
+          "$ref": "#/components/schemas/RiskMetric"
+        },
+        "sharpe": {
+          "$ref": "#/components/schemas/RiskMetric"
+        },
+        "beta": {
+          "$ref": "#/components/schemas/RiskMetric"
+        }
+      }
+    },
+    "StatementClose": {
+      "required": [
+        "day",
+        "netBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string",
+          "format": "date"
+        },
+        "netBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "grossBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "StockPaymentResponse": {
+      "required": [
+        "ticker",
+        "date",
+        "netBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "netBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
         }
       }
     },
@@ -2295,6 +6605,158 @@
         }
       }
     },
+    "TickerFundamentalsResponse": {
+      "type": "object",
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/TickerFundamentalsResponseOfficialFundamentalsResponse"
+        },
+        {
+          "$ref": "#/components/schemas/TickerFundamentalsResponseConsolidatedFundamentalsResponse"
+        }
+      ]
+    },
+    "TickerFundamentalsResponseConsolidatedFundamentalsResponse": {
+      "required": [
+        "ticker"
+      ],
+      "properties": {
+        "legalName": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "cnpj": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "identityStatus": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "checks": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "additionalProperties": {
+            "$ref": "#/components/schemas/IndicatorCheck"
+          }
+        },
+        "sources": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/MarketReading"
+          }
+        },
+        "unavailable": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "fundamentals": {
+          "$ref": "#/components/schemas/FundamentusRow"
+        },
+        "ticker": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "official": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OfficialIndicators"
+            }
+          ]
+        }
+      }
+    },
+    "TickerFundamentalsResponseOfficialFundamentalsResponse": {
+      "required": [
+        "ticker"
+      ],
+      "properties": {
+        "fundamentals": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        },
+        "ticker": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "official": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OfficialIndicators"
+            }
+          ]
+        }
+      }
+    },
     "UpdateAssetValuationRequest": {
       "type": "object",
       "properties": {
@@ -2368,6 +6830,57 @@
         },
         "currency": {
           "type": "string"
+        }
+      }
+    },
+    "Withholding": {
+      "required": [
+        "externalId",
+        "grossBrl",
+        "netBrl",
+        "irBrl",
+        "iofBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "externalId": {
+          "type": "string"
+        },
+        "grossBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "netBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "irBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "iofBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "reinvested": {
+          "type": "boolean",
+          "default": false
         }
       }
     },

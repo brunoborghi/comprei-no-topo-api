@@ -41,11 +41,12 @@ public partial class InvestorHistoryReplay
         return rows;
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Optional")]
+    [IntegrationFact("INV14_EXPORT", null)]
     public async Task LocalOnly()
     {
         var directory = Environment.GetEnvironmentVariable("INV14_EXPORT");
-        if (directory == null) return;
+        Assert.False(string.IsNullOrWhiteSpace(directory));
         Assert.Equal("127.0.0.1:18614", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var work = Environment.GetEnvironmentVariable("INV14_BUILD")!;
         string Source(string source) => Path.Combine(work, "market14", source + ".data");
