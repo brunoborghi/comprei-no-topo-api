@@ -198,7 +198,7 @@ public sealed partial class FirestorePortfolioRepository
         if (openings != null && current &&
             CurrentSummary(uid, book.State, book.Summary, book.History) is { } header)
         {
-            result.RequireComplete(uid).RequireCurrent();
+            result.RequireComplete(uid).RequireCurrent(releases);
             openings.Remember(book, header);
         }
         return result;

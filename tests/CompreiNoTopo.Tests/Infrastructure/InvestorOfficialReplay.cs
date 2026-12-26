@@ -10,6 +10,12 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 public partial class InvestorHistoryReplay
 {
+    private static Disclosure[] Load(string directory, string hash)
+    {
+        var source = TestReleaseFiles.Source(new() { ["DIVIDEND_ARCHIVE_DIR"] = directory, ["DIVIDEND_ARCHIVE_SHA256"] = hash });
+        return DividendArchive.Parse(source.ReadDividends(), hash);
+    }
+
     [Fact]
     public void ReleaseRequiresDigestAndUniqueBusinessKeys()
     {

@@ -92,6 +92,8 @@ public static class ServiceCollectionExtensions
 
         // Firestore Persistence (Named Database via ADC)
         services.AddSingleton<FirestoreDbFactory>();
+        services.AddSingleton<IPortfolioReleaseSource, FilePortfolioReleaseSource>();
+        services.AddSingleton<PortfolioReleases>();
         services.AddSingleton<FirestorePortfolioRepository>();
         services.AddSingleton<IPortfolioReader>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddSingleton<IPortfolioCommitter>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
@@ -111,9 +113,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<QueryPortfolioOverview>();
         services.AddScoped<GetPortfolioUseCase>();
         services.AddScoped(sp => new ProjectIncomeEvidence(
-            () => InstrumentRelease.Active,
+            () => sp.GetRequiredService<PortfolioReleases>().Archive,
             ct => sp.GetRequiredService<ITreasuryPriceProvider>().GetDailyPtaxSalesAsync(ct),
-            TimeProvider.System));
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<PortfolioReleases>()));
         services.AddSingleton<ITransactionPageReader>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddScoped<ILedgerReader, LedgerReader>();
         services.AddScoped<IMarketEvidenceReader, MarketEvidenceReader>();

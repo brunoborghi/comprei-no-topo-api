@@ -3,7 +3,8 @@ using CompreiNoTopo.Application.Abstractions;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
-public sealed class QueryLedgerHandler(ILedgerReader reader, IMarketEvidenceReader evidence, TimeProvider clock)
+public sealed class QueryLedgerHandler(ILedgerReader reader, IMarketEvidenceReader evidence, TimeProvider clock,
+    PortfolioReleases? releases = null)
 {
     private static readonly Meter Meter = new("CompreiNoTopo.Ledger");
     private static readonly Counter<long> Reads = Meter.CreateCounter<long>("ledger.reads");
@@ -34,10 +35,10 @@ public sealed class QueryLedgerHandler(ILedgerReader reader, IMarketEvidenceRead
         Record("full." + (reason ?? "unavailable"));
         var snapshot = await reader.ReadPortfolioAsync(ownerId, ct);
         // A ticker must not reach any provider before the owner and revision have been checked.
-        LedgerQuery.ValidateSnapshot(snapshot, ownerId);
+        LedgerQuery.ValidateSnapshot(snapshot, ownerId, releases);
         var market = filter.View == "transactions" ? null : await evidence.ReadMarketAsync(snapshot, ct);
         ct.ThrowIfCancellationRequested();
-        return LedgerQuery.Build(snapshot, ownerId, today, filter, market, cursor, exportQuery);
+        return LedgerQuery.Build(snapshot, ownerId, today, filter, market, cursor, exportQuery, releases);
     }
 
     private static void Record(string path)

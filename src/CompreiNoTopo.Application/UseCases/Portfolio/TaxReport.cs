@@ -50,9 +50,10 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
         return "\"" + text.Replace("\"", "\"\"") + "\"";
     }
 
-    public static TaxReport Build(PortfolioSnapshot data, string uid, int year, DateOnly today, TaxInputs? inputs = null)
+    public static TaxReport Build(PortfolioSnapshot data, string uid, int year, DateOnly today, TaxInputs? inputs = null,
+        PortfolioReleases? releases = null)
     {
-        data.RequireComplete(uid).RequireCurrent();
+        data.RequireComplete(uid).RequireCurrent(releases);
         if (data.Assets.Any(a => a.OwnerId != uid) || data.CustomProducts.Any(p => p.OwnerId != uid)
             || data.Transactions.Any(t => t.OwnerId != uid))
             throw new PortfolioConflictException("Carteira inconsistente.");

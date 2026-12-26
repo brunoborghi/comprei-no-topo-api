@@ -245,10 +245,10 @@ public class DailyTwrTests
                 return hash;
             }
             var ok=Write(header+row);
-            Assert.Equal(12.5m,DailyPriceRelease.Load(dir.FullName,ok)[("A",End.AddDays(-1))]);
+            Assert.Equal(12.5m,TestReleaseFiles.Daily(dir.FullName,ok)[("A",End.AddDays(-1))]);
             File.AppendAllText(Path.Combine(dir.FullName,ok+".csv"),"x");
-            Assert.Throws<InvalidDataException>(()=>DailyPriceRelease.Load(dir.FullName,ok));
-            Assert.Throws<InvalidDataException>(()=>DailyPriceRelease.Load(dir.FullName,Write(header+row+row)));
+            Assert.Throws<InvalidDataException>(()=>TestReleaseFiles.Daily(dir.FullName,ok));
+            Assert.Throws<InvalidDataException>(()=>TestReleaseFiles.Daily(dir.FullName,Write(header+row+row)));
         }
         finally { dir.Delete(true); }
     }

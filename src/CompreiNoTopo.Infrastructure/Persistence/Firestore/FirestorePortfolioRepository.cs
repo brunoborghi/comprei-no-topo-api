@@ -11,8 +11,11 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
 {
     private readonly Func<FirestoreDb> database;
     private readonly bool reuseCommandReads;
-    public FirestorePortfolioRepository(FirestoreDbFactory factory, Microsoft.Extensions.Configuration.IConfiguration config)
+    private readonly PortfolioReleases releases;
+    public FirestorePortfolioRepository(FirestoreDbFactory factory, Microsoft.Extensions.Configuration.IConfiguration config,
+        PortfolioReleases releases)
     {
+        this.releases = releases;
         resetDays = () => config["Portfolio:ResetEnabled"] == "true" &&
             int.TryParse(config["Portfolio:ApprovedRetentionDays"], out var days) ? days : 0;
         useOpeningCache = bool.TryParse(config["Portfolio:RequireVersionedCommands"], out var strict) && strict &&
@@ -40,8 +43,9 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
     private readonly ITransactionBlocks? blocks;
 
     internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null, bool ledgerPaging = true,
-        bool reuseCommandReads = false, ITransactionBlocks? blocks = null)
+        bool reuseCommandReads = false, ITransactionBlocks? blocks = null, PortfolioReleases? releases = null)
     {
+        this.releases = releases ?? PortfolioReleases.Empty;
         if (blocks != null && !emulator.ProjectId.StartsWith("demo-", StringComparison.Ordinal))
             throw new ArgumentException("Blocos restritos ao ensaio local.", nameof(blocks));
         this.blocks = blocks;

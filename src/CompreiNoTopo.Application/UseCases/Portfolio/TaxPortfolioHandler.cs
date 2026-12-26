@@ -3,13 +3,14 @@ using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
-public sealed class TaxPortfolioHandler(IPortfolioReader reader, ITaxInputsStore taxes, TimeProvider clock)
+public sealed class TaxPortfolioHandler(IPortfolioReader reader, ITaxInputsStore taxes, TimeProvider clock,
+    PortfolioReleases? releases = null)
 {
     private static readonly TimeZoneInfo SaoPaulo = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
     private DateOnly Today() => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), SaoPaulo).DateTime);
 
     private async Task<PortfolioSnapshot> CurrentAsync(string uid, CancellationToken ct) =>
-        (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+        (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent(releases);
 
     private static TaxReport WithDocuments(PortfolioSnapshot basis, TaxReport report, string? selection) =>
         report.Year is 2025 or 2026 && selection != "off"
@@ -24,7 +25,7 @@ public sealed class TaxPortfolioHandler(IPortfolioReader reader, ITaxInputsStore
         var period = year ?? today.Year - 1;
         var inputs = period is 2025 or 2026
             ? await taxes.ReadTaxInputsAsync(uid, basis.Coverage!.ImportEpoch, ct) : null;
-        return WithDocuments(basis, TaxReport.Build(basis, uid, period, today, inputs), selection);
+        return WithDocuments(basis, TaxReport.Build(basis, uid, period, today, inputs, releases), selection);
     }
 
     public async Task<TaxReport?> SaveAsync(string uid, TaxUpdate update, string? selection, CancellationToken ct)
@@ -36,7 +37,7 @@ public sealed class TaxPortfolioHandler(IPortfolioReader reader, ITaxInputsStore
             throw new PortfolioConflictException("A carteira mudou. Atualize os dados.");
         update.Inputs.Validate(basis, today);
         var report = TaxReport.Build(basis, uid, update.Year, today,
-            update.Inputs with { Version = checked(update.Inputs.Version + 1) });
+            update.Inputs with { Version = checked(update.Inputs.Version + 1) }, releases);
         var result = WithDocuments(basis, report, selection);
         await taxes.SaveTaxInputsAsync(uid, basis.Coverage, update.Inputs, ct);
         return result;
@@ -47,6 +48,6 @@ public sealed class TaxPortfolioHandler(IPortfolioReader reader, ITaxInputsStore
         var today = Today();
         var basis = await CurrentAsync(uid, ct);
         var inputs = await taxes.ReadTaxInputsAsync(uid, basis.Coverage!.ImportEpoch, ct);
-        return TaxReconciliation.Build(basis, uid, file, today, selection, inputs);
+        return TaxReconciliation.Build(basis, uid, file, today, selection, inputs, releases);
     }
 }

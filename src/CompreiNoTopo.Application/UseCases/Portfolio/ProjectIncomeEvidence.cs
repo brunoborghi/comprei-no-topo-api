@@ -18,8 +18,10 @@ public sealed record IncomeEvidenceResponse(
 public sealed class ProjectIncomeEvidence(
     Func<InstrumentRelease?> release,
     Func<CancellationToken, Task<IReadOnlyDictionary<DateOnly, double>>> dailySales,
-    TimeProvider clock)
+    TimeProvider clock, PortfolioReleases? releases = null)
 {
+    private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
+
     public InstrumentRelease? Archive => release();
 
     public async Task<IncomeEvidenceResponse> ExecuteAsync(
@@ -35,17 +37,18 @@ public sealed class ProjectIncomeEvidence(
         var isins = instruments.SelectMany(o => o.Identities).Select(i => i[1]).ToHashSet();
         var report = snapshot.ConsolidatedSummary?.Returns;
         return new IncomeEvidenceResponse(
-            InstrumentRelease.Version, archive.Parent, archive.Through, instruments,
+            _releases.Versions.Instruments, archive.Parent, archive.Through, instruments,
             archive.Transitions.Where(t => tickers.Contains(t.Last[1]) || tickers.Contains(t.First[1])).ToArray(),
             archive.Blocked.Where(k => isins.Contains(k.Split('/')[0])).ToArray(), evidence,
-            snapshot.Coverage?.Revision, TwrPrivateRelease.History(snapshot.OwnerId, snapshot, evidence),
-            TwrPrivateRelease.StockPayments(snapshot.OwnerId, snapshot.Transactions)
+            snapshot.Coverage?.Revision, _releases.Personal?.VerifiedHistory(snapshot.OwnerId, snapshot.Transactions,
+                snapshot.CorporateEventOverrides, evidence, _releases.Equities?.Domestic ?? []),
+            (_releases.Personal?.VerifiedStocks(snapshot.OwnerId, snapshot.Transactions.ToArray()) ?? [])
                 .GroupBy(e => new { e.Ticker, e.Date })
                 .Select(g => new StockPaymentResponse(g.Key.Ticker, g.Key.Date, g.Sum(e => e.NetTotalBrl))).ToArray(),
             IncomeContribution.Calculate(evidence, report, rates),
             evidence.Select(LiquidationBreakdown.From).OfType<LiquidationBreakdown>().ToArray(),
-            ReturnPriceRelease.Version, MonthlyRelease.Version, EquityRelease.Version,
-            EquityRelease.Active.Value?.Estimate(evidence, report, rates));
+            _releases.Versions.Prices, _releases.Versions.Months, _releases.Versions.Equities,
+            _releases.Equities?.Estimate(evidence, report, rates));
     }
 
     public async Task<IncomeEvidenceResponse?> OptionalAsync(PortfolioSnapshot snapshot, CancellationToken ct)

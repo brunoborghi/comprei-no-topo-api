@@ -177,7 +177,7 @@ public sealed partial class FirestorePortfolioRepository
 
     public async Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(PortfolioSnapshot basis, CancellationToken ct)
     {
-        basis.RequireComplete(basis.OwnerId).RequireCurrent();
+        basis.RequireComplete(basis.OwnerId).RequireCurrent(releases);
         var days = resetDays();
         if (days <= 0 || days > 365)
             throw new FirestoreUnavailableException("Reset pausado até a aprovação da retenção e da recuperação da cópia.");

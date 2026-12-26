@@ -10,18 +10,12 @@ public sealed record ForeignMonth(string Symbol,string Month,ExPayment[] Events)
 public sealed record GrossMonth(string Ticker,string Month,decimal GrossBrl,decimal ReturnPct);
 public sealed record EquityRelease(string Parent, CorroboratedMonth[] Domestic, ForeignMonth[] Foreign)
 {
-    public static readonly string? Version=Environment.GetEnvironmentVariable("RETURN_EQUITY_SHA256");
-    public static readonly Lazy<EquityRelease?> Active=new(() =>
+    public static EquityRelease Parse(byte[] bytes, string version, string parent, DateOnly end)
     {
-        if(string.IsNullOrEmpty(Version)) return null;
-        if(Version.Length!=64 || !Version.All(Uri.IsHexDigit)) throw new InvalidDataException();
-        var bytes=File.ReadAllBytes(Path.Combine(Environment.GetEnvironmentVariable("DIVIDEND_ARCHIVE_DIR")
-            ?? AppContext.BaseDirectory,Version+".json"));
-        if(Convert.ToHexStringLower(SHA256.HashData(bytes))!=Version) throw new InvalidDataException("Equity hash");
+        if(Convert.ToHexStringLower(SHA256.HashData(bytes))!=version) throw new InvalidDataException("Equity hash");
         var k=JsonSerializer.Deserialize<EquityRelease>(bytes,new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException();
-        if(k.Parent!=MonthlyRelease.Version || k.Parent.Length!=64) throw new InvalidDataException("Equity parent");
-        var end=InstrumentRelease.Active?.Through ?? throw new InvalidDataException();
+        if(k.Parent!=parent || k.Parent.Length!=64) throw new InvalidDataException("Equity parent");
         foreach(var m in k.Domestic)
         {
             var start=DateOnly.ParseExact(m.Month+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture);
@@ -43,7 +37,7 @@ public sealed record EquityRelease(string Parent, CorroboratedMonth[] Domestic, 
         }
         if(k.Foreign.DistinctBy(x=>(x.Symbol,x.Month)).Count()!=k.Foreign.Length) throw new InvalidDataException();
         return k;
-    });
+    }
 
     // A standalone gross series must never replace net returns or feed a tax report.
     public List<GrossMonth> Estimate(IncomeEvidence[] evidence,ReturnReport? report,IReadOnlyDictionary<DateOnly,double> rates)

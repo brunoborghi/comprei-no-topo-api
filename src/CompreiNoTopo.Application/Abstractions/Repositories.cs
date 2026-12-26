@@ -22,10 +22,11 @@ public static class PortfolioIntegrity
         return snapshot;
     }
 
-    public static PortfolioSnapshot RequireCurrent(this PortfolioSnapshot snapshot)
+    public static PortfolioSnapshot RequireCurrent(this PortfolioSnapshot snapshot, PortfolioReleases? releases = null)
     {
-        if (snapshot.ConsolidatedSummary is { } saved && saved.DividendRelease != DividendArchive.Version &&
-            (saved.DividendRelease != null || snapshot.Transactions.Any(t => t.Ticker != null && DividendArchive.Applies(t.Ticker))))
+        releases ??= PortfolioReleases.Empty;
+        if (snapshot.ConsolidatedSummary is { } saved && saved.DividendRelease != releases.Versions.Dividends &&
+            (saved.DividendRelease != null || snapshot.Transactions.Any(t => t.Ticker != null && releases.Applies(t.Ticker))))
             throw new PortfolioConflictException("Base de proventos alterada. Reconcilie a carteira antes de continuar.");
         var c = snapshot.Coverage;
         if (c is null || c.Status switch

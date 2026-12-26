@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Application.Abstractions;
 using Google.Cloud.Firestore;
 using CompreiNoTopo.Infrastructure.Market;
@@ -17,7 +18,8 @@ public static class OfficialSeries
         return ticker;
     }
 
-    public static async Task<HashSet<string>> Discover(IPortfolioReader reader, IEnumerable<string> authorized, CancellationToken ct)
+    public static async Task<HashSet<string>> Discover(IPortfolioReader reader, IEnumerable<string> authorized, CancellationToken ct,
+        PortfolioReleases? releases = null)
     {
         var ids = authorized.Distinct(StringComparer.Ordinal).ToArray();
         if (ids.Length is 0 or > 100) throw new InvalidDataException("Escopo inválido.");
@@ -25,7 +27,7 @@ public static class OfficialSeries
         foreach (var uid in ids)
         {
             if (uid.Contains('/') || string.IsNullOrWhiteSpace(uid)) throw new InvalidDataException();
-            var snapshot = (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+            var snapshot = (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent(releases);
             foreach (var row in snapshot.Transactions)
             {
                 if (row.OwnerId != uid) throw new PortfolioConflictException("Titular divergente.");

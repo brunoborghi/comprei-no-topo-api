@@ -35,17 +35,18 @@ public static class LedgerQuery
     internal static string Tag(object value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(value)));
 
-    internal static void ValidateSnapshot(PortfolioSnapshot data, string uid)
+    internal static void ValidateSnapshot(PortfolioSnapshot data, string uid, PortfolioReleases? releases)
     {
-        data.RequireComplete(uid).RequireCurrent();
+        data.RequireComplete(uid).RequireCurrent(releases);
         if (data.Transactions.Any(t => t.OwnerId != uid) || data.Assets.Any(a => a.OwnerId != uid)
             || data.CorporateEventOverrides.Any(o => o.OwnerId != uid)) throw new PortfolioConflictException("Carteira inconsistente.");
     }
 
     public static LedgerPage Build(PortfolioSnapshot data, string uid, DateOnly today, LedgerFilter filter,
-        ConsolidationMarketContext? market = null, string? cursor = null, string? exportQuery = null)
+        ConsolidationMarketContext? market = null, string? cursor = null, string? exportQuery = null,
+        PortfolioReleases? releases = null)
     {
-        ValidateSnapshot(data, uid);
+        ValidateSnapshot(data, uid, releases);
         if (!filter.Valid) throw new PortfolioConflictException("Carteira inconsistente.");
         if (data.Transactions.Any(t => !DateOnly.TryParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
             throw new PortfolioConflictException("Data de lançamento inconsistente.");

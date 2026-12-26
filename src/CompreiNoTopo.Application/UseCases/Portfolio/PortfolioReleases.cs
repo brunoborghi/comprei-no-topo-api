@@ -1,0 +1,115 @@
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+
+namespace CompreiNoTopo.Application.UseCases.Portfolio;
+
+public sealed record ReleaseVersions(string? Dividends = null, string? Instruments = null,
+    string? Prices = null, string? Months = null, string? Equities = null,
+    string? Daily = null, string? Private = null);
+
+/// The source owns location selection. Only the configured artifacts may be opened.
+public interface IPortfolioReleaseSource
+{
+    ReleaseVersions Versions { get; }
+    byte[] ReadDividends();
+    byte[] ReadInstruments();
+    byte[] ReadPrices();
+    byte[] ReadMonths();
+    byte[] ReadEquities();
+    byte[] ReadPrivate();
+    Stream OpenDaily();
+}
+
+/// A single version set per host. Missing optional releases retain the legacy path.
+/// A configured but invalid artifact must fail, never silently downgrade to missing.
+public sealed class PortfolioReleases
+{
+    public static PortfolioReleases Empty { get; } = new();
+    public ReleaseVersions Versions { get; } = new();
+    private readonly Lazy<ILookup<string, Disclosure>?> dividends;
+    private readonly Lazy<InstrumentRelease?> instruments;
+    private readonly Lazy<Dictionary<(string,string),double>?> prices;
+    private readonly Lazy<IReadOnlyDictionary<(string,string),CorroboratedMonth>?> months;
+    private readonly Lazy<EquityRelease?> equities;
+    private readonly Lazy<Dictionary<(string,DateOnly),decimal>?> daily;
+    private readonly Lazy<TwrPrivateRelease?> personal;
+
+    private PortfolioReleases()
+    {
+        dividends = new(() => null);
+        instruments = new(() => null);
+        prices = new(() => null);
+        months = new(() => null);
+        equities = new(() => null);
+        daily = new(() => null);
+        personal = new(() => null);
+    }
+
+    public PortfolioReleases(IPortfolioReleaseSource source)
+    {
+        Versions = source.Versions;
+        dividends = new(() => Versions.Dividends is { } hash
+            ? DividendArchive.Parse(source.ReadDividends(), hash)
+                .ToLookup(x => x.Ticker, StringComparer.OrdinalIgnoreCase) : null);
+        instruments = new(() => Versions.Instruments is { } hash
+            ? InstrumentRelease.Parse(source.ReadInstruments(), hash, Parent(Versions.Dividends)) : null);
+        prices = new(() => Versions.Prices is { } hash
+            ? ReturnPriceRelease.Parse(source.ReadPrices(), hash, InstrumentParent()) : null);
+        equities = new(() => Versions.Equities is { } hash
+            ? EquityRelease.Parse(source.ReadEquities(), hash, Parent(Versions.Months), RequiredArchive().Through) : null);
+        months = new(() => Versions.Months is { } hash
+            ? MonthlyRelease.Parse(source.ReadMonths(), hash, Parent(Versions.Instruments), RequiredArchive(), Equities) : null);
+        daily = new(() =>
+        {
+            if (Versions.Daily is not { } hash) return null;
+            using var stream = source.OpenDaily();
+            return DailyPriceRelease.Parse(stream, hash);
+        });
+        personal = new(() => Versions.Private is { } hash
+            ? TwrPrivateRelease.Parse(source.ReadPrivate(), hash) : null);
+    }
+
+    private static string Parent(string? version) => version ?? throw new InvalidDataException("Missing parent");
+    private InstrumentRelease RequiredArchive() => Archive ?? throw new InvalidDataException("Missing instruments");
+    private string InstrumentParent() => Archive != null ? Parent(Versions.Instruments)
+        : throw new InvalidDataException("Missing instruments");
+
+    public InstrumentRelease? Archive => instruments.Value;
+    internal EquityRelease? Equities => equities.Value;
+    internal TwrPrivateRelease? Personal => personal.Value;
+    public bool HasDailyPrices => daily.Value != null;
+    public bool Applies(string ticker) => dividends.Value?.Contains(ticker) == true;
+
+    public bool Supplement(string ticker, List<HistoricalDividendEvent> events)
+    {
+        var archive = dividends.Value;
+        if (archive == null || !archive.Contains(ticker)) return false;
+        var rows = archive[ticker].ToList();
+        foreach (var row in rows) DividendArchive.Reconcile(events, row, rows);
+        return true; // Evidence of events alone never certifies interval completeness.
+    }
+
+    public ConsolidationMarketContext Prices(ConsolidationMarketContext context) =>
+        context with { SupplementalUsdCloses = prices.Value, EstimatedMonths = months.Value,
+            DailyBrlPrices = context.DailyBrlPrices ?? daily.Value };
+
+    public ConsolidationMarketContext Attach(IEnumerable<PortfolioTransaction> transactions, ConsolidationMarketContext context)
+    {
+        var updated = Prices(context);
+        return updated.DailyBrlPrices is { Count: > 0 } && Personal is { } release
+            ? release.Apply(transactions, updated) : updated;
+    }
+
+    public ConsolidationMarketContext ForMutation(IEnumerable<PortfolioTransaction> transactions, ConsolidationMarketContext context)
+    {
+        context = Attach(transactions, context);
+        if (Versions.Dividends == null) return context;
+        var map = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ticker in transactions.Select(x => x.Ticker).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var list = new List<HistoricalDividendEvent>();
+            if (Supplement(ticker, list)) map[ticker] = list;
+        }
+        return map.Count == 0 ? context : context with { CorporateDividendsByTicker = map, IncomeUnavailable = true };
+    }
+}

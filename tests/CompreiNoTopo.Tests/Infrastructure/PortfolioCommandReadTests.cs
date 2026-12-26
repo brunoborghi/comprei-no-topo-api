@@ -51,7 +51,7 @@ public sealed partial class PortfolioReadWorkload
                     ["Portfolio:RequireVersionedCommands"] = strict.ToString(),
                     ["Portfolio:DisableCommandCache"] = disableCommands.ToString(),
                     ["Portfolio:DisableOpeningCache"] = disableOpenings.ToString()
-                }).Build());
+                }).Build(), PortfolioReleases.Empty);
         var repo = Adapter(true, false, false);
         var reconcile = new ReconcilePortfolioUseCase(repo, repo, repo);
         var delete = new DeleteTransactionUseCase(repo, repo, repo);

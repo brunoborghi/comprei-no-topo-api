@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using System.Text.Json;
 using CompreiNoTopo.Api.Contracts;
 using CompreiNoTopo.Api.Endpoints;
@@ -13,7 +14,8 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
     ITreasuryPriceProvider treasuryProvider, B3OfficialMarketDataService b3Service, CvmFiiDividendsService cvmFiiService,
     MarketProxyService marketProxy, IOfficialDividendCacheSyncService dividendSync, ISharedMarketRepository sharedRepo,
     FirestoreDbFactory firestoreFactory, DadosDeMercadoService ddm, PortfolioMaintenanceWorker maintenance,
-    FundamentalsWorker tables, PortfolioFundamentalsWorker positions, ILogger<MarketRoutines> logger)
+    FundamentalsWorker tables, PortfolioFundamentalsWorker positions, ILogger<MarketRoutines> logger,
+    PortfolioReleases releases)
 {
     internal sealed record Outcome(JsonElement Body, int Status)
     {
@@ -80,7 +82,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
             try
             {
                 var scope = (config["Market:OfficialOwners"] ?? "").Split(',',StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-                tickerSet.UnionWith(await OfficialSeries.Discover(portfolios, scope, ct));
+                tickerSet.UnionWith(await OfficialSeries.Discover(portfolios, scope, ct, releases));
             }
             catch when (!ct.IsCancellationRequested)
             {

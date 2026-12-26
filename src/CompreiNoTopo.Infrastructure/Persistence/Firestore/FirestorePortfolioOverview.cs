@@ -78,7 +78,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
     private static PortfolioConflictException InvalidView() =>
         new("Projeção indisponível ou alterada. Atualize a carteira.");
 
-    private static PortfolioSummaryView? CurrentSummary(string owner, DocumentSnapshot state,
+    private PortfolioSummaryView? CurrentSummary(string owner, DocumentSnapshot state,
         DocumentSnapshot summary, DocumentSnapshot? history)
     {
         if (!state.Exists || !summary.Exists || state.ContainsField("transfer") ||
@@ -96,7 +96,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
         var epoch = state.TryGetValue<long>("importEpoch", out var stored) ? stored : 0;
         var fields = summary.ToDictionary();
         var release = fields.GetValueOrDefault("dividendRelease") as string;
-        if (epoch < 0 || (string.IsNullOrEmpty(release) ? null : release) != DividendArchive.Version ||
+        if (epoch < 0 || (string.IsNullOrEmpty(release) ? null : release) != releases.Versions.Dividends ||
             !Number("totalBalanceBrl", out var balance) || !Number("totalInvestedBrl", out var invested) ||
             !Number("totalProfitBrl", out var profit) || !Number("totalProfitPct", out var percentage)) return null;
         return new(owner, revision, epoch, (int)count, (int)assets, balance, invested, profit, percentage,
