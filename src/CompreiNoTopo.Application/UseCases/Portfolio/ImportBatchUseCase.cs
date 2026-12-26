@@ -22,7 +22,8 @@ public sealed record ImportProgress(string Id, int Version, int Total, long Revi
 }
 public sealed record ImportPublication(ImportProgress Progress, int ExpectedIndex);
 
-public sealed class ImportBatchUseCase(IPortfolioRepository repository, ITreasuryPriceProvider? treasury = null,
+public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommitter committer,
+    IImportProgress imports, ITreasuryPriceProvider? treasury = null,
     ILiveQuoteProvider? liveQuoteProvider = null)
 {
     public async Task<ImportReceipt> ExecuteAsync(string uid, string id, ImportBatch batch, CancellationToken ct)
@@ -32,7 +33,7 @@ public sealed class ImportBatchUseCase(IPortfolioRepository repository, ITreasur
             batch.Rows.Count != Math.Min(400, batch.Total - batch.Index * 400))
             throw new PortfolioConflictException("Manifesto, versão ou tamanho do lote inválido.");
 
-        var progress = await repository.ReadImportAsync(uid, id, ct) ?? new(id, 1, batch.Total, batch.Revision, []);
+        var progress = await imports.ReadImportAsync(uid, id, ct) ?? new(id, 1, batch.Total, batch.Revision, []);
         if (progress.Total != batch.Total || progress.Version != batch.Version || batch.Index > progress.Batches.Count)
             throw new PortfolioConflictException("Arquivo divergente ou lote fora de sequência.");
         var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(batch)));
@@ -43,7 +44,7 @@ public sealed class ImportBatchUseCase(IPortfolioRepository repository, ITreasur
                 throw new PortfolioConflictException($"Lote {batch.Index + 1} já confirmado com outras linhas ou decisões.");
             return previous;
         }
-        var basis = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+        var basis = (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
         if (progress.Revision != batch.Revision || basis.Coverage!.Revision != batch.Revision)
             throw new PortfolioConflictException("Revisão alterada. Atualize o extrato e revise as linhas restantes.");
         var external = basis.Transactions.Select(x => x.ExternalId).Where(x => !string.IsNullOrWhiteSpace(x))
@@ -88,7 +89,7 @@ public sealed class ImportBatchUseCase(IPortfolioRepository repository, ITreasur
         var receipt = new ImportReceipt(batch.Index, progress.Processed + 1, new string(outcomes), additions.Count,
             outcomes.Length - additions.Count, checked(batch.Revision + 1), digest, assets.Count);
         var updated = progress with { Revision = receipt.Revision, Batches = [..progress.Batches, receipt] };
-        await repository.CommitAsync(basis, additions, null, assets, summary, ct,
+        await committer.CommitAsync(basis, additions, null, assets, summary, ct,
             publication: new ImportPublication(updated, batch.Index));
         return receipt;
     }

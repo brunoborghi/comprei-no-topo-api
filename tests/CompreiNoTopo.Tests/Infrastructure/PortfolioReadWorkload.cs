@@ -154,7 +154,7 @@ public sealed class PortfolioReadWorkload
         }
 
         await Seed(user,0,1725);
-        await new ReconcilePortfolioUseCase(repo).ExecuteAsync(uid,ct);
+        await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid,ct);
         meter.Collections.Clear();
         int count = 1725;
         for (int i=0;i<49;i++)
@@ -183,10 +183,10 @@ public sealed class PortfolioReadWorkload
             });
             if (i%12==11)
             {
-                await Measure("reconcile", async () => await new ReconcilePortfolioUseCase(repo).ExecuteAsync(uid,ct));
+                await Measure("reconcile", async () => await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid,ct));
                 await Measure("delete", async () =>
                 {
-                    var result = await new DeleteTransactionUseCase(repo).ExecuteAsync(uid,$"t{--count:D6}",ct);
+                    var result = await new DeleteTransactionUseCase(repo, repo, repo).ExecuteAsync(uid,$"t{--count:D6}",ct);
                     Assert.True(result.Found);
                 });
             }

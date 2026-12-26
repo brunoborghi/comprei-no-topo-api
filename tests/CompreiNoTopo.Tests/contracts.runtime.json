@@ -71,6 +71,7 @@
     "POST /api/v1/ai/market-briefing": "AllowlistedInvestor",
     "POST /api/v1/oauth/authorize/issue": "AllowlistedInvestor",
     "POST /api/v1/oauth/token": "no-policy",
+    "POST /api/v1/portfolio/custom-products": "AllowlistedInvestor",
     "POST /api/v1/portfolio/import": "AllowlistedInvestor",
     "POST /api/v1/portfolio/imports/{id}": "AllowlistedInvestor",
     "POST /api/v1/portfolio/reconcile": "AllowlistedInvestor",
@@ -743,6 +744,76 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/custom-products": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Expected-Revision",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCustomProduct"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedProductReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "410": {
+            "description": "Gone"
+          },
+          "503": {
+            "description": "Service Unavailable"
           }
         }
       }
@@ -2217,6 +2288,70 @@
         },
         "notes": {
           "type": "string"
+        }
+      }
+    },
+    "CreateCustomProduct": {
+      "required": [
+        "id",
+        "code",
+        "name",
+        "category",
+        "institution",
+        "curveType",
+        "rateValue"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "institution": {
+          "type": "string"
+        },
+        "curveType": {
+          "type": "string"
+        },
+        "rateValue": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "taxRegime": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "notes": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CreatedProductReceipt": {
+      "required": [
+        "receipt"
+      ],
+      "type": "object",
+      "properties": {
+        "receipt": {
+          "$ref": "#/components/schemas/OperationReceipt"
         }
       }
     },
@@ -4556,6 +4691,64 @@
         },
         "method": {
           "type": "string"
+        }
+      }
+    },
+    "OperationReceipt": {
+      "required": [
+        "operationId",
+        "action",
+        "status",
+        "transactionId",
+        "revision",
+        "assetCount",
+        "recordedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "transactionId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "assetCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "recordedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expired": {
+          "type": "boolean"
         }
       }
     },

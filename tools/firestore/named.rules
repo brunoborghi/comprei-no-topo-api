@@ -50,7 +50,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
           'textScale', 'highContrast', 'reduceMotion',
-          'classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'createdAt', 'updatedAt'
+          'cerradoNotes', 'watchlistIds', 'compareTickers', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
@@ -62,7 +62,6 @@ service cloud.firestore {
         && (!('textScale' in data) || (data.textScale is number && data.textScale in [100, 115, 130, 150, 200]))
         && (!('highContrast' in data) || data.highContrast is bool)
         && (!('reduceMotion' in data) || data.reduceMotion is bool)
-        && (!('classTargets' in data) || data.classTargets is map)
         && (!('cerradoNotes' in data) || (data.cerradoNotes is map && data.cerradoNotes.size() <= 500))
         && (!('watchlistIds' in data) || (
           data.watchlistIds is list && data.watchlistIds.size() <= 100
@@ -72,27 +71,6 @@ service cloud.firestore {
           data.compareTickers is list && data.compareTickers.size() <= 8
           && (data.compareTickers.size() == 0 || data.compareTickers[0] is string)
         ))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidCustomProduct(data, userId) {
-      return data.keys().hasAll([
-          'ownerId', 'code', 'name', 'category', 'institution', 'curveType', 'rateValue', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'ownerId', 'code', 'name', 'category', 'institution', 'taxRegime',
-          'curveType', 'rateValue', 'notes', 'createdAt', 'updatedAt'
-        ])
-        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
-        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
-        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
-        && data.category is string && data.category.size() >= 2 && data.category.size() <= 48
-        && data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 80
-        && isOptionalString(data, 'taxRegime', 32)
-        && data.curveType is string && data.curveType in ['prefixado', 'pct_cdi', 'ipca_plus', 'cdi_plus']
-        && data.rateValue is number && data.rateValue >= 0 && data.rateValue <= 500
-        && isOptionalString(data, 'notes', 280)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -139,7 +117,8 @@ service cloud.firestore {
     // Master User Document (PII strictly isolated to Owner)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId)
-        && (resource == null || resource.data.ownerId == userId);
+        && (resource == null || (resource.data.ownerId == userId
+          && !resource.data.keys().hasAny(['classTargets','targetRevision','fireTarget'])));
       allow list: if false;
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -159,49 +138,7 @@ service cloud.firestore {
         ]);
       allow delete: if false;
 
-      // Subcollection: Portfolio Assets
-      match /assets/{assetId} {
-        allow get: if isValidId(userId) && isValidId(assetId) && isOwner(userId)
-          && (resource == null || resource.data.ownerId == userId);
-        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
-          && request.query.limit <= 151 && resource.data.ownerId == request.auth.uid;
-        allow write: if false;
-      }
-
-      // Subcollection: Transactions Ledger
-      match /transactions/{transactionId} {
-        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId)
-          && (resource == null || resource.data.ownerId == userId);
-        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
-          && request.query.limit <= 251 && resource.data.ownerId == request.auth.uid;
-        allow write: if false;
-      }
-
-      // Subcollection: Custom Unmapped Financial Products (Previdência Privada, CDB custom, Fundos)
-      match /customProducts/{productId} {
-        allow get: if isValidId(userId) && isValidId(productId) && isOwner(userId)
-          && (resource == null || resource.data.ownerId == userId);
-        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
-          && request.query.limit <= 101 && resource.data.ownerId == request.auth.uid;
-        allow create: if isValidId(userId) && isValidId(productId)
-          && isOwner(userId)
-          && isValidCustomProduct(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && existsAfter(/databases/$(database)/documents/users/$(userId));
-        allow update: if isValidId(userId) && isValidId(productId)
-          && isOwner(userId)
-          && isValidCustomProduct(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'code', 'name', 'category', 'institution', 'taxRegime',
-            'curveType', 'rateValue', 'notes', 'updatedAt'
-          ]);
-        allow delete: if isValidId(userId) && isValidId(productId) && isOwner(userId) && resource.data.ownerId == userId;
-      }
-
+      // Financial subcollections inherit the global deny. Only the API can read the book.
       // Subcollection: Price Alerts
       match /priceAlerts/{alertId} {
         allow get: if isValidId(userId) && isValidId(alertId) && isOwner(userId)
@@ -224,15 +161,6 @@ service cloud.firestore {
             'ticker', 'ruleType', 'targetValue', 'note', 'active', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(alertId) && isOwner(userId) && resource.data.ownerId == userId;
-      }
-
-      // Subcollection: Corporate Event Overrides (Manual edits, ignores, or custom splits/dividends)
-      match /corporateEventOverrides/{overrideId} {
-        allow get: if isValidId(userId) && isValidId(overrideId) && isOwner(userId)
-          && (resource == null || resource.data.ownerId == userId);
-        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
-          && request.query.limit <= 201 && resource.data.ownerId == request.auth.uid;
-        allow write: if false;
       }
 
       // Subcollection: Compact Market Intelligence Snapshots (Macro, Tesouro, Fluxo B3, Dump Manifest)

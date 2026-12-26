@@ -3,8 +3,6 @@
   "clock | src/CompreiNoTopo.Domain/Services/PortfolioConsolidationEngine.cs | DateTimeOffset.UtcNow",
   "endpoint | src/CompreiNoTopo.Api/Endpoints/AdminEndpoints.cs | CompreiNoTopo.Infrastructure.Ai",
   "endpoint | src/CompreiNoTopo.Api/Endpoints/AdminEndpoints.cs | CompreiNoTopo.Infrastructure.Intelligence",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/AdminEndpoints.cs | CompreiNoTopo.Infrastructure.Market",
-  "endpoint | src/CompreiNoTopo.Api/Endpoints/AdminEndpoints.cs | CompreiNoTopo.Infrastructure.Persistence.Firestore",
   "endpoint | src/CompreiNoTopo.Api/Endpoints/AiEndpoints.cs | CompreiNoTopo.Infrastructure.Ai",
   "endpoint | src/CompreiNoTopo.Api/Endpoints/AiEndpoints.cs | CompreiNoTopo.Infrastructure.Intelligence",
   "endpoint | src/CompreiNoTopo.Api/Endpoints/MarketAndIntelligenceEndpoints.cs | CompreiNoTopo.Infrastructure.Intelligence",

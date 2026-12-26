@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.Abstractions;
 using Google.Cloud.Firestore;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Domain.Services;
@@ -16,47 +17,27 @@ public static class OfficialSeries
         return ticker;
     }
 
-    public static async Task<HashSet<string>> Discover(FirestoreDb db, IEnumerable<string> authorized, CancellationToken ct)
+    public static async Task<HashSet<string>> Discover(IPortfolioReader reader, IEnumerable<string> authorized, CancellationToken ct)
     {
         var ids = authorized.Distinct(StringComparer.Ordinal).ToArray();
-        if (ids.Length == 0) throw new InvalidDataException("Escopo não configurado.");
+        if (ids.Length is 0 or > 100) throw new InvalidDataException("Escopo inválido.");
         var result = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var batch in ids.Chunk(20))
-        foreach (var uid in batch)
+        foreach (var uid in ids)
         {
             if (uid.Contains('/') || string.IsNullOrWhiteSpace(uid)) throw new InvalidDataException();
-            var user = db.Collection("users").Document(uid);
-            var symbols = await db.RunTransactionAsync(async tx =>
+            var snapshot = (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+            foreach (var row in snapshot.Transactions)
             {
-                var state = await tx.GetSnapshotAsync(user.Collection("consolidated").Document("revision"), ct);
-                if (state.Exists && state.ContainsField("transfer"))
-                    throw new InvalidDataException("Carteira em recuperação.");
-                var rows = new HashSet<string>(StringComparer.Ordinal);
-                var query = user.Collection("transactions").OrderBy(FieldPath.DocumentId).Limit(250);
-                DocumentSnapshot? last = null;
-                while (true)
-                {
-                    var page = await tx.GetSnapshotAsync(last == null ? query : query.StartAfter(last),ct);
-                    foreach (var doc in page.Documents)
-                    {
-                        if (!doc.TryGetValue<string>("ownerId",out var owner) || owner != uid)
-                            throw new InvalidDataException("Titular inconsistente.");
-                        if (doc.TryGetValue<string>("assetClass",out var kind) &&
-                            kind is "Renda Fixa" or "Tesouro" or "Previdência / Outros") continue;
-                        if (doc.TryGetValue<string>("ticker",out var raw) && !string.IsNullOrWhiteSpace(raw))
-                            rows.Add(Symbol(raw));
-                    }
-                    if (page.Count < 250) return rows;
-                    last = page.Documents[^1];
-                }
-            }, cancellationToken:ct);
-            result.UnionWith(symbols);
+                if (row.OwnerId != uid) throw new PortfolioConflictException("Titular divergente.");
+                if (row.AssetClass is "Renda Fixa" or "Tesouro" or "Previdência / Outros") continue;
+                if (!string.IsNullOrWhiteSpace(row.Ticker)) result.Add(Symbol(row.Ticker));
+            }
         }
         return result;
     }
 
     public static async Task<int> Publish(FirestoreDb db, string ticker, string source,
-        IReadOnlyDictionary<string,double> points, DateTimeOffset started, CancellationToken ct)
+        IReadOnlyDictionary<string,double> points, DateTimeOffset started, CancellationToken ct, JobPublication? publication = null)
     {
         var clean = Symbol(ticker);
         if (points.Count == 0 || points.Any(x => !DateOnly.TryParseExact(x.Key+"-01","yyyy-MM-dd",
@@ -87,6 +68,8 @@ public static class OfficialSeries
                 closes[month] = changes[month] = value;
                 origins[month] = source;
             }
+            if (publication != null && !await JobReservations.StageAsync(tx, db, publication, ct))
+                return publication.Lease.Rehearsal ? changes.Count : 0;
             if (changes.Count == 0) return 0;
             var revision = reference.Collection("seriesRevisions").Document();
             tx.Create(revision,new {source, previous, changes, collectedAt = FieldValue.ServerTimestamp});

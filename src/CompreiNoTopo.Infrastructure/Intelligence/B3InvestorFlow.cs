@@ -73,10 +73,19 @@ public sealed partial class B3InvestorFlow(IHttpClientFactory clients)
         return points;
     }
 
+    private static void RequireSuccess(HttpResponseMessage response, string stage)
+    {
+        // The upstream body may contain identifiers. Only report the stage and HTTP status.
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"BDI {stage} HTTP {(int)response.StatusCode}", null, response.StatusCode);
+    }
+
     internal async Task<List<InvestorFlowPoint>> FetchAsync(DateOnly today, string? latest, CancellationToken ct)
     {
         using var client = clients.CreateClient("B3InvestorFlow");
-        var dates = await client.GetFromJsonAsync<DateTime[]>($"workdays?date={today:yyyy-MM-dd}", ct);
+        using var days = await client.GetAsync($"workdays?date={today:yyyy-MM-dd}", ct);
+        RequireSuccess(days, "calendar");
+        var dates = await days.Content.ReadFromJsonAsync<DateTime[]>(ct);
         var calendar = (dates ?? []).Select(DateOnly.FromDateTime).Where(d => d <= today)
             .Distinct().Order().TakeLast(30).ToArray();
         if (calendar.Length < 4 || today.DayNumber - calendar[^1].DayNumber > 7) return [];
@@ -88,7 +97,7 @@ public sealed partial class B3InvestorFlow(IHttpClientFactory clients)
         {
             var path = $"SharesInvesVolum/{issue:yyyy-MM-dd}/{issue:yyyy-MM-dd}/1/20";
             using var response = await client.PostAsJsonAsync(path, new { }, ct);
-            response.EnsureSuccessStatusCode();
+            RequireSuccess(response, "bulletin");
             var json = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
             if (Parse(json, issue) is { } item) rows.Add(item);
         }

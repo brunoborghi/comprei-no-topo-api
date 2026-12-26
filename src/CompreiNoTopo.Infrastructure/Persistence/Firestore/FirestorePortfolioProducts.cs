@@ -1,0 +1,39 @@
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.UseCases.Portfolio;
+using CompreiNoTopo.Domain.Entities;
+using Google.Cloud.Firestore;
+
+namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
+
+public sealed partial class FirestorePortfolioRepository : IPortfolioProducts
+{
+    public Task CreateAsync(PortfolioSnapshot basis, CustomProduct product, OperationReceipt receipt, CancellationToken ct)
+        => PublishAsync(basis, (tx, book, next) =>
+        {
+            var user = book.Profile.Reference;
+            if (product.OwnerId != user.Id || receipt.Action != CreateProductHandler.Action ||
+                receipt.TransactionId != product.Id || receipt.Status != "confirmed" ||
+                !PortfolioAttempt.Valid(product.Id) || product.Id.Length > 64)
+                throw new PortfolioConflictException("Produto incompatível com o recibo.");
+
+            tx.Create(user.Collection("customProducts").Document(product.Id), new Dictionary<string, object?>
+            {
+                ["ownerId"] = user.Id, ["code"] = product.Code, ["name"] = product.Name,
+                ["category"] = product.Category, ["institution"] = product.Institution,
+                ["taxRegime"] = product.TaxRegime, ["curveType"] = product.CurveType,
+                ["rateValue"] = product.RateValue, ["notes"] = product.Notes,
+                ["createdAt"] = FieldValue.ServerTimestamp, ["updatedAt"] = FieldValue.ServerTimestamp
+            });
+
+            // A new product has no positions or movements. Carry forward only an already current projection.
+            var transactions = book.Groups["transactions"].Count;
+            var assets = book.Groups["assets"].Count;
+            if (book.Current)
+            {
+                tx.Update(book.Summary.Reference, "projectionRevision", next);
+                if (book.History != null) tx.Update(book.History.Reference, "projectionRevision", next);
+            }
+            SetRevision(tx, book, next, transactions, assets, !book.Summary.Exists && transactions == 0 && assets == 0);
+            return next;
+        }, ct, receipt);
+}

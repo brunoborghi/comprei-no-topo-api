@@ -320,10 +320,10 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         }, cancellationToken: ct);
     }
 
-    public Task PublishOfficialEventsAsync(string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,CorporateEventsCacheWriteMeta? meta,CancellationToken ct) =>
-        PublishEventsAsync(factory.GetRequiredDb(),ticker,events,revision,ct,meta);
+    public Task PublishOfficialEventsAsync(string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,CorporateEventsCacheWriteMeta? meta,CancellationToken ct,JobPublication? publication = null) =>
+        PublishEventsAsync(factory.GetRequiredDb(),ticker,events,revision,ct,meta,publication);
 
-    public static Task PublishEventsAsync(FirestoreDb db,string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,CancellationToken ct,CorporateEventsCacheWriteMeta? meta = null)
+    public static Task PublishEventsAsync(FirestoreDb db,string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,CancellationToken ct,CorporateEventsCacheWriteMeta? meta = null,JobPublication? publication = null)
     {
         var reference = db.Collection("market").Document("shared").Collection("corporateEvents").Document(ticker);
         return db.RunTransactionAsync(async tx =>
@@ -331,6 +331,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var current = await tx.GetSnapshotAsync(reference,ct);
             if ((current.Exists ? current.UpdateTime.ToString() : null) != revision)
                 throw new InvalidOperationException("Cache alterado.");
+            if (publication != null && !await JobReservations.StageAsync(tx, db, publication, ct)) return;
             tx.Set(reference,DividendPayload(ticker,events,meta),SetOptions.MergeAll);
         },cancellationToken:ct);
     }

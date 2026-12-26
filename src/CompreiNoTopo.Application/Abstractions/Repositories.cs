@@ -13,8 +13,11 @@ public static class PortfolioIntegrity
     public static PortfolioSnapshot RequireComplete(this PortfolioSnapshot snapshot, string uid)
     {
         var c = snapshot.Coverage;
-        if (snapshot.OwnerId != uid || c is not { Complete: true, Rejected: 0 } ||
-            c.TransactionCount != snapshot.Transactions.Count || c.AssetCount != snapshot.Assets.Count)
+        if (snapshot.OwnerId != uid || c is not { Complete: true, Rejected: 0, Revision: >= 0 } ||
+            c.TransactionCount != snapshot.Transactions.Count || c.AssetCount != snapshot.Assets.Count ||
+            snapshot.Transactions.Any(row => row.OwnerId != uid) || snapshot.Assets.Any(row => row.OwnerId != uid) ||
+            snapshot.CustomProducts.Any(row => row.OwnerId != uid) || snapshot.CorporateEventOverrides.Any(row => row.OwnerId != uid) ||
+            snapshot.PriceAlerts.Any(row => row.OwnerId != uid))
             throw new PortfolioConflictException("Cobertura incompleta. Nenhuma alteração foi aplicada.");
         return snapshot;
     }
@@ -37,68 +40,94 @@ public static class PortfolioIntegrity
     }
 }
 
-public interface IPortfolioRepository
+public interface IPortfolioReader
 {
     bool IsConfigured { get; }
-    Task<TaxInputs> ReadTaxInputsAsync(string uid, long epoch, CancellationToken ct) => Task.FromResult(TaxInputs.Empty);
-    Task SaveTaxInputsAsync(string uid, PortfolioCoverage coverage, TaxInputs inputs, CancellationToken ct) => throw new NotSupportedException();
     Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct);
-    Task<TargetResult> SaveClassTargetsAsync(string uid, Dictionary<string, double> targets,long expected, CancellationToken ct);
+}
+
+public interface ITaxInputsStore
+{
+    Task<TaxInputs> ReadTaxInputsAsync(string uid, long epoch, CancellationToken ct);
+    Task SaveTaxInputsAsync(string uid, PortfolioCoverage coverage, TaxInputs inputs, CancellationToken ct);
+}
+
+public interface IClassTargets
+{
+    Task<TargetResult> SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, long expected, CancellationToken ct);
+}
+
+public interface IOperationReceipts
+{
     Task<OperationReceipt?> FindOperationAsync(string uid, string id, CancellationToken ct);
     Task<OperationReceipt> CancelOperationAsync(string uid, string id, CancellationToken ct);
+}
+
+public interface IImportProgress
+{
     Task<ImportProgress?> ReadImportAsync(string uid, string id, CancellationToken ct);
+}
+
+/// <summary>Publishes changes, the projection, revision and optional operation or batch receipt atomically.</summary>
+public interface IPortfolioCommitter
+{
     Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions, string? deleteId,
         IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt = null, ImportPublication? publication = null);
-    Task<ResetStatus?> ResumeResetAsync(string uid, string id, long revision, CancellationToken ct) => Task.FromResult<ResetStatus?>(null);
-    Task<ResetStatus?> ResetStatusAsync(string uid, string id, CancellationToken ct) => throw new NotSupportedException();
-    Task<ResetStatus> RestoreAsync(string uid, string id, CancellationToken ct) => throw new NotSupportedException();
+}
+
+/// <summary>Can publish a new projection against a verified book, without adding or deleting transactions.</summary>
+public interface IPortfolioProjection
+{
+    Task PublishProjectionAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioAsset> assets,
+        PortfolioConsolidatedSummary summary, OperationReceipt? receipt, CancellationToken ct);
+}
+
+public interface IPortfolioRecovery
+{
+    Task<ResetStatus?> ResumeResetAsync(string uid, string id, long revision, CancellationToken ct);
+    Task<ResetStatus?> ResetStatusAsync(string uid, string id, CancellationToken ct);
+    Task<ResetStatus> RestoreAsync(string uid, string id, CancellationToken ct);
     Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(PortfolioSnapshot basis, CancellationToken ct);
+}
+
+public interface IPortfolioMaintenance
+{
+    bool IsConfigured { get; }
+    Task RunReservedMaintenanceAsync(JobLease lease, bool recover, bool purge, Action<string> report, CancellationToken ct);
+    Task PublishHistoryAsync(PortfolioSnapshot basis, IReadOnlyList<MonthlyWealthPoint> points,
+        JobPublication publication, CancellationToken ct);
 }
 
 public interface ITreasuryPriceProvider
 {
     Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct);
     Task<(double CdiAnnualPct, double IpcaAnnualPct)> GetReferenceRatesAsync(CancellationToken ct);
-    Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<DateOnly, double>>(new Dictionary<DateOnly, double>());
-    Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<(int Year, int Month), double>>(new Dictionary<(int Year, int Month), double>());
-    Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>>(
-            new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase));
+    Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct);
+    Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct);
+    Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct);
     /// <summary>Official BCB PTAX (SGS 1) last USD/BRL value per month (`yyyy-MM`).</summary>
-    Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<string, double>>(new Dictionary<string, double>(StringComparer.Ordinal));
-    Task<IReadOnlyDictionary<DateOnly, double>> GetDailyPtaxSalesAsync(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<DateOnly, double>>(new Dictionary<DateOnly, double>());
+    Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct);
+    Task<IReadOnlyDictionary<DateOnly, double>> GetDailyPtaxSalesAsync(CancellationToken ct);
 }
 
 public interface ILiveQuoteProvider
 {
-    Task<CandleResponsePayload?> GetDailyHistoryAsync(string symbol, CancellationToken ct)
-        => GetCandlesAsync(symbol, "1y", "1d", ct);
-    Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct)
-        => Task.FromResult<CandleResponsePayload?>(null);
+    Task<CandleResponsePayload?> GetDailyHistoryAsync(string symbol, CancellationToken ct);
+    Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct);
     Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct);
     Task<IReadOnlyDictionary<string, List<ServerCorporateEvent>>> GetCorporateEventsBatchAsync(
         IReadOnlyList<string> tickers,
-        CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<string, List<ServerCorporateEvent>>>(
-            new Dictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase));
+        CancellationToken ct);
     Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(
         IReadOnlyList<string> tickers,
-        CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>>(
-            new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase));
+        CancellationToken ct);
 }
 
 public interface ISharedMarketRepository
 {
     Task PublishOfficialEventsAsync(string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,
-        CorporateEventsCacheWriteMeta? meta,CancellationToken ct) =>
-        SaveCachedCorporateEventsAsync(ticker,events,ct,meta);
-    Task<CorporateEventsCacheDocument?> ReadDividendBaseAsync(string ticker, CancellationToken ct) =>
-        GetCorporateEventsCacheDocumentAsync(ticker, ct);
+        CorporateEventsCacheWriteMeta? meta,CancellationToken ct, JobPublication? publication = null);
+    Task<CorporateEventsCacheDocument?> ReadDividendBaseAsync(string ticker, CancellationToken ct);
     bool IsConfigured { get; }
     Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct);
     Task<IReadOnlyList<SharedMarketSnapshot>> ListSnapshotsAsync(CancellationToken ct);
@@ -107,16 +136,12 @@ public interface ISharedMarketRepository
     Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct);
     Task<List<ServerCorporateEvent>?> GetCachedCorporateEventsAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
     Task SaveCachedCorporateEventsAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, CancellationToken ct);
-    Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(string ticker, CancellationToken ct) =>
-        Task.FromResult<CorporateEventsCacheDocument?>(null);
+    Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(string ticker, CancellationToken ct);
     Task SaveCachedCorporateEventsAsync(
         string ticker,
         IReadOnlyList<ServerCorporateEvent> events,
         CancellationToken ct,
-        CorporateEventsCacheWriteMeta? meta) =>
-        SaveCachedCorporateEventsAsync(ticker, events, ct);
-    Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyDictionary<string, double>?>(null);
-    Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct) =>
-        Task.CompletedTask;
+        CorporateEventsCacheWriteMeta? meta);
+    Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
+    Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct);
 }

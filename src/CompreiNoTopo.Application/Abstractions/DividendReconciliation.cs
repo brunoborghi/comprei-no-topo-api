@@ -25,6 +25,6 @@ public interface IDividendSourceReconciliationService
 
 public interface IOfficialDividendCacheSyncService
 {
-    Task<bool> SyncTickerAsync(string ticker, CancellationToken ct);
+    Task<bool> SyncTickerAsync(string ticker, CancellationToken ct, JobPublication? publication = null);
     Task<bool> HasAdminChoiceAsync(string ticker, CancellationToken ct);
 }

@@ -8,12 +8,14 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed class LedgerReader(
-    IPortfolioRepository portfolios, ISharedMarketRepository market, ITreasuryPriceProvider treasury) : ILedgerReader
+public sealed class LedgerReader(IPortfolioReader portfolios) : ILedgerReader
 {
     public Task<PortfolioSnapshot> ReadPortfolioAsync(string ownerId, CancellationToken ct) =>
         portfolios.ReadCompleteAsync(ownerId, ct);
+}
 
+public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasuryPriceProvider treasury) : IMarketEvidenceReader
+{
     public async Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct)
     {
         var tickers = data.Transactions.Where(t => !string.IsNullOrWhiteSpace(t.Ticker) &&

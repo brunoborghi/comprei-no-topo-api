@@ -127,13 +127,15 @@ public class OfficialSeriesTests
         foreach(var page in Enumerable.Range(1,2001).Chunk(400))
         {
             var batch=db.StartBatch();
-            foreach(var i in page)batch.Set(ops.Document(i.ToString("D5")),new{ownerId=owners[^1],ticker=i==2001?"VALE3":"PETR4"});
+            foreach(var i in page)batch.Set(ops.Document(i.ToString("D5")),new{ownerId=owners[^1],ticker=i==2001?"VALE3":"PETR4",date="2025-05-01",type="Compra"});
             await batch.CommitAsync();
         }
-        var universe=await OfficialSeries.Discover(db,owners,default);
+        var reader = new FirestorePortfolioRepository(db);
+        var universe=await OfficialSeries.Discover(reader,owners,default);
         Assert.True(universe.SetEquals(["PETR4","VALE3"]));
         await ops.Document("00501").UpdateAsync("ownerId","other");
-        await Assert.ThrowsAsync<InvalidDataException>(()=>OfficialSeries.Discover(db,owners,default));
+        await Assert.ThrowsAsync<CompreiNoTopo.Application.Abstractions.PortfolioConflictException>(
+            ()=>OfficialSeries.Discover(reader,owners,default));
         Task<int> Write(int v)=>OfficialSeries.Publish(db,"PETR4","b3.raw",Archive(2025,v,true)["PETR4"],DateTimeOffset.UtcNow,default);
         Assert.Equal(12,await Write(123));
         Assert.Equal(0,await Write(123));

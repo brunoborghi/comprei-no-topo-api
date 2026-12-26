@@ -12,7 +12,7 @@ public sealed class PortfolioUseCasesTests
     public async Task ResetPortfolio_RejectsWhenConfirmPhraseDoesNotMatchZerar()
     {
         var repo = new FakePortfolioRepository();
-        var useCase = new ResetPortfolioUseCase(repo);
+        var useCase = new ResetPortfolioUseCase(repo, repo);
 
         var (ok, error, data) = await useCase.ExecuteAsync("uid-1", new ResetPortfolioRequest("apagar"), CancellationToken.None);
 
@@ -27,7 +27,7 @@ public sealed class PortfolioUseCasesTests
     {
         var repo = new FakePortfolioRepository();
         repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2026-01-10", "Negociação", "Compra", "ITUB4", "Ações BR", 10, 30, 300, 0, "Confirmado", ""));
-        var useCase = new ResetPortfolioUseCase(repo);
+        var useCase = new ResetPortfolioUseCase(repo, repo);
 
         await Assert.ThrowsAsync<PortfolioConflictException>(() => useCase.ExecuteAsync("uid-1", new("ZERAR"), default));
         var preview = (await repo.ReadCompleteAsync("uid-1", default)).Coverage!;
@@ -47,7 +47,7 @@ public sealed class PortfolioUseCasesTests
     {
         var repo = new FakePortfolioRepository();
         repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2026-01-10", "Negociação", "Compra", "PETR4", "Ações BR", 10, 38, 380, 0, "Confirmado", ""));
-        var useCase = new ImportPortfolioUseCase(repo);
+        var useCase = new ImportPortfolioUseCase(repo, repo, repo);
 
         var req = new ImportPortfolioRequest(
         [
@@ -71,7 +71,7 @@ public sealed class PortfolioUseCasesTests
     public async Task ImportPortfolio_AcceptsUpTo1000ItemsNormalizesAliasesAndSupportsSplits()
     {
         var repo = new FakePortfolioRepository();
-        var useCase = new ImportPortfolioUseCase(repo);
+        var useCase = new ImportPortfolioUseCase(repo, repo, repo);
 
         var items = new List<AddTransactionRequest>
         {
@@ -104,7 +104,7 @@ public sealed class PortfolioUseCasesTests
     public async Task ImportPortfolio_RejectsBatchOver1000Items()
     {
         var repo = new FakePortfolioRepository();
-        var useCase = new ImportPortfolioUseCase(repo);
+        var useCase = new ImportPortfolioUseCase(repo, repo, repo);
         var tooMany = Enumerable.Range(1, 1001)
             .Select(i => new AddTransactionRequest("2025-01-01", null, "Compra", "PETR4", "Ações BR", 1, 30, 30, ExternalId: $"id:{i}"))
             .ToList();
@@ -137,7 +137,7 @@ public sealed class PortfolioUseCasesTests
         repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2020-09-30", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 402.94, 402.94, 0, "Confirmado", ""));
         repo.Transactions.Add(new PortfolioTransaction("tx2", "uid-1", "2026-12-15", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 2733.68, 2733.68, 0, "Confirmado", ""));
 
-        var reconcile = new ReconcilePortfolioUseCase(repo);
+        var reconcile = new ReconcilePortfolioUseCase(repo, repo, repo);
         var recResult = await reconcile.ExecuteAsync("uid-1", CancellationToken.None);
 
         Assert.Equal(1, recResult.ConsolidatedAssetsCount);
@@ -147,8 +147,8 @@ public sealed class PortfolioUseCasesTests
         Assert.Equal("2020-09", repo.Summary!.Returns!.Portfolio.Points.First().Input.Month);
         Assert.Empty(repo.Summary.MonthlyHistory);
 
-        var updateVal = new UpdateAssetValuationUseCase(repo);
-        var (ok, err, updated) = await updateVal.ExecuteAsync(
+        var updateVal = new UpdateAssetValuationUseCase(repo, repo, repo);
+        var (ok, err, updated, _) = await updateVal.ExecuteAsync(
             "uid-1",
             "PREV-IFM-B3",
             new UpdateAssetValuationRequest(ManualBalanceBrl: 82058.66),
@@ -159,7 +159,7 @@ public sealed class PortfolioUseCasesTests
         Assert.Equal(82058.66, repo.Summary!.TotalBalanceBrl, precision: 2);
 
         // Clearing manual balance with a curve switches back to compound yield accrual
-        var (okClear, errClear, cleared) = await updateVal.ExecuteAsync(
+        var (okClear, errClear, cleared, _) = await updateVal.ExecuteAsync(
             "uid-1",
             "PREV-IFM-B3",
             new UpdateAssetValuationRequest(
@@ -181,14 +181,14 @@ public sealed class PortfolioUseCasesTests
         repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2024-09-30", "Negociação", "Compra", "BTC", "Cripto", 0.00028692, 352397.87, 101.11, 0, "Confirmado", "", Currency: "BRL"));
         repo.Transactions.Add(new PortfolioTransaction("tx2", "uid-1", "2024-10-01", "Negociação", "Compra", "ROXO34", "BDRs", 1, 6.10, 6.10, 0, "Confirmado", "", Currency: "BRL"));
 
-        var quoteProvider = new FakeLiveQuoteProvider(new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase)
+        var quoteProvider = new OfflineQuoteProvider(new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase)
         {
             ["BTC"] = new("BTC", 50000.0, -2.0, "USD", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)},
             ["ROXO34"] = new("ROXO34", 12.22, 1.5, "BRL", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)},
             ["USDBRL=X"] = new("USDBRL=X", 5.50, 0.1, "BRL", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)}
         });
 
-        var reconcile = new ReconcilePortfolioUseCase(repo, null, quoteProvider);
+        var reconcile = new ReconcilePortfolioUseCase(repo, repo, repo, null, quoteProvider);
         await reconcile.ExecuteAsync("uid-1", CancellationToken.None);
 
         var btc = repo.Assets.Single(a => a.Ticker == "BTC");
@@ -201,13 +201,8 @@ public sealed class PortfolioUseCasesTests
         Assert.Equal(12.22, roxo.BalanceBrl, precision: 2);
     }
 
-    private sealed class FakeLiveQuoteProvider(Dictionary<string, LiveQuoteEntry> quotes) : ILiveQuoteProvider
-    {
-        public Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct) =>
-            Task.FromResult(quotes);
-    }
-
-    internal sealed class FakePortfolioRepository : IPortfolioRepository
+    internal sealed class FakePortfolioRepository : IPortfolioReader, IPortfolioCommitter, IPortfolioProjection,
+        IOperationReceipts, IImportProgress, IClassTargets, IPortfolioRecovery
     {
         public bool IsConfigured => true;
         public List<PortfolioAsset> Assets { get; } = [];
@@ -274,11 +269,22 @@ public sealed class PortfolioUseCasesTests
             }
         }
 
+        public Task PublishProjectionAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioAsset> assets,
+            PortfolioConsolidatedSummary summary, OperationReceipt? receipt, CancellationToken ct) =>
+            CommitAsync(basis, [], null, assets, summary, ct, receipt);
+
         public Task SaveConsolidatedSummaryAsync(string uid, PortfolioConsolidatedSummary summary, CancellationToken ct)
         {
             Summary = summary;
             return Task.CompletedTask;
         }
+
+        public Task<ResetStatus?> ResumeResetAsync(string uid, string id, long revision, CancellationToken ct) =>
+            throw new InvalidOperationException("Use o emulador para testar retomada.");
+        public Task<ResetStatus?> ResetStatusAsync(string uid, string id, CancellationToken ct) =>
+            throw new InvalidOperationException("Use o emulador para testar estado de recuperação.");
+        public Task<ResetStatus> RestoreAsync(string uid, string id, CancellationToken ct) =>
+            throw new InvalidOperationException("Use o emulador para testar restauração.");
 
         public Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(PortfolioSnapshot basis, CancellationToken ct)
         {

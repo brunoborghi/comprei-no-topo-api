@@ -22,7 +22,22 @@ public partial class PortfolioOperationTests
         "SYN3", "Ações BR", 1, 10, 10, Notes: "PRIVATE_FIXTURE");
     private const string Base = "/api/v1/portfolio/";
 
-    internal static WebApplicationFactory<Program> Host(IPortfolioRepository repo) =>
+    internal static WebApplicationFactory<Program> Host(FirestorePortfolioRepository repo) =>
+        Host(services => services.AddSingleton(repo));
+
+    private static WebApplicationFactory<Program> Host(PortfolioUseCasesTests.FakePortfolioRepository repo) =>
+        Host(services =>
+        {
+            services.AddSingleton<IPortfolioReader>(repo);
+            services.AddSingleton<IPortfolioCommitter>(repo);
+            services.AddSingleton<IPortfolioProjection>(repo);
+            services.AddSingleton<IOperationReceipts>(repo);
+            services.AddSingleton<IImportProgress>(repo);
+            services.AddSingleton<IPortfolioRecovery>(repo);
+            services.AddSingleton<IClassTargets>(repo);
+        });
+
+    private static WebApplicationFactory<Program> Host(Action<IServiceCollection> configure) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
@@ -30,7 +45,7 @@ public partial class PortfolioOperationTests
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>();
-                services.AddSingleton(repo);
+                configure(services);
                 services.ConfigureHttpClientDefaults(client =>
                     client.ConfigurePrimaryHttpMessageHandler(() => new OfflineHandler()));
             });
@@ -405,7 +420,7 @@ public partial class PortfolioOperationTests
     public async Task ImportDecisionsAndInvalidLines()
     {
         var repo = new PortfolioUseCasesTests.FakePortfolioRepository();
-        var useCase = new ImportBatchUseCase(repo);
+        var useCase = new ImportBatchUseCase(repo, repo, repo);
         var row = new ImportLine(1, "include", Buy);
         var second = row with { Position = 2 };
         Task<ImportReceipt> Apply(ImportLine a, ImportLine b) =>

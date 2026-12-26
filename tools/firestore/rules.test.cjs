@@ -20,7 +20,8 @@ async function environment(name) {
 test('banco da API nega leitura e escrita pelo SDK',async()=>{
   const {env,a,guest}=await environment('api');
   try {
-    for(const client of [a,guest]) for(const key of ['users/A','users/A/transactions/1','oauthCodes/id','taskRuns/id']) {
+    for(const client of [a,guest]) for(const key of ['users/A','users/A/transactions/1','users/A/assets/1',
+      'users/A/customProducts/1','users/A/corporateEventOverrides/1','users/A/operations/1','users/A/consolidated/revision','oauthCodes/id','taskRuns/id']) {
       await assertFails(getDoc(doc(client,key)));
       await assertFails(setDoc(doc(client,key),{ownerId:'A'}));
     }
@@ -51,6 +52,15 @@ test('banco nomeado exige conta permitida, titular e campos válidos',async()=>{
     await assertFails(updateDoc(user,{ownerId:'B',updatedAt:serverTimestamp()}));
     await assertFails(updateDoc(user,{classTargets:{fii:100},updatedAt:serverTimestamp()}));
     await assertFails(deleteDoc(user));
+    await env.withSecurityRulesDisabled(async ctx => {
+      await updateDoc(doc(ctx.firestore(),'users/A'),{classTargets:{fii:100}});
+    });
+    await assertFails(getDoc(user));
+    await assertFails(updateDoc(user,{theme:'dark',updatedAt:serverTimestamp()}));
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(),'users/A'),profile);
+    });
+    await assertSucceeds(getDoc(user));
     const alerts = collection(a,'users/A/priceAlerts');
     const alert = {ownerId:'A',ticker:'TEST3',ruleType:'above_price',targetValue:20,
       active:true,note:'',...stamp()};
@@ -63,9 +73,22 @@ test('banco nomeado exige conta permitida, titular e campos válidos',async()=>{
     await assertFails(getDocs(query(alerts,where('ownerId','==','A'),limit(101))));
     await assertSucceeds(getDocs(query(alerts,where('ownerId','==','A'),limit(100))));
     await assertSucceeds(deleteDoc(doc(alerts,'ok')));
-    for (const name of ['transactions','assets','corporateEventOverrides','operations','imports','taxInputs']) {
-      await assertFails(setDoc(doc(a,'users/A/'+name+'/id'),{ownerId:'A'}));
-      await assertFails(getDoc(doc(b,'users/A/'+name+'/id')));
+    const product = {ownerId:'A',code:'FI01',name:'Fundo',category:'Fundo',institution:'Banco',
+      curveType:'prefixado',rateValue:10,notes:'',taxRegime:'IR',...stamp()};
+    await assertFails(setDoc(doc(a,'users/A/customProducts/new'),product));
+    for (const name of ['transactions','assets','customProducts','corporateEventOverrides',
+      'operations','imports','taxInputs','consolidated','portfolioBackups']) {
+      const path='users/A/'+name+'/id';
+      await env.withSecurityRulesDisabled(async ctx => {
+        await setDoc(doc(ctx.firestore(),path),name==='customProducts'?product:{ownerId:'A'});
+      });
+      for(const client of [a,b]){
+        await assertFails(getDoc(doc(client,path)));
+        await assertFails(getDocs(query(collection(client,'users/A/'+name),where('ownerId','==','A'),limit(1))));
+        await assertFails(updateDoc(doc(client,path),{notes:'x',updatedAt:serverTimestamp()}));
+        await assertFails(deleteDoc(doc(client,path)));
+      }
+      await assertFails(setDoc(doc(a,'users/A/'+name+'/other'),{ownerId:'A'}));
     }
     await assertFails(setDoc(doc(a,'market/shared'),{ownerId:'A'}));
   }finally{await env.cleanup();}

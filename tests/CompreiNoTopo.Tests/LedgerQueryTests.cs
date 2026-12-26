@@ -26,7 +26,7 @@ public class LedgerQueryTests
         public override DateTimeOffset GetUtcNow() => new(2025, 3, 1, 1, 15, 0, TimeSpan.Zero);
     }
 
-    sealed class Reader(PortfolioSnapshot snapshot, string expectedOwner = "a") : ILedgerReader
+    sealed class Reader(PortfolioSnapshot snapshot, string expectedOwner = "a") : ILedgerReader, IMarketEvidenceReader
     {
         public int PortfolioReads { get; private set; }
         public int MarketReads { get; private set; }
@@ -66,6 +66,7 @@ public class LedgerQueryTests
             {
                 services.AddSingleton<IAccountStatus, ActiveAccount>();
                 services.AddSingleton<ILedgerReader>(reader);
+                services.AddSingleton<IMarketEvidenceReader>(reader);
             });
         });
         using var client = host.CreateClient();
@@ -100,7 +101,7 @@ public class LedgerQueryTests
     {
         var snapshot = Data(3);
         var reader = new Reader(snapshot);
-        var handler = new QueryLedgerHandler(reader, new FixedClock());
+        var handler = new QueryLedgerHandler(reader, reader, new FixedClock());
         var filter = new LedgerFilter(view, From: "2025-01-01", Size: 2);
         var expected = LedgerQuery.Build(snapshot, "a", Today, filter, marketReads == 0 ? null : reader.Market);
         var actual = await handler.ExecuteAsync("a", filter, null, null, default);
@@ -126,7 +127,7 @@ public class LedgerQueryTests
         })
         {
             var reader = new Reader(invalid);
-            var handler = new QueryLedgerHandler(reader, new FixedClock());
+            var handler = new QueryLedgerHandler(reader, reader, new FixedClock());
             await Assert.ThrowsAsync<PortfolioConflictException>(() =>
                 handler.ExecuteAsync("a", new("rights"), null, null, default));
             Assert.Equal(0, reader.MarketReads);
@@ -137,7 +138,7 @@ public class LedgerQueryTests
     public async Task HandlerForwardsCursorAndExportWithoutMixingGenerations()
     {
         var reader = new Reader(Data(3));
-        var handler = new QueryLedgerHandler(reader, new FixedClock());
+        var handler = new QueryLedgerHandler(reader, reader, new FixedClock());
         var filter = new LedgerFilter(Size: 2);
         var page = await handler.ExecuteAsync("a", filter, null, null, default);
         var next = await handler.ExecuteAsync("a", filter, page.NextCursor, null, default);

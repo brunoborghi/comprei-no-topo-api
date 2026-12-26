@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -96,11 +97,12 @@ public sealed partial class DadosDeMercadoService
         return window with { Source = source, Retained = history.Retained || stale };
     }
 
-    public async Task<FlowHistory> SyncInvestorFlowAsync(CancellationToken ct)
+    public async Task<FlowHistory> SyncInvestorFlowAsync(CancellationToken ct, JobPublication? publication = null)
     {
         if (_flowStore?.IsConfigured != true || Disabled("flow")) throw new InvalidOperationException("Fluxo ou Firestore indisponível.");
         var started = DateTimeOffset.UtcNow;
         var previous = await _flowStore.ReadAsync(ct);
+        if (publication is { Completed: true }) return previous;
         var source = "b3_bdi";
         List<InvestorFlowPoint> points = [];
         if (_bdi != null)
@@ -120,17 +122,17 @@ public sealed partial class DadosDeMercadoService
             source = "dadosdemercado_api";
             points = ParseFlow(await FetchDadosApiAsync<List<JsonElement>>("/investors", ct) ?? []);
         }
-        return await PublishAsync(source, points, started, ct);
+        return await PublishAsync(source, points, started, ct, publication);
     }
 
     private async Task<FlowHistory> PublishAsync(string source, List<InvestorFlowPoint> points,
-        DateTimeOffset started, CancellationToken ct)
+        DateTimeOffset started, CancellationToken ct, JobPublication? publication = null)
     {
         await _flowLock.WaitAsync(ct);
         try
         {
-            var history = await _flowStore!.SaveAsync(source, points, started, ct);
-            CacheHistory(history);
+            var history = await _flowStore!.SaveAsync(source, points, started, ct, publication);
+            if (publication?.Lease.Rehearsal != true) CacheHistory(history);
             return history;
         }
         finally { _flowLock.Release(); }

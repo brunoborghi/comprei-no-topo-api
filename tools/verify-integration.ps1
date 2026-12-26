@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string] $EmulatorJar,
-    [ValidateSet('All','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload')]
+    [ValidateSet('All','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload','Authority')]
     [string] $Suite = 'All',
     [string] $Output = 'artifacts/integration'
 )
@@ -14,10 +14,11 @@ $groups = [ordered]@{
     Rules = @(18583,2)
     Identity = @(18582,1)
     Recovery = @(18585,9)
-    Operations = @(18587,6)
+    Operations = @(18587,10)
     Fiscal = @(18581,1)
-    Fundamentals = @(18631,1)
+    Fundamentals = @(18631,8)
     Workload = @(18581,1)
+    Authority = @(18589,1)
 }
 function Test-LocalPort([int]$Port) {
     $connection = [Net.Sockets.TcpClient]::new()
@@ -66,6 +67,16 @@ foreach ($name in $groups.Keys) {
                 throw "Falha ao iniciar $name com o Firestore Emulator 1.23.0. Confira o Java 25. $($reason -join ' ')"
             }
             Start-Sleep -Milliseconds 250
+        }
+        if ($name -eq 'Authority') {
+            $python = if ($IsWindows -and (Get-Command uv -ErrorAction SilentlyContinue)) {
+                uv python find --offline 3.12
+            } else { 'python3' }
+            & $python -B -m unittest discover -s tools/authority -v
+            if ($LASTEXITCODE -ne 0) { throw 'Falha na conciliação.' }
+            & $python -B tools/authority/emulator_test.py -v
+            if ($LASTEXITCODE -ne 0) { throw 'Falha no ensaio de corte e reversão.' }
+            continue
         }
         if ($name -eq 'Rules') {
             node --test --test-reporter=tap tools/firestore/rules.test.cjs | Tee-Object -FilePath "$dir/rules.tap"

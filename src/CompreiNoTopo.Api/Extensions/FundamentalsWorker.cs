@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.Abstractions;
 using System.Text;
 using System.Text.Json;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -7,7 +8,7 @@ using Google.Cloud.Firestore;
 namespace CompreiNoTopo.Api.Extensions;
 
 internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClientFactory clients,
-    IConfiguration config, ILogger<FundamentalsWorker> logger) : BackgroundService
+    IConfiguration config, ILogger<FundamentalsWorker> logger)
 {
     private sealed record Snapshot(DateTimeOffset CollectedAt, Dictionary<string, FundamentusRow> Rows);
     private sealed class Table(string page)
@@ -21,14 +22,17 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
     private readonly Table stocks = new("resultado");
     private readonly Table funds = new("fii_resultado");
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    public async Task<bool> Collect(JobReservations jobs, CancellationToken ct)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        if (!config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return false;
+        var available = true;
+        foreach (var table in new[] { stocks, funds })
         {
-            await Refresh(stocks, stoppingToken);
-            await Refresh(funds, stoppingToken);
-            await Task.Delay(TimeSpan.FromMinutes(30), stoppingToken);
+            var period = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 21600;
+            available &= await jobs.RunAsync("table/" + table.Page, period.ToString(), TimeSpan.FromSeconds(25),
+                (lease, token) => Refresh(table, token, lease.Step(table.Page)), ok => ok, ct);
         }
+        return available;
     }
 
     public async Task<(FundamentusRow Data, DateTimeOffset CollectedAt, string AssetClass)?> Find(
@@ -46,14 +50,14 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
         return null;
     }
 
-    private async Task Refresh(Table table, CancellationToken ct)
+    private async Task<bool> Refresh(Table table, CancellationToken ct, JobPublication? publication = null)
     {
-        if (!config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return;
+        if (!config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return false;
         await table.Gate.WaitAsync(ct);
         try
         {
             var now = DateTimeOffset.UtcNow;
-            if (table.NextCheck > now) return;
+            if (publication == null && table.NextCheck > now) return true;
             table.NextCheck = now.AddMinutes(30);
             var doc = factory.GetRequiredDb().Collection("marketFundamentals").Document(table.Page);
             var saved = await doc.GetSnapshotAsync(ct);
@@ -62,8 +66,9 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
             if (table.Current is { } previous && previous.CollectedAt.AddDays(1) > now)
             {
                 table.NextCheck = previous.CollectedAt.AddDays(1);
-                return;
+                return true;
             }
+            if (publication == null || publication.Completed) return true;
 
             using var client = clients.CreateClient("Fundamentus");
             var bytes = await client.GetByteArrayAsync($"https://www.fundamentus.com.br/{table.Page}.php", ct);
@@ -75,17 +80,19 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
             var next = new Snapshot(now, rows);
             var data = new Dictionary<string, object> { ["json"] = JsonSerializer.Serialize(next),
                 ["source"] = "fundamentus", ["collectedAt"] = now.UtcDateTime, ["count"] = rows.Count };
-            if (saved.Exists)
-                await doc.UpdateAsync(data, Precondition.LastUpdated(saved.UpdateTime!.Value), ct);
-            else
-                await doc.CreateAsync(data, ct);
-            table.Current = next;
-            table.NextCheck = now.AddDays(1);
-            logger.LogInformation("Fundamentus {Page} saved {Count} rows", table.Page, rows.Count);
+            await JobDocuments.SaveAsync(saved, data, publication, ct);
+            if (!publication.Lease.Rehearsal)
+            {
+                table.Current = next;
+                table.NextCheck = now.AddDays(1);
+            }
+            logger.LogInformation("Fundamentus {Page} verified {Count} rows", table.Page, rows.Count);
+            return true;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not JobUnavailableException)
         {
             logger.LogWarning(ex, "Fundamentus refresh failed for {Page}", table.Page);
+            return false;
         }
         finally { table.Gate.Release(); }
     }

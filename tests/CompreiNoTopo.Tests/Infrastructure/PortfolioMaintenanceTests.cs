@@ -24,7 +24,7 @@ public sealed class PortfolioMaintenanceTests
         await entry.SetAsync(new { ownerId = uid, date = "2025-01-01", type = "Compra",
             ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10 });
         var client = new FirestorePortfolioRepository(db, () => 7);
-        await new ReconcilePortfolioUseCase(client).ExecuteAsync(uid, default);
+        await new ReconcilePortfolioUseCase(client, client, client).ExecuteAsync(uid, default);
         var basis = await client.ReadCompleteAsync(uid, default);
         var id = basis.Coverage!.ResetPreview!;
         var manifest = user.Collection("portfolioBackups").Document(id);
@@ -105,7 +105,7 @@ public sealed class PortfolioMaintenanceTests
             Now = () => now,
             AfterTransferPart = (_, _) => throw new IOException()
         };
-        await new ReconcilePortfolioUseCase(client).ExecuteAsync(uid, default);
+        await new ReconcilePortfolioUseCase(client, client, client).ExecuteAsync(uid, default);
         var basis = await client.ReadCompleteAsync(uid, default);
         var id = basis.Coverage!.ResetPreview!;
         var manifest = user.Collection("portfolioBackups").Document(id);

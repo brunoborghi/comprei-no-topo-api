@@ -12,6 +12,7 @@ using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using CompreiNoTopo.Tests.Application;
 using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -188,7 +189,7 @@ public partial class InvestorHistoryReplay
                 Math.Abs(dto.TotalBrl - original.TotalBrl) < 0.000001 && dto.YieldCurve?.RateValue == original.YieldCurve?.RateValue,
                 $"Divergência na linha {n + 1}");
         }
-        var importer = new ImportBatchUseCase(repo);
+        var importer = new ImportBatchUseCase(repo, repo, repo);
         var index = 0;
         watch.Restart();
         foreach (var chunk in payloadRows.Chunk(400))
@@ -383,7 +384,7 @@ public partial class InvestorHistoryReplay
             Assert.Equal(DividendArchive.Version, stored.ConsolidatedSummary.DividendRelease);
             var stale = stored with { ConsolidatedSummary = stored.ConsolidatedSummary with { DividendRelease = "prior" } };
             Assert.Throws<PortfolioConflictException>(() => stale.RequireCurrent());
-            var ledger = await new LedgerReader(repo, new InMemorySharedMarketRepository(), new EmptyMarkets())
+            var ledger = await new MarketEvidenceReader(new InMemorySharedMarketRepository(), new EmptyMarkets())
                 .ReadMarketAsync(stored, ct);
             Assert.True(ledger.IncomeUnavailable);
             Assert.NotEmpty(ledger.CorporateDividendsByTicker!);
@@ -538,7 +539,7 @@ public partial class InvestorHistoryReplay
         {
             b.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
             b.UseSetting("Security:AllowedEmails", uid);
-            b.ConfigureTestServices(s => s.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>().AddSingleton<IPortfolioRepository>(repo).AddSingleton<ITreasuryPriceProvider>(new EmptyMarkets(dailyPtax)));
+            b.ConfigureTestServices(s => s.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>().AddSingleton(repo).AddSingleton<ITreasuryPriceProvider>(new EmptyMarkets(dailyPtax)));
         });
         host.UseKestrel(options => options.Listen(IPAddress.Loopback, 18615));
         using var client = host.CreateClient();
@@ -623,7 +624,7 @@ public partial class InvestorHistoryReplay
         }
         if (DividendArchive.Version != null)
         {
-            await new ReconcilePortfolioUseCase(repo, null, new EmptyMarkets()).ExecuteAsync(uid, ct);
+            await new ReconcilePortfolioUseCase(repo, repo, repo, null, new EmptyMarkets()).ExecuteAsync(uid, ct);
             var rebuilt = (await repo.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
             Assert.Equal(DividendArchive.Version, rebuilt.ConsolidatedSummary!.DividendRelease);
             Assert.NotEmpty(rebuilt.ConsolidatedSummary.DividendsSummary!.IncomeBook!.Rights);
@@ -647,10 +648,16 @@ public partial class InvestorHistoryReplay
         }
     }
 
-    sealed class EmptyMarkets(IReadOnlyDictionary<DateOnly,double>? rates=null) : ILiveQuoteProvider, ITreasuryPriceProvider
+    sealed class EmptyMarkets(IReadOnlyDictionary<DateOnly,double>? rates=null) : OfflineQuoteProvider, ITreasuryPriceProvider
     {
+        static Task<IReadOnlyDictionary<TKey, TValue>> Empty<TKey, TValue>() where TKey : notnull =>
+            Task.FromResult<IReadOnlyDictionary<TKey, TValue>>(new Dictionary<TKey, TValue>());
+        public Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct) => Empty<DateOnly, double>();
+        public Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct) => Empty<(int, int), double>();
+        public Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct) =>
+            Empty<string, IReadOnlyDictionary<string, double>>();
+        public Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct) => Empty<string, double>();
         public Task<IReadOnlyDictionary<DateOnly,double>> GetDailyPtaxSalesAsync(CancellationToken ct) => Task.FromResult(rates ?? new Dictionary<DateOnly,double>());
-        public Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct) => Task.FromResult(new Dictionary<string, LiveQuoteEntry>());
         public Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyDictionary<string, double>>(new Dictionary<string, double>());
         public Task<(double CdiAnnualPct, double IpcaAnnualPct)> GetReferenceRatesAsync(CancellationToken ct) => Task.FromResult((0d, 0d));
     }

@@ -16,8 +16,9 @@ public sealed class OfficialDividendCacheSyncService(
         return !string.IsNullOrWhiteSpace(document?.ChosenSource);
     }
 
-    public async Task<bool> SyncTickerAsync(string ticker, CancellationToken ct)
+    public async Task<bool> SyncTickerAsync(string ticker, CancellationToken ct, JobPublication? publication = null)
     {
+        if (publication is { Completed: true }) return true;
         if (!sharedRepo.IsConfigured) return false;
         var document = await sharedRepo.ReadDividendBaseAsync(ticker, ct);
         var existing = document?.Events.ToList() ?? [];
@@ -40,7 +41,7 @@ public sealed class OfficialDividendCacheSyncService(
             if (merged.Count > 250) return false;
             if (existing.SequenceEqual(merged)) return true;
             await sharedRepo.PublishOfficialEventsAsync(ticker,merged,document?.Revision,
-                adminChoice ? new CorporateEventsCacheWriteMeta(null,null,null) : null,ct);
+                adminChoice ? new CorporateEventsCacheWriteMeta(null,null,null) : null,ct,publication);
             marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
             return true;
         }
@@ -62,7 +63,7 @@ public sealed class OfficialDividendCacheSyncService(
             if (merged.Count > 250 || warmed.Count == 0) return false;
             if (merged.Count > 0)
             {
-                await sharedRepo.PublishOfficialEventsAsync(ticker,merged,document?.Revision,null,ct);
+                await sharedRepo.PublishOfficialEventsAsync(ticker,merged,document?.Revision,null,ct,publication);
                 marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
             }
 

@@ -9,7 +9,7 @@ using CompreiNoTopo.Application.UseCases.Portfolio;
 
 namespace CompreiNoTopo.Api.Endpoints;
 
-public static class PortfolioEndpoints
+public static partial class PortfolioEndpoints
 {
     private static readonly Lazy<CompreiNoTopo.Domain.Services.RiskInputs?> RiskInputs = new(() =>
     {
@@ -30,13 +30,9 @@ public static class PortfolioEndpoints
         var group = app.MapGroup("/api/v1/portfolio")
             .RequireAuthorization("AllowlistedInvestor")
             .RequireRateLimiting("api")
-            .WithTags("Carteira")
-            .AddEndpointFilter((context, next) =>
-            {
-                var http = context.HttpContext;
-                http.RequestServices.GetRequiredService<PortfolioFundamentalsWorker>().Register(GetUid(http.User));
-                return next(context);
-            });
+            .WithTags("Carteira");
+
+        MapPortfolioCatalog(group);
 
         group.MapGet("/fundamentals", async (HttpContext context, GetPortfolioUseCase useCase,
             OfficialMarketCollector official, CancellationToken ct) => await ExecuteSafeAsync(async () =>
@@ -79,7 +75,7 @@ public static class PortfolioEndpoints
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
-                var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct);
+                var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct, includeAlerts: true);
                 var revision = context.Request.Query["returnsRevision"].FirstOrDefault();
                 var inputs = snapshot.ConsolidatedSummary?.Returns == null || Environment.GetEnvironmentVariable("CNT_DISABLE_RISK") == "1"
                     ? RiskInputs.Value : await history.ForRiskAsync(RiskInputs.Value, ct);
@@ -119,48 +115,32 @@ public static class PortfolioEndpoints
                 : Results.BadRequest(new { code = "invalid_tax_scenario" });
         });
 
+        static string? TaxSelection() => Environment.GetEnvironmentVariable("TAX_RECONCILIATION_PRODUCTS");
+
         group.MapPut("/tax-report/inputs", async (TaxUpdate update, HttpContext context,
-            IPortfolioRepository repository, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+            TaxPortfolioHandler handler, CancellationToken ct) => await ExecuteSafeAsync(async () =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
-            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Sao_Paulo"));
-            if (update.Year is not (2025 or 2026) || update.Year > today.Year || update.Inputs == null)
-                return Results.BadRequest(new { code = "invalid_tax_inputs" });
-            var uid = GetUid(context.User);
-            var snapshot = (await repository.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
-            if (update.Revision != snapshot.Coverage!.Revision)
-                throw new PortfolioConflictException("A carteira mudou. Atualize os dados.");
-            try { update.Inputs.Validate(snapshot, today); }
+            try
+            {
+                var report = await handler.SaveAsync(GetUid(context.User), update, TaxSelection(), ct);
+                return report == null ? Results.BadRequest(new { code = "invalid_tax_inputs" }) : Results.Ok(report);
+            }
             catch (InvalidDataException e)
             {
                 return Results.BadRequest(new { code = "invalid_tax_inputs", message = e.Message });
             }
-            var report = TaxReport.Build(snapshot, uid, update.Year, today,
-                update.Inputs with { Version = checked(update.Inputs.Version + 1) });
-            await repository.SaveTaxInputsAsync(uid, snapshot.Coverage, update.Inputs, ct);
-            return Results.Ok(WithDocuments(snapshot, report));
         })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1048576));
 
-        static TaxReport WithDocuments(CompreiNoTopo.Domain.Entities.PortfolioSnapshot snapshot, TaxReport report) =>
-            report.Year is 2025 or 2026 && Environment.GetEnvironmentVariable("TAX_RECONCILIATION_PRODUCTS") != "off"
-                ? report with { ReconciliationTemplate = TaxReconciliation.Template(snapshot, report.Year, report.AsOf) }
-                : report;
-
-        group.MapGet("/tax-report", async (int? year, HttpContext context, IPortfolioRepository repository, CancellationToken ct) =>
+        group.MapGet("/tax-report", async (int? year, HttpContext context, TaxPortfolioHandler handler, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
-                var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Sao_Paulo"));
-                if (year is < 1900 || year > today.Year) return Results.BadRequest(new { code = "invalid_tax_year" });
-                var uid = GetUid(context.User);
-                var snapshot = await repository.ReadCompleteAsync(uid, ct);
-                var period = year ?? today.Year - 1;
-                var inputs = period is 2025 or 2026
-                    ? await repository.ReadTaxInputsAsync(uid, snapshot.RequireComplete(uid).Coverage!.ImportEpoch, ct) : null;
-                return Results.Ok(WithDocuments(snapshot, TaxReport.Build(snapshot, uid, period, today, inputs)));
+                var report = await handler.ReadAsync(GetUid(context.User), year, TaxSelection(), ct);
+                return report == null ? Results.BadRequest(new { code = "invalid_tax_year" }) : Results.Ok(report);
             }));
 
-        group.MapPost("/tax-report/reconcile", async (HttpContext context, IPortfolioRepository repository, CancellationToken ct) =>
+        group.MapPost("/tax-report/reconcile", async (HttpContext context, TaxPortfolioHandler handler, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
@@ -169,12 +149,7 @@ public static class PortfolioEndpoints
                 {
                     var file = await context.Request.ReadFromJsonAsync<TaxFile15>(ct);
                     if (file == null) return Results.BadRequest();
-                    var uid = GetUid(context.User);
-                    var snapshot = await repository.ReadCompleteAsync(uid, ct);
-                    var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Sao_Paulo"));
-                    return Results.Ok(TaxReconciliation.Build(snapshot, uid, file, today,
-                        Environment.GetEnvironmentVariable("TAX_RECONCILIATION_PRODUCTS"),
-                        await repository.ReadTaxInputsAsync(uid, snapshot.RequireComplete(uid).Coverage!.ImportEpoch, ct)));
+                    return Results.Ok(await handler.ReconcileAsync(GetUid(context.User), file, TaxSelection(), ct));
                 }
                 catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or OverflowException)
                 {
@@ -183,7 +158,7 @@ public static class PortfolioEndpoints
             })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4194304));
 
         group.MapGet("/operations/{operationId}", async (string operationId, HttpContext context,
-            IPortfolioRepository repository, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+            IOperationReceipts repository, CancellationToken ct) => await ExecuteSafeAsync(async () =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (!PortfolioAttempt.Valid(operationId)) return Results.BadRequest();
@@ -192,7 +167,7 @@ public static class PortfolioEndpoints
         }));
 
         group.MapDelete("/operations/{operationId}", async (string operationId, HttpContext context,
-            IPortfolioRepository repository, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+            IOperationReceipts repository, CancellationToken ct) => await ExecuteSafeAsync(async () =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (!PortfolioAttempt.Valid(operationId)) return Results.BadRequest();
@@ -226,7 +201,7 @@ public static class PortfolioEndpoints
                 return Results.Ok(new { result.Updated, result.TargetRevision, result.ClassTargets, updatedAt = DateTimeOffset.UtcNow.ToString("O") });
             }));
 
-        group.MapGet("/imports/{id}", async (HttpContext context, string id, IPortfolioRepository repository, CancellationToken ct) =>
+        group.MapGet("/imports/{id}", async (HttpContext context, string id, IImportProgress repository, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
@@ -247,7 +222,7 @@ public static class PortfolioEndpoints
             await ExecuteSafeAsync(async () =>
             {
                 CheckImportEnabled(context);
-                var (ok, err, data) = await useCase.ExecuteAsync(GetUid(user), body, ct);
+                var (ok, err, data) = await useCase.ExecuteAsync(GetUid(user), body, ct, Attempt(context, "import", body));
                 return ok ? Results.Ok(data) : Results.BadRequest(new { error = err });
             }));
 
@@ -260,7 +235,7 @@ public static class PortfolioEndpoints
                 return Results.File(Encoding.UTF8.GetBytes(result.Content), result.ContentType, result.FileName);
             }));
 
-        group.MapGet("/reset/{id}", async (string id, HttpContext context, IPortfolioRepository repository, CancellationToken ct) =>
+        group.MapGet("/reset/{id}", async (string id, HttpContext context, IPortfolioRecovery repository, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
@@ -270,19 +245,19 @@ public static class PortfolioEndpoints
             }));
 
         group.MapPost("/reset/{id}/restore", async (string id, HttpContext context, ResetPortfolioRequest body,
-            IPortfolioRepository repository, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+            IPortfolioRecovery repository, CancellationToken ct) => await ExecuteSafeAsync(async () =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (!ValidPreview(id) || body.ConfirmPhrase != "RESTAURAR") return Results.BadRequest();
             return Results.Ok(await repository.RestoreAsync(GetUid(context.User), id, ct));
         }));
 
-        group.MapPost("/reset", async (HttpContext context, ClaimsPrincipal user, ResetPortfolioRequest body, ResetPortfolioUseCase useCase, IPortfolioRepository repository, CancellationToken ct) =>
+        group.MapPost("/reset", async (HttpContext context, ClaimsPrincipal user, ResetPortfolioRequest body, ResetPortfolioUseCase useCase, IPortfolioRecovery repository, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
                 var id = context.Request.Headers["Idempotency-Key"].ToString();
-                if (!ValidPreview(id) || !long.TryParse(context.Request.Headers["X-Expected-Revision"], out var revision))
+                if (!ValidPreview(id) || !long.TryParse(context.Request.Headers["X-Expected-Revision"], out var revision) || revision < 0)
                     return Results.Conflict(new { error = "Atualize o aplicativo e confira a revisão antes de zerar." });
                 if (body.ConfirmPhrase?.Trim() == CompreiNoTopo.Domain.Enums.PortfolioConstants.ResetConfirmPhrase &&
                     await repository.ResumeResetAsync(GetUid(user), id, revision, ct) is { } resumed)
@@ -291,8 +266,9 @@ public static class PortfolioEndpoints
                 return ok ? Results.Ok(data) : Results.BadRequest(new { error = err });
             }));
 
-        group.MapPost("/reconcile", async (ClaimsPrincipal user, ReconcilePortfolioUseCase useCase, CancellationToken ct) =>
-            await ExecuteSafeAsync(async () => Results.Ok(await useCase.ExecuteAsync(GetUid(user), ct))));
+        group.MapPost("/reconcile", async (HttpContext context, ReconcilePortfolioUseCase useCase, CancellationToken ct) =>
+            await ExecuteSafeAsync(async () => Results.Ok(await useCase.ExecuteAsync(GetUid(context.User), ct,
+                Attempt(context, "reconcile", "reconcile")))));
 
         group.MapPut("/assets/{ticker}/valuation", async (string ticker, HttpContext context, UpdateAssetValuationRequest body, UpdateAssetValuationUseCase useCase, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
@@ -303,13 +279,18 @@ public static class PortfolioEndpoints
                    !long.TryParse(query["expected"].FirstOrDefault() ?? "-1", out var expected) ||
                    query.ContainsKey("restore") && (restore < 0 || expected < 0) || query.ContainsKey("expected") && expected < 0)
                     return Results.BadRequest(new { error = "Versão inválida." });
-                var (ok, err, asset) = await useCase.ExecuteAsync(GetUid(context.User), ticker, body, ct, preview,
-                    restore < 0 ? null : restore, expected < 0 ? null : expected, query["maturity"].FirstOrDefault());
-                return ok ? Results.Ok(new { updated = !preview, asset }) : Results.BadRequest(new { error = err });
+                var intent = new ValuationIntent(ticker.Trim().ToUpperInvariant(), body, restore < 0 ? null : restore,
+                    expected < 0 ? null : expected, query["maturity"].FirstOrDefault());
+                var attempt = preview ? null : Attempt(context, "valuation", intent);
+                var (ok, err, asset, receipt) = await useCase.ExecuteAsync(GetUid(context.User), ticker, body, ct,
+                    preview, intent.Restore, intent.Expected, intent.Maturity, attempt);
+                if (!ok) return Results.BadRequest(new { error = err });
+                return receipt == null ? Results.Ok(new { updated = !preview, asset }) : Results.Ok(new { updated = true, asset, receipt });
             }));
     }
 
     private sealed class InvalidAttemptException : Exception;
+    private sealed class MissingPreconditionException : Exception;
 
     private static void CheckImportEnabled(HttpContext context)
     {
@@ -322,9 +303,13 @@ public static class PortfolioEndpoints
     private static PortfolioAttempt? Attempt(HttpContext context, string action, object payload)
     {
         context.Response.Headers.CacheControl = "private, no-store";
-        if (context.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Portfolio:PauseTransactions"))
+        var config = context.RequestServices.GetRequiredService<IConfiguration>();
+        if (config.GetValue<bool>("Portfolio:PauseTransactions"))
             throw new FirestoreUnavailableException("Lançamentos temporariamente pausados. Consulte o estado da tentativa.");
         var headers = context.Request.Headers;
+        if (config.GetValue<bool>("Portfolio:RequireVersionedCommands") &&
+            (!headers.ContainsKey("Idempotency-Key") || !headers.ContainsKey("X-Expected-Revision")))
+            throw new MissingPreconditionException();
         if (!headers.TryGetValue("Idempotency-Key", out var id))
         {
             if (headers.ContainsKey("X-Expected-Revision")) throw new InvalidAttemptException();
@@ -352,6 +337,10 @@ public static class PortfolioEndpoints
         try
         {
             return await action();
+        }
+        catch (MissingPreconditionException)
+        {
+            return Results.Json(new { code = "operation_precondition_required" }, statusCode: 428);
         }
         catch (InvalidAttemptException)
         {

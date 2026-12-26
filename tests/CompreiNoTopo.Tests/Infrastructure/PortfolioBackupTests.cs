@@ -78,7 +78,7 @@ public class PortfolioBackupTests
         }
         var days = 7;
         var repo = new FirestorePortfolioRepository(db, () => days);
-        await new ReconcilePortfolioUseCase(repo).ExecuteAsync(uid, default);
+        await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, default);
         var basis = await repo.ReadCompleteAsync(uid, default);
         var id = basis.Coverage!.ResetPreview!;
         var manifest = user.Collection("portfolioBackups").Document(id);
@@ -167,7 +167,7 @@ public class PortfolioBackupTests
             }
             Assert.Equal("cleared", (await repo.ResumeResetAsync(uid, id, basis.Coverage.Revision, default))!.Status);
         }
-        else await new ResetPortfolioUseCase(repo).ExecuteAsync(uid, new("ZERAR"), default, id, basis.Coverage.Revision);
+        else await new ResetPortfolioUseCase(repo, repo).ExecuteAsync(uid, new("ZERAR"), default, id, basis.Coverage.Revision);
         Console.WriteLine($"RESET23 {size} {timerReset.ElapsedMilliseconds} allocated={GC.GetTotalAllocatedBytes()-initialAlloc}");
         Assert.Equal("cleared", (await repo.ResumeResetAsync(uid, id, basis.Coverage.Revision, default))!.Status);
         int lastBatch = 0;

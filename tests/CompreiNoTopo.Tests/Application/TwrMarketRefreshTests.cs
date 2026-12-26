@@ -14,13 +14,13 @@ public sealed class TwrMarketRefreshTests
         public override DateTimeOffset GetUtcNow() => new(2026, 1, 9, 1, 0, 0, TimeSpan.Zero);
     }
 
-    private sealed class Quotes : ILiveQuoteProvider
+    private sealed class Quotes : OfflineQuoteProvider
     {
         public int Calls;
-        public Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct)
+        public override Task<Dictionary<string, LiveQuoteEntry>> GetQuotesAsync(string[] tickers, CancellationToken ct)
             => throw new NotSupportedException();
 
-        public Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct)
+        public override Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct)
         {
             Interlocked.Increment(ref Calls);
             if (symbol == "VALE3.SA") throw new HttpRequestException();
