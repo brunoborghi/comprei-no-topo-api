@@ -74,7 +74,11 @@ public sealed class PortfolioReadWorkload
     [IntegrationFact("E01_REPORT", null)]
     public Task PortfolioWithIncomeEvidence() => MeasurePortfolio(combine: true);
 
-    private static async Task MeasurePortfolio(bool combine)
+    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [IntegrationFact("E01_REPORT", null)]
+    public Task PortfolioOpening() => MeasurePortfolio(combine: true, projected: true);
+
+    private static async Task MeasurePortfolio(bool combine, bool projected = false)
     {
         const string host = "127.0.0.1:18581";
         Assert.Equal(host, Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
@@ -87,7 +91,8 @@ public sealed class PortfolioReadWorkload
         var user = db.Collection("users").Document("synthetic");
         var uid = user.Id;
         var repo = new FirestorePortfolioRepository(db);
-        var get = new GetPortfolioUseCase(repo);
+        var get = new GetPortfolioUseCase(repo, overview: repo);
+        var pure = new List<object>();
         var close = new DateOnly(2026,12,26);
         var archive = new InstrumentRelease("fixture", close, [], [], [], [], []);
         var projection = new ProjectIncomeEvidence(() => archive,
@@ -140,6 +145,17 @@ public sealed class PortfolioReadWorkload
             var start = meter.Documents;
             var separate = await reader.ExecuteAsync(owner.Id,ct);
             int separateReads = meter.Documents-start;
+            var separateSummary = 0;
+            if (projected)
+            {
+                start = meter.Documents;
+                var view = await new QueryPortfolioOverview(repo).SummaryAsync(owner.Id, ct);
+                separateSummary = meter.Documents - start;
+                Assert.Equal(3, separateSummary);
+                Assert.Equal(n, view.TransactionCount);
+                Assert.Equal(separate.Coverage!.Revision, view.Revision);
+                Assert.Equal(n*10d, view.TotalInvestedBrl);
+            }
             var joined = main.ToDictionary();
             joined.Remove("separateReturns");
             joined["returnsV1"] = history.GetValue<object>("returnsV1");
@@ -160,6 +176,19 @@ public sealed class PortfolioReadWorkload
             Assert.Equal(n*10d,embedded.ConsolidatedSummary.TotalInvestedBrl);
             Assert.Equal(n*10d,separate.ConsolidatedSummary.TotalInvestedBrl);
             sizes.Add(new { n, legacy, embeddedReads, separateReads });
+            if (projected)
+            {
+                start = meter.Documents;
+                var view = await new QueryPortfolioOverview(repo).SummaryAsync(owner.Id, ct);
+                var embeddedSummary = meter.Documents - start;
+                Assert.Equal(2, embeddedSummary);
+                Assert.Equal(n, view.TransactionCount);
+                Assert.Equal(embedded.Assets.Count, view.AssetCount);
+                Assert.Equal(embedded.Coverage.Revision, view.Revision);
+                Assert.Equal(n*10d, view.TotalInvestedBrl);
+                Assert.Equal(embedded.ConsolidatedSummary.TotalBalanceBrl, view.TotalBalanceBrl);
+                pure.Add(new { n, embeddedSummary, separateSummary });
+            }
         }
 
         await Seed(user,0,1725);
@@ -171,8 +200,12 @@ public sealed class PortfolioReadWorkload
             CompreiNoTopo.Domain.Entities.PortfolioSnapshot? opened = null;
             await Measure("portfolio", async () =>
             {
-                var snapshot = await get.ExecuteAsync(uid,ct);
+                var snapshot = await get.ExecuteAsync(uid,ct, includeAlerts: true, useProjection: projected);
                 opened = snapshot;
+                Assert.Equal(i / 12 * 2 + 1, snapshot.Coverage!.Revision);
+                Assert.Equal(snapshot.Coverage.Revision, snapshot.Coverage.ProjectionRevision);
+                Assert.Equal(count, snapshot.Assets.Single().Quantity);
+                Assert.Equal(count, snapshot.Transactions.Select(t => t.Id).Distinct().Count());
                 Assert.Equal(count,snapshot.Transactions.Count);
                 Assert.Equal(count*10d,snapshot.ConsolidatedSummary!.TotalInvestedBrl);
             });
@@ -234,6 +267,22 @@ public sealed class PortfolioReadWorkload
             await Seed(owner,0,size);
             await CheckLayouts(owner,size);
         }
+        var replicas = new List<int>();
+        if (projected)
+        {
+            // Cold and warm reads on two replicas are isolated from the denominator.
+            var first = new FirestorePortfolioRepository(db);
+            var second = new FirestorePortfolioRepository(FirestoreDb.Create(db.ProjectId,client));
+            foreach (var adapter in new[] { first, second, first, second })
+            {
+                var start = meter.Documents;
+                var snapshot = await adapter.ReadOpeningAsync(uid, ct);
+                replicas.Add(meter.Documents - start);
+                Assert.Equal(count, snapshot.RequireComplete(uid).RequireCurrent().Transactions.Count);
+                Assert.Equal(count*10d, snapshot.ConsolidatedSummary!.TotalInvestedBrl);
+            }
+            Assert.Equal(new[] { count+4, count+4, 4, 4 }, replicas);
+        }
         var grouped = samples.GroupBy(s=>s.Action).Select(g =>
         {
             var sorted = g.Select(x=>x.Ms).Order().ToArray();
@@ -241,10 +290,11 @@ public sealed class PortfolioReadWorkload
             return new { action=g.Key, calls=g.Count(), reads=g.Sum(x=>x.Reads), misses=g.Sum(x=>x.Misses),
                 pages=g.Sum(x=>x.Pages), bytes=g.Sum(x=>x.Bytes), writes=g.Sum(x=>x.Writes), p50=P(.50), p95=P(.95) };
         });
-        var report = new { scenario=combine ? "portfolio-e06-inclusion" : "portfolio-v1", close, sizes, documents=samples.Sum(s=>s.Reads),
+        var report = new { scenario=projected ? "portfolio-e06-opening" : combine ? "portfolio-e06-inclusion" : "portfolio-v1", close, sizes, pure, replicas, documents=samples.Sum(s=>s.Reads),
             collections, grouped, samples };
         var path = Environment.GetEnvironmentVariable("E01_REPORT")!;
-        if (combine) path = Path.Combine(Path.GetDirectoryName(path)!, "workload-inclusion.json");
+        if (combine) path = Path.Combine(Path.GetDirectoryName(path)!,
+            projected ? "workload-opening.json" : "workload-inclusion.json");
         await File.WriteAllTextAsync(path,
             JsonSerializer.Serialize(report,new JsonSerializerOptions { WriteIndented=true }),ct);
 

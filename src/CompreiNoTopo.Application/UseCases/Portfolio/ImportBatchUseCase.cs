@@ -85,7 +85,9 @@ public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommit
         context = await TwrMarketRefresh.ExtendAsync(context, all, liveQuoteProvider, ct);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, all,
             basis.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(all, assets, marketContext: context) with { DividendRelease = DividendArchive.Version };
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(
+            all, assets, marketContext: context, previous: ConsolidationContextHelper.EligiblePrefix(basis))
+            with { DividendRelease = DividendArchive.Version };
         var receipt = new ImportReceipt(batch.Index, progress.Processed + 1, new string(outcomes), additions.Count,
             outcomes.Length - additions.Count, checked(batch.Revision + 1), digest, assets.Count);
         var updated = progress with { Revision = receipt.Revision, Batches = [..progress.Batches, receipt] };

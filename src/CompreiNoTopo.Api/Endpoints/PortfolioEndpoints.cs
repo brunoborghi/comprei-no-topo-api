@@ -56,12 +56,29 @@ public static partial class PortfolioEndpoints
         group.MapGet("/benchmarks", async (BenchmarkHistory history, CancellationToken ct) =>
             Results.Ok(new BenchmarkResponse(await history.AllAsync(ct)))).Produces<BenchmarkResponse>();
 
-        group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, BenchmarkHistory history,
-            ProjectIncomeEvidence evidence, bool? includeIncomeEvidence, string? returnsRevision, CancellationToken ct) =>
+        group.MapGet("/summary", async (HttpContext context, QueryPortfolioOverview query, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
-                var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct, includeAlerts: true);
+                return Results.Ok(await query.SummaryAsync(GetUid(context.User), ct));
+            })).Produces<PortfolioSummaryView>().Produces(409).Produces(503);
+
+        group.MapGet("/positions", async (HttpContext context, QueryPortfolioOverview query,
+            long revision, int? size, string? after, CancellationToken ct) =>
+            await ExecuteSafeAsync(async () =>
+            {
+                context.Response.Headers.CacheControl = "private, no-store";
+                var page = await query.PositionsAsync(GetUid(context.User), revision, size ?? 50, after, ct);
+                return page == null ? Results.BadRequest(new { code = "invalid_position_page" }) : Results.Ok(page);
+            })).Produces<PortfolioPositionPage>().Produces(400).Produces(409).Produces(503);
+
+        group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, BenchmarkHistory history,
+            ProjectIncomeEvidence evidence, bool? includeIncomeEvidence, string? returnsRevision, bool? useProjection, CancellationToken ct) =>
+            await ExecuteSafeAsync(async () =>
+            {
+                context.Response.Headers.CacheControl = "private, no-store";
+                var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct, includeAlerts: true,
+                    useProjection: useProjection == true);
                 if (returnsRevision != null && snapshot.ConsolidatedSummary?.Returns?.Revision != returnsRevision)
                 {
                     if (snapshot.ConsolidatedSummary?.PriorReturns is not { } prior || prior.Revision != returnsRevision)

@@ -14,6 +14,8 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
     {
         resetDays = () => config["Portfolio:ResetEnabled"] == "true" &&
             int.TryParse(config["Portfolio:ApprovedRetentionDays"], out var days) ? days : 0;
+        useOpeningCache = bool.TryParse(config["Portfolio:RequireVersionedCommands"], out var strict) && strict &&
+            !string.Equals(config["Portfolio:DisableOpeningCache"], "true", StringComparison.OrdinalIgnoreCase);
         database = factory.GetRequiredDb;
         IsConfigured = factory.IsConfigured;
     }

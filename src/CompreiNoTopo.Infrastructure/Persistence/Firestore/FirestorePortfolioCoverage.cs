@@ -74,18 +74,24 @@ public sealed partial class FirestorePortfolioRepository
     }
 
     // Firestore pins every page and both projection documents to one transaction snapshot.
-    private static async Task<Book> ReadBookAsync(Transaction tx, DocumentReference user, CancellationToken ct,
-        string? transfer = null, int? expectedTransactions = null)
+    private async Task<Book> ReadBookAsync(Transaction tx, DocumentReference user, CancellationToken ct,
+        string? transfer = null, int? expectedTransactions = null, OpeningCache? openings = null)
     {
         var (state, summary) = await ReadProjectionAsync(tx, user, ct);
         if (state.Exists && state.TryGetValue<string>("transfer", out var active) && active != transfer)
             throw new PortfolioConflictException("Recuperação em andamento. Retome a operação antes de consultar a carteira.");
+        var history = await ReadHistoryAsync(tx, user, summary, ct);
+        var header = openings == null ? null : CurrentSummary(user.Id, state, summary, history);
         var profile = await tx.GetSnapshotAsync(user, ct);
         var groups = new Dictionary<string, List<DocumentSnapshot>>();
         foreach (var name in Collections)
         {
             var collection = user.Collection(name);
-            if (name == "transactions" && transfer != null && expectedTransactions is int expected)
+            if (name == "transactions" && header != null && openings!.Find(state, header) is { } rows)
+            {
+                groups[name] = rows.ToList();
+            }
+            else if (name == "transactions" && transfer != null && expectedTransactions is int expected)
             {
                 // Only the final transfer check knows the exact verified size. A sentinel
                 // catches insertions, including IDs ordered after the last restored row.
@@ -99,16 +105,14 @@ public sealed partial class FirestorePortfolioRepository
         }
         foreach (var doc in groups.Values.SelectMany(x => x).Append(profile).Append(summary).Append(state))
             if (doc.Exists && doc.TryGetValue<string>("ownerId", out var owner) && owner != user.Id)
+            {
+                openingCache.Suspend(state);
                 throw new PortfolioConflictException("Titular divergente na carteira.");
-        DocumentSnapshot? history = null;
-        if (summary.Exists && summary.TryGetValue<bool>("separateReturns", out var separate) && separate)
-        {
-            history = await tx.GetSnapshotAsync(user.Collection("consolidated").Document("returns"), ct);
-            if (!history.Exists || !history.TryGetValue<string>("ownerId", out var ownerId) || ownerId != user.Id ||
-                !history.ContainsField("returnsV1"))
-                throw new PortfolioConflictException("Histórico ausente ou inválido.");
-        }
-        return new Book(profile, state, summary, history, groups);
+            }
+        var book = new Book(profile, state, summary, history, groups);
+        if (state.Exists && summary.Exists && transfer == null && !book.Current)
+            openingCache.Suspend(state);
+        return book;
     }
 
     private static List<T> MapChecked<T>(Book book, string group, Func<DocumentSnapshot, string, T?> map) where T : class
@@ -120,11 +124,30 @@ public sealed partial class FirestorePortfolioRepository
         return values;
     }
 
-    public async Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct)
+    public Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct) =>
+        ReadSnapshotAsync(uid, null, ct);
+
+    public Task<PortfolioSnapshot> ReadOpeningAsync(string owner, CancellationToken ct) =>
+        ReadSnapshotAsync(owner, useOpeningCache ? openingCache : null, ct);
+
+    private async Task<PortfolioSnapshot> ReadSnapshotAsync(string uid, OpeningCache? openings, CancellationToken ct)
     {
         var db = database();
         var user = UserDoc(db, uid);
-        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct), cancellationToken: ct);
+        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct, openings: openings), cancellationToken: ct);
+        try
+        {
+            return MapSnapshot(uid, book, openings);
+        }
+        catch (PortfolioConflictException)
+        {
+            openingCache.Suspend(book.State);
+            throw;
+        }
+    }
+
+    private PortfolioSnapshot MapSnapshot(string uid, Book book, OpeningCache? openings)
+    {
         var assets = MapChecked(book, "assets", MapAsset);
         var transactions = MapChecked(book, "transactions", MapTransaction);
         var targets = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -145,7 +168,7 @@ public sealed partial class FirestorePortfolioRepository
             ResetEnabled = resetDays() is > 0 and <= 365 && status == "current" && CanBackUp(book),
             RestoreId = status == "empty" && !Source(book).Any() && book.State.TryGetValue<string>("restoreId", out var id) ? id : null
         };
-        return new PortfolioSnapshot(uid, assets, transactions,
+        var result = new PortfolioSnapshot(uid, assets, transactions,
             MapChecked(book, "customProducts", MapCustomProduct),
             MapChecked(book, "priceAlerts", MapPriceAlert),
             MapChecked(book, "corporateEventOverrides", MapOverride), targets,
@@ -154,6 +177,13 @@ public sealed partial class FirestorePortfolioRepository
             Fire = book.Profile.Exists && book.Profile.TryGetValue<Dictionary<string,object>>("fireTarget", out var goal)
                 ? new(CompreiNoTopo.Domain.Services.FireReference.ReadGoal(goal), null) : null
         };
+        if (openings != null && current &&
+            CurrentSummary(uid, book.State, book.Summary, book.History) is { } header)
+        {
+            result.RequireComplete(uid).RequireCurrent();
+            openings.Remember(book, header);
+        }
+        return result;
     }
 
     private static ImportProgress? DecodeImport(DocumentSnapshot doc, string uid)

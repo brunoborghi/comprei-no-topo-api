@@ -48,6 +48,29 @@ public class ObservedReturnsTests
     }
     static PortfolioTransaction Tx(string id, string date, string type, double qty, double price, double fee = 0) =>
         new(id, "u", date, "Negociação", type, "ABC3", "Ações BR", qty, price, qty * price, fee, "Confirmado", "");
+    [Fact]
+    public void VerifiedPrefixIsIdenticalToFullRecalculationAcrossCorrections()
+    {
+        var prior = Build(Book, Market()).Returns!;
+        var later = Tx("3", "2025-05-12", "Compra", 1, 12);
+        foreach (var (rows, context) in new (PortfolioTransaction[], ConsolidationMarketContext)[]
+        {
+            ([..Book, later], Market()), ([Book[0]], Market()),
+            ([Book[0], Book[1] with { Quantity = 2, TotalBrl = 20 }], Market()),
+            (Book, Market(13)), (Book, Market()), ([], Market())
+        })
+        {
+            var complete = Build(rows, context);
+            var incremental = Build(rows, context, prior);
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(complete with { UpdatedAt = "" }),
+                System.Text.Json.JsonSerializer.Serialize(incremental with { UpdatedAt = "" }));
+        }
+        var appended = Build([..Book, later], Market(), prior).Returns!;
+        Assert.Same(prior.Portfolio.Points[0], appended.Portfolio.Points[0]);
+        var corrected = Build([Book[0]], Market(), prior).Returns!;
+        Assert.NotSame(prior.Portfolio.Points[1], corrected.Portfolio.Points[1]);
+    }
+
     static readonly DateOnly End = new(2025, 6, 30);
     static readonly PortfolioTransaction[] Book = [Tx("1", "2025-01-01", "Compra", 10, 10), Tx("2", "2025-02-01", "Aporte", 5, 10)];
     static ConsolidationMarketContext Market(double march = 11)

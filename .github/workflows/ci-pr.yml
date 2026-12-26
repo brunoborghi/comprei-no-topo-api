@@ -94,3 +94,4 @@ jobs:
             artifacts/integration/rules.tap
             artifacts/integration/workload.json
             artifacts/integration/workload-inclusion.json
+            artifacts/integration/workload-opening.json

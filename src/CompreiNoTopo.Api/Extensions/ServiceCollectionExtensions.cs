@@ -105,6 +105,8 @@ public static class ServiceCollectionExtensions
         // Application UseCases (Portfolio)
         if (config.GetValue<bool>("Portfolio:NamedAlerts"))
             services.AddSingleton<IPortfolioAlerts>(_ => new NamedPortfolioAlerts());
+        services.AddSingleton<IPortfolioOverview>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddScoped<QueryPortfolioOverview>();
         services.AddScoped<GetPortfolioUseCase>();
         services.AddScoped(sp => new ProjectIncomeEvidence(
             () => InstrumentRelease.Active,
