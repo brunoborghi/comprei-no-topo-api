@@ -12,7 +12,8 @@ internal sealed class DailyBlocks : FirestorePortfolioRepository.ITransactionBlo
 {
     internal const int Capacity = 16;
 
-    internal async Task SeedAsync(DocumentReference user, int count, Func<int, string> date, CancellationToken ct)
+    internal async Task SeedAsync(DocumentReference user, int count, Func<int, string> date, CancellationToken ct,
+        Func<int, object>? createRow = null)
     {
         var blocks = Enumerable.Range(0, count).GroupBy(date).SelectMany(day => day.Chunk(Capacity));
         foreach (var batch in blocks.Chunk(250))
@@ -20,7 +21,7 @@ internal sealed class DailyBlocks : FirestorePortfolioRepository.ITransactionBlo
             var pending = user.Database.StartBatch();
             foreach (var block in batch)
             {
-                var rows = block.ToDictionary(n => $"t{n:D6}", n => new
+                var rows = block.ToDictionary(n => $"t{n:D6}", n => createRow?.Invoke(n) ?? new
                 {
                     ownerId = user.Id, date = date(n), type = "Compra",
                     ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10

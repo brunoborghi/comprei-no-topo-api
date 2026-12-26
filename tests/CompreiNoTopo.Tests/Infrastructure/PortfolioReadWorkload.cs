@@ -137,9 +137,11 @@ public sealed partial class PortfolioReadWorkload
             CancellationToken ct) => throw new InvalidOperationException("Movimentos não consultam o mercado.");
     }
 
-    private static async Task MeasurePortfolio(bool combine, bool projected = false, bool paged = false, bool commands = false, bool blocks = false)
+    private static async Task MeasurePortfolio(bool combine, bool projected = false, bool paged = false, bool commands = false,
+        bool blocks = false, Distribution? distribution = null)
     {
-        const string host = "127.0.0.1:18581";
+        var host = distribution == null ? "127.0.0.1:18581" : "127.0.0.1:18588";
+        int initialCount = distribution?.Dates.Length ?? 1725;
         Assert.Equal(host, Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var ct = deadline.Token;
@@ -165,13 +167,20 @@ public sealed partial class PortfolioReadWorkload
             TimeProvider.System);
         var samples = new List<Sample>();
         var sizes = new List<object>();
+        object SampleRow(int n) => new
+        {
+            ownerId = uid, date = distribution!.Dates[n], type = "Compra", ticker = "TEST3",
+            assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10,
+            notes = new string('x', distribution.Padding(n))
+        };
+
         async Task Seed(DocumentReference owner, int from, int to)
         {
             foreach (var chunk in Enumerable.Range(from, to-from).Chunk(400))
             {
                 var batch = db.StartBatch();
                 foreach (int n in chunk)
-                    batch.Create(owner.Collection("transactions").Document($"t{n:D6}"), new
+                    batch.Create(owner.Collection("transactions").Document($"t{n:D6}"), distribution != null ? SampleRow(n) : new
                     {
                         ownerId = owner.Id, date = "2025-01-02", type = "Compra",
                         ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10
@@ -190,13 +199,13 @@ public sealed partial class PortfolioReadWorkload
             if (action == "tax-report")
             {
                 fiscalRows.Add(meter.TransactionRows - logical);
-                Assert.Equal(1725 - (fiscalRows.Count - 1) / 3, fiscalRows[^1]);
+                Assert.Equal(initialCount - (fiscalRows.Count - 1) / 3, fiscalRows[^1]);
             }
             if ((commands || blocks) && action is "reconcile" or "delete")
             {
                 // A fast result cannot compensate for missing the in-transaction audit.
                 verifiedRows.Add(meter.CommittedRows - audited);
-                Assert.Equal(1725 - (verifiedRows.Count - 1) / 2, verifiedRows[^1]);
+                Assert.Equal(initialCount - (verifiedRows.Count - 1) / 2, verifiedRows[^1]);
             }
             samples.Add(new(action,meter.Documents-docs,meter.Missing-missing,meter.Queries-pages,
                 meter.Bytes-bytes,meter.Writes-writes,Stopwatch.GetElapsedTime(start).TotalMilliseconds));
@@ -291,13 +300,15 @@ public sealed partial class PortfolioReadWorkload
             }
         }
 
-        if (layout == null) await Seed(user,0,1725);
+        if (layout == null) await Seed(user,0,initialCount);
+        else if (distribution != null) await layout.SeedAsync(user, initialCount, n => distribution.Dates[n], ct, SampleRow);
         else await layout.SeedAsync(user, 1725, _ => "2025-01-02", ct);
         await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid,ct);
         meter.Collections.Clear();
         meter.IndexBytes = 0;
         meter.WriteBytes = 0;
-        int count = 1725;
+        int count = initialCount;
+        var pageResults = new List<string>();
         for (int i=0;i<49;i++)
         {
             CompreiNoTopo.Domain.Entities.PortfolioSnapshot? opened = null;
@@ -344,9 +355,19 @@ public sealed partial class PortfolioReadWorkload
                 Assert.Equal(count, page.TotalCount);
                 Assert.Equal(count * 10m, page.KnownAmountBrl);
                 Assert.Equal(count * 10m, page.Months.Sum(m => m.AmountBrl));
-                Assert.Equal(24, page.Months.Length);
+                var ids = Enumerable.Range(0, count);
+                if (distribution != null)
+                {
+                    var first = DateOnly.ParseExact(distribution.Dates.Take(count).Min(StringComparer.Ordinal)!,
+                        "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                    Assert.Equal((close.Year - first.Year) * 12 + close.Month - first.Month + 1, page.Months.Length);
+                    ids = ids.OrderByDescending(x => distribution.Dates[x], StringComparer.Ordinal).ThenBy(x => x);
+                    pageResults.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                        JsonSerializer.SerializeToUtf8Bytes(new { page.Rows, page.Months }))));
+                }
+                else Assert.Equal(24, page.Months.Length);
                 Assert.Equal(0m, page.Months.Last().AmountBrl);
-                Assert.Equal(Enumerable.Range(0,50).Select(x => $"t{x:D6}"), page.Rows.Select(r => r.Id));
+                Assert.Equal(ids.Take(50).Select(x => $"t{x:D6}"), page.Rows.Select(r => r.Id));
                 Assert.NotNull(page.NextCursor);
             });
             if (i%12==11)
@@ -366,13 +387,14 @@ public sealed partial class PortfolioReadWorkload
             Assert.Single(positions.Documents);
         });
         Assert.Equal(86,samples.Count);
-        Assert.Equal(1721,count);
+        Assert.Equal(initialCount - 4,count);
         Assert.True(samples.Sum(s=>s.Reads)>0);
         var collections = new Dictionary<string,int>(meter.Collections);
         var indexBytes = meter.IndexBytes;
         var writeBytes = meter.WriteBytes;
         var pageQueries = meter.DateQueries.ToArray();
-        Assert.Equal(paged ? 2 : 0, pageQueries.Length);
+        if (distribution != null && paged) Assert.InRange(pageQueries.Length, 2, 106);
+        else Assert.Equal(paged ? 2 : 0, pageQueries.Length);
         if (paged) Assert.InRange(indexBytes, 1, 8 * 65536);
         if (combine)
         {
@@ -382,7 +404,7 @@ public sealed partial class PortfolioReadWorkload
         }
         var largestBlock = meter.LargestBlock;
         var density = new List<object>();
-        if (layout != null)
+        if (layout != null && distribution == null)
         {
             Assert.InRange(largestBlock, 1, 64 * 1024);
             foreach (int perDay in new[] { 1, 2, 4, 16 })
@@ -400,7 +422,7 @@ public sealed partial class PortfolioReadWorkload
                 density.Add(new { perDay, reads, pages = meter.Queries - queries, bytes = meter.Bytes - bytes });
             }
         }
-        foreach (int size in new[] {0,1,249,250,251,1725,20000})
+        foreach (int size in distribution == null ? new[] {0,1,249,250,251,1725,20000} : Array.Empty<int>())
         {
             var owner = db.Collection("users").Document($"case-{size}");
             if (layout == null) await Seed(owner,0,size);
@@ -421,7 +443,8 @@ public sealed partial class PortfolioReadWorkload
                 Assert.Equal(count, snapshot.RequireComplete(uid).RequireCurrent().Transactions.Count);
                 Assert.Equal(count*10d, snapshot.ConsolidatedSummary!.TotalInvestedBrl);
             }
-            var physical = blocks ? (count + DailyBlocks.Capacity - 1) / DailyBlocks.Capacity : count;
+            var physical = !blocks ? count :
+                distribution?.PhysicalCount(count) ?? (count + DailyBlocks.Capacity - 1) / DailyBlocks.Capacity;
             Assert.Equal(new[] { physical+4, physical+4, 4, 4 }, replicas);
         }
         var grouped = samples.GroupBy(s=>s.Action).Select(g =>
@@ -445,11 +468,18 @@ public sealed partial class PortfolioReadWorkload
             (_, _, _, _, true) => "inclusion",
             _ => null
         };
-        var report = new { ledgerMetrics, verifiedRows, fiscalRows, fiscalResults, density, largestBlock, writeBytes,
+        var profile = distribution == null ? null : new
+        {
+            initialCount, distribution.RowBytes, pageResults,
+            physicalCounts = Enumerable.Range(0, 5).Select(i => distribution.PhysicalCount(initialCount - i)).ToArray()
+        };
+        var report = new { ledgerMetrics, verifiedRows, fiscalRows, fiscalResults, density, largestBlock, writeBytes, profile,
             scenario = variant == null ? "portfolio-v1" : "portfolio-e06-" + variant, close, sizes, pure, replicas,
             documents=samples.Sum(s=>s.Reads), collections, grouped, samples };
         var path = Environment.GetEnvironmentVariable("E01_REPORT")!;
-        if (variant != null) path = Path.Combine(Path.GetDirectoryName(path)!, $"workload-{variant}.json");
+        if (distribution != null)
+            path = Path.Combine(Path.GetDirectoryName(path)!, $"distribution-{variant ?? "reference"}.json");
+        else if (variant != null) path = Path.Combine(Path.GetDirectoryName(path)!, $"workload-{variant}.json");
         await File.WriteAllTextAsync(path,
             JsonSerializer.Serialize(report,new JsonSerializerOptions { WriteIndented=true }),ct);
 
