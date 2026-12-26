@@ -61,7 +61,10 @@ foreach ($name in $groups.Keys) {
         }
         $end = [datetime]::UtcNow.AddSeconds(45)
         while (-not (Test-LocalPort $port)) {
-            if ($process.HasExited -or [datetime]::UtcNow -gt $end) { throw "Falha ao iniciar $name." }
+            if ($process.HasExited -or [datetime]::UtcNow -gt $end) {
+                $reason = Get-Content -LiteralPath "$dir/$name-emulator.err" -Tail 6 -ErrorAction SilentlyContinue
+                throw "Falha ao iniciar $name com o Firestore Emulator 1.23.0. Confira o Java 25. $($reason -join ' ')"
+            }
             Start-Sleep -Milliseconds 250
         }
         if ($name -eq 'Rules') {
