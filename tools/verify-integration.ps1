@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string] $EmulatorJar,
-    [ValidateSet('All','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload','Authority','Distribution')]
+    [ValidateSet('All','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload','Authority','Distribution','IndexAudit')]
     [string] $Suite = 'All',
     [string] $Output = 'artifacts/integration',
     [string] $DistributionFile
@@ -22,10 +22,11 @@ $groups = [ordered]@{
     Authority = @(18589,1)
 }
 # A local, optional replay. The standard CI workload never needs a personal profile.
-if ($Suite -eq 'Distribution') {
+if ($Suite -in 'Distribution','IndexAudit') {
     if (-not $DistributionFile) { throw 'Informe o histograma agregado em -DistributionFile.' }
     $DistributionFile = (Resolve-Path -LiteralPath $DistributionFile).Path
     $groups.Distribution = @(18588,1)
+    $groups.IndexAudit = @(18590,1)
 }
 function Test-LocalPort([int]$Port) {
     $connection = [Net.Sockets.TcpClient]::new()
@@ -53,7 +54,7 @@ foreach ($name in $groups.Keys) {
         LEDGER_PAGES_FIXTURE = "$dir/ledger-pages.json"
         E01_REPORT = "$dir/workload.json"
     }
-    if ($name -eq 'Distribution') { $settings.E06_DISTRIBUTION = $DistributionFile }
+    if ($name -in 'Distribution','IndexAudit') { $settings.E06_DISTRIBUTION = $DistributionFile }
     $old = @{}
     $params = @{
         FilePath = 'java'

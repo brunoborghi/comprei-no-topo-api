@@ -33,6 +33,9 @@ jobs:
       - name: Test Cloud Run configuration and traffic gates
         run: python3 -m unittest discover -s tools/deploy -v
 
+      - name: Test offline Firestore cost checks
+        run: python3 -I -B -m unittest discover -s tools/firestore -p test_measure_indexes.py -v
+
       - name: Check dependencies and reviewed API artifact
         run: node tools/architecture/check.cjs
 

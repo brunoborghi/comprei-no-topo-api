@@ -27,7 +27,7 @@ public sealed partial class PortfolioReadWorkload
         }
     }
 
-    private sealed class Meter : Interceptor
+    private sealed class Meter(IndexAudit? audit = null) : Interceptor
     {
         public int Documents, Missing, Queries, Writes;
         public long Bytes, IndexBytes, WriteBytes;
@@ -77,9 +77,11 @@ public sealed partial class PortfolioReadWorkload
                     });
                 }
             }
+            var trace = audit?.Start(request);
             var call = continuation(request, context);
             return new(new Tap<TResponse>(call.ResponseStream, x =>
             {
+                audit?.Count(trace, x);
                 Observe(x);
                 if (request is RunQueryRequest query && !query.Transaction.IsEmpty &&
                     x is RunQueryResponse { Document: { } row } && row.Name.Split('/')[^2] == "transactions")
@@ -94,6 +96,7 @@ public sealed partial class PortfolioReadWorkload
             {
                 if (commit.Writes.Count > 0 && !commit.Transaction.IsEmpty)
                     CommittedRows += rowsByTransaction.GetValueOrDefault(commit.Transaction);
+                audit?.Commit(commit);
                 Writes += commit.Writes.Count;
                 WriteBytes += commit.Writes.Sum(write => (long)write.CalculateSize());
                 foreach (var write in commit.Writes)
@@ -138,19 +141,24 @@ public sealed partial class PortfolioReadWorkload
     }
 
     private static async Task MeasurePortfolio(bool combine, bool projected = false, bool paged = false, bool commands = false,
-        bool blocks = false, Distribution? distribution = null, bool optimized = false)
+        bool blocks = false, Distribution? distribution = null, bool optimized = false, IndexAudit? audit = null)
     {
-        var host = distribution == null ? "127.0.0.1:18581" : "127.0.0.1:18588";
+        var host = audit != null ? "127.0.0.1:18590" : distribution == null ? "127.0.0.1:18581" : "127.0.0.1:18588";
         int initialCount = distribution?.Dates.Length ?? 1725;
         Assert.Equal(host, Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var ct = deadline.Token;
-        var meter = new Meter();
+        var meter = new Meter(audit);
         using var channel = GrpcChannel.ForAddress("http://" + host);
         var client = new FirestoreClientBuilder { CallInvoker = channel.Intercept(meter) }.Build();
         var db = FirestoreDb.Create("demo-e01-" + Guid.NewGuid().ToString("N")[..10], client);
         var user = db.Collection("users").Document("synthetic");
         var uid = user.Id;
+        if (audit != null)
+        {
+            Assert.StartsWith("demo-e01-", db.ProjectId);
+            audit.Root = $"projects/{db.ProjectId}/databases/(default)/documents";
+        }
         var layout = blocks ? new DailyBlocks(optimized) : null;
         var repo = new FirestorePortfolioRepository(db, ledgerPaging: paged, reuseCommandReads: commands, blocks: layout);
         var fiscalRows = new List<int>();
@@ -192,6 +200,7 @@ public sealed partial class PortfolioReadWorkload
         async Task Measure(string action, Func<Task> execute)
         {
             var (docs, missing, pages, bytes, writes) = (meter.Documents,meter.Missing,meter.Queries,meter.Bytes,meter.Writes);
+            if (audit != null) audit.Current = samples.Count;
             var audited = meter.CommittedRows;
             var logical = meter.TransactionRows;
             var start = Stopwatch.GetTimestamp();
@@ -401,6 +410,11 @@ public sealed partial class PortfolioReadWorkload
             var evidence = samples.Where(s => s.Action == "income-evidence").ToList();
             Assert.Equal(14, evidence.Count);
             Assert.All(evidence, sample => Assert.Equal((0,0,0,0), (sample.Reads, sample.Misses, sample.Pages, sample.Writes)));
+        }
+        if (audit != null)
+        {
+            audit.Actions.AddRange(samples);
+            return;
         }
         var largestBlock = meter.LargestBlock;
         var density = new List<object>();
