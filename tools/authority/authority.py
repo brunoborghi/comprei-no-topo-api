@@ -6,6 +6,8 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
+from itertools import islice
+from decimal import Decimal
 
 
 class Blocked(Exception):
@@ -34,21 +36,26 @@ def freeze(obj):
     return hashlib.sha256(canonical(obj)).hexdigest()
 
 
-def inspect_all(listing, children):
+def inspect_all(listing, children, map_children=map):
     """A missing parent is a traversal node, never an empty financial document."""
     entries = {}
     pending = ["users"]
     while pending:
         collection = pending.pop()
-        for path, fields in listing(collection):
-            if path.rpartition("/")[0] != collection or path in entries:
-                raise Blocked("Listagem inconsistente")
-            if fields is not None:
-                entries[path] = fields
-            for child in children(path):
-                if "/" in child or child in ("", ".", ".."):
-                    raise Blocked("Nome inválido")
-                pending.append(path + "/" + child)
+        rows = iter(listing(collection))
+        while page := list(islice(rows, 200)):
+            paths = []
+            for path, fields in page:
+                if path.rpartition("/")[0] != collection or path in entries or path in paths:
+                    raise Blocked("Listagem inconsistente")
+                paths.append(path)
+                if fields is not None:
+                    entries[path] = fields
+            for path, names in zip(paths, map_children(lambda p: list(children(p)), paths), strict=True):
+                for child in names:
+                    if "/" in child or child in ("", ".", ".."):
+                        raise Blocked("Nome inválido")
+                    pending.append(path + "/" + child)
     return entries
 
 
@@ -68,6 +75,24 @@ def number(v):
         return n if math.isfinite(n) else float("nan")
     except (AttributeError, TypeError, ValueError):
         return float("nan")
+
+
+def movement_keys(collection, item):
+    # A possible match requires a decision. Never merge merely because the economics coincide.
+    ticker = string(item,"ticker").strip().upper()
+    if collection == "assets" and ticker:
+        yield ("position",ticker)
+    if collection == "transactions":
+        external = string(item,"externalId").strip()
+        if external:
+            yield ("external",external)
+        if ticker and string(item,"date") and string(item,"type"):
+            numeric = []
+            for field_name in ("totalBrl","quantity","unitPrice"):
+                amount = item.get(field_name,{})
+                value = amount.get("integerValue",amount.get("doubleValue"))
+                numeric.append(None if value is None else Decimal(str(value)))
+            yield ("trade",ticker,string(item,"date"),string(item,"type").strip().upper(),*numeric)
 
 
 def valid_copy(collection, data):
@@ -110,6 +135,9 @@ def plan(data, verified_ids, batch=100, aligned=()):
         changes = {"api": {}, "named": {}}
         errors = []
         ids, products = {}, {}
+        recorded = {key for path in paths if path in data["api"] and len(path.split("/"))==4
+                    for key in movement_keys(path.split("/")[2],data["api"][path])}
+        position_codes = set()
         references = set()
         counts = Counter()
         changed = False
@@ -186,6 +214,13 @@ def plan(data, verified_ids, batch=100, aligned=()):
                 errors.append((path,"conflict"))
                 continue
             entry = a if a is not None else b
+            if a is None and any(k in recorded for k in movement_keys(name,entry)):
+                errors.append((path,"possible_duplicate"))
+            if name=="assets":
+                code = string(entry,"ticker").strip().upper()
+                if not code or code in position_codes:
+                    errors.append((path,"duplicate_position"))
+                position_codes.add(code)
             if name=="customProducts":
                 code=string(entry,"code").strip().upper()
                 if not code or code in products:

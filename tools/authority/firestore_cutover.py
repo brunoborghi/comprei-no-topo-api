@@ -1,6 +1,7 @@
 """Frozen migration of the two known Firestore databases. No caller-selected production target."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import pathlib
@@ -39,6 +40,8 @@ class Firestore:
     def send(self,url,body=None):
         req = request.Request(url,data=canonical(body) if body is not None else None,
                               headers={"Authorization":"Bearer "+self.token,"Content-Type":"application/json"})
+        if self.production and url.startswith("https://identitytoolkit.googleapis.com/"):
+            req.add_header("x-goog-user-project",PROJECT)
         with self.http.open(req,timeout=40) as response:
             return json.load(response)
 
@@ -106,7 +109,9 @@ class Firestore:
             def children(path):
                 for response in pages(path,False):
                     yield from response.get("collectionIds",[])
-            return inspect_all(listing,children)
+            # Only listCollectionIds runs concurrently. Never parallelize the commits.
+            with ThreadPoolExecutor(max_workers=6) as readers:
+                return inspect_all(listing,children,readers.map)
         return {side:one_side(side) for side in self.roots}
 
     def commit(self,op):

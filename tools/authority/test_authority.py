@@ -43,6 +43,37 @@ class Memory:
 
 
 class TestAuthority(unittest.TestCase):
+    def test_disjoint_ids_do_not_prove_distinct_investments(self):
+        for collection in ("assets","transactions"):
+            with self.subTest(collection=collection):
+                data=sample()
+                props=dict(ticker="ABC", assetClass="Equity", date="2026-12-09", type="Compra",
+                           quantity=2, totalBrl=25.0, unitPrice=12.5)
+                root=USER+"/"+collection+"/"
+                data["api"][root+"a"]=row(**props)
+                data["named"][root+"b"]=row(**dict(props,ticker="abc",totalBrl=25))
+                proposal=plan(data,[UID])
+                self.assertIn((root+"b","possible_duplicate"),proposal["blocked"])
+                with self.assertRaises(Blocked):
+                    execute(Memory(data),proposal)
+                # Similar trades on the same day inside the same ledger are legitimate.
+                data["api"][root+"b"]=data["named"].pop(root+"b")
+                if collection=="transactions":
+                    self.assertFalse(plan(data,[UID])["blocked"])
+
+    def test_identity_lookup_uses_project_quota_only_in_production(self):
+        from unittest.mock import patch
+        from firestore_cutover import Firestore, PROJECT
+        import json
+        import io
+        with patch.dict("os.environ", {"E05_MIGRATION_TOKEN":"test-only"}):
+            db=Firestore(True)
+            with patch.object(db.http,"open",return_value=io.BytesIO(json.dumps({"users":[]}).encode())) as opened:
+                self.assertEqual([],db.verified(sample()))
+                request=opened.call_args.args[0]
+                self.assertEqual(PROJECT, request.get_header("X-goog-user-project"))
+        self.assertEqual([],Firestore().verified(sample()))
+
     def test_resume_after_lost_reply_and_exact_rollback(self):
         original = sample()
         proposal = plan(original, [UID], batch=1)
