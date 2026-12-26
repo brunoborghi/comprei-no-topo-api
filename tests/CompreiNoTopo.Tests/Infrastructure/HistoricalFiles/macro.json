@@ -1,0 +1,70 @@
+{
+  "source": "dump",
+  "updatedAt": "2025-05-02T12:00:00+00:00",
+  "referenceDate": "",
+  "currentRates": {
+    "selicPct": 11.5,
+    "cdiPct": 11.4,
+    "ipca12mPct": 4,
+    "usdBrl": 5.25
+  },
+  "focus": [],
+  "yieldCurves": [
+    {
+      "maturityMonths": 12,
+      "label": "1a",
+      "preRatePct": 12,
+      "ipcaRealRatePct": 5,
+      "impliedInflationPct": 6.67,
+      "provenance": {
+        "source": "dump",
+        "frequency": "daily",
+        "referenceDate": "2025-04-29",
+        "collectedAt": "2025-05-02T12:00:00+00:00",
+        "state": "stale",
+        "publishedAt": null,
+        "revision": null
+      }
+    }
+  ],
+  "history8w": [],
+  "rateSources": {
+    "selicPct": {
+      "source": "dump",
+      "frequency": "daily",
+      "referenceDate": "2025-04-29",
+      "collectedAt": "2025-05-02T12:00:00+00:00",
+      "state": "stale",
+      "publishedAt": null,
+      "revision": null
+    },
+    "cdiPct": {
+      "source": "dump",
+      "frequency": "daily",
+      "referenceDate": "2025-04-29",
+      "collectedAt": "2025-05-02T12:00:00+00:00",
+      "state": "stale",
+      "publishedAt": null,
+      "revision": null
+    },
+    "ipca12mPct": {
+      "source": "dump",
+      "frequency": "monthly",
+      "referenceDate": "2025-04-29",
+      "collectedAt": "2025-05-02T12:00:00+00:00",
+      "state": "stale",
+      "publishedAt": null,
+      "revision": null
+    },
+    "usdBrl": {
+      "source": "dump",
+      "frequency": "daily",
+      "referenceDate": "2025-04-29",
+      "collectedAt": "2025-05-02T12:00:00+00:00",
+      "state": "stale",
+      "publishedAt": null,
+      "revision": null
+    }
+  },
+  "focusYears": []
+}

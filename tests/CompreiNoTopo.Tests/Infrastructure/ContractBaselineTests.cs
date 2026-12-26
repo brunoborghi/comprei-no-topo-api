@@ -48,6 +48,17 @@ public class ContractBaselineTests : IClassFixture<WebApplicationFactory<Program
         foreach (var key in new[] { "GET /api/market/fundamentals/{ticker}", "GET /api/v1/market/fundamentals/{ticker}",
             "GET /api/v1/portfolio/fundamentals", "GET /api/v1/portfolio/benchmarks" })
             Assert.Equal("AllowlistedInvestor",routes[key]);
+        foreach (var suffix in new[] { "dumps/ingest", "snapshots/refresh", "dividends/{ticker}/preview", "dividends/{ticker}/confirm" })
+        {
+            var path = "/api/v1/admin/market/" + suffix;
+            var operation = spec["paths"]![path]!["post"]!;
+            Assert.Equal("AdminInvestor", routes["POST " + path]);
+            Assert.Null(operation["requestBody"]);
+            Assert.Equal("410", Assert.Single(operation["responses"]!.AsObject()).Key);
+            if (suffix.Contains("{ticker}", StringComparison.Ordinal))
+                Assert.Equal("ticker", operation["parameters"]![0]!["name"]!.GetValue<string>());
+        }
+        Assert.Equal("AdminInvestor", routes["POST /api/market/dumps/ingest"]);
         var schemas = spec["components"]!["schemas"]!;
         Assert.NotNull(schemas["RiskMetric"]!["properties"]!["estimate"]);
         Assert.Null(schemas["TickerFundamentalsResponse"]!["discriminator"]);

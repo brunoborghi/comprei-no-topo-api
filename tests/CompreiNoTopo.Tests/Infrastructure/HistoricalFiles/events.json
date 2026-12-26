@@ -1,0 +1,42 @@
+{
+  "DEMO3": [
+    {
+      "id": "ddm-DEMO3-split-2025-03-14-3:1",
+      "ticker": "DEMO3",
+      "kind": "split",
+      "exDate": "2025-03-14",
+      "paymentDate": null,
+      "amountPerShare": null,
+      "numerator": 3,
+      "denominator": 1,
+      "splitRatio": "3:1",
+      "currency": "BRL",
+      "source": "dadosdemercado",
+      "label": "Desdobramento 3:1 (B3)",
+      "publicEventId": null,
+      "installment": "1",
+      "revision": 1,
+      "announcement": null,
+      "recordDate": null
+    },
+    {
+      "id": "ddm-DEMO3-jcp-2025-02-04-0,2500",
+      "ticker": "DEMO3",
+      "kind": "jcp",
+      "exDate": "2025-02-04",
+      "paymentDate": "2025-02-10",
+      "amountPerShare": 0.25,
+      "numerator": null,
+      "denominator": null,
+      "splitRatio": null,
+      "currency": "BRL",
+      "source": "dadosdemercado",
+      "label": "JCP (B3 Oficial)",
+      "publicEventId": null,
+      "installment": "1",
+      "revision": 1,
+      "announcement": null,
+      "recordDate": null
+    }
+  ]
+}
