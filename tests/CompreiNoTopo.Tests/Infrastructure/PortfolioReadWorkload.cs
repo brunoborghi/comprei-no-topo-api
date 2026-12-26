@@ -68,7 +68,13 @@ public sealed class PortfolioReadWorkload
 
     [Trait("Category","Integration"), Trait("Suite","Workload")]
     [IntegrationFact("E01_REPORT", null)]
-    public async Task ReferencePortfolio()
+    public Task ReferencePortfolio() => MeasurePortfolio(combine: false);
+
+    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [IntegrationFact("E01_REPORT", null)]
+    public Task PortfolioWithIncomeEvidence() => MeasurePortfolio(combine: true);
+
+    private static async Task MeasurePortfolio(bool combine)
     {
         const string host = "127.0.0.1:18581";
         Assert.Equal(host, Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
@@ -84,6 +90,9 @@ public sealed class PortfolioReadWorkload
         var get = new GetPortfolioUseCase(repo);
         var close = new DateOnly(2026,12,26);
         var archive = new InstrumentRelease("fixture", close, [], [], [], [], []);
+        var projection = new ProjectIncomeEvidence(() => archive,
+            _ => Task.FromResult<IReadOnlyDictionary<DateOnly, double>>(new Dictionary<DateOnly, double>()),
+            TimeProvider.System);
         var samples = new List<Sample>();
         var sizes = new List<object>();
         async Task Seed(DocumentReference owner, int from, int to)
@@ -159,16 +168,28 @@ public sealed class PortfolioReadWorkload
         int count = 1725;
         for (int i=0;i<49;i++)
         {
+            CompreiNoTopo.Domain.Entities.PortfolioSnapshot? opened = null;
             await Measure("portfolio", async () =>
             {
                 var snapshot = await get.ExecuteAsync(uid,ct);
+                opened = snapshot;
                 Assert.Equal(count,snapshot.Transactions.Count);
                 Assert.Equal(count*10d,snapshot.ConsolidatedSummary!.TotalInvestedBrl);
             });
             if (i%3==0 && i<42) await Measure("income-evidence", async () =>
             {
-                var snapshot = await get.ExecuteAsync(uid,ct);
-                Assert.Empty(archive.Project(snapshot.Transactions,close));
+                if (!combine)
+                {
+                    var snapshot = await get.ExecuteAsync(uid,ct);
+                    Assert.Empty(archive.Project(snapshot.Transactions,close));
+                    return;
+                }
+                var evidence = await projection.OptionalAsync(opened!, ct);
+                Assert.NotNull(evidence);
+                Assert.True(evidence.ManagementOnly);
+                Assert.Equal(opened!.Coverage!.Revision, evidence.Revision);
+                Assert.Empty(evidence.Evidence);
+                Assert.Empty(evidence.Contributions);
             });
             if (i%4==0 && i<=40) await Measure("tax-report", async () =>
             {
@@ -201,6 +222,12 @@ public sealed class PortfolioReadWorkload
         Assert.Equal(1721,count);
         Assert.True(samples.Sum(s=>s.Reads)>0);
         var collections = new Dictionary<string,int>(meter.Collections);
+        if (combine)
+        {
+            var evidence = samples.Where(s => s.Action == "income-evidence").ToList();
+            Assert.Equal(14, evidence.Count);
+            Assert.All(evidence, sample => Assert.Equal((0,0,0,0), (sample.Reads, sample.Misses, sample.Pages, sample.Writes)));
+        }
         foreach (int size in new[] {0,1,249,250,251,1725,20000})
         {
             var owner = db.Collection("users").Document($"case-{size}");
@@ -214,9 +241,11 @@ public sealed class PortfolioReadWorkload
             return new { action=g.Key, calls=g.Count(), reads=g.Sum(x=>x.Reads), misses=g.Sum(x=>x.Misses),
                 pages=g.Sum(x=>x.Pages), bytes=g.Sum(x=>x.Bytes), writes=g.Sum(x=>x.Writes), p50=P(.50), p95=P(.95) };
         });
-        var report = new { scenario="portfolio-v1", close, sizes, documents=samples.Sum(s=>s.Reads),
+        var report = new { scenario=combine ? "portfolio-e06-inclusion" : "portfolio-v1", close, sizes, documents=samples.Sum(s=>s.Reads),
             collections, grouped, samples };
-        await File.WriteAllTextAsync(Environment.GetEnvironmentVariable("E01_REPORT")!,
+        var path = Environment.GetEnvironmentVariable("E01_REPORT")!;
+        if (combine) path = Path.Combine(Path.GetDirectoryName(path)!, "workload-inclusion.json");
+        await File.WriteAllTextAsync(path,
             JsonSerializer.Serialize(report,new JsonSerializerOptions { WriteIndented=true }),ct);
 
         static void AssertDiagnostic(string message) => Assert.DoesNotContain("isolated",message);

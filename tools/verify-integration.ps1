@@ -17,7 +17,7 @@ $groups = [ordered]@{
     Operations = @(18587,10)
     Fiscal = @(18581,1)
     Fundamentals = @(18631,9)
-    Workload = @(18581,1)
+    Workload = @(18581,2)
     Authority = @(18589,1)
 }
 function Test-LocalPort([int]$Port) {
@@ -91,6 +91,10 @@ foreach ($name in $groups.Keys) {
         $counts = $result.TestRun.ResultSummary.Counters
         if ([int]$counts.passed -lt $minimum -or $counts.passed -ne $counts.total) {
             throw "Integrações obrigatórias ausentes, ignoradas ou com falha em $name."
+        }
+        if ($name -eq 'Workload') {
+            node "$PSScriptRoot/compare-portfolio-reads.cjs" "$dir/workload.json" "$dir/workload-inclusion.json"
+            if ($LASTEXITCODE -ne 0) { throw 'Carga de carteira divergente.' }
         }
     } finally {
         if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }

@@ -42,52 +42,43 @@ public static partial class PortfolioEndpoints
             return Results.Ok(await official.Portfolio(snapshot,ct));
         })).ProducesPortfolioFundamentals();
 
-        group.MapGet("/income-evidence", async (HttpContext context, GetPortfolioUseCase useCase, CompreiNoTopo.Application.Abstractions.ITreasuryPriceProvider market, CancellationToken ct) =>
+        group.MapGet("/income-evidence", async (HttpContext context, GetPortfolioUseCase useCase,
+            ProjectIncomeEvidence evidence, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
-                if (InstrumentRelease.Active is not { } archive)
+                if (evidence.Archive is not { } archive)
                     return Results.NotFound(new { code = "instrument_release_unavailable" });
                 var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct);
-                var tickers = snapshot.Transactions.Select(t => t.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var evidence = archive.Project(snapshot.Transactions, DateOnly.FromDateTime(DateTime.UtcNow));
-                var rates = await market.GetDailyPtaxSalesAsync(ct);
-                var instruments = archive.Observations.Where(o => tickers.Contains(o.Symbol)).ToArray();
-                var isins = instruments.SelectMany(o => o.Identities).Select(i => i[1]).ToHashSet();
-                return Results.Ok(new IncomeEvidenceResponse(
-                    InstrumentRelease.Version, archive.Parent, archive.Through, instruments,
-                    archive.Transitions.Where(t => tickers.Contains(t.Last[1]) || tickers.Contains(t.First[1])),
-                    archive.Blocked.Where(k => isins.Contains(k.Split('/')[0])), evidence,
-                    snapshot.Coverage?.Revision, TwrPrivateRelease.History(GetUid(context.User), snapshot, evidence),
-                    TwrPrivateRelease.StockPayments(GetUid(context.User), snapshot.Transactions)
-                        .GroupBy(e => new { e.Ticker, e.Date })
-                        .Select(g => new StockPaymentResponse(g.Key.Ticker, g.Key.Date, g.Sum(e => e.NetTotalBrl))).ToArray(),
-                    IncomeContribution.Calculate(evidence, snapshot.ConsolidatedSummary?.Returns, rates),
-                    evidence.Select(LiquidationBreakdown.From).OfType<LiquidationBreakdown>(),
-                    ReturnPriceRelease.Version, MonthlyRelease.Version, EquityRelease.Version,
-                    EquityRelease.Active.Value?.Estimate(evidence, snapshot.ConsolidatedSummary?.Returns, rates)));
+                return Results.Ok(await evidence.ExecuteAsync(archive, snapshot, ct));
             })).Produces<IncomeEvidenceResponse>().Produces(StatusCodes.Status404NotFound);
 
         group.MapGet("/benchmarks", async (BenchmarkHistory history, CancellationToken ct) =>
             Results.Ok(new BenchmarkResponse(await history.AllAsync(ct)))).Produces<BenchmarkResponse>();
 
-        group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, BenchmarkHistory history, CancellationToken ct) =>
+        group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, BenchmarkHistory history,
+            ProjectIncomeEvidence evidence, bool? includeIncomeEvidence, string? returnsRevision, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
                 var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct, includeAlerts: true);
-                var revision = context.Request.Query["returnsRevision"].FirstOrDefault();
+                if (returnsRevision != null && snapshot.ConsolidatedSummary?.Returns?.Revision != returnsRevision)
+                {
+                    if (snapshot.ConsolidatedSummary?.PriorReturns is not { } prior || prior.Revision != returnsRevision)
+                        return Results.Conflict(new { code = "returns_revision_unavailable" });
+                    snapshot = snapshot with
+                    {
+                        ConsolidatedSummary = ObservedReturns.Project(
+                            snapshot.ConsolidatedSummary with { PriorReturns = snapshot.ConsolidatedSummary.Returns }, prior)
+                    };
+                }
                 var inputs = snapshot.ConsolidatedSummary?.Returns == null || Environment.GetEnvironmentVariable("CNT_DISABLE_RISK") == "1"
                     ? RiskInputs.Value : await history.ForRiskAsync(RiskInputs.Value, ct);
-                if (revision == null || snapshot.ConsolidatedSummary?.Returns?.Revision == revision) return Results.Ok(ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot, inputs))));
-                if (snapshot.ConsolidatedSummary?.PriorReturns is not { } prior || prior.Revision != revision)
-                    return Results.Conflict(new { code = "returns_revision_unavailable" });
-                return Results.Ok(ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot with
-                {
-                    ConsolidatedSummary = CompreiNoTopo.Domain.Services.ObservedReturns.Project(
-                    snapshot.ConsolidatedSummary with { PriorReturns = snapshot.ConsolidatedSummary.Returns }, prior)
-                }, inputs))));
-            })).Produces<CompreiNoTopo.Domain.Entities.PortfolioSnapshot>().Produces(StatusCodes.Status409Conflict);
+                var book = ManagementComparison.Attach(FireReference.Attach(PortfolioRisk.Attach(snapshot, inputs)));
+                if (includeIncomeEvidence != true) return Results.Ok(book);
+                var projection = await evidence.OptionalAsync(book, ct);
+                return Results.Ok(PortfolioReadResponse.From(book, projection));
+            })).Produces<PortfolioReadResponse>().Produces(StatusCodes.Status409Conflict);
 
         group.MapGet("/ledger", async (HttpContext context, QueryLedgerHandler handler, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>

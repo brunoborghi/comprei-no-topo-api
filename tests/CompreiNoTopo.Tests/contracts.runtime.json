@@ -886,6 +886,22 @@
         "tags": [
           "Carteira"
         ],
+        "parameters": [
+          {
+            "name": "includeIncomeEvidence",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "returnsRevision",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -5501,6 +5517,22 @@
             {
               "$ref": "#/components/schemas/RiskReport"
             }
+          ]
+        },
+        "incomeEvidence": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/IncomeEvidenceResponse"
+            }
+          ]
+        },
+        "incomeEvidenceUnavailable": {
+          "type": [
+            "null",
+            "boolean"
           ]
         }
       }

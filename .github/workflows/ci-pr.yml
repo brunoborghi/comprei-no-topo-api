@@ -93,3 +93,4 @@ jobs:
             artifacts/**/*.trx
             artifacts/integration/rules.tap
             artifacts/integration/workload.json
+            artifacts/integration/workload-inclusion.json

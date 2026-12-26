@@ -106,6 +106,10 @@ public static class ServiceCollectionExtensions
         if (config.GetValue<bool>("Portfolio:NamedAlerts"))
             services.AddSingleton<IPortfolioAlerts>(_ => new NamedPortfolioAlerts());
         services.AddScoped<GetPortfolioUseCase>();
+        services.AddScoped(sp => new ProjectIncomeEvidence(
+            () => InstrumentRelease.Active,
+            ct => sp.GetRequiredService<ITreasuryPriceProvider>().GetDailyPtaxSalesAsync(ct),
+            TimeProvider.System));
         services.AddScoped<ILedgerReader, LedgerReader>();
         services.AddScoped<IMarketEvidenceReader, MarketEvidenceReader>();
         services.AddScoped<QueryLedgerHandler>();
@@ -291,6 +295,9 @@ public static class ServiceCollectionExtensions
     {
         services.AddOpenApi("v1", options =>
         {
+            var defaultId = options.CreateSchemaReferenceId;
+            options.CreateSchemaReferenceId = type => type.Type == typeof(Contracts.PortfolioReadResponse)
+                ? "PortfolioSnapshot" : defaultId(type);
             options.AddSchemaTransformer((schema, context, _) =>
             {
                 // These subtypes are identified by shape. JSON v1 never writes a $type tag.

@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using System.Text.Json;
 using CompreiNoTopo.Api.Contracts;
 using CompreiNoTopo.Domain.Services;
