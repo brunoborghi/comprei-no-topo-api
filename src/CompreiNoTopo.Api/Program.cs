@@ -1,6 +1,6 @@
 using CompreiNoTopo.Api.Endpoints;
 using CompreiNoTopo.Api.Extensions;
-using Microsoft.AspNetCore.HttpOverrides;
+using CompreiNoTopo.Infrastructure.Auth;
 using Scalar.AspNetCore;
 
 // Fail before opening the Cloud Run port if the runtime lacks tzdata or ICU.
@@ -14,36 +14,37 @@ builder.Services.AddHostedService<WealthHistoryBackfill>();
 
 var app = builder.Build();
 
-var forwardedOptions = new ForwardedHeadersOptions
-{
-    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost
-};
-forwardedOptions.KnownIPNetworks.Clear();
-forwardedOptions.KnownProxies.Clear();
+var auth = app.Services.GetRequiredService<OAuthPkceService>();
+if (!app.Environment.IsDevelopment() && (!auth.Enabled || !auth.HasInvestors ||
+    string.IsNullOrWhiteSpace(auth.FirebaseProjectId) || !Uri.TryCreate(auth.PublicOrigin, UriKind.Absolute, out var origin) ||
+    origin.Scheme != "https" || origin.UserInfo.Length != 0 || origin.GetLeftPart(UriPartial.Authority) != auth.PublicOrigin))
+    throw new InvalidOperationException("Configure identidade, lista de acesso, chave OAuth e PUBLIC_API_ORIGIN HTTPS.");
 
-app.UseForwardedHeaders(forwardedOptions);
 app.UseCors("StrictInvestorCors");
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 // OpenAPI 3.1 JSON + Scalar Interactive Sandbox (/scalar)
-app.MapOpenApi("/openapi/{documentName}.json");
-app.MapScalarApiReference("/scalar", options =>
+app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
+if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Security:ScalarEnabled"))
 {
-    options
-        .WithTitle("Comprei no Topo — .NET 10 API Sandbox")
-        .WithTheme(ScalarTheme.Kepler)
-        .WithDarkMode(true)
-        .WithOpenApiRoutePattern("/openapi/{documentName}.json")
-        .AddPreferredSecuritySchemes("oauth2Pkce")
-        .AddAuthorizationCodeFlow("oauth2Pkce", flow =>
-        {
-            flow.ClientId = "scalar-sandbox";
-            flow.Pkce = Pkce.Sha256;
-            flow.SelectedScopes = ["market:read", "portfolio:read", "ai:analyze"];
-        });
-});
+    app.MapScalarApiReference("/scalar", options =>
+    {
+        options
+            .WithTitle("Comprei no Topo — .NET 10 API Sandbox")
+            .WithTheme(ScalarTheme.Kepler)
+            .WithDarkMode(true)
+            .WithOpenApiRoutePattern("/openapi/{documentName}.json")
+            .AddPreferredSecuritySchemes("oauth2Pkce")
+            .AddAuthorizationCodeFlow("oauth2Pkce", flow =>
+            {
+                flow.ClientId = "scalar-sandbox";
+                flow.Pkce = Pkce.Sha256;
+                flow.SelectedScopes = ["market:read", "portfolio:read", "ai:analyze"];
+            });
+    }).AllowAnonymous();
+}
 
 // Modularized Minimal API Endpoints (/api/v1/* + legacy /api/* aliases)
 app.MapSystemAndAuthEndpoints();

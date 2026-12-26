@@ -1,3 +1,4 @@
+using CompreiNoTopo.Api.Contracts;
 using System.Security.Claims;
 using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Domain.Services;
@@ -43,7 +44,7 @@ public static class PortfolioEndpoints
             context.Response.Headers.CacheControl = "private, no-store";
             var snapshot = await useCase.ExecuteAsync(GetUid(context.User),ct);
             return Results.Ok(await official.Portfolio(snapshot,ct));
-        }));
+        })).ProducesPortfolioFundamentals();
 
         group.MapGet("/income-evidence", async (HttpContext context, GetPortfolioUseCase useCase, CompreiNoTopo.Application.Abstractions.ITreasuryPriceProvider market, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
@@ -57,31 +58,22 @@ public static class PortfolioEndpoints
                 var rates = await market.GetDailyPtaxSalesAsync(ct);
                 var instruments = archive.Observations.Where(o => tickers.Contains(o.Symbol)).ToArray();
                 var isins = instruments.SelectMany(o => o.Identities).Select(i => i[1]).ToHashSet();
-                return Results.Ok(new
-                {
-                    version = InstrumentRelease.Version,
-                    archive.Parent,
-                    archive.Through,
-                    instruments,
-                    transitions = archive.Transitions.Where(t => tickers.Contains(t.Last[1]) || tickers.Contains(t.First[1])),
-                    review = archive.Blocked.Where(k => isins.Contains(k.Split('/')[0])),
-                    evidence,
-                    revision = snapshot.Coverage?.Revision,
-                    paymentHistory = TwrPrivateRelease.History(GetUid(context.User), snapshot, evidence),
-                    stockPayments = TwrPrivateRelease.StockPayments(GetUid(context.User), snapshot.Transactions)
+                return Results.Ok(new IncomeEvidenceResponse(
+                    InstrumentRelease.Version, archive.Parent, archive.Through, instruments,
+                    archive.Transitions.Where(t => tickers.Contains(t.Last[1]) || tickers.Contains(t.First[1])),
+                    archive.Blocked.Where(k => isins.Contains(k.Split('/')[0])), evidence,
+                    snapshot.Coverage?.Revision, TwrPrivateRelease.History(GetUid(context.User), snapshot, evidence),
+                    TwrPrivateRelease.StockPayments(GetUid(context.User), snapshot.Transactions)
                         .GroupBy(e => new { e.Ticker, e.Date })
-                        .Select(g => new { g.Key.Ticker, g.Key.Date, netBrl = g.Sum(e => e.NetTotalBrl) }).ToArray(),
-                    contributions = IncomeContribution.Calculate(evidence, snapshot.ConsolidatedSummary?.Returns, rates),
-                    liquidations = evidence.Select(LiquidationBreakdown.From).OfType<LiquidationBreakdown>(),
-                    configuredPriceVersion = ReturnPriceRelease.Version,
-                    configuredMonthVersion = MonthlyRelease.Version,
-                    equityVersion = EquityRelease.Version,
-                    estimatedGrossMonths = EquityRelease.Active.Value?.Estimate(evidence, snapshot.ConsolidatedSummary?.Returns, rates),
-                    managementOnly = true
-                });
-            }));
+                        .Select(g => new StockPaymentResponse(g.Key.Ticker, g.Key.Date, g.Sum(e => e.NetTotalBrl))).ToArray(),
+                    IncomeContribution.Calculate(evidence, snapshot.ConsolidatedSummary?.Returns, rates),
+                    evidence.Select(LiquidationBreakdown.From).OfType<LiquidationBreakdown>(),
+                    ReturnPriceRelease.Version, MonthlyRelease.Version, EquityRelease.Version,
+                    EquityRelease.Active.Value?.Estimate(evidence, snapshot.ConsolidatedSummary?.Returns, rates)));
+            })).Produces<IncomeEvidenceResponse>().Produces(StatusCodes.Status404NotFound);
+
         group.MapGet("/benchmarks", async (BenchmarkHistory history, CancellationToken ct) =>
-            Results.Ok(new { indices = await history.AllAsync(ct) }));
+            Results.Ok(new BenchmarkResponse(await history.AllAsync(ct)))).Produces<BenchmarkResponse>();
 
         group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, BenchmarkHistory history, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
@@ -99,7 +91,7 @@ public static class PortfolioEndpoints
                     ConsolidatedSummary = CompreiNoTopo.Domain.Services.ObservedReturns.Project(
                     snapshot.ConsolidatedSummary with { PriorReturns = snapshot.ConsolidatedSummary.Returns }, prior)
                 }, inputs))));
-            }));
+            })).Produces<CompreiNoTopo.Domain.Entities.PortfolioSnapshot>().Produces(StatusCodes.Status409Conflict);
 
         group.MapGet("/ledger", async (HttpContext context, IPortfolioRepository repository,
             ISharedMarketRepository market, ITreasuryPriceProvider treasury, CancellationToken ct) =>
@@ -357,7 +349,7 @@ public static class PortfolioEndpoints
         : Results.Ok(new { receipt });
 
     private static string GetUid(ClaimsPrincipal user) =>
-        user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub") ?? string.Empty;
+        Security.AccessMatrix.Subject(user) ?? throw new InvalidOperationException("Titular ausente.");
 
     private static async Task<IResult> ExecuteSafeAsync(Func<Task<IResult>> action)
     {

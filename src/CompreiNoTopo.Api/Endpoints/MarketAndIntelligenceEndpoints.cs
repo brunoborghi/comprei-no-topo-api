@@ -1,3 +1,4 @@
+using CompreiNoTopo.Api.Contracts;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application;
 using CompreiNoTopo.Api.Extensions;
@@ -134,20 +135,14 @@ public static class MarketAndIntelligenceEndpoints
             if (category != null)
             {
                 var report = await official.Read(symbol,category,ct);
-                return report == null ? Results.NotFound() : Results.Ok(new { ticker=symbol,report.Source,
-                    report.AssetClass,report.Name,report.CollectedAt,stale=report.CollectedAt.AddDays(1)<=DateTimeOffset.UtcNow,
-                    official=report, fundamentals=report.Metrics.ToDictionary(x=>x.Key,x=>x.Value.Value) });
+                return report == null ? Results.NotFound() : Results.Ok(new OfficialFundamentalsResponse(symbol, report, DateTimeOffset.UtcNow));
             }
             if (!Regex.IsMatch(symbol, @"^[A-Z0-9]{4}[0-9]{1,2}$")) return Results.BadRequest();
             var result = await store.Find(symbol, null, ct);
             return result is { } item
-                ? Results.Ok(new { ticker = symbol, source = item.Official?.Source ?? string.Join("+", item.Sources.Select(x => x.Source)), item.AssetClass,
-                    item.Official,
-                    item.Name, item.LegalName, item.Cnpj, item.IdentityStatus, item.Checks,
-                    item.Sources, item.Unavailable, item.CollectedAt,
-                    stale = item.CollectedAt.AddDays(1) <= DateTimeOffset.UtcNow, fundamentals = item.Data })
+                ? Results.Ok(new ConsolidatedFundamentalsResponse(symbol, item, DateTimeOffset.UtcNow))
                 : Results.NotFound();
-        });
+        }).Produces<TickerFundamentalsResponse>().Produces(StatusCodes.Status400BadRequest).Produces(StatusCodes.Status404NotFound);
 
         group.MapGet("/profile/{ticker}", async (string ticker, MarketProxyService marketService, MarketEnrichment store,
             OfficialMarketCollector official, CancellationToken ct) =>

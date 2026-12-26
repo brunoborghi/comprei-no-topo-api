@@ -9,11 +9,12 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 public class PortfolioBackupTests
 {
     // Run only against a clean loopback emulator. No application credentials are used.
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Optional")]
+    [IntegrationFact("STOP_24", null)]
     public async Task DisposableRecoveryHost()
     {
-        if (Environment.GetEnvironmentVariable("PHYSICAL_24") != "1" ||
-            !int.TryParse(Environment.GetEnvironmentVariable("STOP_24"), out var stop)) return;
+        Assert.Equal("1", Environment.GetEnvironmentVariable("PHYSICAL_24"));
+        var stop = int.Parse(Environment.GetEnvironmentVariable("STOP_24")!);
         Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var size = int.Parse(Environment.GetEnvironmentVariable("SIZE_24")!);
         var db = new FirestoreDbBuilder { ProjectId = "demo-physical-" + size, DatabaseId = "acceptance-p0",
@@ -46,14 +47,14 @@ public class PortfolioBackupTests
         Assert.NotEqual(0, process.ExitCode);
     }
 
-    [Theory]
+    [Trait("Category", "Integration"), Trait("Suite", "Recovery")]
+    [IntegrationTheory("TEST_BACKUP")]
     [InlineData(401)]
     [InlineData(850)]
     [InlineData(5001)]
     [InlineData(20000)]
     public async Task BackupAndRecovery(int size)
     {
-        if (Environment.GetEnvironmentVariable("TEST_BACKUP") != "1") return;
         Assert.Contains(Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"), new[] { "127.0.0.1:18585", "127.0.0.1:18586" });
         var physical = Environment.GetEnvironmentVariable("PHYSICAL_24") == "1";
         var db = new FirestoreDbBuilder { ProjectId = (physical ? "demo-physical-" : "demo-reset-") + size, DatabaseId = "acceptance-p0",

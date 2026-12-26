@@ -15,6 +15,9 @@ on:
         required: false
         default: ''
 
+permissions:
+  id-token: write
+
 jobs:
   sync-official:
     runs-on: ubuntu-latest
@@ -22,15 +25,15 @@ jobs:
       - name: Trigger BFF official market data sync
         env:
           API_BASE_URL: ${{ secrets.API_BASE_URL }}
-          MARKET_SYNC_SECRET: ${{ secrets.MARKET_SYNC_SECRET }}
           INPUT_TICKERS: ${{ github.event.inputs.tickers }}
           INPUT_YEARS: ${{ github.event.inputs.years }}
         run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          token=$(curl -fsS --max-time 20 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=urn%3Acomprei-no-topo%3Amarket-sync" | jq -er '.value')
+          echo "::add-mask::$token"
           API_URL="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
-          if [ -z "$MARKET_SYNC_SECRET" ]; then
-            echo "Secret MARKET_SYNC_SECRET não configurado; pulando sync."
-            exit 0
-          fi
 
           TICKERS="${INPUT_TICKERS:-HGRU11,PMLL11,VISC11,BTLG11,VGIP11,MCCI11,XPLG11,GARE11,PETR4,B3SA3,VALE3,ITSA4,BBSE3,UNIP6,VAMO3,BBAS3,KLBN4,AURE3,KLBN11,ROXO34}"
           TICKERS_JSON=$(printf '%s' "$TICKERS" | awk -F',' '{printf "["; for(i=1;i<=NF;i++){if(i>1)printf ","; printf "\"%s\"", $i} printf "]"}')
@@ -47,5 +50,5 @@ jobs:
           curl -fsS --max-time 420 \
             -X POST "${API_URL}/api/v1/admin/market/sync-official" \
             -H "Content-Type: application/json" \
-            -H "X-Sync-Secret: ${MARKET_SYNC_SECRET}" \
+            -H "Authorization: Bearer $token" \
             -d "$PAYLOAD" | jq -e 'if .synced == true then . else error("Partições pendentes: " + (.pending | tostring)) end'

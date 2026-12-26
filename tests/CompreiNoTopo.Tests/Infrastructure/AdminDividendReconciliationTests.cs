@@ -369,10 +369,10 @@ public sealed class AdminDividendReconciliationTests
         Assert.Equal(1, repo.ReplaceCount);
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_DIVIDENDS")]
     public async Task LocalDividendWindow()
     {
-        if (Environment.GetEnvironmentVariable("TEST_DIVIDENDS") != "1") return;
         Assert.Equal("127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new Google.Cloud.Firestore.FirestoreDbBuilder {
             ProjectId = "demo-div-" + Guid.NewGuid().ToString("N")[..10],
@@ -505,6 +505,7 @@ public sealed class AdminDividendHttpTests
             builder.UseSetting("Security:AdminEmails", "admin@test.com");
             builder.ConfigureTestServices(services =>
             {
+                services.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>();
                 if (repo is not null)
                 {
                     services.RemoveAll<ISharedMarketRepository>();
@@ -520,13 +521,17 @@ public sealed class AdminDividendHttpTests
         });
     }
 
-    internal static string MintToken(string email, bool admin)
+    internal static string MintToken(string email, bool admin, string? scopes = null, int minutes = 60)
     {
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, email),
             new(JwtRegisteredClaimNames.Email, email),
             new("email_verified", "true"),
+            new("scope", scopes ?? (admin ? "admin:write portfolio:read" : "portfolio:read portfolio:write ai:analyze market:read")),
+            new("client_id","comprei-no-topo-flutter"),
+            new("token_use","access"),
+            new("auth_time",DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds().ToString()),
             new("role", "investor")
         };
         if (admin) claims.Add(new Claim("role", "admin"));
@@ -536,8 +541,8 @@ public sealed class AdminDividendHttpTests
             issuer: "comprei-no-topo-oauth",
             audience: "comprei-no-topo-api",
             claims: claims,
-            notBefore: DateTime.UtcNow.AddMinutes(-1),
-            expires: DateTime.UtcNow.AddHours(1),
+            notBefore: DateTime.UtcNow.AddMinutes(-5),
+            expires: DateTime.UtcNow.AddMinutes(minutes),
             signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
         return new JwtSecurityTokenHandler().WriteToken(token);
     }

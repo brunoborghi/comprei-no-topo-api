@@ -8,12 +8,12 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 public sealed class PortfolioMaintenanceTests
 {
-    [Theory]
+    [Trait("Category", "Integration"), Trait("Suite", "Recovery")]
+    [IntegrationTheory("RECOVERY_24")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task RestoreAndPurgeShareAdmission(bool legacy)
     {
-        if (Environment.GetEnvironmentVariable("RECOVERY_24") != "1") return;
         Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder { ProjectId = "demo-expiry-" + Guid.NewGuid().ToString("N")[..10],
             DatabaseId = "acceptance-p0", EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
@@ -79,10 +79,10 @@ public sealed class PortfolioMaintenanceTests
         Assert.False(revision.ContainsField("restoreId"));
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Recovery")]
+    [IntegrationFact("RECOVERY_24")]
     public async Task RecoveryContentionAndExpiry()
     {
-        if (Environment.GetEnvironmentVariable("RECOVERY_24") != "1") return;
         Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder { ProjectId = "demo-race-" + Guid.NewGuid().ToString("N")[..10],
             DatabaseId = "acceptance-p0", EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
@@ -150,13 +150,24 @@ public sealed class PortfolioMaintenanceTests
         }
         await worker.RunMaintenanceAsync(false, false, Console.WriteLine, default);
         Assert.Equal(450, (await ledger.GetSnapshotAsync()).Count);
+        bool retryAfterContention = false;
         async Task Replay()
         {
             try { await worker2.ResumeResetAsync(uid, id, basis.Coverage.Revision, default); }
+            catch (Grpc.Core.RpcException error) when (error.StatusCode == Grpc.Core.StatusCode.Aborted)
+            {
+                // The emulator can abort a transaction when all three contenders hold read locks.
+                retryAfterContention = true;
+            }
             catch (PortfolioConflictException) { /* A competing commit can invalidate an earlier read. */ }
         }
         await Task.WhenAll(worker.RunMaintenanceAsync(true, true, Console.WriteLine, default),
             worker2.RunMaintenanceAsync(true, true, Console.WriteLine, default), Replay());
+        if (retryAfterContention)
+        {
+            // Redeliver after all contenders settle. Only a verified single revision may pass.
+            await worker.RunMaintenanceAsync(true, true, Console.WriteLine, default);
+        }
         var cleared = await client.ResetStatusAsync(uid, id, default);
         Assert.Equal("cleared", cleared!.Status);
         Assert.True(cleared.ExpiresAt > now.AddDays(6));

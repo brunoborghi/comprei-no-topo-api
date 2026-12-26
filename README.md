@@ -1,8 +1,10 @@
 # Comprei no Topo — Backend `.NET 10` + Scalar Sandbox
 
-Implementação completa em **.NET 10 (ASP.NET Core Minimal APIs)** com **100% de paridade de endpoints (1:1)** com o contrato `openspec/contracts/openapi.yaml`, pronta para execução local e deploy automatizado no **Google Cloud Run** (projeto GCP `comprei-no-topo-api`, região `us-west2`).
+[Diretrizes de arquitetura](AGENTS.md) · [Identidade, segurança e ativação](docs/E02.md)
 
-## Endpoints Portados (100% de Paridade)
+API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de contrato](docs/E01.md) registra métodos e aliases em uso. O destino de implantação é o Google Cloud Run no projeto `comprei-no-topo-api`, região `us-west2`. A ativação da [E02](docs/E02.md) depende das verificações de IAM e dos testes da revisão publicada.
+
+## Principais endpoints
 
 ### Autenticação & Sistema
 - `GET /.well-known/oauth-authorization-server` — Descoberta OAuth 2.0 (RFC 8414)
@@ -11,7 +13,7 @@ Implementação completa em **.NET 10 (ASP.NET Core Minimal APIs)** com **100% d
 - `POST /api/oauth/authorize/issue` — Emissão de código de autorização (requer Firebase JWT allowlisted)
 - `POST /api/oauth/token` — Troca PKCE (`S256`) por Access Token JWT (`HS256`)
 - `GET /api/auth/me` — Identidade, provedor e escopos do investidor autenticado
-- `GET /openapi/v1.json` e `GET /scalar` — Documentação OpenAPI 3.1 + Sandbox interativo Scalar
+- `GET /openapi/v1.json` e `GET /scalar` — Documentação OpenAPI 3.1 + Sandbox interativo Scalar em desenvolvimento ou com ativação explícita
 
 ### Mercado & Dados de Mercado (Protegidos por `AllowlistedInvestor`)
 - `GET /api/market/quotes` — Cotações ao vivo (Brapi + Yahoo Finance + fallback de mercado)
@@ -59,67 +61,9 @@ Abra o **Scalar Sandbox** em:
 
 O workflow `.github/workflows/deploy-cloudrun.yml` valida o build `.NET 10` e realiza o deploy automático no projeto GCP `comprei-no-topo-api` (`us-west2`) a cada `push` na branch `main` (ou disparo manual via `workflow_dispatch`), usando **Workload Identity Federation (WIF)** sem chaves JSON estáticas.
 
-### 1. Bootstrap no Google Cloud (`gcloud`)
+### 1. Identidades
 
-Execute uma única vez autenticado no projeto `comprei-no-topo-api`:
-
-```bash
-export PROJECT_ID="comprei-no-topo-api"
-export REGION="us-west2"
-export GITHUB_REPO="brunoborghi/comprei-no-topo-api"
-export SA_NAME="github-cloudrun-deployer"
-export SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
-
-gcloud config set project "${PROJECT_ID}"
-
-# Habilitar APIs necessárias
-gcloud services enable \
-  run.googleapis.com \
-  cloudbuild.googleapis.com \
-  artifactregistry.googleapis.com \
-  secretmanager.googleapis.com \
-  iamcredentials.googleapis.com
-
-# Criar Service Account de deploy
-gcloud iam service-accounts create "${SA_NAME}" \
-  --display-name="GitHub Actions Cloud Run Deployer"
-
-# Papéis IAM mínimos para gcloud run deploy --source .
-for ROLE in \
-  roles/run.admin \
-  roles/iam.serviceAccountUser \
-  roles/cloudbuild.builds.editor \
-  roles/artifactregistry.writer \
-  roles/storage.admin \
-  roles/secretmanager.secretAccessor; do
-  gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
-    --member="serviceAccount:${SA_EMAIL}" \
-    --role="${ROLE}"
-done
-
-# Criar Workload Identity Pool + Provider OIDC para GitHub Actions
-gcloud iam workload-identity-pools create "github-pool" \
-  --location="global" \
-  --display-name="GitHub Actions Pool"
-
-gcloud iam workload-identity-pools providers create-oidc "github-provider" \
-  --location="global" \
-  --workload-identity-pool="github-pool" \
-  --display-name="GitHub Actions Provider" \
-  --issuer-uri="https://token.actions.githubusercontent.com" \
-  --attribute-mapping="google.subject=assertion.sub,attribute.actor=assertion.actor,attribute.repository=assertion.repository,attribute.repository_owner=assertion.repository_owner" \
-  --attribute-condition="assertion.repository == '${GITHUB_REPO}'"
-
-# Obter o PROJECT_NUMBER e vincular o repositório à Service Account
-export PROJECT_NUMBER=$(gcloud projects describe "${PROJECT_ID}" --format="value(projectNumber)")
-
-gcloud iam service-accounts add-iam-policy-binding "${SA_EMAIL}" \
-  --role="roles/iam.workloadIdentityUser" \
-  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-pool/attribute.repository/${GITHUB_REPO}"
-
-# Valor para cadastrar no Secret GCP_WIF_PROVIDER do GitHub:
-echo "projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-pool/providers/github-provider"
-```
+Siga o [roteiro da E02](docs/E02.md) antes de liberar o deploy. Use o provedor WIF do GitHub para implantação, a conta dedicada para a API e OIDC específico para as coletas. Preserve a separação de acessos. A revisão de produção anterior ainda usa a conta padrão.
 
 ### 2. Criar Segredos no Secret Manager (`comprei-no-topo-api`)
 
@@ -135,7 +79,7 @@ printf '%s' "<sua-gemini-api-key>"   | gcloud secrets create GEMINI_API_KEY --da
 
 O deploy deste projeto habilita a coleta autorizada do [Boletim Diário da B3](https://arquivos.b3.com.br/bdi/tabelas). Em outros ambientes, habilite `Market__BdiEnabled=true` somente com autorização da B3. Para desligar no Cloud Run, defina a variável de repositório `BDI_ENABLED=false` e publique novamente. `DISABLED_MARKET_ADAPTERS=flow` pausa a coleta de todas as fontes de fluxo e mantém a leitura do histórico.
 
-- `sync-investor-flow.yml` dispara após deploy bem-sucedido da main, às 21h35 de segunda a sexta e às 7h35 de terça a sábado (Brasília), além da execução manual. Requer o secret de Actions `MARKET_SYNC_SECRET` correspondente ao do Cloud Run. A chamada é `POST /api/v1/admin/market/sync-investor-flow` com `X-Sync-Secret` ou JWT de administrador.
+- `sync-investor-flow.yml` dispara após deploy bem-sucedido da main, às 21h35 de segunda a sexta e às 7h35 de terça a sábado (Brasília), além da execução manual. Usa a identidade OIDC exclusiva do workflow em `main` para `POST /api/v1/admin/market/sync-investor-flow`.
 - A tabela `SharesInvesVolum` informa compras e vendas acumuladas no mês em milhares de reais. A data efetiva vem do texto da tabela, geralmente dois dias úteis antes do boletim. O saldo de cada pregão é a diferença dos saldos acumulados consecutivos dividida por mil. O primeiro pregão do mês parte de zero. Sem a base anterior, o dia é omitido. O campo `othersMn` inclui instituições financeiras e outros.
 - O documento `market/shared/investorFlow/daily` mantém até 2.520 pregões por transação no Firestore da API, com origem por data. O BDI tem prioridade sobre a API opcional e o arquivo histórico. A rota de leitura não dispara a coleta do BDI. O cache de leitura dura cinco minutos por instância.
 - O BDI fornece uma janela curta. Para completar períodos antigos, importe pelo painel administrativo o arquivo `investor-flow-5y` em JSONL ou JSONL.zip com saldos diários em R$ milhões (`date`, `foreign`, `institutional`, `individual`, `others`). Valem também os nomes documentados pelo Dados de Mercado. As janelas de 22, 252 e 1.260 pregões permanecem parciais até atingirem a cobertura necessária.
@@ -149,67 +93,32 @@ Em **Settings → Secrets and variables → Actions**:
 | :--- | :--- | :--- |
 | **Secret** | `GCP_WIF_PROVIDER` | `projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github-pool/providers/github-provider` |
 | **Secret** | `GCP_SERVICE_ACCOUNT` | `github-cloudrun-deployer@comprei-no-topo-api.iam.gserviceaccount.com` |
-| **Secret** | `ALLOWED_EMAILS` | Lista separada por vírgula de e-mails autorizados (ex.: `bruno.borghi@gmail.com`) |
+| **Secret** | `ALLOWED_EMAILS` | Lista separada por vírgula de e-mails autorizados |
 | **Variable** | `FIREBASE_PROJECT_ID` | `manifest-camera-vlhpf` |
 | **Variable** | `FIREBASE_WEB_API_KEY` | Web API Key pública do projeto Firebase |
 | **Variable** | `FIREBASE_APP_ID` | App ID do projeto Firebase |
 | **Variable** | `CORS_ALLOWED_ORIGINS` | URL HTTPS do Flutter Web no Render (ex.: `https://comprei-no-topo.onrender.com`) |
 
-> Nota: `--allow-unauthenticated` no Cloud Run apenas permite que o tráfego HTTPS chegue ao container; toda rota `/api/*` (exceto `/api/health` e `/api/oauth/*`) é protegida internamente pela policy `AllowlistedInvestor` (Bearer JWT + Allowlist).
+| **Variable** | `GCP_RUNTIME_SERVICE_ACCOUNT` | Conta de execução da [E02](docs/E02.md), após validação de IAM |
+| **Variable** | `PUBLIC_API_ORIGIN` | Origem HTTPS canônica da API |
+| **Variable** | `OAUTH_REDIRECT_URIS` | Pares exatos cliente=URI separados por vírgulas para retornos Web autorizados |
+
+O acesso HTTPS ao Cloud Run passa pela autorização da API. A [matriz](src/CompreiNoTopo.Api/Security/access.csv) define cada operação, inclusive as públicas, a emissão OAuth e as três sincronizações.
 
 ---
 
 ## Clean Architecture (v3.0), Persistência Firestore & RBAC (`admin`)
 
-A solução `CompreiNoTopo.sln` segue Clean Architecture estrita:
+A solução `CompreiNoTopo.sln` está em migração conforme [as regras de arquitetura](AGENTS.md):
 - `src/CompreiNoTopo.Domain` — Entidades puras, enums e `PortfolioConsolidationEngine` (zero dependências externas).
 - `src/CompreiNoTopo.Application` — Interfaces (`IPortfolioRepository`, `ISharedMarketRepository`), DTOs e UseCases de Carteira (`Get`, `AddTransaction`, `DeleteTransaction`, `UpdateTargets`, `Import`, `Export`, `Reset`).
 - `src/CompreiNoTopo.Infrastructure` — `FirestoreDbFactory` + repositórios Firestore (`Google.Cloud.Firestore` via ADC), Market/Intelligence/Gemini/OAuth+RBAC.
 - `src/CompreiNoTopo.Api` — Minimal APIs modularizadas sob `/api/v1/*` com aliases retrocompatíveis `/api/*`.
 - `tests/CompreiNoTopo.Tests` — Testes unitários xUnit (`dotnet test CompreiNoTopo.sln`).
 
-### Provisionar Firestore Nativo no projeto `comprei-no-topo-api` (us-west2)
+### Firestore e acesso administrativo
 
-Execute uma única vez no PowerShell (o Cloud Run acessa nativamente via ADC no mesmo projeto, sem IAM cross-project e sem chaves JSON):
-
-```powershell
-gcloud services enable firestore.googleapis.com --project=comprei-no-topo-api
-
-gcloud firestore databases create `
-  --project=comprei-no-topo-api `
-  --location=us-west2 `
-  --type=firestore-native
-
-gcloud projects add-iam-policy-binding comprei-no-topo-api `
-  --member="serviceAccount:213953763714-compute@developer.gserviceaccount.com" `
-  --role="roles/datastore.user"
-```
-
-### Secret adicional no GitHub (`brunoborghi/comprei-no-topo-api`)
-- **`ADMIN_EMAILS`** (Secret): e-mails com permissão `admin` para `/api/v1/admin/*` e ingestão de dumps (ex.: `bruno.borghi@gmail.com`).
-
-### Regras recomendadas no Firestore (`firestore.rules`)
-
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    // Dados globais compartilhados: leitura autenticada, escrita EXCLUSIVA da API .NET 10 (AdminInvestor)
-    match /system/{doc=**} {
-      allow read: if request.auth != null;
-      allow write: if false;
-    }
-    match /market/{doc=**} {
-      allow read: if request.auth != null;
-      allow write: if false;
-    }
-    // Dados privados da carteira: isolamento estrito por ownerId == uid
-    match /users/{userId}/{doc=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-  }
-}
-```
+Os dois bancos já existem. Consulte [E02](docs/E02.md) para conferir projetos, regras, titularidade e validação pelo servidor. O segredo `ADMIN_EMAILS` restringe a administração aos investidores autorizados. As coletas usam identidade própria.
 
 ### Indicadores do Fundamentus
 
@@ -239,7 +148,7 @@ A API acompanha `users/{uid}/assets` no Firestore. A primeira leitura inclui as 
 
 - Cada sessão autenticada que acessa uma rota de carteira registra o próprio titular para monitoramento na instância. O registro em memória termina quando a instância encerra.
 - Para iniciar sem acesso à carteira, configure `Market__OfficialOwners` com UIDs Firebase separados por vírgula. O deploy aceita o secret de repositório `MARKET_OFFICIAL_OWNERS`. Essa lista também define o escopo de descoberta de posições na sincronização oficial. Nenhum UID é enviado aos sites de mercado.
-- O workflow `sync-portfolio-fundamentals.yml` chama `POST /api/v1/admin/market/sync-fundamentals` a cada seis horas e permite execução manual. Requer titulares configurados no servidor e o secret `MARKET_SYNC_SECRET` correspondente ao do Cloud Run. O endpoint também aceita um token de administrador. Retorna as contagens `total` e `missing` (sem leitura recente de nenhuma fonte). Sem escopo configurado, retorna 503. O agendamento cobre os períodos em que o Cloud Run suspende o processamento de fundo.
+- O workflow `sync-portfolio-fundamentals.yml` chama `POST /api/v1/admin/market/sync-fundamentals` a cada seis horas e permite execução manual. Requer titulares configurados no servidor e identidade OIDC do workflow correspondente em `main`. Retorna as contagens `total` e `missing` (sem leitura recente de nenhuma fonte). Sem escopo configurado, retorna 503. O agendamento cobre os períodos em que o Cloud Run suspende o processamento de fundo.
 - Para testar a carga inicial e as alterações em tempo real, execute os testes com um emulador Firestore descartável em `FIRESTORE_EMULATOR_HOST=127.0.0.1:18631`. O teste usa fontes HTTP simuladas.
 
 ### Indicadores oficiais e estimativas da carteira

@@ -14,9 +14,9 @@ public static class SystemAndAuthEndpoints
 {
     public static void MapSystemAndAuthEndpoints(this WebApplication app)
     {
-        app.MapGet("/.well-known/oauth-authorization-server", (HttpRequest req) =>
+        app.MapGet("/.well-known/oauth-authorization-server", (OAuthPkceService security) =>
         {
-            var baseUrl = $"{req.Scheme}://{req.Host}";
+            var baseUrl = security.PublicOrigin;
             return Results.Ok(new
             {
                 issuer = baseUrl,
@@ -28,10 +28,10 @@ public static class SystemAndAuthEndpoints
                 token_endpoint_auth_methods_supported = new[] { "none" },
                 scopes_supported = new[] { "openid", "profile", "email", "market:read", "portfolio:read", "portfolio:write", "ai:analyze", "admin:write" }
             });
-        }).WithTags("Autenticação");
+        }).AllowAnonymous().WithTags("Autenticação");
 
         // Health (v1 + legacy alias)
-        Delegate healthHandler = (MarketProxyService market, GeminiAiService ai, DadosDeMercadoService ddm, IPortfolioRepository portfolio) => Results.Ok(new
+        Delegate healthHandler = () => Results.Ok(new
         {
             status = "ok",
             service = "comprei-no-topo-api-dotnet10",
@@ -40,16 +40,11 @@ public static class SystemAndAuthEndpoints
             architecture = "clean-architecture",
             authMode = "oauth2-pkce+firebase-oidc-allowlist+rbac",
             scalarUrl = "/scalar",
-            aiConfigured = ai.IsConfigured,
-            brapiTokenConfigured = market.IsBrapiTokenConfigured,
-            dadosDeMercadoConfigured = ddm.IsConfigured,
-            firestoreConfigured = portfolio.IsConfigured,
-            loadedDumpsCount = ddm.LoadedDumpsCount,
             timestamp = DateTimeOffset.UtcNow.ToString("O")
         });
 
-        app.MapGet("/api/v1/health", healthHandler).WithTags("Sistema");
-        app.MapGet("/api/health", healthHandler).WithTags("Sistema").ExcludeFromDescription();
+        app.MapGet("/api/v1/health", healthHandler).AllowAnonymous().WithTags("Sistema");
+        app.MapGet("/api/health", healthHandler).AllowAnonymous().WithTags("Sistema").ExcludeFromDescription();
 
         // Auth Me (v1 + legacy alias)
         Delegate authMeHandler = (ClaimsPrincipal user, OAuthPkceService oauth) =>
@@ -104,14 +99,14 @@ public static class SystemAndAuthEndpoints
                 return Results.BadRequest(new { error = "unsupported_response_type" });
             if (!oauth.IsAllowedClient(client_id))
                 return Results.BadRequest(new { error = "unauthorized_client" });
-            if (!oauth.IsAllowedRedirectUri(redirect_uri, req.Scheme, req.Host.Value ?? string.Empty))
+            if (!oauth.IsAllowedRedirectUri(redirect_uri, client_id))
                 return Results.BadRequest(new { error = "invalid_request", error_description = "redirect_uri não permitido." });
             if (!string.Equals(code_challenge_method, "S256", StringComparison.OrdinalIgnoreCase) ||
-                string.IsNullOrWhiteSpace(code_challenge) || code_challenge.Length < 43)
+                !OAuthPkceService.ValidChallenge(code_challenge) || !OAuthPkceService.ValidScopes(OAuthPkceService.RequestedScopes(scope)))
                 return Results.BadRequest(new { error = "invalid_request", error_description = "PKCE S256 obrigatório." });
 
             var safeClient = WebUtility.HtmlEncode(client_id);
-            var safeScope = WebUtility.HtmlEncode(oauth.SanitizeScopes(scope));
+            var safeScope = WebUtility.HtmlEncode(OAuthPkceService.RequestedScopes(scope));
             var bootstrap = JsonSerializer.Serialize(new
             {
                 firebaseConfig = new
@@ -127,7 +122,7 @@ public static class SystemAndAuthEndpoints
                     redirectUri = redirect_uri,
                     state = state ?? string.Empty,
                     codeChallenge = code_challenge,
-                    scope = oauth.SanitizeScopes(scope)
+                    scope = OAuthPkceService.RequestedScopes(scope)
                 }
             }).Replace("<", "\\u003c");
 
@@ -213,37 +208,40 @@ public static class SystemAndAuthEndpoints
             """;
 
             return Results.Content(html, "text/html; charset=utf-8");
-        }).RequireRateLimiting("oauth").WithTags("Autenticação");
+        }).AllowAnonymous().RequireRateLimiting("oauth").WithTags("Autenticação");
 
-        var issueEp = app.MapPost($"{prefix}/authorize/issue", (
+        var issueEp = app.MapPost($"{prefix}/authorize/issue", async (
             HttpRequest req,
             ClaimsPrincipal user,
             OAuthPkceService oauth,
-            IssueCodeRequest body) =>
+            ICodeStore store, IssueCodeRequest body) =>
         {
             if (!oauth.IsAllowedClient(body.ClientId) ||
-                !oauth.IsAllowedRedirectUri(body.RedirectUri, req.Scheme, req.Host.Value ?? string.Empty))
+                !oauth.IsAllowedRedirectUri(body.RedirectUri, body.ClientId) ||
+                !OAuthPkceService.ValidChallenge(body.CodeChallenge) ||
+                !OAuthPkceService.ValidScopes(OAuthPkceService.RequestedScopes(body.Scope)) ||
+                (body.Scope?.Split(' ').Contains("admin:write") == true && !oauth.IsAdmin(user)))
                 return Results.BadRequest(new { error = "Parâmetros OAuth 2.0 inválidos." });
 
             var uid = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub") ?? string.Empty;
             var email = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email") ?? string.Empty;
             var name = user.FindFirstValue("name") ?? email.Split('@')[0];
 
-            var code = oauth.IssueAuthorizationCode(
+            var code = await oauth.IssueAuthorizationCodeAsync(store,
                 body.ClientId,
                 body.RedirectUri,
                 body.CodeChallenge,
-                body.Scope ?? string.Empty,
+                OAuthPkceService.RequestedScopes(body.Scope),
                 uid,
                 email,
-                name);
+                name, req.HttpContext.Features.Get<Security.ActorContext>()!.AuthTime, req.HttpContext.RequestAborted);
 
             var sep = body.RedirectUri.Contains('?') ? '&' : '?';
             var statePart = string.IsNullOrWhiteSpace(body.State) ? string.Empty : $"&state={Uri.EscapeDataString(body.State)}";
             return Results.Ok(new { redirectUrl = $"{body.RedirectUri}{sep}code={Uri.EscapeDataString(code)}{statePart}" });
         }).RequireAuthorization("AllowlistedInvestor").RequireRateLimiting("oauth").WithTags("Autenticação");
 
-        var tokenEp = app.MapPost($"{prefix}/token", async (HttpRequest req, OAuthPkceService oauth) =>
+        var tokenEp = app.MapPost($"{prefix}/token", async (HttpRequest req, OAuthPkceService oauth, ICodeStore store) =>
         {
             string grantType = "", code = "", clientId = "", redirectUri = "", codeVerifier = "";
             if (req.HasFormContentType)
@@ -271,7 +269,7 @@ public static class SystemAndAuthEndpoints
             if (grantType != "authorization_code")
                 return Results.BadRequest(new { error = "unsupported_grant_type" });
 
-            var result = oauth.ExchangeCode(code, clientId, redirectUri, codeVerifier);
+            var result = await oauth.ExchangeCodeAsync(store, code, clientId, redirectUri, codeVerifier, req.HttpContext.RequestAborted);
             if (!result.Success)
                 return Results.BadRequest(new { error = "invalid_grant", error_description = result.Error });
 
@@ -282,7 +280,7 @@ public static class SystemAndAuthEndpoints
                 expires_in = 3600,
                 scope = result.Scope
             });
-        }).RequireRateLimiting("oauth").WithTags("Autenticação");
+        }).AllowAnonymous().RequireRateLimiting("oauth").WithTags("Autenticação");
 
         if (excludeFromOpenApi)
         {

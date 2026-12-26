@@ -1,3 +1,6 @@
+using CompreiNoTopo.Api.Security;
+using Microsoft.AspNetCore.Authorization;
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using CompreiNoTopo.Application.Abstractions;
@@ -49,6 +52,13 @@ public static class ServiceCollectionExtensions
 
         var oauthService = new OAuthPkceService(config);
         services.AddSingleton(oauthService);
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<FirestoreAccessStore>();
+        services.AddSingleton<ICodeStore>(sp => sp.GetRequiredService<FirestoreAccessStore>());
+        services.AddSingleton<IJobReceipts>(sp => sp.GetRequiredService<FirestoreAccessStore>());
+        services.AddHttpClient<IAccountStatus, FirebaseAccountStatus>(http => http.Timeout = TimeSpan.FromSeconds(5));
+        services.AddScoped<IAuthorizationHandler, OperationHandler>();
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, AccessResultHandler>();
         services.AddSingleton<B3OfficialMarketDataService>();
         services.AddSingleton<CvmFiiDividendsService>();
         services.AddSingleton<MarketProxyService>();
@@ -137,7 +147,7 @@ public static class ServiceCollectionExtensions
         });
 
         services.AddCompreiNoTopoAuth(oauthService);
-        services.AddCompreiNoTopoCors();
+        services.AddCompreiNoTopoCors(oauthService);
         services.AddCompreiNoTopoRateLimiting();
         services.AddCompreiNoTopoOpenApi();
 
@@ -156,103 +166,70 @@ public static class ServiceCollectionExtensions
             {
                 options.ForwardDefaultSelector = context =>
                 {
-                    var authHeader = context.Request.Headers.Authorization.ToString();
-                    if (authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    var value = context.Request.Headers.Authorization.ToString();
+                    // Only select a validator here. No unverified claim is used for authorization.
+                    if (value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) && value.Length < 16384)
                     {
-                        var rawJwt = authHeader["Bearer ".Length..].Trim();
-                        var dotIdx = rawJwt.IndexOf('.');
-                        if (dotIdx > 0)
+                        var handler = new JwtSecurityTokenHandler();
+                        var raw = value[7..].Trim();
+                        try
                         {
-                            try
-                            {
-                                var headerJson = Base64UrlEncoder.Decode(rawJwt[..dotIdx]);
-                                if (headerJson.Contains("HS256", StringComparison.OrdinalIgnoreCase))
+                            if (handler.CanReadToken(raw))
+                                return handler.ReadJwtToken(raw).Issuer switch
                                 {
-                                    return "OAuthPkce";
-                                }
-                            }
-                            catch
-                            {
-                                // Let default handler reject malformed token
-                            }
+                                    JobIdentity.Issuer => "GitHubJob",
+                                    "comprei-no-topo-oauth" => "OAuthPkce",
+                                    _ => "FirebaseOidc"
+                                };
                         }
+                        catch (ArgumentException) { }
                     }
                     return "FirebaseOidc";
                 };
             })
+            .AddJwtBearer("GitHubJob", options =>
+            {
+                options.MapInboundClaims = false;
+                options.Authority = JobIdentity.Issuer;
+                options.TokenValidationParameters = Validation(JobIdentity.Issuer, JobIdentity.Audience, SecurityAlgorithms.RsaSha256);
+            })
             .AddJwtBearer("FirebaseOidc", options =>
             {
-                var projectId = oauthService.FirebaseProjectId;
-                options.Authority = $"https://securetoken.google.com/{projectId}";
-                options.TokenValidationParameters = new TokenValidationParameters
-                {
-                    ValidateIssuer = true,
-                    ValidIssuer = $"https://securetoken.google.com/{projectId}",
-                    ValidateAudience = true,
-                    ValidAudience = projectId,
-                    ValidateLifetime = true,
-                    ClockSkew = TimeSpan.FromMinutes(1)
-                };
+                options.MapInboundClaims = false;
+                options.Authority = oauthService.FirebaseIssuer;
+                options.TokenValidationParameters = Validation(oauthService.FirebaseIssuer, oauthService.FirebaseProjectId,
+                    SecurityAlgorithms.RsaSha256);
             })
             .AddJwtBearer("OAuthPkce", options =>
             {
-                options.TokenValidationParameters = new TokenValidationParameters
-                {
-                    ValidateIssuerSigningKey = true,
-                    IssuerSigningKey = oauthService.SigningKey,
-                    ValidateIssuer = true,
-                    ValidIssuer = "comprei-no-topo-oauth",
-                    ValidateAudience = true,
-                    ValidAudience = "comprei-no-topo-api",
-                    ValidateLifetime = true,
-                    ClockSkew = TimeSpan.FromMinutes(1)
-                };
+                options.MapInboundClaims = false;
+                options.TokenValidationParameters = Validation("comprei-no-topo-oauth", "comprei-no-topo-api",
+                    SecurityAlgorithms.HmacSha256);
+                options.TokenValidationParameters.IssuerSigningKey = oauthService.SigningKey;
             });
 
-        services.AddAuthorizationBuilder()
-            .AddPolicy("AllowlistedInvestor", policy =>
-            {
-                policy.RequireAuthenticatedUser();
-                policy.RequireAssertion(ctx =>
-                {
-                    var email = ctx.User.FindFirstValue(ClaimTypes.Email) ?? ctx.User.FindFirstValue("email");
-                    var verified = ctx.User.FindFirstValue("email_verified");
-                    return string.Equals(verified, "true", StringComparison.OrdinalIgnoreCase) &&
-                           oauthService.IsEmailAllowed(email);
-                });
-            })
-            .AddPolicy("AdminInvestor", policy =>
-            {
-                policy.RequireAuthenticatedUser();
-                policy.RequireAssertion(ctx =>
-                {
-                    var email = ctx.User.FindFirstValue(ClaimTypes.Email) ?? ctx.User.FindFirstValue("email");
-                    var verified = ctx.User.FindFirstValue("email_verified");
-                    return string.Equals(verified, "true", StringComparison.OrdinalIgnoreCase) &&
-                           oauthService.IsEmailAllowed(email) &&
-                           oauthService.IsAdmin(ctx.User);
-                });
-            });
+        var builder = services.AddAuthorizationBuilder();
+        var deny = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireAssertion(_ => false).Build();
+        builder.SetDefaultPolicy(deny).SetFallbackPolicy(deny);
+        foreach (var name in new[] { "AllowlistedInvestor", "AdminInvestor", "MarketJob" })
+            builder.AddPolicy(name, policy => policy.RequireAuthenticatedUser().AddRequirements(new OperationRequirement(name)));
+
+        static TokenValidationParameters Validation(string issuer, string audience, string algorithm) => new()
+        {
+            ValidateIssuerSigningKey = true, RequireSignedTokens = true, ValidAlgorithms = [algorithm],
+            ValidateIssuer = true, ValidIssuer = issuer, ValidateAudience = true, ValidAudience = audience,
+            IgnoreTrailingSlashWhenValidatingAudience = false,
+            ValidateLifetime = true, RequireExpirationTime = true, ClockSkew = TimeSpan.Zero
+        };
     }
 
-    private static void AddCompreiNoTopoCors(this IServiceCollection services)
+    private static void AddCompreiNoTopoCors(this IServiceCollection services, OAuthPkceService oauth)
     {
         services.AddCors(options =>
         {
             options.AddPolicy("StrictInvestorCors", policy =>
             {
-                var configured = (Environment.GetEnvironmentVariable("CORS_ALLOWED_ORIGINS") ?? string.Empty)
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Where(o => o != "*" && Uri.TryCreate(o, UriKind.Absolute, out _))
-                    .ToArray();
-
-                policy.SetIsOriginAllowed(origin =>
-                {
-                    if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
-                    if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.Host == "127.0.0.1")
-                        return true;
-                    return configured.Contains(uri.GetLeftPart(UriPartial.Authority), StringComparer.OrdinalIgnoreCase);
-                })
+                policy.SetIsOriginAllowed(oauth.IsAllowedOrigin)
                 .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .WithHeaders("Content-Type", "Authorization", "Idempotency-Key", "If-Match", "X-Expected-Revision", "X-File-Name", "X-Dataset-Type")
                 .SetPreflightMaxAge(TimeSpan.FromHours(24));
@@ -265,24 +242,22 @@ public static class ServiceCollectionExtensions
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddFixedWindowLimiter("api", limiter =>
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
+                RateLimitPartition.GetFixedWindowLimiter("entry", _ => Window(2400)));
+            foreach (var (name, limit) in new[] { ("api", 240), ("oauth", 30), ("ai", 30) })
             {
-                limiter.PermitLimit = 240;
-                limiter.Window = TimeSpan.FromMinutes(1);
-                limiter.QueueLimit = 0;
-            });
-            options.AddFixedWindowLimiter("oauth", limiter =>
+                options.AddPolicy(name, context =>
+                {
+                    var actor = context.User;
+                    var key = actor.Identity?.IsAuthenticated == true ?
+                        actor.FindFirstValue("iss") + "/" + actor.FindFirstValue("sub") : "anonymous";
+                    return RateLimitPartition.GetFixedWindowLimiter(key, _ => Window(limit));
+                });
+            }
+            static FixedWindowRateLimiterOptions Window(int limit) => new()
             {
-                limiter.PermitLimit = 30;
-                limiter.Window = TimeSpan.FromMinutes(1);
-                limiter.QueueLimit = 0;
-            });
-            options.AddFixedWindowLimiter("ai", limiter =>
-            {
-                limiter.PermitLimit = 30;
-                limiter.Window = TimeSpan.FromMinutes(1);
-                limiter.QueueLimit = 0;
-            });
+                PermitLimit = limit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+            };
         });
     }
 
@@ -290,20 +265,16 @@ public static class ServiceCollectionExtensions
     {
         services.AddOpenApi("v1", options =>
         {
+            options.AddSchemaTransformer((schema, context, _) =>
+            {
+                // These subtypes are identified by shape. JSON v1 never writes a $type tag.
+                if (context.JsonTypeInfo.Type == typeof(Contracts.TickerFundamentalsResponse))
+                    schema.Discriminator = null;
+                return Task.CompletedTask;
+            });
             options.AddDocumentTransformer((document, context, _) =>
             {
-                var httpContext = context.ApplicationServices.GetService<IHttpContextAccessor>()?.HttpContext;
-                var req = httpContext?.Request;
-                var scheme = "https";
-                if (req is not null)
-                {
-                    scheme = req.Headers.TryGetValue("X-Forwarded-Proto", out var fp) && !string.IsNullOrWhiteSpace(fp)
-                        ? fp.ToString().Split(',')[0].Trim()
-                        : req.Scheme;
-                }
-                var host = req is not null && req.Host.HasValue ? req.Host.Value : "localhost:5080";
-                var publicBaseUrl = $"{scheme}://{host}";
-
+                var publicBaseUrl = context.ApplicationServices.GetRequiredService<OAuthPkceService>().PublicOrigin;
                 document.Servers = [new OpenApiServer { Url = publicBaseUrl }];
                 document.Info = new OpenApiInfo
                 {

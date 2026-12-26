@@ -27,8 +27,20 @@ public partial class PortfolioOperationTests
         {
             builder.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
             builder.UseSetting("Security:AllowedEmails", "user@test.com,admin@test.com");
-            builder.ConfigureTestServices(services => services.AddSingleton(repo));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>();
+                services.AddSingleton(repo);
+                services.ConfigureHttpClientDefaults(client =>
+                    client.ConfigurePrimaryHttpMessageHandler(() => new OfflineHandler()));
+            });
         });
+
+    private sealed class OfflineHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
 
     private static HttpClient Client(WebApplicationFactory<Program> host, string email = "user@test.com")
     {
@@ -123,10 +135,10 @@ public partial class PortfolioOperationTests
         Assert.Single(repo.Transactions);
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_OPERATIONS")]
     public async Task LocalEmulatorConcurrentCommitAndRestart()
     {
-        if (Environment.GetEnvironmentVariable("TEST_OPERATIONS") != "1") return;
         Assert.Contains(Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"),
             new[] { "127.0.0.1:18581", "127.0.0.1:18587" });
         var db = new FirestoreDbBuilder
@@ -172,10 +184,10 @@ public partial class PortfolioOperationTests
         Assert.Equal(HttpStatusCode.Gone, (await Send(next, "op-A", 0)).StatusCode);
         Assert.Equal(4, (await repository.ReadCompleteAsync(uid, default)).Coverage!.Revision);
     }
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_ISOLATION_24")]
     public async Task TransferIsolationAcrossHttpSessions()
     {
-        if (Environment.GetEnvironmentVariable("TEST_ISOLATION_24") != "1") return;
         Assert.Equal("127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {
@@ -223,10 +235,10 @@ public partial class PortfolioOperationTests
         Assert.True(export.Headers.CacheControl is { Private: true, NoStore: true });
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Recovery")]
+    [IntegrationFact("TEST_BACKUP")]
     public async Task ResetHttpRecovery()
     {
-        if (Environment.GetEnvironmentVariable("TEST_BACKUP") != "1") return;
         Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {
@@ -283,10 +295,10 @@ public partial class PortfolioOperationTests
                     JsonSerializer.Serialize(new { snapshot, ledger }, options));
         }
     }
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_IMPORT")]
     public async Task ImportRecoveryHttp()
     {
-        if (Environment.GetEnvironmentVariable("TEST_IMPORT") != "1") return;
         Assert.Contains(Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"),
             new[] { "127.0.0.1:18586", "127.0.0.1:18587" });
         var db = new FirestoreDbBuilder

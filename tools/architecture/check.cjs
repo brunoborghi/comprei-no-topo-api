@@ -1,0 +1,75 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const root = path.resolve(__dirname, '../..');
+const baseline = path.join(__dirname, 'baseline.json');
+function sources(dir, suffix) {
+  return fs.readdirSync(path.join(root, dir), {recursive:true})
+    .map(s=>dir+'/'+s.replaceAll('\\','/'))
+    .filter(s=>s.endsWith(suffix) && !/\/(bin|obj|build|\.dart_tool)\//.test(s))
+    .sort().map(file=>[file, fs.readFileSync(path.join(root,file),'utf8')]);
+}
+
+function scan(files) {
+  const findings = new Set();
+  for (const [file,source] of files) {
+    const layer = file.split('/')[1].replace('CompreiNoTopo.','');
+    function rule(name,re) {
+      for (const match of source.matchAll(re)) findings.add(name+' | '+file+' | '+match[0].trim());
+    }
+    if (file.includes('/Endpoints/'))
+      rule('endpoint',/\bCompreiNoTopo\.Infrastructure(?:\.\w+)*/g);
+    if (layer==='Domain' || layer==='Application') {
+      rule('adapters',/\b(?:Google\.Cloud|Microsoft\.AspNetCore|Microsoft\.EntityFrameworkCore|Npgsql|CompreiNoTopo\.(?:Infrastructure|Api))\b/g);
+      rule('process',/\b(?:Environment\.GetEnvironmentVariable|File\.(?:Read\w*|Open\w*|Write\w*|Exists))\b/g);
+    }
+    if (layer==='Domain') {
+      rule('clock',/\b(?:DateTimeOffset|DateTime)\.(?:Now|UtcNow|Today)\b/g);
+      rule('outward',/\bCompreiNoTopo\.Application\b/g);
+    }
+  }
+  return [...findings].sort();
+}
+assert.equal(scan([['src/CompreiNoTopo.Domain/Rule.cs','using CompreiNoTopo.Infrastructure;']]).length,1);
+const files = sources('src','.cs');
+assert.ok(files.some(([p])=>p.includes('/CompreiNoTopo.Domain/')));
+
+const current = scan(files);
+if(process.argv[2]==='--candidate'){
+  console.log(JSON.stringify(current,null,2));
+} else {
+  const prior = new Set(JSON.parse(fs.readFileSync(baseline,'utf8')));
+  const added = current.filter(x=>!prior.has(x));
+  const removed = [...prior].filter(x=>!current.includes(x));
+  console.log('Dependências monitoradas', current.length, 'novas', added.length, 'removidas',removed.length);
+  for (const item of added) console.error('+',item);
+  for (const item of removed) console.error('-',item);
+  // Ratchet removals too: otherwise the same dependency could reappear on the next PR.
+  if(added.length || removed.length) process.exitCode=1;
+}
+
+// The same reviewed artifact is consumed in both checkouts, including isolated CI runs.
+const snapshot = fs.readFileSync(path.join(root,'tests/CompreiNoTopo.Tests/contracts.runtime.json'),'utf8').replace(/\r\n/g,'\n');
+const digest = require('node:crypto').createHash('sha256').update(snapshot).digest('hex');
+assert.equal(digest,fs.readFileSync(path.join(__dirname,'runtime.sha256'),'utf8').trim(),
+  'Capture a API novamente e revise o contrato nos dois projetos');
+
+// A project reference creates a dependency even before any type is imported.
+const allowed = {
+  Domain: [], Application: ['Domain'], Infrastructure: ['Application','Domain'],
+  Api: ['Application','Infrastructure']
+};
+function projectReferences(file, xml) {
+  const project = file.split('/')[1].replace('CompreiNoTopo.','');
+  assert.ok(Object.hasOwn(allowed,project), 'Projeto sem classificação: '+file);
+  for (const tag of xml.matchAll(/<ProjectReference\b[^>]*>/gi)) {
+    const include = tag[0].match(/\bInclude\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (!include) throw new Error('Referência sem caminho auditável: '+file);
+    const target = path.posix.normalize(path.posix.join(path.posix.dirname(file),include.replaceAll('\\','/')));
+    assert.ok(allowed[project].some(name => target === 'src/CompreiNoTopo.'+name+'/CompreiNoTopo.'+name+'.csproj'),
+      file+' -> '+target);
+  }
+}
+assert.throws(()=>projectReferences('src/CompreiNoTopo.Domain/test.csproj','<ProjectReference Include="../CompreiNoTopo.Api/CompreiNoTopo.Api.csproj" />'));
+for (const [file,xml] of sources('src','.csproj')) projectReferences(file,xml);

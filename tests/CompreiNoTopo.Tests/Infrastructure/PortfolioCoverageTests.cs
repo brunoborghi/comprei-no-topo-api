@@ -69,11 +69,12 @@ public sealed class PortfolioCoverageTests
         Assert.Equal(1, fetched);
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Optional")]
+    [IntegrationFact("COVERAGE_REPORT", null)]
     public async Task LocalFirestoreOnly()
     {
         var output = Environment.GetEnvironmentVariable("COVERAGE_REPORT");
-        if (output == null) return;
+        Assert.False(string.IsNullOrWhiteSpace(output));
         Assert.Equal("127.0.0.1:18581", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {

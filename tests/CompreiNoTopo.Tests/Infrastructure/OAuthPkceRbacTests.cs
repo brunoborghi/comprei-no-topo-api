@@ -44,7 +44,7 @@ public sealed class OAuthPkceRbacTests
     }
 
     [Fact]
-    public void IsAdmin_ReturnsTrueWhenRoleClaimIsPresent()
+    public void IsAdmin_RejectsRoleWithoutCurrentGrant()
     {
         var svc = CreateService("user@test.com", "");
         var claimedAdmin = new ClaimsPrincipal(new ClaimsIdentity(
@@ -53,6 +53,12 @@ public sealed class OAuthPkceRbacTests
             new Claim("role", "admin")
         ]));
 
-        Assert.True(svc.IsAdmin(claimedAdmin));
+        Assert.False(svc.IsAdmin(claimedAdmin));
     }
+}
+
+internal sealed class ActiveAccount : IAccountStatus
+{
+    public Task<bool> IsCurrentAsync(string uid, string email, long authTime, CancellationToken cancellation) =>
+        Task.FromResult(uid == email);
 }

@@ -67,10 +67,10 @@ public class OfficialSeriesTests
         Assert.Equal(1.23,first["PETR4"]["2025-04"]);
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_DIVIDENDS")]
     public async Task EmulatorScopeAndRevision()
     {
-        if(Environment.GetEnvironmentVariable("TEST_DIVIDENDS")!="1")return;
         Assert.Equal("127.0.0.1:18587",Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db=new FirestoreDbBuilder{ProjectId="demo-series-"+Guid.NewGuid().ToString("N")[..8],
             EmulatorDetection=Google.Api.Gax.EmulatorDetection.EmulatorOnly}.Build();

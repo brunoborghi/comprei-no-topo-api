@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -10,7 +9,6 @@ using Microsoft.IdentityModel.Tokens;
 namespace CompreiNoTopo.Infrastructure.Auth;
 
 public sealed record PendingAuthCode(
-    string Code,
     string ClientId,
     string RedirectUri,
     string CodeChallenge,
@@ -18,6 +16,7 @@ public sealed record PendingAuthCode(
     string Uid,
     string Email,
     string Name,
+    long AuthTime,
     DateTimeOffset ExpiresAt);
 
 public sealed class OAuthPkceService
@@ -25,7 +24,6 @@ public sealed class OAuthPkceService
     private static readonly HashSet<string> AllowedClients = new(StringComparer.Ordinal)
     {
         "scalar-sandbox",
-        "comprei-no-topo-web",
         "comprei-no-topo-flutter"
     };
 
@@ -34,7 +32,11 @@ public sealed class OAuthPkceService
         "openid", "profile", "email", "market:read", "portfolio:read", "portfolio:write", "ai:analyze", "admin:write"
     };
 
-    private readonly ConcurrentDictionary<string, PendingAuthCode> _codes = new();
+    private readonly TimeProvider _clock;
+    public bool Enabled { get; }
+    public string FirebaseIssuer => $"https://securetoken.google.com/{FirebaseProjectId}";
+    public string PublicOrigin { get; }
+    private readonly HashSet<string> _redirects;
     private readonly SymmetricSecurityKey _signingKey;
     private readonly HashSet<string> _allowedEmails;
     private readonly HashSet<string> _adminEmails;
@@ -45,11 +47,15 @@ public sealed class OAuthPkceService
     public string FirebaseAuthDomain { get; }
     public string FirebaseAppId { get; }
 
-    public OAuthPkceService(IConfiguration config)
+    public OAuthPkceService(IConfiguration config, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
+        PublicOrigin = (config["PUBLIC_API_ORIGIN"] ?? "http://localhost:5080").TrimEnd('/');
+        _redirects = (config["OAUTH_REDIRECT_URIS"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries |
+            StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
         FirebaseProjectId = (Environment.GetEnvironmentVariable("FIREBASE_PROJECT_ID")
             ?? config["Firebase:ProjectId"]
-            ?? "manifest-camera-vlhpf").Trim();
+            ?? string.Empty).Trim();
         FirebaseWebApiKey = (Environment.GetEnvironmentVariable("FIREBASE_WEB_API_KEY")
             ?? config["Firebase:ApiKey"] ?? string.Empty).Trim();
         FirebaseAuthDomain = (Environment.GetEnvironmentVariable("FIREBASE_AUTH_DOMAIN")
@@ -60,19 +66,16 @@ public sealed class OAuthPkceService
 
         var configuredSecret = (Environment.GetEnvironmentVariable("OAUTH_JWT_SECRET")
             ?? config["OAuth:JwtSecret"] ?? string.Empty).Trim();
-        var keyBytes = configuredSecret.Length >= 32
+        Enabled = configuredSecret.Length >= 32;
+        var keyBytes = Enabled
             ? Encoding.UTF8.GetBytes(configuredSecret)
             : RandomNumberGenerator.GetBytes(32);
         _signingKey = new SymmetricSecurityKey(keyBytes);
 
         var rawAllowlist = (Environment.GetEnvironmentVariable("ALLOWED_EMAILS")
             ?? config["Security:AllowedEmails"]
-            ?? "bruno.borghi@gmail.com").Trim();
+            ?? string.Empty).Trim();
         _allowedEmails = ParseEmailSet(rawAllowlist);
-        if (_allowedEmails.Count == 0)
-        {
-            _allowedEmails.Add("bruno.borghi@gmail.com");
-        }
 
         var rawAdmins = (Environment.GetEnvironmentVariable("ADMIN_EMAILS")
             ?? config["Security:AdminEmails"]
@@ -83,8 +86,9 @@ public sealed class OAuthPkceService
             ?? config["Security:CorsAllowedOrigins"] ?? string.Empty).Trim();
         _allowedOrigins = rawOrigins
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(o => o != "*" && Uri.TryCreate(o, UriKind.Absolute, out _))
-            .Select(o => new Uri(o).GetLeftPart(UriPartial.Authority))
+            .Where(o => Uri.TryCreate(o, UriKind.Absolute, out var u) &&
+                (u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback)) &&
+                u.UserInfo.Length == 0 && u.GetLeftPart(UriPartial.Authority) == o)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -101,13 +105,8 @@ public sealed class OAuthPkceService
     public bool IsAdmin(ClaimsPrincipal user)
     {
         var email = user.FindFirst(ClaimTypes.Email)?.Value ?? user.FindFirst("email")?.Value;
-        if (IsAdminEmail(email)) return true;
-
-        var roleClaims = user.FindAll(ClaimTypes.Role)
-            .Concat(user.FindAll("role"))
-            .Concat(user.FindAll("roles"))
-            .Select(c => c.Value);
-        return roleClaims.Any(r => string.Equals(r, PortfolioConstants.RoleAdmin, StringComparison.OrdinalIgnoreCase));
+        return IsAdminEmail(email) && (user.FindFirst("iss")?.Value != "comprei-no-topo-oauth" ||
+            user.FindFirst("scope")?.Value?.Split(' ').Contains("admin:write") == true);
     }
 
     public string[] GetRolesForUser(ClaimsPrincipal user) =>
@@ -118,87 +117,51 @@ public sealed class OAuthPkceService
     public bool IsAllowedClient(string? clientId) =>
         !string.IsNullOrWhiteSpace(clientId) && AllowedClients.Contains(clientId.Trim());
 
-    public bool IsAllowedOrigin(string? origin, string currentScheme, string currentHost)
+    public bool HasInvestors => _allowedEmails.Count > 0;
+    public bool IsAllowedOrigin(string origin) => _allowedOrigins.Contains(origin) ||
+        string.Equals(origin, PublicOrigin, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsAllowedRedirectUri(string? redirectUri, string? client)
     {
-        if (string.IsNullOrWhiteSpace(origin)) return false;
-        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
-        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.Host == "127.0.0.1")
-        {
-            return true;
-        }
-        var currentOrigin = $"{currentScheme}://{currentHost}";
-        if (origin.Equals(currentOrigin, StringComparison.OrdinalIgnoreCase)) return true;
-        var hostOnly = currentHost.Split(':')[0];
-        if (uri.Scheme == Uri.UriSchemeHttps &&
-            !string.IsNullOrWhiteSpace(hostOnly) &&
-            uri.Host.Equals(hostOnly, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-        return _allowedOrigins.Contains(uri.GetLeftPart(UriPartial.Authority));
+        if (redirectUri is not { Length: > 0 and <= 512 } || redirectUri.Contains('#')) return false;
+        if (client == "comprei-no-topo-flutter" && redirectUri == "compreinotopo://auth/callback") return true;
+        return _redirects.Contains(client + "=" + redirectUri) &&
+            Uri.TryCreate(redirectUri, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0 &&
+            (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) &&
+            IsAllowedOrigin(uri.GetLeftPart(UriPartial.Authority));
     }
 
-    public bool IsAllowedRedirectUri(string? redirectUri, string currentScheme, string currentHost)
-    {
-        if (string.IsNullOrWhiteSpace(redirectUri) || redirectUri.Length > 512) return false;
-        if (redirectUri.StartsWith("compreinotopo://auth/callback", StringComparison.Ordinal)) return true;
-        if (!Uri.TryCreate(redirectUri, UriKind.Absolute, out var uri)) return false;
-        if (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) return false;
-        if (uri.Scheme == Uri.UriSchemeHttp &&
-            !uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) &&
-            uri.Host != "127.0.0.1")
-        {
-            return false;
-        }
-        return IsAllowedOrigin(uri.GetLeftPart(UriPartial.Authority), currentScheme, currentHost);
-    }
+    public static bool ValidScopes(string? scope) =>
+        !string.IsNullOrWhiteSpace(scope) && scope.Split(' ').All(AllowedScopes.Contains);
 
-    public string SanitizeScopes(string? rawScope)
-    {
-        var scopes = (rawScope ?? string.Empty)
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(AllowedScopes.Contains)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        return scopes.Length > 0 ? string.Join(' ', scopes) : "market:read portfolio:read ai:analyze";
-    }
+    public static bool ValidChallenge(string? challenge) => challenge is { Length: 43 } &&
+        challenge.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    public string IssueAuthorizationCode(
-        string clientId,
-        string redirectUri,
-        string codeChallenge,
-        string scope,
-        string uid,
-        string email,
-        string name)
+    public static string RequestedScopes(string? scope) =>
+        scope is null ? "market:read portfolio:read ai:analyze" : scope;
+
+    public async Task<string> IssueAuthorizationCodeAsync(ICodeStore store, string clientId, string redirectUri,
+        string codeChallenge, string scope, string uid, string email, string name, long authTime, CancellationToken ct)
     {
-        CleanupExpired();
+        if (!Enabled || !IsAllowedClient(clientId) || !IsAllowedRedirectUri(redirectUri, clientId) ||
+            !ValidChallenge(codeChallenge) || !ValidScopes(scope) || !IsEmailAllowed(email) ||
+            (scope.Split(' ').Contains("admin:write") && !IsAdminEmail(email)))
+            throw new InvalidOperationException("Concessão OAuth inválida.");
         var code = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
-        _codes[code] = new PendingAuthCode(
-            code,
-            clientId,
-            redirectUri,
-            codeChallenge,
-            SanitizeScopes(scope),
-            uid,
-            email.ToLowerInvariant(),
-            name,
-            DateTimeOffset.UtcNow.AddMinutes(2));
+        await store.SaveAsync(code, new PendingAuthCode(clientId, redirectUri, codeChallenge, scope,
+            uid, email.ToLowerInvariant(), name, authTime, _clock.GetUtcNow().AddMinutes(2)), ct);
         return code;
     }
 
-    public (bool Success, string? AccessToken, string? Scope, string? Error) ExchangeCode(
-        string code,
-        string clientId,
-        string redirectUri,
-        string codeVerifier)
+    public async Task<(bool Success, string? AccessToken, string? Scope, string? Error)> ExchangeCodeAsync(
+        ICodeStore store, string code, string clientId, string redirectUri, string codeVerifier, CancellationToken ct)
     {
-        CleanupExpired();
-        if (string.IsNullOrWhiteSpace(code) || !_codes.TryRemove(code, out var entry))
+        if (!Enabled || !ValidChallenge(code) || !IsAllowedClient(clientId) || !IsAllowedRedirectUri(redirectUri,clientId) ||
+            await store.ConsumeAsync(code, ct) is not { } entry)
         {
             return (false, null, null, "invalid_grant: código inválido ou expirado.");
         }
-        if (entry.ExpiresAt <= DateTimeOffset.UtcNow)
+        if (entry.ExpiresAt <= _clock.GetUtcNow())
         {
             return (false, null, null, "invalid_grant: código expirado.");
         }
@@ -211,7 +174,8 @@ public sealed class OAuthPkceService
         {
             return (false, null, null, "invalid_grant: falha na verificação PKCE S256.");
         }
-        if (!IsEmailAllowed(entry.Email))
+        if (!IsEmailAllowed(entry.Email) || !ValidScopes(entry.Scope) ||
+            (entry.Scope.Split(' ').Contains("admin:write") && !IsAdminEmail(entry.Email)))
         {
             return (false, null, null, "access_denied: e-mail não autorizado.");
         }
@@ -223,13 +187,14 @@ public sealed class OAuthPkceService
             new("email_verified", "true"),
             new("name", entry.Name),
             new("scope", entry.Scope),
+            new("auth_time", entry.AuthTime.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new("client_id", entry.ClientId),
             new("token_use", "access"),
             new("auth_provider", "oauth2_pkce"),
             new("role", PortfolioConstants.RoleInvestor)
         };
 
-        if (IsAdminEmail(entry.Email))
+        if (IsAdminEmail(entry.Email) && entry.Scope.Split(' ').Contains("admin:write"))
         {
             claims.Add(new Claim("role", PortfolioConstants.RoleAdmin));
         }
@@ -238,8 +203,8 @@ public sealed class OAuthPkceService
             issuer: "comprei-no-topo-oauth",
             audience: "comprei-no-topo-api",
             claims: claims,
-            notBefore: DateTime.UtcNow,
-            expires: DateTime.UtcNow.AddHours(1),
+            notBefore: _clock.GetUtcNow().UtcDateTime,
+            expires: _clock.GetUtcNow().UtcDateTime.AddHours(1),
             signingCredentials: new SigningCredentials(_signingKey, SecurityAlgorithms.HmacSha256));
 
         var encoded = new JwtSecurityTokenHandler().WriteToken(token);
@@ -254,7 +219,8 @@ public sealed class OAuthPkceService
 
     private static bool VerifyPkceS256(string verifier, string expectedChallenge)
     {
-        if (string.IsNullOrWhiteSpace(verifier) || verifier.Length < 43 || verifier.Length > 128)
+        if (string.IsNullOrWhiteSpace(verifier) || verifier.Length < 43 || verifier.Length > 128 ||
+            verifier.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.' or '~')))
         {
             return false;
         }
@@ -263,17 +229,5 @@ public sealed class OAuthPkceService
         var a = Encoding.UTF8.GetBytes(computed);
         var b = Encoding.UTF8.GetBytes(expectedChallenge);
         return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
-    }
-
-    private void CleanupExpired()
-    {
-        var now = DateTimeOffset.UtcNow;
-        foreach (var pair in _codes)
-        {
-            if (pair.Value.ExpiresAt <= now)
-            {
-                _codes.TryRemove(pair.Key, out _);
-            }
-        }
     }
 }

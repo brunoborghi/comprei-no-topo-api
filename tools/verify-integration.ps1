@@ -1,0 +1,89 @@
+param(
+    [Parameter(Mandatory)][string] $EmulatorJar,
+    [ValidateSet('All','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload')]
+    [string] $Suite = 'All',
+    [string] $Output = 'artifacts/integration'
+)
+$ErrorActionPreference = 'Stop'
+$jar = (Resolve-Path -LiteralPath $EmulatorJar).Path
+if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '05FC86A1B77FD2C2CB145B54A23755A48FDD990699AFF2916B8D560BFF55867A') {
+    throw 'Use o Firestore Emulator 1.23.0 verificado.'
+}
+$dir = (New-Item -ItemType Directory -Path $Output -Force).FullName
+$groups = [ordered]@{
+    Rules = @(18583,2)
+    Identity = @(18582,1)
+    Recovery = @(18585,9)
+    Operations = @(18587,5)
+    Fiscal = @(18581,1)
+    Fundamentals = @(18631,1)
+    Workload = @(18581,1)
+}
+function Test-LocalPort([int]$Port) {
+    $connection = [Net.Sockets.TcpClient]::new()
+    try { $connection.Connect('127.0.0.1',$Port); return $true }
+    catch { return $false }
+    finally { $connection.Dispose() }
+}
+
+foreach ($name in $groups.Keys) {
+    if ($Suite -ne 'All' -and $Suite -ne $name) { continue }
+    $port,$minimum = $groups[$name]
+    if (Test-LocalPort $port) { throw "Porta $port em uso. O ensaio exige um emulador novo." }
+    $settings = @{
+        FIRESTORE_EMULATOR_HOST = "127.0.0.1:$port"
+        TEST_IDENTITY = '1'
+        TEST_BACKUP = '1'
+        RECOVERY_24 = '1'
+        TEST_OPERATIONS = '1'
+        TEST_DIVIDENDS = '1'
+        TEST_ISOLATION_24 = '1'
+        TEST_IMPORT = '1'
+        TEST_TAX_INPUTS = '1'
+        ACCEPTANCE_23 = "$dir/23-http.json"
+        ACCEPTANCE_BACKUP = $dir
+        E01_REPORT = "$dir/workload.json"
+    }
+    $old = @{}
+    $params = @{
+        FilePath = 'java'
+        ArgumentList = @('-Xmx1g','-Duser.language=en','-Duser.country=US','-jar',('"'+$jar+'"'),'--host','127.0.0.1','--port',$port)
+        RedirectStandardOutput = "$dir/$name-emulator.out"
+        RedirectStandardError = "$dir/$name-emulator.err"
+        PassThru = $true
+    }
+    if ($IsWindows) { $params.WindowStyle = 'Hidden' }
+    $process = Start-Process @params
+    try {
+        foreach ($key in $settings.Keys) {
+            $old[$key] = [Environment]::GetEnvironmentVariable($key)
+            [Environment]::SetEnvironmentVariable($key,$settings[$key])
+        }
+        $end = [datetime]::UtcNow.AddSeconds(45)
+        while (-not (Test-LocalPort $port)) {
+            if ($process.HasExited -or [datetime]::UtcNow -gt $end) {
+                $reason = Get-Content -LiteralPath "$dir/$name-emulator.err" -Tail 6 -ErrorAction SilentlyContinue
+                throw "Falha ao iniciar $name com o Firestore Emulator 1.23.0. Confira o Java 25. $($reason -join ' ')"
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        if ($name -eq 'Rules') {
+            node --test --test-reporter=tap tools/firestore/rules.test.cjs | Tee-Object -FilePath "$dir/rules.tap"
+            $report = Get-Content -Raw "$dir/rules.tap"
+            if ($LASTEXITCODE -ne 0 -or $report -notmatch "(?m)^# pass $minimum\s*$" -or
+                $report -notmatch '(?m)^# skipped 0\s*$') { throw 'Regras de acesso sem validação completa.' }
+            continue
+        }
+        dotnet test CompreiNoTopo.sln -c Release --no-build --filter "Suite=$name" --results-directory $dir --logger "trx;LogFileName=$name.trx"
+        if ($LASTEXITCODE -ne 0) { throw "Falha em $name." }
+        $result = [xml](Get-Content -Raw -LiteralPath "$dir/$name.trx")
+        $counts = $result.TestRun.ResultSummary.Counters
+        if ([int]$counts.passed -lt $minimum -or $counts.passed -ne $counts.total) {
+            throw "Integrações obrigatórias ausentes, ignoradas ou com falha em $name."
+        }
+    } finally {
+        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
+        foreach ($key in $old.Keys) { [Environment]::SetEnvironmentVariable($key,$old[$key]) }
+    }
+}

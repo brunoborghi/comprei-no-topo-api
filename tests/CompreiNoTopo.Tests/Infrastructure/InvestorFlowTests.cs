@@ -105,10 +105,10 @@ public class InvestorFlowTests(ITestOutputHelper log)
         }
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Optional")]
+    [IntegrationFact("TEST_BDI_LIVE")]
     public async Task LiveBulletinsSurviveColdStartAndFailedRefresh()
     {
-        if (Environment.GetEnvironmentVariable("TEST_BDI_LIVE") != "1") return;
         Assert.Equal("127.0.0.1:18647", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder { ProjectId = "demo-bdi-" + Guid.NewGuid().ToString("N")[..10],
             EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();

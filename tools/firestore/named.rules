@@ -1,0 +1,264 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAllowedEmail() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in ['__APPROVED_EMAILS__'];
+    }
+
+    function isOwner(userId) {
+      return isAllowedEmail() && request.auth.uid == userId;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validation Blueprints (Pillar 2)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
+          'textScale', 'highContrast', 'reduceMotion',
+          'classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.lower() == request.auth.token.email.lower() && data.email.size() >= 3 && data.email.size() <= 160
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && data.theme is string && data.theme in ['dark', 'light']
+        && data.density is string && data.density in ['confortavel', 'compacta']
+        && data.startMasked is bool
+        && (!('textScale' in data) || (data.textScale is number && data.textScale in [100, 115, 130, 150, 200]))
+        && (!('highContrast' in data) || data.highContrast is bool)
+        && (!('reduceMotion' in data) || data.reduceMotion is bool)
+        && (!('classTargets' in data) || data.classTargets is map)
+        && (!('cerradoNotes' in data) || (data.cerradoNotes is map && data.cerradoNotes.size() <= 500))
+        && (!('watchlistIds' in data) || (
+          data.watchlistIds is list && data.watchlistIds.size() <= 100
+          && (data.watchlistIds.size() == 0 || data.watchlistIds[0] is string)
+        ))
+        && (!('compareTickers' in data) || (
+          data.compareTickers is list && data.compareTickers.size() <= 8
+          && (data.compareTickers.size() == 0 || data.compareTickers[0] is string)
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomProduct(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'name', 'category', 'institution', 'curveType', 'rateValue', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'name', 'category', 'institution', 'taxRegime',
+          'curveType', 'rateValue', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 48
+        && data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 80
+        && isOptionalString(data, 'taxRegime', 32)
+        && data.curveType is string && data.curveType in ['prefixado', 'pct_cdi', 'ipca_plus', 'cdi_plus']
+        && data.rateValue is number && data.rateValue >= 0 && data.rateValue <= 500
+        && isOptionalString(data, 'notes', 280)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPriceAlert(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'ticker', 'ruleType', 'targetValue', 'note', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ticker', 'ruleType', 'targetValue', 'note', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 24
+        && data.ruleType is string && data.ruleType in ['below_price', 'above_price', 'below_bazin', 'below_graham', 'pvp_below']
+        && data.targetValue is number && data.targetValue >= 0
+        && data.note is string && data.note.size() <= 200
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketSnapshot(data, userId, snapshotId) {
+      return data.keys().hasAll([
+          'ownerId', 'snapshotKey', 'source', 'summary', 'recordCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'snapshotKey', 'source', 'summary', 'recordCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.snapshotKey is string
+        && data.snapshotKey.size() >= 4 && data.snapshotKey.size() <= 32
+        && data.snapshotKey in ['macro', 'treasury', 'investor_flow', 'dump_manifest']
+        && data.snapshotKey == snapshotId
+        && data.source is string
+        && data.source.size() >= 4 && data.source.size() <= 32
+        && data.source in ['dump', 'dadosdemercado_api', 'bcb_public', 'reference']
+        && data.summary is map
+        && data.summary.keys().size() <= 24
+        && data.recordCount is number && data.recordCount >= 0 && data.recordCount <= 500000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Master User Document (PII strictly isolated to Owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId)
+        && (resource == null || resource.data.ownerId == userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && !incoming().keys().hasAny(['classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'theme', 'density', 'startMasked', 'textScale', 'highContrast', 'reduceMotion',
+          'cerradoNotes', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Subcollection: Portfolio Assets
+      match /assets/{assetId} {
+        allow get: if isValidId(userId) && isValidId(assetId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 151 && resource.data.ownerId == request.auth.uid;
+        allow write: if false;
+      }
+
+      // Subcollection: Transactions Ledger
+      match /transactions/{transactionId} {
+        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 251 && resource.data.ownerId == request.auth.uid;
+        allow write: if false;
+      }
+
+      // Subcollection: Custom Unmapped Financial Products (Previdência Privada, CDB custom, Fundos)
+      match /customProducts/{productId} {
+        allow get: if isValidId(userId) && isValidId(productId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 101 && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(productId)
+          && isOwner(userId)
+          && isValidCustomProduct(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(productId)
+          && isOwner(userId)
+          && isValidCustomProduct(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'name', 'category', 'institution', 'taxRegime',
+            'curveType', 'rateValue', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(productId) && isOwner(userId) && resource.data.ownerId == userId;
+      }
+
+      // Subcollection: Price Alerts
+      match /priceAlerts/{alertId} {
+        allow get: if isValidId(userId) && isValidId(alertId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 100 && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(alertId)
+          && isOwner(userId)
+          && isValidPriceAlert(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(alertId)
+          && isOwner(userId)
+          && isValidPriceAlert(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'ticker', 'ruleType', 'targetValue', 'note', 'active', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(alertId) && isOwner(userId) && resource.data.ownerId == userId;
+      }
+
+      // Subcollection: Corporate Event Overrides (Manual edits, ignores, or custom splits/dividends)
+      match /corporateEventOverrides/{overrideId} {
+        allow get: if isValidId(userId) && isValidId(overrideId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 201 && resource.data.ownerId == request.auth.uid;
+        allow write: if false;
+      }
+
+      // Subcollection: Compact Market Intelligence Snapshots (Macro, Tesouro, Fluxo B3, Dump Manifest)
+      match /marketSnapshots/{snapshotId} {
+        allow get: if isValidId(userId) && isValidId(snapshotId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 20 && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(snapshotId)
+          && isOwner(userId)
+          && isValidMarketSnapshot(incoming(), userId, snapshotId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(snapshotId)
+          && isOwner(userId)
+          && isValidMarketSnapshot(incoming(), userId, snapshotId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().snapshotKey == existing().snapshotKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'source', 'summary', 'recordCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(snapshotId) && isOwner(userId) && resource.data.ownerId == userId;
+      }
+    }
+  }
+}

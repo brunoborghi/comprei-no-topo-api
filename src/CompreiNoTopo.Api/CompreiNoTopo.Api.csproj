@@ -17,7 +17,10 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.0" />
     <PackageReference Include="Microsoft.OpenApi" Version="2.7.5" />
-    <PackageReference Include="Scalar.AspNetCore" Version="2.4.*" />
+    <PackageReference Include="Scalar.AspNetCore" Version="2.4.22" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Security/access.csv" />
+  </ItemGroup>
 </Project>

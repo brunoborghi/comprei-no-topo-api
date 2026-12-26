@@ -41,11 +41,12 @@ public partial class InvestorHistoryReplay
         return rows;
     }
 
-    [Fact]
+    [Trait("Category", "Integration"), Trait("Suite", "Optional")]
+    [IntegrationFact("INV14_EXPORT", null)]
     public async Task LocalOnly()
     {
         var directory = Environment.GetEnvironmentVariable("INV14_EXPORT");
-        if (directory == null) return;
+        Assert.False(string.IsNullOrWhiteSpace(directory));
         Assert.Equal("127.0.0.1:18614", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var work = Environment.GetEnvironmentVariable("INV14_BUILD")!;
         string Source(string source) => Path.Combine(work, "market14", source + ".data");
@@ -536,7 +537,7 @@ public partial class InvestorHistoryReplay
         {
             b.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
             b.UseSetting("Security:AllowedEmails", uid);
-            b.ConfigureTestServices(s => s.AddSingleton<IPortfolioRepository>(repo).AddSingleton<ITreasuryPriceProvider>(new EmptyMarkets(dailyPtax)));
+            b.ConfigureTestServices(s => s.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>().AddSingleton<IPortfolioRepository>(repo).AddSingleton<ITreasuryPriceProvider>(new EmptyMarkets(dailyPtax)));
         });
         host.UseKestrel(options => options.Listen(IPAddress.Loopback, 18615));
         using var client = host.CreateClient();
