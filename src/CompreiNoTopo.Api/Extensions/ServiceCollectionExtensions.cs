@@ -84,7 +84,9 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
         });
         services.AddSingleton<DadosDeMercadoService>();
-        services.AddSingleton<ITreasuryPriceProvider, TreasuryPriceService>();
+        services.AddSingleton<TreasuryPriceService>();
+        services.AddSingleton<ITreasuryPriceProvider>(sp => sp.GetRequiredService<TreasuryPriceService>());
+        services.AddSingleton<ITreasuryIndicatorReader>(sp => sp.GetRequiredService<TreasuryPriceService>());
 
         // Firestore Persistence (Named Database via ADC)
         services.AddSingleton<FirestoreDbFactory>();

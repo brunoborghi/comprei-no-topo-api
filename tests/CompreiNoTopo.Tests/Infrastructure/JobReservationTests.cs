@@ -150,6 +150,18 @@ public sealed class JobReservationTests
         await Assert.ThrowsAsync<JobUnavailableException>(() => Publish(db, legacy, 12));
         var resumed = await old.ReserveAsync("official", "v1", ttl, default);
         Assert.Equal(1, await Publish(db, resumed, 13));
+        await old.FinishAsync(resumed, true, "42", default);
+        var receipt = db.Collection("jobRuns").Document(resumed.Run);
+        var before = await receipt.GetSnapshotAsync();
+        await old.SwitchAsync("compatibility", "drained", default);
+        await old.SwitchAsync("drained", "worker", default);
+        Assert.Equal(42, await worker.RunAsync<int>("official", "v1", ttl,
+            (_, _) => throw new InvalidOperationException("A completed version must survive cutover."), _ => true, default));
+        Assert.Equal(before.UpdateTime, (await receipt.GetSnapshotAsync()).UpdateTime);
+        var next = await worker.ReserveAsync("official", "v2", ttl, default);
+        Assert.Equal("worker", next.Role);
+        Assert.Equal(resumed.Generation + 2, next.Generation);
+        Assert.NotEqual(resumed.Run, next.Run);
         Assert.Single((await db.Collection("market/shared/monthlyCloses/PETR4/seriesRevisions").GetSnapshotAsync()).Documents);
     }
 

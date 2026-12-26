@@ -8,7 +8,7 @@ import pathlib
 import sys
 from urllib import request, parse, error
 
-from authority import Blocked, canonical, execute, freeze, inspect_all, plan
+from authority import Blocked, POLICIES, TARGETS, canonical, execute, field, freeze, inspect_all, plan, validate
 
 
 PROJECT = "manifest-camera-vlhpf"
@@ -121,6 +121,15 @@ class Firestore:
         for path,fields in op["after"].items():
             name=root+"/"+path
             stamp=self.times.get((side,path))
+            if "mask" in op:
+                mask = op["mask"]
+                parts = path.split("/")
+                if (side != "named" or len(parts) != 2 or parts[0] != "users" or not stamp or
+                        not mask or set(mask) - TARGETS or fields is None or fields.get("ownerId") != field(parts[1])):
+                    raise Blocked("Alteração de metas inválida")
+                writes.append({"update": {"name": name, "fields": {k: fields[k] for k in mask if k in fields}},
+                               "updateMask": {"fieldPaths": mask}, "currentDocument": {"updateTime": stamp}})
+                continue
             if fields is None and not stamp:
                 raise Blocked("Documento de reversão ausente")
             pre={"updateTime":stamp} if stamp else {"exists":False}
@@ -153,21 +162,27 @@ def main():
     cli.add_argument("--production",action="store_true")
     cli.add_argument("--frozen",action="store_true")
     cli.add_argument("--confirm")
+    cli.add_argument("--policy", choices=POLICIES)
     args=cli.parse_args()
+    if args.mode == "inventory" and args.production and args.policy is None:
+        cli.error("Escolha explicitamente --policy para inventariar produção")
+    if args.mode != "inventory" and args.policy is not None:
+        cli.error("A política é definida no inventário")
     db=Firestore(args.production)
     if args.mode=="inventory":
         data=db.snapshot()
-        proposal=plan(data,db.verified(data),aligned=db.aligned(data))
+        proposal=plan(data,db.verified(data),aligned=db.aligned(data),policy=args.policy or "merge")
         record={"roots":db.roots,"plan":proposal}
         save(args.file,record)
-        print(json.dumps({"digest":freeze(record),"documents":len(proposal["manifest"]),
+        print(json.dumps({"digest":freeze(record),"policy":proposal["policy"],"documents":len(proposal["manifest"]),
                           "issues":len(proposal["blocked"]),"batches":len(proposal["ops"])}))
         return 2 if proposal["blocked"] else 0
     record=json.loads(args.file.read_bytes())
     if freeze(record)!=args.confirm or record["roots"]!=db.roots:
         raise Blocked("Ambiente ou manifesto divergente")
     proposal=record["plan"]
-    if proposal["blocked"] or db.verified(proposal["source"])!=proposal["verified"]:
+    validate(proposal)
+    if (args.mode == "verify" or proposal.get("policy") != "archive-legacy") and db.verified(proposal["source"])!=proposal["verified"]:
         raise Blocked("Titular ou conflito pendente")
     if args.mode=="verify":
         from authority import destination
