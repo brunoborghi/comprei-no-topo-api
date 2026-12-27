@@ -7,9 +7,14 @@ public sealed partial class FirestorePortfolioRepository
 {
     private static Dictionary<string, object?> Encode(string uid, OperationReceipt receipt) => new()
     {
-        ["ownerId"] = uid, ["action"] = receipt.Action, ["status"] = receipt.Status, ["signature"] = receipt.Signature,
-        ["transactionId"] = receipt.TransactionId, ["revision"] = receipt.Revision,
-        ["assetCount"] = receipt.AssetCount, ["recordedAt"] = receipt.RecordedAt.ToString("O")
+        ["ownerId"] = uid,
+        ["action"] = receipt.Action,
+        ["status"] = receipt.Status,
+        ["signature"] = receipt.Signature,
+        ["transactionId"] = receipt.TransactionId,
+        ["revision"] = receipt.Revision,
+        ["assetCount"] = receipt.AssetCount,
+        ["recordedAt"] = receipt.RecordedAt.ToString("O")
     };
 
     private static OperationReceipt Decode(DocumentSnapshot snapshot)

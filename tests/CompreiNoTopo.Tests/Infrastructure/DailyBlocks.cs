@@ -17,8 +17,14 @@ internal sealed class DailyBlocks(bool optimized = true) : DailyLedger(optimized
             {
                 var rows = block.ToDictionary(n => $"t{n:D6}", n => createRow?.Invoke(n) ?? new
                 {
-                    ownerId = user.Id, date = date(n), type = "Compra",
-                    ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10
+                    ownerId = user.Id,
+                    date = date(n),
+                    type = "Compra",
+                    ticker = "TEST3",
+                    assetClass = "Ações BR",
+                    quantity = 1,
+                    unitPrice = 10,
+                    totalBrl = 10
                 });
                 pending.Create(user.Collection("transactions").Document($"t{block[^1]:D6}"),
                     new { ownerId = user.Id, date = date(block[0]), rows });

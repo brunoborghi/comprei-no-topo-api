@@ -46,6 +46,8 @@ jobs:
 
       - name: Restore dependencies
         run: dotnet restore CompreiNoTopo.sln
+      - name: Verify formatting
+        run: dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore
 
       - name: Build (.NET 10 Release)
         run: dotnet build CompreiNoTopo.sln -c Release --no-restore
@@ -59,6 +61,12 @@ jobs:
           test -s "$CONTRACT_CAPTURE" && test -s "$FINANCIAL_FIXTURE"
           node -e "const fs=require('fs');require('assert/strict').deepEqual(JSON.parse(fs.readFileSync(process.env.CONTRACT_CAPTURE)),require('./tests/CompreiNoTopo.Tests/contracts.runtime.json'))"
 
+      # Coverlet adds file and environment references to the assemblies.
+      # Both IL boundary tests must run above on the unmodified binaries.
+      - name: Collect coverage after the full unit suite
+        run: |
+          dotnet test CompreiNoTopo.sln -c Release --no-build --filter 'Category!=Integration&FullyQualifiedName!~DomainBoundaryTests&FullyQualifiedName!~ReleaseBoundaryTests' --collect 'XPlat Code Coverage' --results-directory artifacts/coverage
+          find artifacts/coverage -name coverage.cobertura.xml -size +0c | grep -q .
       - name: Require completed unit suite
         shell: pwsh
         run: |
@@ -95,6 +103,7 @@ jobs:
           name: api-tests-${{ github.sha }}
           path: |
             artifacts/**/*.trx
+            artifacts/**/coverage.cobertura.xml
             artifacts/integration/rules.tap
             artifacts/integration/workload.json
             artifacts/integration/workload-inclusion.json

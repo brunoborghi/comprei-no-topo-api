@@ -11,7 +11,7 @@ public class TaxReportTests
         string day = "2025-02-01") => new(Guid.NewGuid().ToString(), "u", day, "Negociação", type, ticker,
         kind, qty, 123.45, qty * 123.45, 0, "Confirmado", "privado", id);
     static PortfolioSnapshot Data(params PortfolioTransaction[] rows) =>
-        new("u", [], [..rows], [], [], [], new(), "", Coverage: new(1, 1, rows.Length, 0, 0, true, "current"));
+        new("u", [], [.. rows], [], [], [], new(), "", Coverage: new(1, 1, rows.Length, 0, 0, true, "current"));
     static TaxReport Report(PortfolioSnapshot data, int year = 2025) => TaxReport.Build(data, "u", year, new(2026, 6, 1));
 
     [Fact]
@@ -26,11 +26,11 @@ public class TaxReportTests
     [Fact]
     public void SeparateContractsNoUnitsOrPayment()
     {
-        var data = Data(Tx("A","CDB","Compra",10),Tx("B","CDB","Compra",10),
-            Tx("A","CDB","Venda",10),Tx("B","CDB","Venda",4),Tx("C","RDB","Compra",10),
-            Tx("D","LCI","Compra",10),Tx("E","LCA","Compra",10),Tx("F","Debênture","Compra",10),
-            Tx("G","Tesouro","Compra",10,"Tesouro"));
-        foreach (var id in new[]{"A","B"}) data.CustomProducts.Add(new(id,"u","CDB","CDB","CDB","Banco X","CDI",100));
+        var data = Data(Tx("A", "CDB", "Compra", 10), Tx("B", "CDB", "Compra", 10),
+            Tx("A", "CDB", "Venda", 10), Tx("B", "CDB", "Venda", 4), Tx("C", "RDB", "Compra", 10),
+            Tx("D", "LCI", "Compra", 10), Tx("E", "LCA", "Compra", 10), Tx("F", "Debênture", "Compra", 10),
+            Tx("G", "Tesouro", "Compra", 10, "Tesouro"));
+        foreach (var id in new[] { "A", "B" }) data.CustomProducts.Add(new(id, "u", "CDB", "CDB", "CDB", "Banco X", "CDI", 100));
         var sections = Report(data).Sections;
         Assert.Empty(sections[0].Rows);
         Assert.DoesNotContain("CDB", sections[0].Csv);
@@ -69,7 +69,8 @@ public class TaxReportTests
         Assert.Equal(new TaxMonth(2, 2, 493.80m), result.Calendar[1]);
         Assert.Equal(new TaxMonth(3, 1, null), result.Calendar[2]);
         Assert.Equal(new TaxMonth(4, 1, null), result.Calendar[3]);
-        Assert.All(result.Sections[0].Rows, line => {
+        Assert.All(result.Sections[0].Rows, line =>
+        {
             Assert.Null(line.AmountBrl);
             Assert.Single(line.Origin!.Sales!);
         });
@@ -80,7 +81,7 @@ public class TaxReportTests
     [Fact]
     public void AmbiguousContractCannotConfirmZero()
     {
-        var report = Report(Data(Tx("X","CDB","Compra",1), Tx("X","CDB","Venda",1)));
+        var report = Report(Data(Tx("X", "CDB", "Compra", 1), Tx("X", "CDB", "Venda", 1)));
         var line = Assert.Single(report.Sections[1].Rows);
         Assert.Contains("Contrato não identificado", line.Detail);
         Assert.DoesNotContain("zerada", line.Detail);
@@ -94,20 +95,20 @@ public class TaxReportTests
     [InlineData("BDRs")]
     public void NoPresumedExemptionOrZero(string kind)
     {
-        var data = Data(Tx("A","ABCD3","Venda",1,kind),Tx("B","FUT","Venda",1,kind,"2026-12-10"));
+        var data = Data(Tx("A", "ABCD3", "Venda", 1, kind), Tx("B", "FUT", "Venda", 1, kind, "2026-12-10"));
         var report = Report(data);
         var line = Assert.Single(report.Sections[0].Rows);
-        Assert.Equal("unapproved",line.Status);
+        Assert.Equal("unapproved", line.Status);
         Assert.Null(line.AmountBrl);
-        Assert.DoesNotContain("FUT",report.Sections[1].Csv);
-        Assert.Contains("sem regra",Report(data,2026).Notice);
-        Assert.Empty(Report(data,2026).Sections[0].Rows);
+        Assert.DoesNotContain("FUT", report.Sections[1].Csv);
+        Assert.Contains("sem regra", Report(data, 2026).Notice);
+        Assert.Empty(Report(data, 2026).Sections[0].Rows);
     }
 
     [Fact]
     public void RejectForeignIncompleteStaleAndMalformed()
     {
-        var row = Tx("a","T","Compra",1);
+        var row = Tx("a", "T", "Compra", 1);
         var data = Data(row);
         Assert.Throws<PortfolioConflictException>(() => Report(Data(row with { OwnerId = "b" })));
         Assert.Throws<PortfolioConflictException>(() => Report(Data(row with { Date = "?" })));
@@ -118,10 +119,10 @@ public class TaxReportTests
     [Fact]
     public void EscapeCsvAndKeepUnknownOutsideMonthly()
     {
-        var report = Report(Data(Tx("a","T;\"","Venda",1,"=x")));
+        var report = Report(Data(Tx("a", "T;\"", "Venda", 1, "=x")));
         Assert.Empty(report.Sections[0].Rows);
-        Assert.Contains("'=x",report.Sections[1].Csv);
-        Assert.Contains("T;\"\"",report.Sections[1].Csv);
-        Assert.DoesNotContain("privado",report.Sections[1].Csv);
+        Assert.Contains("'=x", report.Sections[1].Csv);
+        Assert.Contains("T;\"\"", report.Sections[1].Csv);
+        Assert.DoesNotContain("privado", report.Sections[1].Csv);
     }
 }

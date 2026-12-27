@@ -88,7 +88,7 @@ public sealed class PortfolioCoverageTests
         var rows = new List<object>();
         int previous = 0;
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        foreach (var size in new[] {0, 149, 150, 151, 249, 250, 251, 499, 500, 501, 4999, 5000, 5001, 20000})
+        foreach (var size in new[] { 0, 149, 150, 151, 249, 250, 251, 499, 500, 501, 4999, 5000, 5001, 20000 })
         {
             foreach (var chunk in Enumerable.Range(previous, size - previous).Chunk(400))
             {
@@ -98,8 +98,14 @@ public sealed class PortfolioCoverageTests
                     int price = n == 0 ? 1000 : 10;
                     batch.Create(ledger.Document(n == 0 ? "zz-oldest" : $"a{n:D6}"), new
                     {
-                        ownerId = uid, date = n == 0 ? "2025-01-01" : "2025-01-02", type = "Compra",
-                        ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = price, totalBrl = price
+                        ownerId = uid,
+                        date = n == 0 ? "2025-01-01" : "2025-01-02",
+                        type = "Compra",
+                        ticker = "TEST3",
+                        assetClass = "Ações BR",
+                        quantity = 1,
+                        unitPrice = price,
+                        totalBrl = price
                     });
                 }
                 await batch.CommitAsync();
@@ -115,15 +121,26 @@ public sealed class PortfolioCoverageTests
             var capped = snapshot.Transactions.Take(5000).Sum(t => t.TotalBrl);
             Assert.Equal(expected, snapshot.ConsolidatedSummary?.TotalInvestedBrl ?? 0);
             Assert.Equal(size, snapshot.Assets.Sum(a => a.Quantity));
-            rows.Add(new {size, expected, capped, bytes, ms, pages = size / 250 + 1,
+            rows.Add(new
+            {
+                size,
+                expected,
+                capped,
+                bytes,
+                ms,
+                pages = size / 250 + 1,
                 invested = snapshot.ConsolidatedSummary?.TotalInvestedBrl ?? 0,
-                quantity = snapshot.Assets.Sum(a => a.Quantity), revisionChecks = size / 250,
-                mapped = snapshot.Transactions.Count, rejected = snapshot.Coverage!.Rejected,
-                revision = snapshot.Coverage.Revision, status = snapshot.Coverage.Status});
+                quantity = snapshot.Assets.Sum(a => a.Quantity),
+                revisionChecks = size / 250,
+                mapped = snapshot.Transactions.Count,
+                rejected = snapshot.Coverage!.Rejected,
+                revision = snapshot.Coverage.Revision,
+                status = snapshot.Coverage.Status
+            });
             if (size != 5001) continue;
 
             var state = user.Collection("consolidated").Document("revision");
-            await state.SetAsync(new {ownerId = uid, revision = 17});
+            await state.SetAsync(new { ownerId = uid, revision = 17 });
             var invalid = ledger.Document("a000001");
             await invalid.UpdateAsync("date", "");
             var error = await Assert.ThrowsAsync<PortfolioConflictException>(() => repo.ReadCompleteAsync(uid, default));
@@ -141,8 +158,17 @@ public sealed class PortfolioCoverageTests
             var after = await repo.ReadCompleteAsync(uid, default);
             Assert.Equal(19, after.Coverage!.ProjectionRevision);
             Assert.Equal(expected - 10, after.ConsolidatedSummary!.TotalInvestedBrl);
-            await invalid.SetAsync(new {ownerId = uid, date = "2025-01-02", type = "Compra", ticker = "TEST3",
-                assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10});
+            await invalid.SetAsync(new
+            {
+                ownerId = uid,
+                date = "2025-01-02",
+                type = "Compra",
+                ticker = "TEST3",
+                assetClass = "Ações BR",
+                quantity = 1,
+                unitPrice = 10,
+                totalBrl = 10
+            });
             await Assert.ThrowsAsync<PortfolioConflictException>(() => new GetPortfolioUseCase(repo).ExecuteAsync(uid, default));
             await Assert.ThrowsAsync<PortfolioConflictException>(() => repo.ResetPortfolioCollectionsAsync(after, default));
             await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, default);

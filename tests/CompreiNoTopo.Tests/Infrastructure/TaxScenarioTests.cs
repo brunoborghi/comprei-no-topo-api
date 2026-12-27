@@ -11,8 +11,8 @@ public class TaxScenarioTests
     [Fact]
     public void ExemptGainPreservesPriorLoss()
     {
-        Assert.Equal(new TaxIllustration(1900,1900,0,500,0,15,0), Example.Calculate(Today));
-        Assert.Equal(new TaxIllustration(1900.01m,0,500,0,1400.01m,15,210),
+        Assert.Equal(new TaxIllustration(1900, 1900, 0, 500, 0, 15, 0), Example.Calculate(Today));
+        Assert.Equal(new TaxIllustration(1900.01m, 0, 500, 0, 1400.01m, 15, 210),
             (Example with { Sales = 20000.01m }).Calculate(Today));
     }
 
@@ -21,9 +21,9 @@ public class TaxScenarioTests
     [InlineData("fii")]
     public void OtherScenariosDoNotUseStockThreshold(string category)
     {
-        Assert.Equal(new TaxIllustration(1900,0,500,0,1400,20,280),
+        Assert.Equal(new TaxIllustration(1900, 0, 500, 0, 1400, 20, 280),
             (Example with { Category = category }).Calculate(Today));
-        Assert.Equal(new TaxIllustration(-100,0,0,600,0,20,0),
+        Assert.Equal(new TaxIllustration(-100, 0, 0, 600, 0, 20, 0),
             (Example with { Category = category, Cost = 20000 }).Calculate(Today));
     }
 

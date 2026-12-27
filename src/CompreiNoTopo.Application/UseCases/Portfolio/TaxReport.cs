@@ -46,7 +46,7 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
     internal static string Field(string value)
     {
         var text = value.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
-        if (text.TrimStart() is [ ('=' or '+' or '-' or '@'), .. ]) text = "'" + text;
+        if (text.TrimStart() is [('=' or '+' or '-' or '@'), ..]) text = "'" + text;
         return "\"" + text.Replace("\"", "\"\"") + "\"";
     }
 
@@ -153,8 +153,12 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
                 {
                     RecordedIncome = tx.Type != "Venda" && tx.Currency == "BRL" && tx.Status == "Confirmado" &&
                         tx.TotalBrl is > 0 and <= 1e12 ? decimal.Round((decimal)tx.TotalBrl, 2) : null,
-                    Origin = origin with { Month = day.Month, Date = tx.Date,
-                        Kind = fixedIncome && tx.Type == "Venda" ? "Resgate a conferir" : tx.Type }
+                    Origin = origin with
+                    {
+                        Month = day.Month,
+                        Date = tx.Date,
+                        Kind = fixedIncome && tx.Type == "Venda" ? "Resgate a conferir" : tx.Type
+                    }
                 });
             }
             if (!TaxInputs.Market(kind) && kind != "Direitos") continue;
@@ -233,9 +237,12 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
                     operations.OrderByDescending(x => x.Origin!.Date, StringComparer.Ordinal).ToList()),
                 .. calc == null ? Array.Empty<TaxSection>() : new[] { Section("Apuração", "Sem vendas ou saldos a transportar.", calc.Results),
                     Section("Eventos", "Sem eventos societários no ano.", calc.Events) }
-            ]) {
-                Calendar = calendar, AsOf = asOf, Assessment = assessment,
-                AnnualSalesBrl = RecordedTotal(calendar.Where(m => m.Sales > 0).Select(m => m.RecordedBrl))
-            };
+            ])
+        {
+            Calendar = calendar,
+            AsOf = asOf,
+            Assessment = assessment,
+            AnnualSalesBrl = RecordedTotal(calendar.Where(m => m.Sales > 0).Select(m => m.RecordedBrl))
+        };
     }
 }

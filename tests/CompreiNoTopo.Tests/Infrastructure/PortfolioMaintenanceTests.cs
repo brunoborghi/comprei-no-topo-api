@@ -15,14 +15,27 @@ public sealed class PortfolioMaintenanceTests
     public async Task RestoreAndPurgeShareAdmission(bool legacy)
     {
         Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
-        var db = new FirestoreDbBuilder { ProjectId = "demo-expiry-" + Guid.NewGuid().ToString("N")[..10],
-            DatabaseId = "acceptance-p0", EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-expiry-" + Guid.NewGuid().ToString("N")[..10],
+            DatabaseId = "acceptance-p0",
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
         var user = db.Collection("users").Document();
         var uid = user.Id;
         await user.SetAsync(new { ownerId = uid });
         var entry = user.Collection("transactions").Document("t");
-        await entry.SetAsync(new { ownerId = uid, date = "2025-01-01", type = "Compra",
-            ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10 });
+        await entry.SetAsync(new
+        {
+            ownerId = uid,
+            date = "2025-01-01",
+            type = "Compra",
+            ticker = "TEST3",
+            assetClass = "Ações BR",
+            quantity = 1,
+            unitPrice = 10,
+            totalBrl = 10
+        });
         var client = new FirestorePortfolioRepository(db, () => 7);
         await new ReconcilePortfolioUseCase(client, client, client).ExecuteAsync(uid, default);
         var basis = await client.ReadCompleteAsync(uid, default);
@@ -33,7 +46,8 @@ public sealed class PortfolioMaintenanceTests
         {
             await manifest.UpdateAsync(new Dictionary<string, object>
             {
-                ["clearedAt"] = FieldValue.Delete, ["retentionDays"] = FieldValue.Delete,
+                ["clearedAt"] = FieldValue.Delete,
+                ["retentionDays"] = FieldValue.Delete,
                 ["retentionSeal"] = FieldValue.Delete
             });
             var deadline = (await manifest.GetSnapshotAsync()).GetValue<Timestamp>("expiresAt");
@@ -46,7 +60,8 @@ public sealed class PortfolioMaintenanceTests
         var purge = new FirestorePortfolioRepository(db) { Now = () => expires };
         var restore = new FirestorePortfolioRepository(db)
         {
-            Now = () => expires.AddMilliseconds(-1), AfterTransferPart = (_, _) => throw new IOException()
+            Now = () => expires.AddMilliseconds(-1),
+            AfterTransferPart = (_, _) => throw new IOException()
         };
         async Task Admit()
         {
@@ -84,8 +99,12 @@ public sealed class PortfolioMaintenanceTests
     public async Task RecoveryContentionAndExpiry()
     {
         Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
-        var db = new FirestoreDbBuilder { ProjectId = "demo-race-" + Guid.NewGuid().ToString("N")[..10],
-            DatabaseId = "acceptance-p0", EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-race-" + Guid.NewGuid().ToString("N")[..10],
+            DatabaseId = "acceptance-p0",
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
         var user = db.Collection("users").Document();
         var uid = user.Id;
         await user.SetAsync(new { ownerId = uid });
@@ -94,8 +113,17 @@ public sealed class PortfolioMaintenanceTests
         {
             var batch = db.StartBatch();
             foreach (var i in chunk)
-                batch.Create(ledger.Document($"t{i:D5}"), new { ownerId = uid, date = "2025-01-01", type = "Compra",
-                    ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10 });
+                batch.Create(ledger.Document($"t{i:D5}"), new
+                {
+                    ownerId = uid,
+                    date = "2025-01-01",
+                    type = "Compra",
+                    ticker = "TEST3",
+                    assetClass = "Ações BR",
+                    quantity = 1,
+                    unitPrice = 10,
+                    totalBrl = 10
+                });
             await batch.CommitAsync();
         }
         var now = DateTimeOffset.UtcNow.AddDays(-8);
@@ -112,7 +140,8 @@ public sealed class PortfolioMaintenanceTests
         var revision = user.Collection("consolidated").Document("revision");
         var staged = new FirestorePortfolioRepository(db, () => days)
         {
-            Now = () => now, AfterBackupPart = _ => throw new IOException()
+            Now = () => now,
+            AfterBackupPart = _ => throw new IOException()
         };
         await Assert.ThrowsAsync<IOException>(() => staged.ResetPortfolioCollectionsAsync(basis, default));
         await staged.RunMaintenanceAsync(true, true, Console.WriteLine, default);

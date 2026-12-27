@@ -118,8 +118,11 @@ public sealed partial class FirestorePortfolioRepository
             if (report.Applied)
                 tx.Update(state, new Dictionary<string, object>
                 {
-                    ["transfer"] = LayoutFence, ["transferSeal"] = seal, ["layoutRun"] = run,
-                    ["layoutTarget"] = packed, ["cursor"] = 0
+                    ["transfer"] = LayoutFence,
+                    ["transferSeal"] = seal,
+                    ["layoutRun"] = run,
+                    ["layoutTarget"] = packed,
+                    ["cursor"] = 0
                 });
             return (report, steps, seal);
         }, cancellationToken: ct);

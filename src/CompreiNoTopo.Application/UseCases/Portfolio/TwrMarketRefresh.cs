@@ -26,7 +26,7 @@ public static class TwrMarketRefresh
         var symbols = rows.Where(r =>
                 r.Currency == "BRL" && r.AssetClass is "Ações BR" or "FIIs" or "ETFs" or "BDRs" ||
                 r.Currency == "USD" && r.AssetClass is "Stocks EUA" or "ETFs")
-            .Select(r => (Symbol:r.Ticker?.Trim().ToUpperInvariant() ?? "",r.Currency))
+            .Select(r => (Symbol: r.Ticker?.Trim().ToUpperInvariant() ?? "", r.Currency))
             .Distinct().GroupBy(x => x.Symbol).Where(g => g.Count() == 1).Select(g => g.Single())
             .Where(x => x.Currency == "BRL" ? Regex.IsMatch(x.Symbol, "^[A-Z][A-Z0-9]{3}[0-9]{1,2}$")
                 : x.Symbol != "DOC" && Regex.IsMatch(x.Symbol, "^[A-Z]{1,5}$"))
@@ -37,7 +37,7 @@ public static class TwrMarketRefresh
         await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
             async (instrument, _) =>
             {
-                var (symbol,currency) = instrument;
+                var (symbol, currency) = instrument;
                 if (budget.IsCancellationRequested) return;
                 try
                 {
@@ -53,8 +53,8 @@ public static class TwrMarketRefresh
                         var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(bar.Time).UtcDateTime);
                         if (date <= cutoff || date >= today) continue;
                         decimal? rate = currency == "USD"
-                            ? ObservedReturns.PtaxSale(date,context.DailyPtaxSales)?.Rate : 1m;
-                        if (rate is not > 0 || bar.Close >= (double)decimal.MaxValue / Math.Max(1,(double)rate.Value)) continue;
+                            ? ObservedReturns.PtaxSale(date, context.DailyPtaxSales)?.Rate : 1m;
+                        if (rate is not > 0 || bar.Close >= (double)decimal.MaxValue / Math.Max(1, (double)rate.Value)) continue;
                         var close = (decimal)bar.Close * rate.Value;
                         if (close > 0) additions[(symbol, date)] = close;
                     }

@@ -37,17 +37,23 @@ public partial class PortfolioOperationTests
         for (var i = 0; i < 5; i++)
             batch.Create(user.Collection("transactions").Document($"row-{i}"), new
             {
-                ownerId = uid, date = "2025-01-02", type = "Compra", ticker = $"SYN{i}3",
-                assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10
+                ownerId = uid,
+                date = "2025-01-02",
+                type = "Compra",
+                ticker = $"SYN{i}3",
+                assetClass = "Ações BR",
+                quantity = 1,
+                unitPrice = 10,
+                totalBrl = 10
             });
         await batch.CommitAsync();
         using var host = Host(repo);
         using var client = Client(host);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+"summary")).StatusCode);
-        var legacy = await client.GetFromJsonAsync<JsonElement>(Base+"?useProjection=true");
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "summary")).StatusCode);
+        var legacy = await client.GetFromJsonAsync<JsonElement>(Base + "?useProjection=true");
         Assert.Equal(5, legacy.GetProperty("transactions").GetArrayLength());
         await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, default);
-        using var result = await client.GetAsync(Base+"summary");
+        using var result = await client.GetAsync(Base + "summary");
         result.EnsureSuccessStatusCode();
         Assert.True(result.Headers.CacheControl!.Private && result.Headers.CacheControl.NoStore);
         var summary = await result.Content.ReadFromJsonAsync<JsonElement>();
@@ -56,12 +62,12 @@ public partial class PortfolioOperationTests
         Assert.Equal(5, summary.GetProperty("assetCount").GetInt32());
         Assert.False(summary.TryGetProperty("transactions", out _));
         Assert.False(summary.TryGetProperty("assets", out _));
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(Base+"positions?revision=1&size=251")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(Base + "positions?revision=1&size=251")).StatusCode);
         var ids = new List<string>();
         string? after = null;
         do
         {
-            var url = Base + "positions?revision=1&size=2" + (after == null ? "" : "&after="+Uri.EscapeDataString(after));
+            var url = Base + "positions?revision=1&size=2" + (after == null ? "" : "&after=" + Uri.EscapeDataString(after));
             var page = await client.GetFromJsonAsync<JsonElement>(url);
             Assert.Equal(5, page.GetProperty("total").GetInt32());
             var rows = page.GetProperty("items");
@@ -74,43 +80,43 @@ public partial class PortfolioOperationTests
         Assert.Equal(full.GetProperty("assets").EnumerateArray().Select(a => a.GetProperty("id").GetString()), ids);
         foreach (var run in Enumerable.Range(0, 2))
         {
-            var projected = await client.GetFromJsonAsync<JsonElement>(Base+"?useProjection=true");
+            var projected = await client.GetFromJsonAsync<JsonElement>(Base + "?useProjection=true");
             foreach (var field in full.EnumerateObject().Where(p => p.Name != "exportedAt"))
                 Assert.True(JsonElement.DeepEquals(field.Value, projected.GetProperty(field.Name)), field.Name);
         }
         using var second = Client(host, "admin@test.com");
-        Assert.Equal(HttpStatusCode.Conflict, (await second.GetAsync(Base+"positions?revision=1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await second.GetAsync(Base + "positions?revision=1")).StatusCode);
         // Another replica commits while the first one still holds the previous opening.
         var other = new FirestorePortfolioRepository(db);
-        await new DeleteTransactionUseCase(other,other,other).ExecuteAsync(uid, "row-1", default);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+"positions?revision=1&after="+ids[1])).StatusCode);
-        var changed = await client.GetFromJsonAsync<JsonElement>(Base+"?useProjection=true");
+        await new DeleteTransactionUseCase(other, other, other).ExecuteAsync(uid, "row-1", default);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "positions?revision=1&after=" + ids[1])).StatusCode);
+        var changed = await client.GetFromJsonAsync<JsonElement>(Base + "?useProjection=true");
         Assert.Equal(4, changed.GetProperty("transactions").GetArrayLength());
         // A definitive read observing an out-of-band edit must suspend even a warm entry.
         await user.Collection("transactions").Document("row-0").UpdateAsync("notes", "same row count");
         var inconsistent = await repo.ReadCompleteAsync(uid, default);
         Assert.Equal("pending", inconsistent.Coverage!.Status);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+"?useProjection=true")).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+"summary")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "?useProjection=true")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "summary")).StatusCode);
         await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, default);
-        var repaired = await client.GetFromJsonAsync<JsonElement>(Base+"summary");
+        var repaired = await client.GetFromJsonAsync<JsonElement>(Base + "summary");
         Assert.Equal(3, repaired.GetProperty("revision").GetInt64());
         // A foreign owner aborts the read before mapping. The cached copy must also be rejected.
         var row = user.Collection("transactions").Document("row-0");
-        await client.GetFromJsonAsync<JsonElement>(Base+"?useProjection=true");
+        await client.GetFromJsonAsync<JsonElement>(Base + "?useProjection=true");
         await row.UpdateAsync("ownerId", "different");
         await Assert.ThrowsAsync<PortfolioConflictException>(() => repo.ReadCompleteAsync(uid, default));
-        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+"?useProjection=true")).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+"summary")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "?useProjection=true")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "summary")).StatusCode);
         await row.UpdateAsync("ownerId", uid);
         await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, default);
         var state = user.Collection("consolidated").Document("revision");
         await state.UpdateAsync("transfer", "test");
         foreach (var query in new[] { "summary", "positions?revision=4", "?useProjection=true" })
-            Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+query)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + query)).StatusCode);
         await state.UpdateAsync("transfer", FieldValue.Delete);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+"summary")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "summary")).StatusCode);
         await state.UpdateAsync("ownerId", "different");
-        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base+"?useProjection=true")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "?useProjection=true")).StatusCode);
     }
 }

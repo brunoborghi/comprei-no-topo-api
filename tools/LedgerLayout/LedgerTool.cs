@@ -47,7 +47,8 @@ public static class LedgerTool
             throw new ArgumentException();
         var db = new FirestoreDbBuilder
         {
-            ProjectId = project, DatabaseId = database,
+            ProjectId = project,
+            DatabaseId = database,
             EmulatorDetection = local ? EmulatorDetection.EmulatorOnly : EmulatorDetection.ProductionOnly
         }.Build();
         return new FirestorePortfolioRepository(db).ConvertLedgerAsync(

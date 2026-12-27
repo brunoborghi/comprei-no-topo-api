@@ -36,8 +36,10 @@ public sealed partial class FirestorePortfolioRepository
                 ImportEpoch(book) != coverage.ImportEpoch ||
                 current.Version != inputs.Version)
                 throw new PortfolioConflictException("A carteira ou os ajustes mudaram. Reabra a conferência.");
-            tx.Set(reference, new Dictionary<string,object> {
-                ["ownerId"] = uid, ["updatedAt"] = FieldValue.ServerTimestamp,
+            tx.Set(reference, new Dictionary<string, object>
+            {
+                ["ownerId"] = uid,
+                ["updatedAt"] = FieldValue.ServerTimestamp,
                 ["data"] = JsonSerializer.Serialize(inputs with { Version = checked(inputs.Version + 1) })
             });
         }, cancellationToken: ct);

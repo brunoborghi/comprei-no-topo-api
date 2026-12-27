@@ -23,7 +23,7 @@ public partial class InvestorHistoryReplay
         try
         {
             var day = new DateOnly(2024, 2, 1);
-            var item = new Disclosure("TEST11", day, day, 1, false, "fundosnet", "a", 1, new string('a',64));
+            var item = new Disclosure("TEST11", day, day, 1, false, "fundosnet", "a", 1, new string('a', 64));
             string Write(params Disclosure[] rows)
             {
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(rows);
@@ -120,7 +120,7 @@ public partial class InvestorHistoryReplay
         // Keep issuer income distinct from dividends. This is not proof of withholding.
         var issuerIncome = sources.SelectMany(pair => pair.Value.Where(e => e.Source == "b3" && e.Label == "Rendimento" &&
             e.EventId != null)
-            .Select(e => (pair.Key,e.EventId))).ToHashSet();
+            .Select(e => (pair.Key, e.EventId))).ToHashSet();
         var matched = reference.Select((r, i) =>
         {
             var key = r["ticker"];
@@ -132,7 +132,7 @@ public partial class InvestorHistoryReplay
             if (separate && !group.Item4)
                 count = reference.Count(p => p["ticker"] == key && p["data_com"] == group.Item2 && p["data_pagamento"] == group.Item3 && p["tipo"] == r["tipo"]);
             if (separate && r["tipo"] == "Dividendos")
-                candidates.RemoveAll(x => x.Type == "Dividendo" && issuerIncome.Contains((key,x.EventId)));
+                candidates.RemoveAll(x => x.Type == "Dividendo" && issuerIncome.Contains((key, x.EventId)));
             var unique = !taxable && candidates.Count == 1 && count == 1;
             var status = r["tipo"] == "Amortização" ? "amortization" : !sources.ContainsKey(key) ? "outside_source" :
                 taxable ? "taxable_pending" : candidates.Count == 0 ? "no_dated_event" : !unique ? "ambiguous" :

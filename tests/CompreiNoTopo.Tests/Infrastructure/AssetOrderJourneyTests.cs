@@ -28,10 +28,17 @@ public partial class PortfolioOperationTests
             Assert.True(ids.SetEquals(book.GetProperty("transactions").EnumerateArray()
                 .Select(t => t.GetProperty("id").GetString()!)));
             // Keep this fixture limited to ledger and positions. No token or headers.
-            trace.Add(new { method = "GET", response = new {
-                ownerId = book.GetProperty("ownerId"), coverage,
-                assets = book.GetProperty("assets"), transactions = book.GetProperty("transactions")
-            }});
+            trace.Add(new
+            {
+                method = "GET",
+                response = new
+                {
+                    ownerId = book.GetProperty("ownerId"),
+                    coverage,
+                    assets = book.GetProperty("assets"),
+                    transactions = book.GetProperty("transactions")
+                }
+            });
         }
 
         async Task<string> Write(string key, long revision, AddTransactionRequest? request, string? delete = null)
@@ -60,16 +67,29 @@ public partial class PortfolioOperationTests
             Assert.Equal(receipt.GetRawText(), (await Receipt(replay)).GetRawText());
             Assert.Equal(revision + 1, repo.Revision);
             Assert.Equal(ids.Count, repo.Transactions.Count);
-            trace.Add(new { method = delete == null ? "POST" : "DELETE", revision, request, delete,
-                response = await response.Content.ReadFromJsonAsync<JsonElement>() });
+            trace.Add(new
+            {
+                method = delete == null ? "POST" : "DELETE",
+                revision,
+                request,
+                delete,
+                response = await response.Content.ReadFromJsonAsync<JsonElement>()
+            });
             await Read(revision + 1);
             return id;
         }
 
         var buy = new AddTransactionRequest("2026-01-02", "Negociação", "Compra", "SYN3", "Ações BR",
             10, 10.125, 101.25, 0.75);
-        var sale = buy with { Date = "2026-01-05", Type = "Venda", Quantity = 2.5, UnitPrice = 12.346,
-            TotalBrl = 30.86, FeesBrl = 0.12 };
+        var sale = buy with
+        {
+            Date = "2026-01-05",
+            Type = "Venda",
+            Quantity = 2.5,
+            UnitPrice = 12.346,
+            TotalBrl = 30.86,
+            FeesBrl = 0.12
+        };
         var deposit = new AddTransactionRequest("2026-01-03", "Fluxo externo", "Aporte", "RDB-SYN",
             "Renda Fixa", null, null, 200);
         var withdrawal = deposit with { Type = "Retirada", TotalBrl = 120, FeesBrl = 2.5 };

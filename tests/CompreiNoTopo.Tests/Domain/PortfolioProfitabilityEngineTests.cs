@@ -126,7 +126,7 @@ public sealed class PortfolioProfitabilityEngineTests
         Assert.Equal(10.0, cls.VariationPct, precision: 2);
         Assert.Equal(20.0, cls.ProfitabilityPct, precision: 2);
         Assert.Empty(summary.MonthlyProfitability!);
-        Assert.All(summary.Returns!.Portfolio.Points,p=>Assert.Null(p.Input.CdiPct));
+        Assert.All(summary.Returns!.Portfolio.Points, p => Assert.Null(p.Input.CdiPct));
     }
 
     [Fact]

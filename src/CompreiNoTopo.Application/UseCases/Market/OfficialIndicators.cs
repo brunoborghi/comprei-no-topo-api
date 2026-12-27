@@ -30,7 +30,7 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
     {
         var blocked = (disabled ?? "").Split(',', StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (blocked.Contains("dy12m")) blocked.UnionWith(["dividendYieldPct","paidYieldPct"]);
+        if (blocked.Contains("dy12m")) blocked.UnionWith(["dividendYieldPct", "paidYieldPct"]);
         return this with { Metrics = Metrics.Where(x => !blocked.Contains(x.Key)).ToDictionary() };
     }
 
@@ -46,20 +46,20 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
         if (rows.Length == 0)
         {
             Issues.Add("no_b3_events");
-            if (reference is not {Length:>0} || !reference.Any(x=>x.Payment<=start) ||
-                reference.Any(x=>x.Payment<x.Record || x.Gross<=0 || !double.IsFinite(x.Gross))) return;
+            if (reference is not { Length: > 0 } || !reference.Any(x => x.Payment <= start) ||
+                reference.Any(x => x.Payment < x.Record || x.Gross <= 0 || !double.IsFinite(x.Gross))) return;
             var historyRows = reference.Distinct().ToArray();
             // Some pages display gross and net JCP for the same entitlement.
-            if (historyRows.Any(a=>a.Jcp && (InWindow(a.Record)||InWindow(a.Payment)) &&
-                historyRows.Any(b=>b.Jcp && b.Record==a.Record && b.Payment==a.Payment &&
-                    b.Gross>a.Gross && Math.Abs(a.Gross-.85*b.Gross)<.000001)))
+            if (historyRows.Any(a => a.Jcp && (InWindow(a.Record) || InWindow(a.Payment)) &&
+                historyRows.Any(b => b.Jcp && b.Record == a.Record && b.Payment == a.Payment &&
+                    b.Gross > a.Gross && Math.Abs(a.Gross - .85 * b.Gross) < .000001)))
             { Issues.Add("ambiguous_jcp"); return; }
-            if (historyRows.Any(x=>InWindow(x.Record)))
-                Add("dividendYieldPct",100*historyRows.Where(x=>InWindow(x.Record)).Sum(x=>x.Gross)/price,
-                "%","Investidor10 by record date / B3 close, 12m","provisional");
-            if (historyRows.Any(x=>InWindow(x.Payment)))
-                Add("paidYieldPct",100*historyRows.Where(x=>InWindow(x.Payment)).Sum(x=>x.Gross)/price,
-                "%","Investidor10 by payment date / B3 close, 12m","provisional");
+            if (historyRows.Any(x => InWindow(x.Record)))
+                Add("dividendYieldPct", 100 * historyRows.Where(x => InWindow(x.Record)).Sum(x => x.Gross) / price,
+                "%", "Investidor10 by record date / B3 close, 12m", "provisional");
+            if (historyRows.Any(x => InWindow(x.Payment)))
+                Add("paidYieldPct", 100 * historyRows.Where(x => InWindow(x.Payment)).Sum(x => x.Gross) / price,
+                "%", "Investidor10 by payment date / B3 close, 12m", "provisional");
             if (Metrics.ContainsKey("dividendYieldPct") || Metrics.ContainsKey("paidYieldPct"))
                 Issues.Add("provisional_cash_history");
             return;
@@ -71,9 +71,9 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
         bool Match(CashObservation other, ServerCorporateEvent ev) => other.Record == ev.RecordDate &&
             other.Payment.ToString("yyyy-MM-dd") == ev.PaymentDate && other.Jcp == (ev.Kind == "jcp") &&
             Math.Abs(other.Gross - ev.AmountPerShare!.Value) < 0.000001;
-        var referenceEarned = history.Where(x=>InWindow(x.Record)).ToArray();
-        bool corroborated = history.Any(x=>x.Record<=start) && referenceEarned.Length == earned.Length &&
-            referenceEarned.All(x=>earned.Any(e=>Match(x,e))) && earned.All(e=>referenceEarned.Any(x=>Match(x,e)));
+        var referenceEarned = history.Where(x => InWindow(x.Record)).ToArray();
+        bool corroborated = history.Any(x => x.Record <= start) && referenceEarned.Length == earned.Length &&
+            referenceEarned.All(x => earned.Any(e => Match(x, e))) && earned.All(e => referenceEarned.Any(x => Match(x, e)));
         if ((rows.Any(e => e.RecordDate <= start) || corroborated) && earned.Length > 0)
             Add("dividendYieldPct", 100 * earned.Sum(e => e.AmountPerShare) / price, "%",
                 "B3 gross dividend + JCP by record date / close, 12m");
@@ -81,20 +81,20 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
         if (rows.Any(e => DateOnly.TryParse(e.PaymentDate, out var pay) && pay <= start) && paid.Length > 0)
             Add("paidYieldPct", 100 * paid.Sum(e => e.AmountPerShare) / price, "%",
                 "B3 gross dividend + JCP by payment date / close, 12m");
-        else if (corroborated && paid.Length > 0 && history.Any(x=>x.Payment<=start) &&
-            paid.All(e=>history.Any(x=>Match(x,e))))
+        else if (corroborated && paid.Length > 0 && history.Any(x => x.Payment <= start) &&
+            paid.All(e => history.Any(x => Match(x, e))))
         {
-            var earlier = history.Where(x=>x.Record<=start && InWindow(x.Payment) && !paid.Any(e=>Match(x,e))).ToArray();
-            Add("paidYieldPct",100*(paid.Sum(e=>e.AmountPerShare)+earlier.Sum(x=>x.Gross))/price,"%",
-                "B3 gross payments + Investidor10 prior rights / close, 12m","cross_checked");
+            var earlier = history.Where(x => x.Record <= start && InWindow(x.Payment) && !paid.Any(e => Match(x, e))).ToArray();
+            Add("paidYieldPct", 100 * (paid.Sum(e => e.AmountPerShare) + earlier.Sum(x => x.Gross)) / price, "%",
+                "B3 gross payments + Investidor10 prior rights / close, 12m", "cross_checked");
         }
         else Issues.Add("incomplete_payment_window");
     }
 
     public bool VerifiedException(string key) => Metrics.ContainsKey(key) && key switch
     {
-        "pl" or "lpa" or "roePct" => Metrics.GetValueOrDefault("netIncome")?.Status=="cross_checked",
-        "vacancyPct" => Metrics[key].Status=="reviewed",
+        "pl" or "lpa" or "roePct" => Metrics.GetValueOrDefault("netIncome")?.Status == "cross_checked",
+        "vacancyPct" => Metrics[key].Status == "reviewed",
         _ => false
     };
 
@@ -102,8 +102,8 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
     {
         ("KLBN11" or "KLBN4", "pl" or "lpa" or "roePct") => true,
         ("ITSA4" or "BBAS3" or "BBSE3" or "ROXO34", "evEbitda" or "roicPct") => true,
-        ("B3SA3","roicPct") => true,
-        ("BTLG11","vacancyPct") => true,
+        ("B3SA3", "roicPct") => true,
+        ("BTLG11", "vacancyPct") => true,
         _ => false
     };
 }

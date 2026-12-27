@@ -18,7 +18,7 @@ public sealed class InstrumentDirectory
     {
         aliases = rows.ToArray();
         if (aliases.Any(a => a.Until <= a.From || string.IsNullOrWhiteSpace(a.Symbol) ||
-                new[]{a.Instrument.Id,a.Instrument.IssuerId,a.Instrument.ShareClass,a.Instrument.Venue,a.Instrument.Currency}
+                new[] { a.Instrument.Id, a.Instrument.IssuerId, a.Instrument.ShareClass, a.Instrument.Venue, a.Instrument.Currency }
                     .Any(string.IsNullOrWhiteSpace)) ||
             aliases.GroupBy(x => x.Instrument.Id).Any(g => g.Select(x => x.Instrument).Distinct().Count() > 1))
             throw new ArgumentException("Identidade ou intervalo inválido.");
@@ -40,7 +40,7 @@ public sealed class InstrumentDirectory
     }
 
     public IEnumerable<Resolution> Audit(DateOnly day) => aliases.Select(x => Legacy(x.Symbol))
-        .Distinct().Select(key => Resolve(key, day, legacy:true)).Where(r => r.Status == "quarantined");
+        .Distinct().Select(key => Resolve(key, day, legacy: true)).Where(r => r.Status == "quarantined");
 
     // Start of verified registry coverage, not the IPO date.
     public static readonly InstrumentDirectory Catalog = new(new[] {
@@ -58,7 +58,7 @@ public sealed record MarketReading(double? Value, string Unit, string Nature, Da
 }
 
 public sealed record MarketTrace(Resolution Identity, string Source, string Currency, DateTimeOffset CollectedAt,
-    string Revision, Dictionary<string,MarketReading> Fields)
+    string Revision, Dictionary<string, MarketReading> Fields)
 {
     public static SearchResultItem Attach(SearchResultItem item, string source, DateTimeOffset collected)
     {
@@ -66,18 +66,22 @@ public sealed record MarketTrace(Resolution Identity, string Source, string Curr
         var identity = InstrumentDirectory.Catalog.Resolve(item.DisplayTicker, DateOnly.FromDateTime(collected.UtcDateTime), venue);
         if (string.IsNullOrWhiteSpace(venue) || identity.Match is { } found &&
             (found.Currency != item.Currency || item.QuoteType != "EQUITY"))
-            identity = new("quarantined",identity.Candidates);
-        MarketReading Field(double? value,string unit) => new(value,unit,
+            identity = new("quarantined", identity.Candidates);
+        MarketReading Field(double? value, string unit) => new(value, unit,
             source == "preset" ? "illustrative" : "observed", null, null, value == null ? "missing" : "partial");
-        return item with { Source = source, Trace = new(identity,source,item.Currency,collected,"catalog.v1",new()
+        return item with
         {
-            ["price"] = Field(item.Price,"currency_per_unit"),
-            ["changePct"] = Field(item.ChangePct,"percent"),
-            ["volume"] = Field(item.Volume,"provider_volume"),
-            ["marketCap"] = Field(item.MarketCap,"currency")
-        }) };
+            Source = source,
+            Trace = new(identity, source, item.Currency, collected, "catalog.v1", new()
+            {
+                ["price"] = Field(item.Price, "currency_per_unit"),
+                ["changePct"] = Field(item.ChangePct, "percent"),
+                ["volume"] = Field(item.Volume, "provider_volume"),
+                ["marketCap"] = Field(item.MarketCap, "currency")
+            })
+        };
     }
 
     public static string Key(SearchResultItem item) => item.Trace?.Identity.Match?.Id ??
-        System.Text.Json.JsonSerializer.Serialize(new[]{item.Exchange,item.Currency,item.QuoteType,item.AssetClass,item.Symbol});
+        System.Text.Json.JsonSerializer.Serialize(new[] { item.Exchange, item.Currency, item.QuoteType, item.AssetClass, item.Symbol });
 }

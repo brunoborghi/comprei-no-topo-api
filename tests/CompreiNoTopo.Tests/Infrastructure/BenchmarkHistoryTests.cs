@@ -1,4 +1,4 @@
-using CompreiNoTopo.Api.Extensions;
+using CompreiNoTopo.Infrastructure.Jobs;
 using CompreiNoTopo.Application.DTOs;
 using Xunit;
 
@@ -14,11 +14,11 @@ public class BenchmarkHistoryTests
             "<th>No ano</th><th>Acumulado</th></tr><tr><td>2025</td><td><span>IFIX - Índice</span></td>" +
             "<td><span>-1,25%</span><span>3,00</span></td><td>-</td><td>0,00%</td>" +
             string.Concat(Enumerable.Repeat("<td>2,32%</td>", 11)) + "</tr>";
-        var result = CompreiNoTopo.Infrastructure.Intelligence.IfixHistory.Parse(html, new(2025,4,3));
+        var result = CompreiNoTopo.Infrastructure.Intelligence.IfixHistory.Parse(html, new(2025, 4, 3));
         Assert.Equal(2, result.Count);
         Assert.Equal(-1.25m, result["2025-01"]);
         Assert.Equal(0m, result["2025-03"]);
-        Assert.Empty(CompreiNoTopo.Infrastructure.Intelligence.IfixHistory.Parse(html.Replace("Jan","Fev"), new(2025,4,3)));
+        Assert.Empty(CompreiNoTopo.Infrastructure.Intelligence.IfixHistory.Parse(html.Replace("Jan", "Fev"), new(2025, 4, 3)));
     }
 
     [Fact]
@@ -30,7 +30,7 @@ public class BenchmarkHistoryTests
         var result = BenchmarkHistory.Monthly([
             Bar(2,28,110), Bar(1,31,100), Bar(1,30,90), Bar(3,10,50),
             Bar(4,30,80), Bar(5,30,60), Bar(6,30,70)
-        ], new(2025,6,30));
+        ], new(2025, 6, 30));
         Assert.Equal(2, result.Count);
         Assert.Equal(10m, result["2025-02"]);
         Assert.Equal(-25m, result["2025-05"]);

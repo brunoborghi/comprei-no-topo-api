@@ -238,9 +238,20 @@ public sealed partial class FirestorePortfolioRepository
         {
             var existing = await tx.GetSnapshotAsync(manifest, ct);
             if (!existing.Exists)
-                tx.Create(manifest, new { ownerId = uid, version = packed ? 2 : 1, physicalProgress = 0, id, revision = book.Revision,
-                    status = state.Status, counts, progress = state.Progress, parts = parts.Count,
-                    expiresAt = state.ExpiresAt, checksum = Seal(state, hashes) });
+                tx.Create(manifest, new
+                {
+                    ownerId = uid,
+                    version = packed ? 2 : 1,
+                    physicalProgress = 0,
+                    id,
+                    revision = book.Revision,
+                    status = state.Status,
+                    counts,
+                    progress = state.Progress,
+                    parts = parts.Count,
+                    expiresAt = state.ExpiresAt,
+                    checksum = Seal(state, hashes)
+                });
         }, cancellationToken: ct);
 
         int offset = 0;
@@ -293,7 +304,8 @@ public sealed partial class FirestorePortfolioRepository
             Check(resetDays() == days && saved.ExpiresAt > Now());
             tx.Update(manifest, new Dictionary<string, object>
             {
-                ["retentionDays"] = days, ["retentionSeal"] = PolicySeal(doc, days)
+                ["retentionDays"] = days,
+                ["retentionSeal"] = PolicySeal(doc, days)
             });
             StartTransfer(tx, current, doc, "clearing");
             return (saved, restored);

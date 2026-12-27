@@ -52,7 +52,7 @@ internal sealed class TaxCollections
         }
         var prior = deferred;
         decimal? net = 0, retained = 0, discounted = 0;
-        var updated = new Dictionary<string,decimal>();
+        var updated = new Dictionary<string, decimal>();
         foreach (var row in rows)
         {
             decimal? amount = row.Mode switch

@@ -62,8 +62,14 @@ public sealed partial class PortfolioReadWorkload
         for (int i = 0; i < 251; i++)
             batch.Create(rows.Document($"row-{i:D3}"), new
             {
-                ownerId = uid, date = i == 0 ? "2024-12-31" : "2025-01-02", type = "Compra",
-                ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10
+                ownerId = uid,
+                date = i == 0 ? "2024-12-31" : "2025-01-02",
+                type = "Compra",
+                ticker = "TEST3",
+                assetClass = "Ações BR",
+                quantity = 1,
+                unitPrice = 10,
+                totalBrl = 10
             });
         await batch.CommitAsync(ct);
         int Transactions() => meter.Collections.GetValueOrDefault("transactions");

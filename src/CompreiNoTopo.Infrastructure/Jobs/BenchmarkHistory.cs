@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using CompreiNoTopo.Infrastructure.Caching;
 using System.Globalization;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Application.Abstractions;
@@ -5,11 +7,11 @@ using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Services;
 using Microsoft.Extensions.Caching.Memory;
 
-namespace CompreiNoTopo.Api.Extensions;
+namespace CompreiNoTopo.Infrastructure.Jobs;
 
-public sealed record IndexHistory(string Symbol, string Name, string Currency, IReadOnlyDictionary<string,decimal> ReturnsPct);
 
-public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFactory clients, IMemoryCache cache, ILogger<BenchmarkHistory> logger)
+
+public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFactory clients, IMemoryCache cache, ILogger<BenchmarkHistory> logger) : IBenchmarkHistory
 {
     private sealed record Index(string Symbol, string Name, string Currency)
     {
@@ -41,7 +43,7 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
             var key = "monthly-index:" + index.Symbol;
             var prior = cache.Get<IndexHistory>(key);
             if (prior != null && cache.Get<bool>(key + ":fresh")) return prior;
-            var returns = new Dictionary<string,decimal>();
+            var returns = new Dictionary<string, decimal>();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             try
@@ -76,16 +78,16 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
             if (prior != null)
                 foreach (var item in prior.ReturnsPct) returns.TryAdd(item.Key, item.Value);
             var result = new IndexHistory(index.Symbol, index.Name, index.Currency, returns);
-            cache.Set(key, result, TimeSpan.FromDays(2));
-            cache.Set(key + ":fresh", true, fresh ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(2));
+            cache.Store(key, result, TimeSpan.FromDays(2));
+            cache.Store(key + ":fresh", true, fresh ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(2));
             return result;
         }
         finally { index.Gate.Release(); }
     }
 
-    public static Dictionary<string,decimal> Monthly(IEnumerable<CandleBar> bars, DateOnly today)
+    public static Dictionary<string, decimal> Monthly(IEnumerable<CandleBar> bars, DateOnly today)
     {
-        var closes = new SortedDictionary<DateOnly,decimal>();
+        var closes = new SortedDictionary<DateOnly, decimal>();
         var current = new DateOnly(today.Year, today.Month, 1);
         foreach (var bar in bars.OrderBy(b => b.Time))
         {
@@ -95,7 +97,7 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
             if (day >= current || day.Day < DateTime.DaysInMonth(day.Year, day.Month) - 5) continue;
             closes[new(day.Year, day.Month, 1)] = (decimal)bar.Close;
         }
-        var result = new Dictionary<string,decimal>();
+        var result = new Dictionary<string, decimal>();
         foreach (var (month, close) in closes)
             if (closes.TryGetValue(month.AddMonths(-1), out var previous))
                 result[month.ToString("yyyy-MM", CultureInfo.InvariantCulture)] = (close / previous - 1) * 100;

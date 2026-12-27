@@ -1,0 +1,293 @@
+using CompreiNoTopo.Infrastructure.Caching;
+using CompreiNoTopo.Application.UseCases.Market;
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Domain.Services;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace CompreiNoTopo.Infrastructure.Market;
+
+public sealed partial class MarketProxyService
+{
+    public void InvalidateCorporateEventsMemoryCache(string ticker)
+    {
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        foreach (var range in MarketSymbols.AllowedEventRanges)
+        {
+            _cache.Remove($"events:{clean}|{range}");
+        }
+    }
+
+    public async Task<DividendSourceProbeResult> ProbeYahooDividendsAsync(string ticker, CancellationToken ct)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            var fetched = await FetchYahooEventsAndMetaAsync(clean, "10y", cts.Token);
+            var events = fetched.Events;
+            var status = events.Count == 0 ? "empty" : "ok";
+            return B3OfficialMarketDataService.BuildProbe("yahoo", status, started, events, events.Count == 0 ? "Yahoo sem eventos." : null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return B3OfficialMarketDataService.BuildProbe("yahoo", "timeout", started, [], "Timeout ao ler o Yahoo.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return B3OfficialMarketDataService.BuildProbe("yahoo", "error", started, [], ex.Message);
+        }
+    }
+
+    public async Task<DividendSourceProbeResult> ProbeBrapiDividendsAsync(string ticker, CancellationToken ct)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            using var doc = await FetchBrapiDetailedQuoteAsync(clean, cts.Token);
+            if (doc is null)
+            {
+                return B3OfficialMarketDataService.BuildProbe("brapi", "empty", started, [], "Brapi sem payload.");
+            }
+
+            var events = ParseBrapiCashDividends(clean, doc);
+            return B3OfficialMarketDataService.BuildProbe("brapi", events.Count == 0 ? "empty" : "ok", started, events, events.Count == 0 ? "Brapi sem proventos." : null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return B3OfficialMarketDataService.BuildProbe("brapi", "timeout", started, [], "Timeout ao ler a Brapi.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return B3OfficialMarketDataService.BuildProbe("brapi", "error", started, [], ex.Message);
+        }
+    }
+
+    private static List<ServerCorporateEvent> ParseBrapiCashDividends(string clean, JsonDocument brapiDoc)
+    {
+        var events = new List<ServerCorporateEvent>();
+        if (!brapiDoc.RootElement.TryGetProperty("dividendsData", out var divData) ||
+            !divData.TryGetProperty("cashDividends", out var cashDivs) ||
+            cashDivs.ValueKind != JsonValueKind.Array)
+        {
+            return events;
+        }
+
+        foreach (var cd in cashDivs.EnumerateArray())
+        {
+            var rate = GetNullableDouble(cd, "rate");
+            var exRaw = GetString(cd, "lastDatePrior") ?? GetString(cd, "paymentDate");
+            if (rate is not > 0 || string.IsNullOrWhiteSpace(exRaw) || exRaw.Length < 10) continue;
+
+            var exDate = exRaw[..10];
+            var payRaw = GetString(cd, "paymentDate");
+            var payDate = !string.IsNullOrWhiteSpace(payRaw) && payRaw.Length >= 10 ? payRaw[..10] : null;
+            var labelRaw = GetString(cd, "label") ?? "";
+            var upperLabel = labelRaw.ToUpperInvariant();
+            var kind = upperLabel.Contains("JCP") || upperLabel.Contains("JRS") ? "jcp" : "dividend";
+            var amtKey = Math.Round(rate.Value, 4).ToString("F4", CultureInfo.InvariantCulture);
+            events.Add(new ServerCorporateEvent(
+                $"{clean}_{kind}_{exDate}_{amtKey}",
+                clean,
+                kind,
+                exDate,
+                payDate,
+                Math.Round(rate.Value, 6),
+                null,
+                null,
+                null,
+                "BRL",
+                "brapi",
+                string.IsNullOrWhiteSpace(labelRaw) ? (kind == "jcp" ? "JCP" : "Dividendo") : labelRaw));
+        }
+
+        return events;
+    }
+
+    /// <summary>
+    /// Collapses duplicate cash dividends from B3/Yahoo/Brapi/CVM. Splits and bonuses pass through.
+    /// </summary>
+    public static List<ServerCorporateEvent> CanonicalizeServerEvents(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> events)
+    {
+        if (events.Count <= 1) return events.ToList();
+
+        var cash = new List<(ServerCorporateEvent Event, HistoricalDividendEvent Historical)>();
+        var passthrough = new List<ServerCorporateEvent>();
+        foreach (var ev in events)
+        {
+            var historical = TryMapCashEvent(ev);
+            if (historical is null)
+            {
+                passthrough.Add(ev);
+                continue;
+            }
+
+            cash.Add((ev, historical));
+        }
+
+        if (cash.Count <= 1)
+        {
+            return events.ToList();
+        }
+
+        var assetClass = CorporateDividendCanonicalizer.LooksLikeListedFiiTicker(ticker) ? "FIIs" : null;
+        var keptIndices = CorporateDividendCanonicalizer.SelectCanonicalIndices(
+            cash.Select(x => x.Historical).ToList(),
+            assetClass,
+            ticker);
+
+        var canonical = keptIndices.Select(i => cash[i].Event).ToList();
+        if (cash.Any(c => c.Event.PublicEventId != null))
+        {
+            var explicitEvents = cash.Where(c => c.Event.PublicEventId != null)
+                .GroupBy(c => (c.Event.PublicEventId, c.Event.Installment, c.Event.Kind))
+                .Select(g => g.OrderByDescending(c => c.Event.Revision).First().Event);
+            canonical = CanonicalizeServerEvents(ticker, cash.Where(c => c.Event.PublicEventId == null)
+                .Select(c => c.Event).ToList()).Concat(explicitEvents).ToList();
+        }
+        canonical.AddRange(passthrough);
+        return canonical
+            .OrderBy(e => e.ExDate, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// True when any cash dividend/JCP is missing the official payment date.
+    /// A sync fallback must not treat that cache as complete.
+    /// </summary>
+    public static bool CashEventsLackPaymentDate(IReadOnlyList<ServerCorporateEvent> events) =>
+        events.Any(e =>
+            (e.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase) ||
+             e.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase)) &&
+            string.IsNullOrWhiteSpace(e.PaymentDate));
+
+    /// <summary>
+    /// Merges a fresh official or upstream series into the stored history.
+    /// Incoming cash events replace the overlapping window; older months already cached stay.
+    /// </summary>
+    public static List<ServerCorporateEvent> MergeOfficialDividendHistory(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> existing,
+        IReadOnlyList<ServerCorporateEvent> incoming)
+    {
+        if (incoming.Count == 0)
+        {
+            return CanonicalizeServerEvents(ticker, existing);
+        }
+
+        DateOnly? cutoff = null;
+        foreach (var ev in incoming)
+        {
+            if (!IsCashKind(ev.Kind)) continue;
+            if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
+            {
+                continue;
+            }
+
+            cutoff = cutoff is null || exDate < cutoff ? exDate : cutoff;
+        }
+
+        var kept = new List<ServerCorporateEvent>();
+        foreach (var ev in existing)
+        {
+            if (!IsCashKind(ev.Kind))
+            {
+                kept.Add(ev);
+                continue;
+            }
+
+            if (cutoff is null ||
+                !DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate) ||
+                exDate < cutoff.Value.AddDays(-3))
+            {
+                kept.Add(ev);
+            }
+        }
+
+        kept.AddRange(incoming);
+        return CanonicalizeServerEvents(ticker, kept);
+    }
+
+    private static bool IsCashKind(string kind) =>
+        kind.Equals("dividend", StringComparison.OrdinalIgnoreCase) ||
+        kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
+
+    private static HistoricalDividendEvent? TryMapCashEvent(ServerCorporateEvent ev)
+    {
+        var isDiv = ev.Kind.Equals("dividend", StringComparison.OrdinalIgnoreCase);
+        var isJcp = ev.Kind.Equals("jcp", StringComparison.OrdinalIgnoreCase);
+        if ((!isDiv && !isJcp) || ev.AmountPerShare is not > 0) return null;
+        if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
+        {
+            return null;
+        }
+
+        DateOnly? payDate = null;
+        if (!string.IsNullOrWhiteSpace(ev.PaymentDate) &&
+            DateOnly.TryParseExact(ev.PaymentDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var pd))
+        {
+            payDate = pd;
+        }
+
+        return new HistoricalDividendEvent(
+            exDate,
+            ev.AmountPerShare.Value,
+            ev.Currency,
+            isJcp,
+            payDate,
+            ev.Source,
+            ev.Label);
+    }
+
+    private async Task<(List<ServerCorporateEvent> Events, JsonElement? Meta, List<double> Sparkline)> SafeFetchYahooEventsAsync(
+        string clean,
+        string range,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await FetchYahooEventsAndMetaAsync(clean, range, ct);
+        }
+        catch
+        {
+            return ([], null, []);
+        }
+    }
+
+    private async Task<JsonDocument?> SafeFetchBrapiDetailedQuoteAsync(string clean, CancellationToken ct)
+    {
+        try
+        {
+            return await FetchBrapiDetailedQuoteAsync(clean, ct);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<List<ServerCorporateEvent>> SafeFetchB3OfficialDividendsAsync(string clean, CancellationToken ct)
+    {
+        try
+        {
+            return _b3OfficialService is not null
+                ? await _b3OfficialService.FetchOfficialDividendsAsync(clean, ct)
+                : [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+}

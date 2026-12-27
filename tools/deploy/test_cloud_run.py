@@ -38,6 +38,30 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             deploy.verify_revision(spec, {"ADMIN_EMAILS": "a@example.test"}, {}, "runtime")
 
+    def test_only_reviewed_exact_addresses_survive(self):
+        existing = {"env": [{"name": "Proxy__KnownProxies", "value": "192.0.2.3"},
+                            {"name": "ASPNETCORE_FORWARDEDHEADERS_ENABLED", "value": "true"}]}
+        self.assertEqual(deploy.settings(existing, self.env), self.env)
+        env = dict(self.env, CLOUD_RUN_API_KNOWN_PROXIES="::ffff:192.0.2.2,192.0.2.2, ::1")
+        self.assertEqual(deploy.settings(existing, env)["Proxy__KnownProxies"], "192.0.2.2,::1")
+        for invalid in ("0.0.0.0/0", "0.0.0.0", "::", "10.0.0.0/8", "ff02::1", "host", "192.0.2.2,"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                deploy.settings(existing, dict(self.env, CLOUD_RUN_API_KNOWN_PROXIES=invalid))
+
+    def test_health_success_without_proof_blocks_release(self):
+        with patch.object(deploy, "urlopen") as fetch:
+            response = fetch.return_value.__enter__.return_value
+            response.status = 200
+            response.geturl.return_value = "https://tag.test/api/v1/health"
+            response.headers = {}
+            with self.assertRaisesRegex(RuntimeError, "peer unverified"):
+                deploy.smoke("https://tag.test")
+            self.assertEqual(fetch.call_args.args[0].get_header("X-cnt-proxy-probe"), "1")
+            response.headers = {"X-Cnt-Proxy-Verified": "1"}
+            response.geturl.return_value = "https://other.test/api/v1/health"
+            with self.assertRaisesRegex(RuntimeError, "Health check"):
+                deploy.smoke("https://tag.test")
+
     def simulate(self, routes, failed_url=None):
         self.switches = []
         self.probes = []
@@ -48,7 +72,8 @@ class DeploymentTests(unittest.TestCase):
                 return {"status": {"traffic": next(states)}}
             self.switches.append(args[-1])
 
-        def smoke(url):
+        def smoke(url, *, verify_peer=True):
+            self.assertEqual(verify_peer, len(self.switches) < 2)
             self.probes.append(url)
             if url == failed_url and self.probes.count(url) == 1:
                 raise RuntimeError("preflight")

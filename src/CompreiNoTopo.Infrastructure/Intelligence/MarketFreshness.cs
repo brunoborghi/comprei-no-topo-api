@@ -1,3 +1,4 @@
+using CompreiNoTopo.Infrastructure.Caching;
 using System.Text.Json;
 using System.Globalization;
 using CompreiNoTopo.Application.DTOs;
@@ -122,7 +123,7 @@ public sealed partial class DadosDeMercadoService
     {
         _cache.TryGetValue("market18:last", out MacroSnapshotPayload? previous);
         var result = Merge(current, dump, previous);
-        if (result.Source != "unavailable" && (previous == null || current.RateSources?.Count > 0 || current.Focus.Count > 0 || current.YieldCurves.Count > 0)) _cache.Set("market18:last", result, TimeSpan.FromDays(2));
+        if (result.Source != "unavailable" && (previous == null || current.RateSources?.Count > 0 || current.Focus.Count > 0 || current.YieldCurves.Count > 0)) _cache.Store("market18:last", result, TimeSpan.FromDays(2));
         return result;
     }
 }

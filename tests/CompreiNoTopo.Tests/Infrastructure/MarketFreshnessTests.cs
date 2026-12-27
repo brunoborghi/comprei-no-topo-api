@@ -19,12 +19,18 @@ public class MarketFreshnessTests
         double? explicitClose, double? expected)
     {
         var trade = DateTimeOffset.Parse(Now).ToUnixTimeSeconds();
-        var meta = JsonSerializer.SerializeToElement(new {
-            dataGranularity = interval, regularMarketTime = trade, regularMarketPrice = 110,
-            exchangeTimezoneName = "America/Sao_Paulo", chartPreviousClose = 78,
-            regularMarketPreviousClose = explicitClose, marketState = "CLOSED"
+        var meta = JsonSerializer.SerializeToElement(new
+        {
+            dataGranularity = interval,
+            regularMarketTime = trade,
+            regularMarketPrice = 110,
+            exchangeTimezoneName = "America/Sao_Paulo",
+            chartPreviousClose = 78,
+            regularMarketPreviousClose = explicitClose,
+            marketState = "CLOSED"
         });
-        var chart = JsonSerializer.SerializeToElement(new {
+        var chart = JsonSerializer.SerializeToElement(new
+        {
             timestamp = new[] { trade - 345600, trade - 86400, trade + lastOffset },
             indicators = new { quote = new[] { new { close = new double?[] { 99, previous, 110 } } } }
         });
@@ -42,9 +48,9 @@ public class MarketFreshnessTests
         Assert.Equal(0d, Change(10, 10));
         var data = JsonSerializer.SerializeToElement(new { regularMarketTime = Now, marketState = "REGULAR" });
         Assert.True(Clock(data, "yahoo", Now, null).Operational);
-        Assert.False(Clock(JsonSerializer.SerializeToElement(new {regularMarketTime=Now}), "yahoo", Now, null).Operational);
-        var t=DateTimeOffset.Parse(Now).ToUnixTimeSeconds();
-        var chart=JsonSerializer.SerializeToElement(new {regularMarketTime=t,currentTradingPeriod=new {regular=new {start=t-1,end=t+60}}});
+        Assert.False(Clock(JsonSerializer.SerializeToElement(new { regularMarketTime = Now }), "yahoo", Now, null).Operational);
+        var t = DateTimeOffset.Parse(Now).ToUnixTimeSeconds();
+        var chart = JsonSerializer.SerializeToElement(new { regularMarketTime = t, currentTradingPeriod = new { regular = new { start = t - 1, end = t + 60 } } });
         Assert.True(Clock(chart, "yahoo", Now, null).Operational);
         Assert.False(Clock(chart, "yahoo", "2026-12-22T13:01:00Z", null).Operational);
         Assert.False(Clock(data, "reference", Now, 10).Operational);
@@ -89,7 +95,7 @@ public class MarketFreshnessTests
     {
         var days = Enumerable.Range(0, 505).Select(i => new DateOnly(2024, 1, 1).AddDays(i)
             .ToString("yyyy-MM-dd")).ToList();
-        var rows = days.Select((d,i) => new InvestorFlowPoint(d, i < 253 ? 10 : 1, 0, 0, 0)).ToList();
+        var rows = days.Select((d, i) => new InvestorFlowPoint(d, i < 253 ? 10 : 1, 0, 0, 0)).ToList();
         var gaps = days.GetRange(300, 9);
         var current = FlowWindow("b3_bdi", "12m", Now, rows.Where(r => !gaps.Contains(r.Date)).ToList(), gaps);
         Assert.False(current.Complete);

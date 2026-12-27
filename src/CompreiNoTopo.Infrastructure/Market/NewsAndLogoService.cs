@@ -1,3 +1,4 @@
+using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Application;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.Abstractions;
@@ -36,16 +37,6 @@ public sealed partial class NewsAndLogoService : IMarketMedia
     private static readonly TimeSpan NewsCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan LogoHitTtl = TimeSpan.FromHours(24);
     private static readonly TimeSpan LogoMissTtl = TimeSpan.FromHours(1);
-    private const int LogoMaxBytes = 256 * 1024;
-    private const int LogoMinBytes = 64;
-
-    private static readonly HashSet<string> LogoAllowedTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "image/svg+xml",
-        "image/png",
-        "image/jpeg",
-        "image/webp"
-    };
 
     private static readonly HashSet<string> CryptoIconTickers = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -154,33 +145,6 @@ public sealed partial class NewsAndLogoService : IMarketMedia
     [GeneratedRegex(@"<[^>]+>", RegexOptions.Compiled)]
     private static partial Regex HtmlTagRegex();
 
-    [GeneratedRegex(@"<svg[\s>]", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex SvgTagRegex();
-
-    [GeneratedRegex(@"<script[\s\S]*?</script>", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex ScriptTagRegex();
-
-    [GeneratedRegex(@"<foreignObject[\s\S]*?</foreignObject>", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex ForeignObjectRegex();
-
-    [GeneratedRegex(@"\son[a-z]+\s*=\s*(?:""[^""]*""|'[^']*'|[^\s>]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex InlineEventAttrRegex();
-
-    [GeneratedRegex(@"(?:href|xlink:href)\s*=\s*[""']\s*(?:javascript:|data:text/html)[^""']*[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex UnsafeHrefRegex();
-
-    [GeneratedRegex(@"<svg\b([^>]*)>", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex SvgOpenTagRegex();
-
-    [GeneratedRegex(@"viewBox\s*=", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex ViewBoxAttrRegex();
-
-    [GeneratedRegex(@"\bwidth\s*=\s*[""'](\d+(?:\.\d+)?)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex WidthAttrRegex();
-
-    [GeneratedRegex(@"\bheight\s*=\s*[""'](\d+(?:\.\d+)?)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex HeightAttrRegex();
-
     public static string? Canonical(string? link)
     {
         if (string.IsNullOrWhiteSpace(link) || !IsSafeHttpUrl(link)) return null;
@@ -219,7 +183,7 @@ public sealed partial class NewsAndLogoService : IMarketMedia
                 Interlocked.Increment(ref misses);
                 var raw = provider == "rss" ? await FetchGoogleNewsBrRssAsync(query, [], token) : await FetchYahooNewsForQueryAsync(query, [], token);
                 var rows = raw.Select(Identify).ToList();
-                _cache.Set(key, rows, NewsCacheTtl);
+                _cache.Store(key, rows, NewsCacheTtl);
                 return rows;
             }, token);
         });
@@ -250,63 +214,36 @@ public sealed partial class NewsAndLogoService : IMarketMedia
         }
 
         var candidates = BuildAllowlistedLogoCandidates(ticker);
-        var client = _httpClientFactory.CreateClient("LogoUpstream");
+        using var client = _httpClientFactory.CreateClient("LogoUpstream");
 
         foreach (var url in candidates)
         {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var target) || !LogoPolicy.Allowed(target)) continue;
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                using var req = new HttpRequestMessage(HttpMethod.Get, target);
                 req.Headers.TryAddWithoutValidation("Accept", "image/svg+xml,image/png,image/webp,image/jpeg,*/*;q=0.5");
 
-                using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                // The named client enforces the byte limit and timeout through the last body byte.
+                using var res = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, ct);
                 if (!res.IsSuccessStatusCode) continue;
 
                 var contentType = res.Content.Headers.ContentType?.MediaType?.Trim().ToLowerInvariant() ?? string.Empty;
-                if (!LogoAllowedTypes.Contains(contentType)) continue;
-
-                var contentLength = res.Content.Headers.ContentLength;
-                if (contentLength.HasValue && (contentLength.Value < LogoMinBytes || contentLength.Value > LogoMaxBytes))
-                {
-                    continue;
-                }
-
-                await using var stream = await res.Content.ReadAsStreamAsync(ct);
-                using var ms = new MemoryStream();
-                var buffer = new byte[8192];
-                int read;
-                var exceeded = false;
-                while ((read = await stream.ReadAsync(buffer, ct)) > 0)
-                {
-                    if (ms.Length + read > LogoMaxBytes)
-                    {
-                        exceeded = true;
-                        break;
-                    }
-                    ms.Write(buffer, 0, read);
-                }
-
-                if (exceeded || ms.Length < LogoMinBytes) continue;
-
-                var payload = ms.ToArray();
-                if (contentType == "image/svg+xml")
-                {
-                    payload = SanitizeSvgBytes(payload);
-                    if (payload is null) continue;
-                }
+                var payload = LogoPolicy.Validate(contentType, await res.Content.ReadAsByteArrayAsync(ct));
+                if (payload is null) continue;
 
                 var hit = new LogoProxyResult(payload, contentType);
-                _cache.Set(cacheKey, hit, LogoHitTtl);
+                _cache.Store(cacheKey, hit, LogoHitTtl);
                 return hit;
             }
-            catch
+            catch when (!ct.IsCancellationRequested)
             {
                 // Try next allowlisted source
             }
         }
 
         var miss = new LogoProxyResult(null, "application/octet-stream");
-        _cache.Set(cacheKey, miss, LogoMissTtl);
+        _cache.Store(cacheKey, miss, LogoMissTtl);
         return miss;
     }
 
@@ -550,31 +487,4 @@ public sealed partial class NewsAndLogoService : IMarketMedia
 
         return urls;
     }
-
-    private static byte[]? SanitizeSvgBytes(byte[] raw)
-    {
-        var text = Encoding.UTF8.GetString(raw);
-        if (!SvgTagRegex().IsMatch(text)) return null;
-
-        var cleaned = ScriptTagRegex().Replace(text, string.Empty);
-        cleaned = ForeignObjectRegex().Replace(cleaned, string.Empty);
-        cleaned = InlineEventAttrRegex().Replace(cleaned, string.Empty);
-        cleaned = UnsafeHrefRegex().Replace(cleaned, string.Empty);
-
-        cleaned = SvgOpenTagRegex().Replace(cleaned, match =>
-        {
-            var attrs = match.Groups[1].Value;
-            if (ViewBoxAttrRegex().IsMatch(attrs)) return match.Value;
-            var wMatch = WidthAttrRegex().Match(attrs);
-            var hMatch = HeightAttrRegex().Match(attrs);
-            if (wMatch.Success && hMatch.Success)
-            {
-                return $"<svg{attrs} viewBox=\"0 0 {wMatch.Groups[1].Value} {hMatch.Groups[1].Value}\">";
-            }
-            return match.Value;
-        }, 1);
-
-        return Encoding.UTF8.GetBytes(cleaned);
-    }
 }
-

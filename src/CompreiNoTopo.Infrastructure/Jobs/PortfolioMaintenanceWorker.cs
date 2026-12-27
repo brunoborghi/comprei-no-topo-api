@@ -1,7 +1,9 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-namespace CompreiNoTopo.Api.Extensions;
+namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class PortfolioMaintenanceWorker(IPortfolioMaintenance repository, IConfiguration config,
     JobReservations jobs, ILogger<PortfolioMaintenanceWorker> logger)

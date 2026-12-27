@@ -164,7 +164,7 @@ public sealed class PortfolioUseCasesTests
         var recResult = await reconcile.ExecuteAsync("uid-1", CancellationToken.None);
 
         Assert.Equal(1, recResult.ConsolidatedAssetsCount);
-        Assert.Equal(0,recResult.TotalBalanceBrl);
+        Assert.Equal(0, recResult.TotalBalanceBrl);
         Assert.Null(Assert.Single(repo.Assets).Pricing!.ValueBrl);
         Assert.NotNull(repo.Summary);
         Assert.Equal("2020-09", repo.Summary!.Returns!.Portfolio.Points.First().Input.Month);
@@ -193,7 +193,7 @@ public sealed class PortfolioUseCasesTests
         Assert.True(okClear, errClear);
         Assert.Null(cleared!.ManualBalanceBrl);
         Assert.Null(cleared.Pricing!.ValueBrl);
-        Assert.Equal("missing_rate",cleared.Pricing.Reason);
+        Assert.Equal("missing_rate", cleared.Pricing.Reason);
         Assert.NotEqual(82058.66, cleared.BalanceBrl);
     }
 
@@ -206,9 +206,9 @@ public sealed class PortfolioUseCasesTests
 
         var quoteProvider = new OfflineQuoteProvider(new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase)
         {
-            ["BTC"] = new("BTC", 50000.0, -2.0, "USD", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)},
-            ["ROXO34"] = new("ROXO34", 12.22, 1.5, "BRL", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)},
-            ["USDBRL=X"] = new("USDBRL=X", 5.50, 0.1, "BRL", "yahoo", "2026-12-20T00:00:00Z"){Clock=new("yahoo","2026-12-20T00:00:00Z","UTC","REGULAR","2026-12-20T00:00:00Z",null,true)}
+            ["BTC"] = new("BTC", 50000.0, -2.0, "USD", "yahoo", "2026-12-20T00:00:00Z") { Clock = new("yahoo", "2026-12-20T00:00:00Z", "UTC", "REGULAR", "2026-12-20T00:00:00Z", null, true) },
+            ["ROXO34"] = new("ROXO34", 12.22, 1.5, "BRL", "yahoo", "2026-12-20T00:00:00Z") { Clock = new("yahoo", "2026-12-20T00:00:00Z", "UTC", "REGULAR", "2026-12-20T00:00:00Z", null, true) },
+            ["USDBRL=X"] = new("USDBRL=X", 5.50, 0.1, "BRL", "yahoo", "2026-12-20T00:00:00Z") { Clock = new("yahoo", "2026-12-20T00:00:00Z", "UTC", "REGULAR", "2026-12-20T00:00:00Z", null, true) }
         });
 
         var reconcile = new ReconcilePortfolioUseCase(repo, repo, repo, null, quoteProvider);
@@ -285,13 +285,14 @@ public sealed class PortfolioUseCasesTests
         }
 
         public long TargetVersion;
-        public Task<TargetResult> SaveClassTargetsAsync(string uid, Dictionary<string, double> targets,long expected, CancellationToken ct)
+        public Task<TargetResult> SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, long expected, CancellationToken ct)
         {
-            lock(Targets){
-                if(expected!=TargetVersion)return Task.FromResult(new TargetResult(false,TargetVersion,new(Targets),"conflict"));
+            lock (Targets)
+            {
+                if (expected != TargetVersion) return Task.FromResult(new TargetResult(false, TargetVersion, new(Targets), "conflict"));
                 Targets.Clear();
-                foreach(var kv in targets)Targets[kv.Key]=kv.Value;
-                return Task.FromResult(new TargetResult(true,++TargetVersion,new(Targets)));
+                foreach (var kv in targets) Targets[kv.Key] = kv.Value;
+                return Task.FromResult(new TargetResult(true, ++TargetVersion, new(Targets)));
             }
         }
 

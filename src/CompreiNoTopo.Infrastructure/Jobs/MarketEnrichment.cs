@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
+using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Application.UseCases.Market;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
@@ -6,7 +9,7 @@ using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Microsoft.Extensions.Caching.Memory;
 
-namespace CompreiNoTopo.Api.Extensions;
+namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFactory factory, IHttpClientFactory clients,
     IMemoryCache cache, IConfiguration config, ILogger<MarketEnrichment> logger, OfficialMarketCollector? collector = null) : IConsolidatedMarketReader
@@ -30,12 +33,12 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
         {
             try
             {
-                primary = await collector.Read(ticker,category ?? "Ações BR",ct);
-                if (primary == null && category == null) primary = await collector.Read(ticker,"FIIs",ct);
+                primary = await collector.Read(ticker, category ?? "Ações BR", ct);
+                if (primary == null && category == null) primary = await collector.Read(ticker, "FIIs", ct);
                 category ??= primary?.AssetClass;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
-            { logger.LogWarning("Indicators read failed: {Kind}",ex.GetType().Name); }
+            { logger.LogWarning("Indicators read failed: {Kind}", ex.GetType().Name); }
         }
         if (category == null) return null;
         var fund = category == "FIIs";
@@ -51,12 +54,12 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             var now = DateTimeOffset.UtcNow;
             if (readings.Count == 0)
             {
-                if (primary == null || primary.CollectedAt.AddDays(1)<=now) return null;
-                return new ConsolidatedMarket(category,primary.CollectedAt,new(null,null,null,null,null,null,null,null),
-                    primary.Name,primary.IssuerId,primary.Name,"single",[],[],pages.Unavailable).Prefer(ticker,primary,now);
+                if (primary == null || primary.CollectedAt.AddDays(1) <= now) return null;
+                return new ConsolidatedMarket(category, primary.CollectedAt, new(null, null, null, null, null, null, null, null),
+                    primary.Name, primary.IssuerId, primary.Name, "single", [], [], pages.Unavailable).Prefer(ticker, primary, now);
             }
-            return ConsolidatedMarket.Merge(category,readings.ToArray(),pages.Unavailable,now,
-                config["DISABLED_FUNDAMENTALS"]).Prefer(ticker,primary,now);
+            return ConsolidatedMarket.Merge(category, readings.ToArray(), pages.Unavailable, now,
+                config["DISABLED_FUNDAMENTALS"]).Prefer(ticker, primary, now);
         }
         finally { gate.Release(); }
     }
@@ -94,7 +97,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
                     catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
                         if (ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests })
-                            cache.Set("blocked:" + source, true, TimeSpan.FromHours(6));
+                            cache.Store("blocked:" + source, true, TimeSpan.FromHours(6));
                         logger.LogWarning("Market page {Source} {Ticker} unavailable: {Reason}", source, ticker, ex.Message);
                         return old;
                     }
@@ -105,8 +108,13 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
                 var retry = rows.Where(x => x.CollectedAt.AddDays(1) > now).Select(x => x.CollectedAt.AddDays(1))
                     .Append(now.AddHours(missing.Length > 0 ? 6 : 24)).Min();
                 pages = new(rows, missing, retry);
-                var values = new Dictionary<string, object> { ["ticker"] = ticker, ["json"] = JsonSerializer.Serialize(pages),
-                    ["updatedAt"] = now.UtcDateTime, ["assetClass"] = fund ? "FIIs" : "Ações BR" };
+                var values = new Dictionary<string, object>
+                {
+                    ["ticker"] = ticker,
+                    ["json"] = JsonSerializer.Serialize(pages),
+                    ["updatedAt"] = now.UtcDateTime,
+                    ["assetClass"] = fund ? "FIIs" : "Ações BR"
+                };
                 await JobDocuments.SaveAsync(saved, values, publication, ct);
             }
         }
@@ -117,6 +125,6 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             pages = pages with { RetryAt = now.AddMinutes(10) };
         }
         if (publication?.Lease.Rehearsal == true) return pages;
-        return cache.Set(key, pages, pages.RetryAt <= now ? now.AddMinutes(5) : pages.RetryAt);
+        return cache.Store(key, pages, pages.RetryAt <= now ? now.AddMinutes(5) : pages.RetryAt);
     }
 }

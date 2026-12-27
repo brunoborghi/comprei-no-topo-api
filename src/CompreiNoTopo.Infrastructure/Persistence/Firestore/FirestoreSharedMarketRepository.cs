@@ -35,7 +35,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var doc = await MonthlyClosesCollection(db)
                 .Document(PortfolioConsolidationEngine.SanitizeDocId(ticker.Trim().ToUpperInvariant()))
                 .GetSnapshotAsync(ct);
-            if (!doc.Exists || !doc.TryGetValue<string>("ticker",out var saved) || saved != ticker.Trim().ToUpperInvariant()) return null;
+            if (!doc.Exists || !doc.TryGetValue<string>("ticker", out var saved) || saved != ticker.Trim().ToUpperInvariant()) return null;
 
             var data = doc.ToDictionary();
             if (data.TryGetValue("updatedAt", out var tsObj) && tsObj is Timestamp ts &&
@@ -73,11 +73,16 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             // Interactive fallback never overwrites a verified partition.
             await db.RunTransactionAsync(async tx =>
             {
-                var current = await tx.GetSnapshotAsync(docRef,ct);
+                var current = await tx.GetSnapshotAsync(docRef, ct);
                 if (current.Exists && (current.ContainsField("revision") || current.GetValue<string>("ticker") != clean)) return;
-                tx.Set(docRef,new { ticker = clean, monthsCount = monthlyCloses.Count,
-                    closes = monthlyCloses.ToDictionary(x => x.Key,x => x.Value), updatedAt = FieldValue.ServerTimestamp },SetOptions.MergeAll);
-            },cancellationToken:ct);
+                tx.Set(docRef, new
+                {
+                    ticker = clean,
+                    monthsCount = monthlyCloses.Count,
+                    closes = monthlyCloses.ToDictionary(x => x.Key, x => x.Value),
+                    updatedAt = FieldValue.ServerTimestamp
+                }, SetOptions.MergeAll);
+            }, cancellationToken: ct);
         }
         catch
         {
@@ -236,11 +241,11 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 };
                 if (!string.IsNullOrWhiteSpace(e.PaymentDate)) d["paymentDate"] = e.PaymentDate;
                 if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
-            if (e.PublicEventId != null) d["publicEventId"] = e.PublicEventId;
-            d["installment"] = e.Installment;
-            d["revision"] = e.Revision;
-            if (e.Announcement != null) d["announcement"] = e.Announcement.Value.ToString("yyyy-MM-dd");
-            if (e.RecordDate != null) d["recordDate"] = e.RecordDate.Value.ToString("yyyy-MM-dd");
+                if (e.PublicEventId != null) d["publicEventId"] = e.PublicEventId;
+                d["installment"] = e.Installment;
+                d["revision"] = e.Revision;
+                if (e.Announcement != null) d["announcement"] = e.Announcement.Value.ToString("yyyy-MM-dd");
+                if (e.RecordDate != null) d["recordDate"] = e.RecordDate.Value.ToString("yyyy-MM-dd");
                 if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
                 if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
                 if (!string.IsNullOrWhiteSpace(e.SplitRatio)) d["splitRatio"] = e.SplitRatio;
@@ -320,20 +325,20 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         }, cancellationToken: ct);
     }
 
-    public Task PublishOfficialEventsAsync(string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,CorporateEventsCacheWriteMeta? meta,CancellationToken ct,JobPublication? publication = null) =>
-        PublishEventsAsync(factory.GetRequiredDb(),ticker,events,revision,ct,meta,publication);
+    public Task PublishOfficialEventsAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, string? revision, CorporateEventsCacheWriteMeta? meta, CancellationToken ct, JobPublication? publication = null) =>
+        PublishEventsAsync(factory.GetRequiredDb(), ticker, events, revision, ct, meta, publication);
 
-    public static Task PublishEventsAsync(FirestoreDb db,string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,CancellationToken ct,CorporateEventsCacheWriteMeta? meta = null,JobPublication? publication = null)
+    public static Task PublishEventsAsync(FirestoreDb db, string ticker, IReadOnlyList<ServerCorporateEvent> events, string? revision, CancellationToken ct, CorporateEventsCacheWriteMeta? meta = null, JobPublication? publication = null)
     {
         var reference = db.Collection("market").Document("shared").Collection("corporateEvents").Document(ticker);
         return db.RunTransactionAsync(async tx =>
         {
-            var current = await tx.GetSnapshotAsync(reference,ct);
+            var current = await tx.GetSnapshotAsync(reference, ct);
             if ((current.Exists ? current.UpdateTime.ToString() : null) != revision)
                 throw new InvalidOperationException("Cache alterado.");
             if (publication != null && !await JobReservations.StageAsync(tx, db, publication, ct)) return;
-            tx.Set(reference,DividendPayload(ticker,events,meta),SetOptions.MergeAll);
-        },cancellationToken:ct);
+            tx.Set(reference, DividendPayload(ticker, events, meta), SetOptions.MergeAll);
+        }, cancellationToken: ct);
     }
 
     private static Dictionary<string, object> DividendPayload(string clean, IReadOnlyList<ServerCorporateEvent> events, CorporateEventsCacheWriteMeta? meta)
@@ -411,8 +416,8 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 PublicEventId: m.GetValueOrDefault("publicEventId")?.ToString(),
                 Installment: m.GetValueOrDefault("installment")?.ToString() ?? "1",
                 Revision: Convert.ToInt32(m.GetValueOrDefault("revision") ?? 1),
-                Announcement: DateOnly.TryParseExact(m.GetValueOrDefault("announcement")?.ToString(),"yyyy-MM-dd",out var announced) ? announced : null,
-                RecordDate: DateOnly.TryParseExact(m.GetValueOrDefault("recordDate")?.ToString(),"yyyy-MM-dd",out var recordDay) ? recordDay : null));
+                Announcement: DateOnly.TryParseExact(m.GetValueOrDefault("announcement")?.ToString(), "yyyy-MM-dd", out var announced) ? announced : null,
+                RecordDate: DateOnly.TryParseExact(m.GetValueOrDefault("recordDate")?.ToString(), "yyyy-MM-dd", out var recordDay) ? recordDay : null));
         }
 
         return list;

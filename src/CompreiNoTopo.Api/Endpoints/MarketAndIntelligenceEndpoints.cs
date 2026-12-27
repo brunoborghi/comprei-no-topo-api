@@ -123,7 +123,7 @@ public static class MarketAndIntelligenceEndpoints
             };
             if (category != null)
             {
-                var report = await official.Read(symbol,category,ct);
+                var report = await official.Read(symbol, category, ct);
                 return report == null ? Results.NotFound() : Results.Ok(new OfficialFundamentalsResponse(symbol, report, clock.GetUtcNow()));
             }
             if (!Regex.IsMatch(symbol, @"^[A-Z0-9]{4}[0-9]{1,2}$")) return Results.BadRequest();
@@ -219,7 +219,7 @@ public static class MarketAndIntelligenceEndpoints
             response.Headers.XContentTypeOptions = "nosniff";
             response.Headers["Cross-Origin-Resource-Policy"] = "cross-origin";
             if (logo.ContentType == "image/svg+xml")
-                response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'";
+                response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
             return Results.File(logo.Body, logo.ContentType);
         });

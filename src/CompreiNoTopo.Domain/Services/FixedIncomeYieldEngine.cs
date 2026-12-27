@@ -4,7 +4,7 @@ using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Domain.Services;
 
-public sealed record WithdrawalCheck(string TransactionId,DateOnly Date,double Requested,double Covered,double PrincipalReleased,double Unmatched);
+public sealed record WithdrawalCheck(string TransactionId, DateOnly Date, double Requested, double Covered, double PrincipalReleased, double Unmatched);
 
 public sealed record FixedIncomeAccrualResult(
     double GrossBalanceBrl,
@@ -25,8 +25,8 @@ public static partial class FixedIncomeYieldEngine
     // RDB history may absorb one cent of cumulative rounding in its valuation.
     public static bool BlocksValuation(double unmatched, IReadOnlyCollection<PortfolioTransaction> rows) =>
         unmatched > 0 && (unmatched > 0.01 || rows.Count == 0 ||
-            !rows.All(t => t.Ticker?.StartsWith("RDB-NU-",StringComparison.Ordinal) == true &&
-                t.ExternalId?.StartsWith($"nubank-rdb:{t.Ticker}:",StringComparison.Ordinal) == true));
+            !rows.All(t => t.Ticker?.StartsWith("RDB-NU-", StringComparison.Ordinal) == true &&
+                t.ExternalId?.StartsWith($"nubank-rdb:{t.Ticker}:", StringComparison.Ordinal) == true));
 
     public const double DefaultCdiAnnualPct = 12.15;
     public const double DefaultIpcaAnnualPct = 4.50;
@@ -111,21 +111,21 @@ public static partial class FixedIncomeYieldEngine
 
     public static bool IsBusinessDay(DateOnly date)
     {
-        if(date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return false;
-        if((date.Month,date.Day) is (1,1) or (4,21) or (5,1) or (9,7) or (10,12) or (11,2) or (11,15) or (12,25)
-            || date.Year>=2024 && date.Month==11 && date.Day==20) return false;
+        if (date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return false;
+        if ((date.Month, date.Day) is (1, 1) or (4, 21) or (5, 1) or (9, 7) or (10, 12) or (11, 2) or (11, 15) or (12, 25)
+            || date.Year >= 2024 && date.Month == 11 && date.Day == 20) return false;
         // Gregorian Easter (Meeus/Jones/Butcher).
-        int y=date.Year,a=y%19,b=y/100,c=y%100,d=b/4,e=b%4,f=(b+8)/25,g=(b-f+1)/3,
-            h=(19*a+b-d-g+15)%30,i=c/4,k=c%4,l=(32+2*e+2*i-h-k)%7,m=(a+11*h+22*l)/451,
-            n=h+l-7*m+114;
-        var easter=new DateOnly(y,n/31,n%31+1);
-        return date.DayNumber-easter.DayNumber is not (-48 or -47 or -2 or 60);
+        int y = date.Year, a = y % 19, b = y / 100, c = y % 100, d = b / 4, e = b % 4, f = (b + 8) / 25, g = (b - f + 1) / 3,
+            h = (19 * a + b - d - g + 15) % 30, i = c / 4, k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = (a + 11 * h + 22 * l) / 451,
+            n = h + l - 7 * m + 114;
+        var easter = new DateOnly(y, n / 31, n % 31 + 1);
+        return date.DayNumber - easter.DayNumber is not (-48 or -47 or -2 or 60);
     }
 
     public static int CountBusinessDays(DateOnly start, DateOnly end)
     {
-        int days=0;
-        while(start<end) { start=start.AddDays(1); if(IsBusinessDay(start)) days++; }
+        int days = 0;
+        while (start < end) { start = start.AddDays(1); if (IsBusinessDay(start)) days++; }
         return days;
     }
 
@@ -184,24 +184,24 @@ public static partial class FixedIncomeYieldEngine
         var statement = scoped.LastOrDefault(m => m.Statement != null)?.Statement;
         var closes = statement?.Closes.Where(c => c.Day <= asOfDate).ToList() ?? [];
         closes.AddRange(marks.Select(m => new StatementClose(m.Day, m.Net, m.Gross)));
-        closes.Sort((a,b) => a.Day.CompareTo(b.Day));
+        closes.Sort((a, b) => a.Day.CompareTo(b.Day));
         var withheld = statement?.Withheld.ToDictionary(x => x.ExternalId);
         var redemptions = new List<FixedIncomeWithdrawal>();
         var nextMark = 0;
 
         void MarkBefore(DateOnly until)
         {
-            while (nextMark<marks.Length && marks[nextMark].Day<until)
+            while (nextMark < marks.Length && marks[nextMark].Day < until)
             {
-                var mark=marks[nextMark++];
-                var before=lots.Sum(l=>l.AccruedBrl);
-                if(before<=0 || lastDate==null || mark.Day<lastDate) continue;
+                var mark = marks[nextMark++];
+                var before = lots.Sum(l => l.AccruedBrl);
+                if (before <= 0 || lastDate == null || mark.Day < lastDate) continue;
                 // Replace the accrued value after the day's flows, retaining FIFO
                 // principal and acquisition dates. No deposit or income is posted.
-                var ratio=mark.Gross/before;
-                foreach(var lot in lots) lot.AccruedBrl*=ratio;
-                twrQuota*=ratio;
-                lastDate=mark.Day;
+                var ratio = mark.Gross / before;
+                foreach (var lot in lots) lot.AccruedBrl *= ratio;
+                twrQuota *= ratio;
+                lastDate = mark.Day;
             }
         }
         foreach (var tx in orderedAssetTxs)
@@ -275,7 +275,7 @@ public static partial class FixedIncomeYieldEngine
             lastDate = txDate;
         }
 
-        if(marks.Length>0) MarkBefore(asOfDate.AddDays(1));
+        if (marks.Length > 0) MarkBefore(asOfDate.AddDays(1));
         if (lastDate.HasValue && asOfDate > lastDate.Value && lots.Count > 0)
         {
             var factor = ComputeCompoundFactor(
@@ -562,7 +562,7 @@ public static partial class FixedIncomeYieldEngine
         var days = day.DayNumber - (lot.Acquired ?? lot.Recorded).DayNumber;
         var gain = Math.Round(gross - basis, 2);
         // IOF table, days 1..29. An unknown pre-existing lot is not a new short-term deposit.
-        ReadOnlySpan<int> rates = [0,96,93,90,86,83,80,76,73,70,66,63,60,56,53,50,46,43,40,36,33,30,26,23,20,16,13,10,6,3];
+        ReadOnlySpan<int> rates = [0, 96, 93, 90, 86, 83, 80, 76, 73, 70, 66, 63, 60, 56, 53, 50, 46, 43, 40, 36, 33, 30, 26, 23, 20, 16, 13, 10, 6, 3];
         var rate = applyIof && lot.Acquired.HasValue && days is > 0 and < 30 ? rates[days] : 0;
         var iof = Math.Round(Math.Max(0, gain) * rate / 100, 2);
         var ir = Math.Round(Math.Max(0, gain - iof) * ResolveRegressiveIrRatePct(days, exempt) / 100, 2);

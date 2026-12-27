@@ -1,3 +1,4 @@
+using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Application.Abstractions;
 using System.Globalization;
 using System.Text.Json;
@@ -181,7 +182,7 @@ public sealed class MarketCalendarService : IMarketCalendar
             ct.ThrowIfCancellationRequested(); throw new HttpRequestException("Agenda indisponível");
         }
 
-        _cache.Set(cacheKey, events, CacheTtl);
+        _cache.Store(cacheKey, events, CacheTtl);
         return events;
     }
 
@@ -211,7 +212,7 @@ public sealed class MarketCalendarService : IMarketCalendar
             ct.ThrowIfCancellationRequested(); throw new HttpRequestException("Agenda indisponível");
         }
 
-        _cache.Set(cacheKey, events, CacheTtl);
+        _cache.Store(cacheKey, events, CacheTtl);
         return events;
     }
 
@@ -292,7 +293,7 @@ public sealed class MarketCalendarService : IMarketCalendar
             ct.ThrowIfCancellationRequested(); throw new HttpRequestException("Agenda indisponível");
         }
 
-        _cache.Set(cacheKey, events, TimeSpan.FromHours(6));
+        _cache.Store(cacheKey, events, TimeSpan.FromHours(6));
         return events;
     }
 

@@ -26,7 +26,7 @@ public sealed class FinancialContractTests
                 new("IFIX", "IFIX", "BRL", new Dictionary<string,decimal>())]),
             insufficient = new RiskMetric(null, 11, "insufficient_overlap"),
             estimated = new RiskMetric(1.25, 12, null, "daily_twr_with_rdb"),
-            evidence = new IncomeEvidenceResponse(null, "synthetic", new(2025,12,31), [], [], [], [],
+            evidence = new IncomeEvidenceResponse(null, "synthetic", new(2025, 12, 31), [], [], [], [],
                 19, null, [], [], [], null, null, null, null)
         };
         var json = JsonSerializer.SerializeToElement(payload, JsonSerializerOptions.Web);
@@ -35,13 +35,13 @@ public sealed class FinancialContractTests
         Assert.Equal(3, tax.GetProperty("assessment").GetProperty("periods").GetArrayLength());
         Assert.Equal(19, tax.GetProperty("revision").GetInt64());
         var indices = json.GetProperty("benchmarks").GetProperty("indices");
-        Assert.Equal(-1.25m,indices[0].GetProperty("returnsPct").GetProperty("2025-01").GetDecimal());
+        Assert.Equal(-1.25m, indices[0].GetProperty("returnsPct").GetProperty("2025-01").GetDecimal());
         Assert.Empty(indices[1].GetProperty("returnsPct").EnumerateObject());
-        Assert.Equal(JsonValueKind.Null,json.GetProperty("insufficient").GetProperty("value").ValueKind);
-        Assert.Equal("daily_twr_with_rdb",json.GetProperty("estimated").GetProperty("estimate").GetString());
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("insufficient").GetProperty("value").ValueKind);
+        Assert.Equal("daily_twr_with_rdb", json.GetProperty("estimated").GetProperty("estimate").GetString());
         Assert.True(json.GetProperty("evidence").GetProperty("managementOnly").GetBoolean());
         if (Environment.GetEnvironmentVariable("FINANCIAL_FIXTURE") is { } path)
-            File.WriteAllText(path,json.GetRawText());
+            File.WriteAllText(path, json.GetRawText());
     }
 
     [Fact]
@@ -54,15 +54,15 @@ public sealed class FinancialContractTests
             new OfficialFundamentalsResponse("TEST",report,now),
             new ConsolidatedFundamentalsResponse("TEST3",new("Ações BR",now.AddDays(-2),
                 new(0,null,null,null,null,null,null,null),null,null,null,"unknown",[],[],["dy"]),now)];
-        var data = JsonSerializer.SerializeToElement(rows,JsonSerializerOptions.Web);
+        var data = JsonSerializer.SerializeToElement(rows, JsonSerializerOptions.Web);
         Assert.False(data[0].TryGetProperty("$type", out _));
-        Assert.False(data[0].TryGetProperty("cnpj",out _));
+        Assert.False(data[0].TryGetProperty("cnpj", out _));
         Assert.False(data[0].GetProperty("stale").GetBoolean());
-        Assert.Equal(10,data[0].GetProperty("fundamentals").GetProperty("pl").GetDouble());
+        Assert.Equal(10, data[0].GetProperty("fundamentals").GetProperty("pl").GetDouble());
         Assert.True(data[1].GetProperty("stale").GetBoolean());
-        Assert.Equal(JsonValueKind.Null,data[1].GetProperty("official").ValueKind);
-        Assert.Equal(0,data[1].GetProperty("fundamentals").GetProperty("pl").GetDouble());
-        Assert.Equal(JsonValueKind.Null,data[1].GetProperty("fundamentals").GetProperty("pvp").ValueKind);
-        Assert.Equal("dy",data[1].GetProperty("unavailable")[0].GetString());
+        Assert.Equal(JsonValueKind.Null, data[1].GetProperty("official").ValueKind);
+        Assert.Equal(0, data[1].GetProperty("fundamentals").GetProperty("pl").GetDouble());
+        Assert.Equal(JsonValueKind.Null, data[1].GetProperty("fundamentals").GetProperty("pvp").ValueKind);
+        Assert.Equal("dy", data[1].GetProperty("unavailable")[0].GetString());
     }
 }

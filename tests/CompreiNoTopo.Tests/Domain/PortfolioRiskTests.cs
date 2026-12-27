@@ -23,12 +23,12 @@ public class PortfolioRiskTests
     public void TwrUsesClosedMonthsAndIndependentBenchmarkOverlap()
     {
         var a = Series("A", count: 14);
-        var daily = new DailyTwr("fixture", a.Points.Select((p,i) =>
+        var daily = new DailyTwr("fixture", a.Points.Select((p, i) =>
             new DailyTwrMonth(p.Input.Month, p.ReturnPct, null, null, i == 13, [], [])).ToList());
         var report = Report(a) with { DailyTwr = daily };
         var ibov = new MonthlyIbov("fixture", a.Points.Skip(1).ToDictionary(p => p.Input.Month, p => p.ReturnPct!.Value / 2));
         Assert.Null(PortfolioRisk.Build(report, [], ibov)!.Portfolio.Volatility.Estimate);
-        var points = report.Portfolio.Points.Select((p,i) => p with
+        var points = report.Portfolio.Points.Select((p, i) => p with
         {
             Input = p.Input with { Estimate = "curve", CdiPct = i == 0 ? null : 1 }
         }).ToList();

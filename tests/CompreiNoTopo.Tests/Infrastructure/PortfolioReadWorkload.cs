@@ -36,7 +36,7 @@ public sealed partial class PortfolioReadWorkload
         private static int LogicalRows(Document row) =>
             row.Fields.TryGetValue("rows", out var map) ? map.MapValue.Fields.Count : 1;
         public readonly List<object> DateQueries = [];
-        public readonly Dictionary<string,int> Collections = [];
+        public readonly Dictionary<string, int> Collections = [];
         private void Observe(object? response)
         {
             var doc = response switch
@@ -57,9 +57,9 @@ public sealed partial class PortfolioReadWorkload
             Documents++;
             Bytes += doc.CalculateSize();
         }
-        public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest,TResponse>(
-            TRequest request, ClientInterceptorContext<TRequest,TResponse> context,
-            AsyncServerStreamingCallContinuation<TRequest,TResponse> continuation)
+        public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(
+            TRequest request, ClientInterceptorContext<TRequest, TResponse> context,
+            AsyncServerStreamingCallContinuation<TRequest, TResponse> continuation)
         {
             if (request is RunQueryRequest run)
             {
@@ -73,7 +73,9 @@ public sealed partial class PortfolioReadWorkload
                     {
                         fields = query.OrderBy.Select(o => o.Field.FieldPath).ToArray(),
                         directions = query.OrderBy.Select(o => o.Direction.ToString()).ToArray(),
-                        query.Limit, query.Offset, resumed = query.StartAt != null
+                        query.Limit,
+                        query.Offset,
+                        resumed = query.StartAt != null
                     });
                 }
             }
@@ -89,8 +91,8 @@ public sealed partial class PortfolioReadWorkload
             }), call.ResponseHeadersAsync,
                 call.GetStatus, call.GetTrailers, call.Dispose);
         }
-        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest,TResponse>(TRequest request,
-            ClientInterceptorContext<TRequest,TResponse> context, AsyncUnaryCallContinuation<TRequest,TResponse> continuation)
+        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(TRequest request,
+            ClientInterceptorContext<TRequest, TResponse> context, AsyncUnaryCallContinuation<TRequest, TResponse> continuation)
         {
             if (request is CommitRequest commit)
             {
@@ -109,29 +111,29 @@ public sealed partial class PortfolioReadWorkload
 
     private sealed record Sample(string Action, int Reads, int Misses, int Pages, long Bytes, int Writes, double Ms);
 
-    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
     [IntegrationFact("E01_REPORT", null)]
     public Task ReferencePortfolio() => MeasurePortfolio(combine: false);
 
-    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
     [IntegrationFact("E01_REPORT", null)]
     public Task PortfolioWithIncomeEvidence() => MeasurePortfolio(combine: true);
 
-    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
     [IntegrationFact("E01_REPORT", null)]
     public Task PortfolioOpening() => MeasurePortfolio(combine: true, projected: true);
 
-    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
     [IntegrationFact("E01_REPORT", null)]
     public Task PagedLedger() => MeasurePortfolio(combine: true, projected: true, paged: true);
 
-    [Trait("Category","Integration"), Trait("Suite","Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
     [IntegrationFact("E01_REPORT", null)]
     public Task VerifiedCommands() => MeasurePortfolio(combine: true, projected: true, paged: true, commands: true);
 
     private sealed class FixtureClock : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => new(2026,12,26,12,0,0,TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => new(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
     }
 
     private sealed class NoMarket : IMarketEvidenceReader
@@ -172,7 +174,7 @@ public sealed partial class PortfolioReadWorkload
         var ledgerSizes = new List<object>();
         var get = new GetPortfolioUseCase(repo, overview: repo);
         var pure = new List<object>();
-        var close = new DateOnly(2026,12,26);
+        var close = new DateOnly(2026, 12, 26);
         var archive = new InstrumentRelease("fixture", close, [], [], [], [], []);
         var projection = new ProjectIncomeEvidence(() => archive,
             _ => Task.FromResult<IReadOnlyDictionary<DateOnly, double>>(new Dictionary<DateOnly, double>()),
@@ -181,21 +183,33 @@ public sealed partial class PortfolioReadWorkload
         var sizes = new List<object>();
         object SampleRow(int n) => new
         {
-            ownerId = uid, date = distribution!.Dates[n], type = "Compra", ticker = "TEST3",
-            assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10,
+            ownerId = uid,
+            date = distribution!.Dates[n],
+            type = "Compra",
+            ticker = "TEST3",
+            assetClass = "Ações BR",
+            quantity = 1,
+            unitPrice = 10,
+            totalBrl = 10,
             notes = new string('x', distribution.Padding(n))
         };
 
         async Task Seed(DocumentReference owner, int from, int to)
         {
-            foreach (var chunk in Enumerable.Range(from, to-from).Chunk(400))
+            foreach (var chunk in Enumerable.Range(from, to - from).Chunk(400))
             {
                 var batch = db.StartBatch();
                 foreach (int n in chunk)
                     batch.Create(owner.Collection("transactions").Document($"t{n:D6}"), distribution != null ? SampleRow(n) : new
                     {
-                        ownerId = owner.Id, date = "2025-01-02", type = "Compra",
-                        ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10
+                        ownerId = owner.Id,
+                        date = "2025-01-02",
+                        type = "Compra",
+                        ticker = "TEST3",
+                        assetClass = "Ações BR",
+                        quantity = 1,
+                        unitPrice = 10,
+                        totalBrl = 10
                     });
                 await batch.CommitAsync(ct);
             }
@@ -203,7 +217,7 @@ public sealed partial class PortfolioReadWorkload
 
         async Task Measure(string action, Func<Task> execute)
         {
-            var (docs, missing, pages, bytes, writes) = (meter.Documents,meter.Missing,meter.Queries,meter.Bytes,meter.Writes);
+            var (docs, missing, pages, bytes, writes) = (meter.Documents, meter.Missing, meter.Queries, meter.Bytes, meter.Writes);
             if (audit != null) audit.Current = samples.Count;
             var audited = meter.CommittedRows;
             var logical = meter.TransactionRows;
@@ -220,31 +234,31 @@ public sealed partial class PortfolioReadWorkload
                 verifiedRows.Add(meter.CommittedRows - audited);
                 Assert.Equal(initialCount - (verifiedRows.Count - 1) / 2, verifiedRows[^1]);
             }
-            samples.Add(new(action,meter.Documents-docs,meter.Missing-missing,meter.Queries-pages,
-                meter.Bytes-bytes,meter.Writes-writes,Stopwatch.GetElapsedTime(start).TotalMilliseconds));
+            samples.Add(new(action, meter.Documents - docs, meter.Missing - missing, meter.Queries - pages,
+                meter.Bytes - bytes, meter.Writes - writes, Stopwatch.GetElapsedTime(start).TotalMilliseconds));
         }
 
         // Test the two on-disk layouts using the same validated book and revision.
         // These extra reads and writes never contribute to the reference load.
-        async Task CheckLayouts(DocumentReference owner,int n)
+        async Task CheckLayouts(DocumentReference owner, int n)
         {
             var initial = meter.Documents;
-            var snapshot = await get.ExecuteAsync(owner.Id,ct);
-            Assert.Equal(n,snapshot.Transactions.Count);
-            Assert.Equal(n*10d,snapshot.ConsolidatedSummary?.TotalInvestedBrl ?? 0);
-            int legacy = meter.Documents-initial;
-            var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, snapshot.Transactions,snapshot.Assets,close);
-            await repo.CommitAsync(snapshot,[],null,snapshot.Assets,summary,ct);
+            var snapshot = await get.ExecuteAsync(owner.Id, ct);
+            Assert.Equal(n, snapshot.Transactions.Count);
+            Assert.Equal(n * 10d, snapshot.ConsolidatedSummary?.TotalInvestedBrl ?? 0);
+            int legacy = meter.Documents - initial;
+            var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, snapshot.Transactions, snapshot.Assets, close);
+            await repo.CommitAsync(snapshot, [], null, snapshot.Assets, summary, ct);
             var docs = owner.Collection("consolidated");
             var state = await docs.Document("revision").GetSnapshotAsync(ct);
             var main = await docs.Document("summary").GetSnapshotAsync(ct);
             var history = await docs.Document("returns").GetSnapshotAsync(ct);
             Assert.True(history.Exists);
-            var secondary = FirestoreDb.Create(db.ProjectId,client);
+            var secondary = FirestoreDb.Create(db.ProjectId, client);
             var reader = new GetPortfolioUseCase(new FirestorePortfolioRepository(secondary, blocks: layout));
             var start = meter.Documents;
-            var separate = await reader.ExecuteAsync(owner.Id,ct);
-            int separateReads = meter.Documents-start;
+            var separate = await reader.ExecuteAsync(owner.Id, ct);
+            int separateReads = meter.Documents - start;
             var separateSummary = 0;
             if (projected)
             {
@@ -254,27 +268,27 @@ public sealed partial class PortfolioReadWorkload
                 Assert.Equal(3, separateSummary);
                 Assert.Equal(n, view.TransactionCount);
                 Assert.Equal(separate.Coverage!.Revision, view.Revision);
-                Assert.Equal(n*10d, view.TotalInvestedBrl);
+                Assert.Equal(n * 10d, view.TotalInvestedBrl);
             }
             var joined = main.ToDictionary();
             joined.Remove("separateReturns");
             joined["returnsV1"] = history.GetValue<object>("returnsV1");
             var batch = db.StartBatch();
-            batch.Set(main.Reference,joined);
+            batch.Set(main.Reference, joined);
             // A no-op Set can keep the previous update time. Real publications stamp both documents.
-            batch.Update(state.Reference,"updatedAt",FieldValue.ServerTimestamp);
+            batch.Update(state.Reference, "updatedAt", FieldValue.ServerTimestamp);
             batch.Delete(history.Reference);
             await batch.CommitAsync(ct);
             start = meter.Documents;
-            var embedded = await get.ExecuteAsync(owner.Id,ct);
-            int embeddedReads = meter.Documents-start;
-            Assert.Equal(n,embedded.Transactions.Count);
-            Assert.Equal("current",embedded.Coverage!.Status);
-            Assert.Equal(separate.Coverage!.Revision,embedded.Coverage.Revision);
-            Assert.Equal(summary.Returns!.Revision,separate.ConsolidatedSummary!.Returns!.Revision);
-            Assert.Equal(summary.Returns.Revision,embedded.ConsolidatedSummary!.Returns!.Revision);
-            Assert.Equal(n*10d,embedded.ConsolidatedSummary.TotalInvestedBrl);
-            Assert.Equal(n*10d,separate.ConsolidatedSummary.TotalInvestedBrl);
+            var embedded = await get.ExecuteAsync(owner.Id, ct);
+            int embeddedReads = meter.Documents - start;
+            Assert.Equal(n, embedded.Transactions.Count);
+            Assert.Equal("current", embedded.Coverage!.Status);
+            Assert.Equal(separate.Coverage!.Revision, embedded.Coverage.Revision);
+            Assert.Equal(summary.Returns!.Revision, separate.ConsolidatedSummary!.Returns!.Revision);
+            Assert.Equal(summary.Returns.Revision, embedded.ConsolidatedSummary!.Returns!.Revision);
+            Assert.Equal(n * 10d, embedded.ConsolidatedSummary.TotalInvestedBrl);
+            Assert.Equal(n * 10d, separate.ConsolidatedSummary.TotalInvestedBrl);
             sizes.Add(new { n, legacy, embeddedReads, separateReads });
             if (projected)
             {
@@ -285,7 +299,7 @@ public sealed partial class PortfolioReadWorkload
                 Assert.Equal(n, view.TransactionCount);
                 Assert.Equal(embedded.Assets.Count, view.AssetCount);
                 Assert.Equal(embedded.Coverage.Revision, view.Revision);
-                Assert.Equal(n*10d, view.TotalInvestedBrl);
+                Assert.Equal(n * 10d, view.TotalInvestedBrl);
                 Assert.Equal(embedded.ConsolidatedSummary.TotalBalanceBrl, view.TotalBalanceBrl);
                 pure.Add(new { n, embeddedSummary, separateSummary });
                 if (paged)
@@ -313,10 +327,10 @@ public sealed partial class PortfolioReadWorkload
             }
         }
 
-        if (runtime == null) await Seed(user,0,initialCount);
+        if (runtime == null) await Seed(user, 0, initialCount);
         else if (distribution != null) await runtime.SeedAsync(user, initialCount, n => distribution.Dates[n], ct, SampleRow);
         else await runtime.SeedAsync(user, 1725, _ => "2025-01-02", ct);
-        await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid,ct);
+        await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, ct);
         async Task<object> ConvertAndMeasure(bool toBlocks, long revision, int logical)
         {
             var d = meter.Documents;
@@ -330,9 +344,16 @@ public sealed partial class PortfolioReadWorkload
             Assert.True(move.Applied);
             Assert.Equal(logical, move.Rows);
             Assert.Equal(toBlocks ? distribution?.PhysicalCount(logical) ?? 108 : logical, move.DocumentsAfter);
-            return new { move, reads = meter.Documents - d, writes = meter.Writes - w,
-                pages = meter.Queries - q, bytes = meter.Bytes - bytes, writeBytes = meter.WriteBytes - written,
-                elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds };
+            return new
+            {
+                move,
+                reads = meter.Documents - d,
+                writes = meter.Writes - w,
+                pages = meter.Queries - q,
+                bytes = meter.Bytes - bytes,
+                writeBytes = meter.WriteBytes - written,
+                elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds
+            };
         }
         var conversion = adopt ? await ConvertAndMeasure(true, 1, initialCount) : null;
         meter.Collections.Clear();
@@ -340,26 +361,26 @@ public sealed partial class PortfolioReadWorkload
         meter.WriteBytes = 0;
         int count = initialCount;
         var pageResults = new List<string>();
-        for (int i=0;i<49;i++)
+        for (int i = 0; i < 49; i++)
         {
             CompreiNoTopo.Domain.Entities.PortfolioSnapshot? opened = null;
             await Measure("portfolio", async () =>
             {
-                var snapshot = await get.ExecuteAsync(uid,ct, includeAlerts: true, useProjection: projected);
+                var snapshot = await get.ExecuteAsync(uid, ct, includeAlerts: true, useProjection: projected);
                 opened = snapshot;
                 Assert.Equal(i / 12 * 2 + 1, snapshot.Coverage!.Revision);
                 Assert.Equal(snapshot.Coverage.Revision, snapshot.Coverage.ProjectionRevision);
                 Assert.Equal(count, snapshot.Assets.Single().Quantity);
                 Assert.Equal(count, snapshot.Transactions.Select(t => t.Id).Distinct().Count());
-                Assert.Equal(count,snapshot.Transactions.Count);
-                Assert.Equal(count*10d,snapshot.ConsolidatedSummary!.TotalInvestedBrl);
+                Assert.Equal(count, snapshot.Transactions.Count);
+                Assert.Equal(count * 10d, snapshot.ConsolidatedSummary!.TotalInvestedBrl);
             });
-            if (i%3==0 && i<42) await Measure("income-evidence", async () =>
+            if (i % 3 == 0 && i < 42) await Measure("income-evidence", async () =>
             {
                 if (!combine)
                 {
-                    var snapshot = await get.ExecuteAsync(uid,ct);
-                    Assert.Empty(archive.Project(snapshot.Transactions,close));
+                    var snapshot = await get.ExecuteAsync(uid, ct);
+                    Assert.Empty(archive.Project(snapshot.Transactions, close));
                     return;
                 }
                 var evidence = await projection.OptionalAsync(opened!, ct);
@@ -369,11 +390,11 @@ public sealed partial class PortfolioReadWorkload
                 Assert.Empty(evidence.Evidence);
                 Assert.Empty(evidence.Contributions);
             });
-            if (i%4==0 && i<=40) await Measure("tax-report", async () =>
+            if (i % 4 == 0 && i <= 40) await Measure("tax-report", async () =>
             {
-                var data = await repo.ReadCompleteAsync(uid,ct);
-                var inputs = await repo.ReadTaxInputsAsync(uid,data.RequireComplete(uid).Coverage!.ImportEpoch,ct);
-                var report = TaxReport.Build(data,uid,2025,close,inputs);
+                var data = await repo.ReadCompleteAsync(uid, ct);
+                var inputs = await repo.ReadTaxInputsAsync(uid, data.RequireComplete(uid).Coverage!.ImportEpoch, ct);
+                var report = TaxReport.Build(data, uid, 2025, close, inputs);
                 Assert.Equal(2025, report.Year);
                 Assert.Equal(Enumerable.Range(0, count).Select(n => $"t{n:D6}"), data.Transactions.Select(t => t.Id));
                 fiscal.Add(new { data.Transactions, report });
@@ -401,26 +422,26 @@ public sealed partial class PortfolioReadWorkload
                 Assert.Equal(ids.Take(50).Select(x => $"t{x:D6}"), page.Rows.Select(r => r.Id));
                 Assert.NotNull(page.NextCursor);
             });
-            if (i%12==11)
+            if (i % 12 == 11)
             {
-                await Measure("reconcile", async () => await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid,ct));
+                await Measure("reconcile", async () => await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, ct));
                 await Measure("delete", async () =>
                 {
-                    var result = await new DeleteTransactionUseCase(repo, repo, repo).ExecuteAsync(uid,$"t{--count:D6}",ct);
+                    var result = await new DeleteTransactionUseCase(repo, repo, repo).ExecuteAsync(uid, $"t{--count:D6}", ct);
                     Assert.True(result.Found);
                 });
             }
         }
-        await Measure("maintenance", () => repo.RunMaintenanceAsync(true,false,AssertDiagnostic,ct));
+        await Measure("maintenance", () => repo.RunMaintenanceAsync(true, false, AssertDiagnostic, ct));
         await Measure("fundamentals-positions", async () =>
         {
-            var positions = await user.Collection("assets").Select("ownerId","quantity","ticker","assetClass").GetSnapshotAsync(ct);
+            var positions = await user.Collection("assets").Select("ownerId", "quantity", "ticker", "assetClass").GetSnapshotAsync(ct);
             Assert.Single(positions.Documents);
         });
-        Assert.Equal(86,samples.Count);
-        Assert.Equal(initialCount - 4,count);
-        Assert.True(samples.Sum(s=>s.Reads)>0);
-        var collections = new Dictionary<string,int>(meter.Collections);
+        Assert.Equal(86, samples.Count);
+        Assert.Equal(initialCount - 4, count);
+        Assert.True(samples.Sum(s => s.Reads) > 0);
+        var collections = new Dictionary<string, int>(meter.Collections);
         var indexBytes = meter.IndexBytes;
         var writeBytes = meter.WriteBytes;
         var pageQueries = meter.DateQueries.ToArray();
@@ -431,7 +452,7 @@ public sealed partial class PortfolioReadWorkload
         {
             var evidence = samples.Where(s => s.Action == "income-evidence").ToList();
             Assert.Equal(14, evidence.Count);
-            Assert.All(evidence, sample => Assert.Equal((0,0,0,0), (sample.Reads, sample.Misses, sample.Pages, sample.Writes)));
+            Assert.All(evidence, sample => Assert.Equal((0, 0, 0, 0), (sample.Reads, sample.Misses, sample.Pages, sample.Writes)));
         }
         if (audit != null)
         {
@@ -466,30 +487,30 @@ public sealed partial class PortfolioReadWorkload
                 density.Add(new { perDay, reads, pages = meter.Queries - queries, bytes = meter.Bytes - bytes });
             }
         }
-        foreach (int size in distribution == null ? new[] {0,1,249,250,251,1725,20000} : Array.Empty<int>())
+        foreach (int size in distribution == null ? new[] { 0, 1, 249, 250, 251, 1725, 20000 } : Array.Empty<int>())
         {
             var owner = db.Collection("users").Document($"case-{size}");
-            if (layout == null) await Seed(owner,0,size);
+            if (layout == null) await Seed(owner, 0, size);
             else await layout.SeedAsync(owner, size, _ => "2025-01-02", ct);
-            await CheckLayouts(owner,size);
+            await CheckLayouts(owner, size);
         }
         var replicas = new List<int>();
         if (projected)
         {
             // Cold and warm reads on two replicas are isolated from the denominator.
             var first = new FirestorePortfolioRepository(db, blocks: runtime);
-            var second = new FirestorePortfolioRepository(FirestoreDb.Create(db.ProjectId,client), blocks: runtime);
+            var second = new FirestorePortfolioRepository(FirestoreDb.Create(db.ProjectId, client), blocks: runtime);
             foreach (var adapter in new[] { first, second, first, second })
             {
                 var start = meter.Documents;
                 var snapshot = await adapter.ReadOpeningAsync(uid, ct);
                 replicas.Add(meter.Documents - start);
                 Assert.Equal(count, snapshot.RequireComplete(uid).RequireCurrent().Transactions.Count);
-                Assert.Equal(count*10d, snapshot.ConsolidatedSummary!.TotalInvestedBrl);
+                Assert.Equal(count * 10d, snapshot.ConsolidatedSummary!.TotalInvestedBrl);
             }
             var physical = !blocks ? count :
                 distribution?.PhysicalCount(count) ?? (count + DailyBlocks.Capacity - 1) / DailyBlocks.Capacity;
-            Assert.Equal(new[] { physical+4, physical+4, 4, 4 }, replicas);
+            Assert.Equal(new[] { physical + 4, physical + 4, 4, 4 }, replicas);
         }
         object? rollback = null;
         if (adopt)
@@ -501,15 +522,31 @@ public sealed partial class PortfolioReadWorkload
             Assert.Equal(latest.Transactions, restored.Transactions);
             Assert.Equal(latest.Coverage.Revision, restored.Coverage!.Revision);
         }
-        var grouped = samples.GroupBy(s=>s.Action).Select(g =>
+        var grouped = samples.GroupBy(s => s.Action).Select(g =>
         {
-            var sorted = g.Select(x=>x.Ms).Order().ToArray();
-            double P(double p) => Math.Round(sorted[(int)Math.Ceiling(p*sorted.Length)-1],2);
-            return new { action=g.Key, calls=g.Count(), reads=g.Sum(x=>x.Reads), misses=g.Sum(x=>x.Misses),
-                pages=g.Sum(x=>x.Pages), bytes=g.Sum(x=>x.Bytes), writes=g.Sum(x=>x.Writes), p50=P(.50), p95=P(.95) };
+            var sorted = g.Select(x => x.Ms).Order().ToArray();
+            double P(double p) => Math.Round(sorted[(int)Math.Ceiling(p * sorted.Length) - 1], 2);
+            return new
+            {
+                action = g.Key,
+                calls = g.Count(),
+                reads = g.Sum(x => x.Reads),
+                misses = g.Sum(x => x.Misses),
+                pages = g.Sum(x => x.Pages),
+                bytes = g.Sum(x => x.Bytes),
+                writes = g.Sum(x => x.Writes),
+                p50 = P(.50),
+                p95 = P(.95)
+            };
         });
-        var ledgerMetrics = new { path = paged ? "page" : "full.unavailable", indexBytes, pageQueries, ledgerSizes,
-            boundaryQueries = meter.DateQueries.Skip(pageQueries.Length).ToArray() };
+        var ledgerMetrics = new
+        {
+            path = paged ? "page" : "full.unavailable",
+            indexBytes,
+            pageQueries,
+            ledgerSizes,
+            boundaryQueries = meter.DateQueries.Skip(pageQueries.Length).ToArray()
+        };
         var fiscalResults = fiscal.Select(value => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             JsonSerializer.SerializeToUtf8Bytes(value)))).ToArray();
         var variant = (blocks, commands, paged, projected, combine) switch
@@ -524,19 +561,40 @@ public sealed partial class PortfolioReadWorkload
         };
         var profile = distribution == null ? null : new
         {
-            initialCount, distribution.RowBytes, pageResults,
+            initialCount,
+            distribution.RowBytes,
+            pageResults,
             physicalCounts = Enumerable.Range(0, 5).Select(i => distribution.PhysicalCount(initialCount - i)).ToArray()
         };
-        var report = new { conversion, rollback, ledgerMetrics, verifiedRows, fiscalRows, fiscalResults, density, largestBlock, writeBytes, profile,
-            scenario = variant == null ? "portfolio-v1" : "portfolio-e06-" + variant, close, sizes, pure, replicas,
-            documents=samples.Sum(s=>s.Reads), collections, grouped, samples };
+        var report = new
+        {
+            conversion,
+            rollback,
+            ledgerMetrics,
+            verifiedRows,
+            fiscalRows,
+            fiscalResults,
+            density,
+            largestBlock,
+            writeBytes,
+            profile,
+            scenario = variant == null ? "portfolio-v1" : "portfolio-e06-" + variant,
+            close,
+            sizes,
+            pure,
+            replicas,
+            documents = samples.Sum(s => s.Reads),
+            collections,
+            grouped,
+            samples
+        };
         var path = Environment.GetEnvironmentVariable("E01_REPORT")!;
         if (distribution != null)
             path = Path.Combine(Path.GetDirectoryName(path)!, $"distribution-{variant ?? "reference"}.json");
         else if (variant != null) path = Path.Combine(Path.GetDirectoryName(path)!, $"workload-{variant}.json");
         await File.WriteAllTextAsync(path,
-            JsonSerializer.Serialize(report,new JsonSerializerOptions { WriteIndented=true }),ct);
+            JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }), ct);
 
-        static void AssertDiagnostic(string message) => Assert.DoesNotContain("isolated",message);
+        static void AssertDiagnostic(string message) => Assert.DoesNotContain("isolated", message);
     }
 }

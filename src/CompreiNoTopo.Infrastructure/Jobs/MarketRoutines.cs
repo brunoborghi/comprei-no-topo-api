@@ -1,41 +1,44 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using System.Text.Json;
-using CompreiNoTopo.Api.Contracts;
-using CompreiNoTopo.Api.Endpoints;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-namespace CompreiNoTopo.Api.Extensions;
+namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config, IPortfolioReader portfolios,
     ITreasuryPriceProvider treasuryProvider, B3OfficialMarketDataService b3Service, CvmFiiDividendsService cvmFiiService,
     MarketProxyService marketProxy, IOfficialDividendCacheSyncService dividendSync, ISharedMarketRepository sharedRepo,
     FirestoreDbFactory firestoreFactory, DadosDeMercadoService ddm, PortfolioMaintenanceWorker maintenance,
     FundamentalsWorker tables, PortfolioFundamentalsWorker positions, ILogger<MarketRoutines> logger,
-    PortfolioReleases releases)
+    PortfolioReleases releases) : IMarketRoutines
 {
-    internal sealed record Outcome(JsonElement Body, int Status)
-    {
-        public static Outcome Of(object data, int status = 200) => new(JsonSerializer.SerializeToElement(data, JsonSerializerOptions.Web), status);
-        public bool Completed => Status == 200 && Body.GetProperty("synced").GetBoolean();
-    }
+
 
     private static long Period => DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 21600;
 
-    public Task<Outcome> Flow(CancellationToken ct)
+    public Task<RoutineOutcome> Flow(CancellationToken ct)
     {
         if (config.GetValue<bool>("Market:PauseOfficialPublication"))
-            return Task.FromResult(Outcome.Of(new { synced = false, reason = "publication_paused" }, 503));
+            return Task.FromResult(RoutineOutcome.Of(new { synced = false, reason = "publication_paused" }, 503));
         return jobs.RunAsync("investor-flow", Period.ToString(), TimeSpan.FromSeconds(220), async (lease, token) =>
         {
             var history = await ddm.SyncInvestorFlowAsync(token, lease.Step("history"));
             var synced = !history.Retained && DateOnly.TryParseExact(history.Latest, "yyyy-MM-dd", out var day)
                 && day >= DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-7);
-            return Outcome.Of(new { synced, history.Latest, count = history.Sessions.Count,
-                source = history.Sessions.LastOrDefault()?.Source, history.UpdatedAt, history.Retained }, synced ? 200 : 503);
+            return RoutineOutcome.Of(new
+            {
+                synced,
+                history.Latest,
+                count = history.Sessions.Count,
+                source = history.Sessions.LastOrDefault()?.Source,
+                history.UpdatedAt,
+                history.Retained
+            }, synced ? 200 : 503);
         }, result => result.Completed, ct);
     }
 
@@ -51,7 +54,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
         return verified && result is { } batch ? new FundamentalsSyncResponse(batch.Total, batch.Missing) : null;
     }
 
-    public async Task<Outcome> Official(SyncOfficialMarketDataRequest? body, CancellationToken ct)
+    public async Task<RoutineOutcome> Official(SyncOfficialMarketDataRequest? body, CancellationToken ct)
     {
         var syncPtax = body?.SyncPtax ?? true;
         var syncCotahist = body?.SyncCotahist ?? true;
@@ -68,40 +71,49 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
             .ToList();
 
         if (config.GetValue<bool>("Market:PauseOfficialPublication"))
-            return Outcome.Of(new { synced = false, pending = new[] { "publication_paused" } }, 503);
+            return RoutineOutcome.Of(new { synced = false, pending = new[] { "publication_paused" } }, 503);
         if (years.Count == 0 || body?.Years?.Any(y => y < 2015 || y > currentYear) == true)
-            return Outcome.Of(new { error = "Ano inválido." }, 400);
+            return RoutineOutcome.Of(new { error = "Ano inválido." }, 400);
         var tickerSet = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             foreach (var raw in body?.Tickers ?? []) tickerSet.Add(OfficialSeries.Symbol(raw ?? ""));
         }
-        catch (InvalidDataException) { return Outcome.Of(new { error = "Símbolo inválido." }, 400); }
+        catch (InvalidDataException) { return RoutineOutcome.Of(new { error = "Símbolo inválido." }, 400); }
         if (includePortfolioTickers)
         {
             try
             {
-                var scope = (config["Market:OfficialOwners"] ?? "").Split(',',StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                var scope = (config["Market:OfficialOwners"] ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 tickerSet.UnionWith(await OfficialSeries.Discover(portfolios, scope, ct, releases));
             }
             catch when (!ct.IsCancellationRequested)
             {
-                return Outcome.Of(new { synced = false, pending = new[] { "discovery" } }, 503);
+                return RoutineOutcome.Of(new { synced = false, pending = new[] { "discovery" } }, 503);
             }
         }
         var tickers = tickerSet.Order(StringComparer.Ordinal).ToList();
-        if (tickers.Count > 250 || years.Count > 20) return Outcome.Of(new { error = "Lote excedido." }, 400);
+        if (tickers.Count > 250 || years.Count > 20) return RoutineOutcome.Of(new { error = "Lote excedido." }, 400);
         if (syncCotahist || syncCvmFii || syncDividends || syncUsCloses)
         {
             if (tickers.Count == 0 || !sharedRepo.IsConfigured)
-                return Outcome.Of(new { synced = false, pending = new[] { "universe_or_storage" } }, 503);
+                return RoutineOutcome.Of(new { synced = false, pending = new[] { "universe_or_storage" } }, 503);
         }
 
-        var version = JsonSerializer.Serialize(new { period = Period, years, tickers, syncCotahist, syncDividends,
-            syncPtax, syncCvmFii, syncUsCloses });
+        var version = JsonSerializer.Serialize(new
+        {
+            period = Period,
+            years,
+            tickers,
+            syncCotahist,
+            syncDividends,
+            syncPtax,
+            syncCvmFii,
+            syncUsCloses
+        });
         return await jobs.RunAsync("official", version, TimeSpan.FromSeconds(400), Collect, result => result.Completed, ct);
 
-        async Task<Outcome> Collect(JobLease lease, CancellationToken ct)
+        async Task<RoutineOutcome> Collect(JobLease lease, CancellationToken ct)
         {
             var started = DateTimeOffset.UtcNow;
             var pending = new System.Collections.Concurrent.ConcurrentBag<string>();
@@ -115,7 +127,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                 foreach (var y in years)
                 {
                     var expected = y == currentYear ? DateTime.UtcNow.Month - 1 : 12;
-                    var gaps = Enumerable.Range(1,expected).Where(m => !ptax.TryGetValue($"{y:D4}-{m:D2}",out var p) || p <= 0).ToArray();
+                    var gaps = Enumerable.Range(1, expected).Where(m => !ptax.TryGetValue($"{y:D4}-{m:D2}", out var p) || p <= 0).ToArray();
                     if (ptax.Count == 0 || gaps.Length > 0) pending.Add($"sgs1/{y}");
                     partitions.Add(new { source = "sgs1", year = y, gaps });
                 }
@@ -139,7 +151,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                     {
                         try
                         {
-                            changed += await OfficialSeries.Publish(firestoreFactory.GetRequiredDb(),ticker,"b3.raw",months,downloadStarted,ct,
+                            changed += await OfficialSeries.Publish(firestoreFactory.GetRequiredDb(), ticker, "b3.raw", months, downloadStarted, ct,
                                 lease.Step($"cotahist/{ticker}/{year}"));
                             published.Add(ticker);
                             accepted++;
@@ -148,7 +160,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                     }
                     var gaps = domestic.Count - accepted;
                     if (gaps > 0) pending.Add($"cotahist/{year}");
-                    partitions.Add(new { source = "cotahist",year,accepted,changed,gaps, partialYear = year == currentYear });
+                    partitions.Add(new { source = "cotahist", year, accepted, changed, gaps, partialYear = year == currentYear });
                 }
             }
             var cotahistTickersSynced = published.Count;
@@ -184,8 +196,8 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                 var cvmMergedByTicker = new Dictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase);
                 foreach (var year in years)
                 {
-                    Dictionary<string,List<ServerCorporateEvent>> yearDivs;
-                    try { yearDivs = await cvmFiiService.FetchYearFiiDividendsAsync(year, filterSet, ct, throwOnError:true); }
+                    Dictionary<string, List<ServerCorporateEvent>> yearDivs;
+                    try { yearDivs = await cvmFiiService.FetchYearFiiDividendsAsync(year, filterSet, ct, throwOnError: true); }
                     catch when (!ct.IsCancellationRequested) { pending.Add($"cvm/{year}"); continue; }
                     if (yearDivs.Count == 0) pending.Add($"cvm/{year}");
                     foreach (var (ticker, evs) in yearDivs)
@@ -213,7 +225,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                             continue;
                         }
 
-                        var baseline = await sharedRepo.ReadDividendBaseAsync(ticker,ct);
+                        var baseline = await sharedRepo.ReadDividendBaseAsync(ticker, ct);
                         if (!string.IsNullOrWhiteSpace(baseline?.ChosenSource)) continue;
                         var existing = baseline?.Events ?? [];
                         // Keep non-CVM events intact, and only add CVM dividend for months that do NOT already have a dividend
@@ -241,7 +253,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                         if (ordered.Count > 250) { pending.Add("cvm/event_cap"); continue; }
                         if (!existing.SequenceEqual(ordered))
                         {
-                            await sharedRepo.PublishOfficialEventsAsync(ticker,ordered,baseline?.Revision,null,ct,lease.Step("cvm/" + ticker));
+                            await sharedRepo.PublishOfficialEventsAsync(ticker, ordered, baseline?.Revision, null, ct, lease.Step("cvm/" + ticker));
                             marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
                         }
                         cvmFiiTickersSynced++;
@@ -277,7 +289,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                             }
                             if (monthly.Count > 0)
                             {
-                                await OfficialSeries.Publish(firestoreFactory.GetRequiredDb(),ticker,"yahoo.monthly",monthly,started,ct, lease.Step("yahoo/" + ticker));
+                                await OfficialSeries.Publish(firestoreFactory.GetRequiredDb(), ticker, "yahoo.monthly", monthly, started, ct, lease.Step("yahoo/" + ticker));
                                 Interlocked.Increment(ref usClosesTickersSynced);
                             }
                         }
@@ -296,7 +308,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
             }
 
             ct.ThrowIfCancellationRequested();
-            return Outcome.Of(new
+            return RoutineOutcome.Of(new
             {
                 synced = pending.IsEmpty,
                 pending = pending.Distinct().Order().ToArray(),

@@ -8,7 +8,7 @@ public class WithdrawalEvidenceTests
     [Fact]
     public void PrincipalMustBeDocumentedAndContinuous()
     {
-        var first = new WithdrawalEvidence("account", "rdb", "lot", "one", new(2024,1,2),
+        var first = new WithdrawalEvidence("account", "rdb", "lot", "one", new(2024, 1, 2),
             100, 40, 5, 1, 0, 44, 60, "statement");
         var second = first with { Movement = "two", OpeningPrincipal = 60, ClosingPrincipal = 20 };
         static string Check(params WithdrawalEvidence[] rows) =>

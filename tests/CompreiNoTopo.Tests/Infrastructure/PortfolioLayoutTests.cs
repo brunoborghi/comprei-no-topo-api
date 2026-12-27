@@ -46,12 +46,15 @@ public partial class PortfolioOperationTests
     {
         DailyLedger.Item Row(int i, int size) => new($"tx.{i:D3}", new()
         {
-            ["ownerId"] = "A", ["type"] = "Compra", ["date"] = "2026-01-10", ["noteV2"] = new string('x', size)
+            ["ownerId"] = "A",
+            ["type"] = "Compra",
+            ["date"] = "2026-01-10",
+            ["noteV2"] = new string('x', size)
         });
         var split = DailyLedger.Pack("A", [Row(0, 34000), Row(1, 34000)]).ToList();
         Assert.Equal(2, split.Count);
         Assert.All(split, b => Assert.InRange(b.Weight, 34000, 65536));
-        Assert.Equal(2, DailyLedger.Pack("A", Enumerable.Range(0,17).Select(i => Row(i, 10))).Count());
+        Assert.Equal(2, DailyLedger.Pack("A", Enumerable.Range(0, 17).Select(i => Row(i, 10))).Count());
         Assert.Throws<PortfolioConflictException>(() => DailyLedger.Pack("A", [Row(0, 65536)]).ToList());
         Assert.Throws<PortfolioConflictException>(() => DailyLedger.Pack("B", [Row(0, 5)]).ToList());
     }
@@ -121,9 +124,15 @@ public partial class PortfolioOperationTests
             {
                 batch.Create(user.Collection("transactions").Document($"id.{i:D5}"), new
                 {
-                    ownerId = user.Id, date = i % 3 == 0 ? "2025-01-05" : "2025-01-06",
-                    type = "Compra", ticker = "SYN3", assetClass = "Ações BR", quantity = 1,
-                    unitPrice = 10, totalBrl = 10, extra = new { code = i, nested = new byte[] { 5, 8 } },
+                    ownerId = user.Id,
+                    date = i % 3 == 0 ? "2025-01-05" : "2025-01-06",
+                    type = "Compra",
+                    ticker = "SYN3",
+                    assetClass = "Ações BR",
+                    quantity = 1,
+                    unitPrice = 10,
+                    totalBrl = 10,
+                    extra = new { code = i, nested = new byte[] { 5, 8 } },
                     createdAt = FieldValue.ServerTimestamp
                 });
             }

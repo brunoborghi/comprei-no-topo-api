@@ -15,9 +15,9 @@ public sealed class B3OfficialMarketDataServiceTests
             {"rate":"0,22","approvedOn":"30/04/2025","paymentDate":"14/05/2025"},
             {"rate":"0,33","lastDatePrior":"30/04/2025","label":"AMORTIZAÇÃO"}]}
         """;
-        var item = Assert.Single(B3OfficialMarketDataService.ParseFundDividendsJson("DEMO11",json));
-        Assert.Equal(new DateOnly(2025,4,30),item.RecordDate);
-        Assert.Equal(0.8123456789,item.AmountPerShare);
+        var item = Assert.Single(B3OfficialMarketDataService.ParseFundDividendsJson("DEMO11", json));
+        Assert.Equal(new DateOnly(2025, 4, 30), item.RecordDate);
+        Assert.Equal(0.8123456789, item.AmountPerShare);
     }
 
     private static string BuildCotahistLine(string dateYyyyMmDd, string bdi, string ticker, decimal closePrice)

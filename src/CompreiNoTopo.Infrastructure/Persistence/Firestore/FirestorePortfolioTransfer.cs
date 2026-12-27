@@ -13,7 +13,9 @@ public sealed partial class FirestorePortfolioRepository
     {
         tx.Update(book.State.Reference, new Dictionary<string, object>
         {
-            ["transfer"] = manifest.Id, ["phase"] = phase, ["cursor"] = 0,
+            ["transfer"] = manifest.Id,
+            ["phase"] = phase,
+            ["cursor"] = 0,
             ["transferSeal"] = manifest.GetValue<string>("checksum")
         });
         tx.Update(manifest.Reference, "status", phase);
@@ -167,7 +169,8 @@ public sealed partial class FirestorePortfolioRepository
                     Check(days is > 0 and <= 365);
                     tx.Update(manifest, new Dictionary<string, object>
                     {
-                        ["retentionDays"] = days, ["retentionSeal"] = PolicySeal(doc, days),
+                        ["retentionDays"] = days,
+                        ["retentionSeal"] = PolicySeal(doc, days),
                         ["clearedAt"] = FieldValue.ServerTimestamp
                     });
                 }

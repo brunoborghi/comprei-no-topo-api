@@ -10,6 +10,8 @@ _ = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Use only our explicit, single-hop proxy policy, even if the host enables the permissive startup filter.
+builder.Configuration["FORWARDEDHEADERS_ENABLED"] = "false";
 builder.Services.AddCompreiNoTopoCore(builder.Configuration);
 var app = builder.Build();
 if (args is ["jobs-switch", var from, var to])
@@ -28,6 +30,10 @@ if (role is not ("worker" or "rehearsal") && !app.Environment.IsDevelopment() &&
     origin.Scheme != "https" || origin.UserInfo.Length != 0 || origin.GetLeftPart(UriPartial.Authority) != auth.PublicOrigin))
     throw new InvalidOperationException("Configure identidade, lista de acesso, chave OAuth e PUBLIC_API_ORIGIN HTTPS.");
 
+// Capture the socket before the middleware rewrites the remote address.
+app.Use(CompreiNoTopo.Api.Security.ProxyDeploymentCheck.VerifyAsync);
+app.UseForwardedHeaders();
+app.UseExceptionHandler();
 app.UseCors("StrictInvestorCors");
 app.UseAuthentication();
 app.UseRateLimiter();
@@ -52,7 +58,9 @@ if (app.Configuration.GetValue<bool>("Portfolio:FreezeForMigration"))
 
 if (role is "worker" or "rehearsal")
 {
-    app.MapGet("/api/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+    app.MapGet("/api/health", async (Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckService health, CancellationToken ct) =>
+        (await health.CheckHealthAsync(ct)).Status == Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy
+            ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503)).AllowAnonymous();
     app.MapMarketJobs();
 }
 else

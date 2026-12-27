@@ -19,10 +19,17 @@ public sealed class PrivateInsightsTests
         public string? Response { get; init; }
         public static string Valid(string marker) => JsonSerializer.Serialize(new
         {
-            headline = marker, summary = marker, sentiment = "Neutro",
-            macroHighlights = new[] { "Selic" }, portfolioImpact = "Estável", watchToday = new[] { "IPCA" },
-            strengths = new[] { "Margem" }, risks = new[] { "Dívida" }, valuationRead = "Teste",
-            dividendRead = "Teste", verdictLabel = "Teste",
+            headline = marker,
+            summary = marker,
+            sentiment = "Neutro",
+            macroHighlights = new[] { "Selic" },
+            portfolioImpact = "Estável",
+            watchToday = new[] { "IPCA" },
+            strengths = new[] { "Margem" },
+            risks = new[] { "Dívida" },
+            valuationRead = "Teste",
+            dividendRead = "Teste",
+            verdictLabel = "Teste",
             sheets = new[] { new { sheetName = "Planilha 1" } }
         });
         public HttpClient CreateClient(string name) => new(this, false);
@@ -35,9 +42,13 @@ public sealed class PrivateInsightsTests
             var marker = prompt.Contains("ACCOUNT_A") ? "ACCOUNT_A" :
                 prompt.Contains("ACCOUNT_B") ? "ACCOUNT_B" : $"generation-{Requests.Count}";
             var text = Response ?? Valid(marker);
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new {
-                candidates = new[] { new { content = new { parts = new[] { new { text } } } } }
-            }) };
+            return new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    candidates = new[] { new { content = new { parts = new[] { new { text } } } } }
+                })
+            };
         }
     }
 
@@ -183,7 +194,8 @@ public sealed class PrivateInsightsTests
             Assert.True(result.GetProperty("coverage").GetProperty("schemaOnly").GetBoolean());
         }
         Assert.Equal(2, provider.Requests.Count);
-        Assert.All(provider.Requests, prompt => {
+        Assert.All(provider.Requests, prompt =>
+        {
             Assert.Contains("Data", prompt);
             Assert.DoesNotContain("PRIVATE_", prompt);
             Assert.DoesNotContain("12345678900", prompt);

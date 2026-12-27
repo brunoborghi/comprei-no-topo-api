@@ -17,8 +17,12 @@ public class PortfolioBackupTests
         var stop = int.Parse(Environment.GetEnvironmentVariable("STOP_24")!);
         Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var size = int.Parse(Environment.GetEnvironmentVariable("SIZE_24")!);
-        var db = new FirestoreDbBuilder { ProjectId = "demo-physical-" + size, DatabaseId = "acceptance-p0",
-            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-physical-" + size,
+            DatabaseId = "acceptance-p0",
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
         var worker = new FirestorePortfolioRepository(db)
         {
             AfterTransferPart = (_, n) =>
@@ -26,10 +30,10 @@ public class PortfolioBackupTests
                 if (n == stop) System.Diagnostics.Process.GetCurrentProcess().Kill();
             }
         };
-        using var factory = PortfolioOperationTests.Host(worker);
-        using var restarted = factory.WithWebHostBuilder(builder => builder.UseSetting("Portfolio:Maintenance", "recover"));
-        _ = restarted.Services; // Start the real hosted worker without an HTTP client.
-        await Task.Delay(TimeSpan.FromSeconds(45));
+        // Maintenance runs on demand. Opening the HTTP host no longer starts a sweep.
+        // Use the same recovery path as the parent, in this disposable process only.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        await worker.RunMaintenanceAsync(true, false, Console.WriteLine, timeout.Token);
         Assert.Fail("Stop checkpoint not reached");
     }
 
@@ -57,8 +61,12 @@ public class PortfolioBackupTests
     {
         Assert.Contains(Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"), new[] { "127.0.0.1:18585", "127.0.0.1:18586" });
         var physical = Environment.GetEnvironmentVariable("PHYSICAL_24") == "1";
-        var db = new FirestoreDbBuilder { ProjectId = (physical ? "demo-physical-" : "demo-reset-") + size, DatabaseId = "acceptance-p0",
-            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = (physical ? "demo-physical-" : "demo-reset-") + size,
+            DatabaseId = "acceptance-p0",
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
         var user = db.Collection("users").Document();
         var other = db.Collection("users").Document();
         var uid = user.Id;
@@ -72,8 +80,18 @@ public class PortfolioBackupTests
         {
             var batch = db.StartBatch();
             foreach (var i in chunk)
-                batch.Create(ledger.Document($"t{i:D5}"), new { ownerId = uid, date = "2025-01-01", type = "Compra",
-                    ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10, notes = "synthetic" });
+                batch.Create(ledger.Document($"t{i:D5}"), new
+                {
+                    ownerId = uid,
+                    date = "2025-01-01",
+                    type = "Compra",
+                    ticker = "TEST3",
+                    assetClass = "Ações BR",
+                    quantity = 1,
+                    unitPrice = 10,
+                    totalBrl = 10,
+                    notes = "synthetic"
+                });
             await batch.CommitAsync();
         }
         var days = 7;
@@ -168,7 +186,7 @@ public class PortfolioBackupTests
             Assert.Equal("cleared", (await repo.ResumeResetAsync(uid, id, basis.Coverage.Revision, default))!.Status);
         }
         else await new ResetPortfolioUseCase(repo, repo).ExecuteAsync(uid, new("ZERAR"), default, id, basis.Coverage.Revision);
-        Console.WriteLine($"RESET23 {size} {timerReset.ElapsedMilliseconds} allocated={GC.GetTotalAllocatedBytes()-initialAlloc}");
+        Console.WriteLine($"RESET23 {size} {timerReset.ElapsedMilliseconds} allocated={GC.GetTotalAllocatedBytes() - initialAlloc}");
         Assert.Equal("cleared", (await repo.ResumeResetAsync(uid, id, basis.Coverage.Revision, default))!.Status);
         int lastBatch = 0;
         var resumed = new System.Diagnostics.Stopwatch();
@@ -206,7 +224,7 @@ public class PortfolioBackupTests
         else await recovery.RestoreAsync(uid, id, default);
         var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(restoreStart);
         Console.WriteLine($"RESTORE23 {size} {elapsed.TotalMilliseconds:F2} ms");
-        Console.WriteLine($"FULL23 {size} {lastBatch} {recoveryTimer.ElapsedMilliseconds} allocated={GC.GetTotalAllocatedBytes()-initialAlloc}");
+        Console.WriteLine($"FULL23 {size} {lastBatch} {recoveryTimer.ElapsedMilliseconds} allocated={GC.GetTotalAllocatedBytes() - initialAlloc}");
         Assert.Equal("restored", (await recovery.RestoreAsync(uid, id, default)).Status);
         var readTimer = System.Diagnostics.Stopwatch.StartNew();
         var restored = (await repo.ReadCompleteAsync(uid, default)).RequireCurrent();

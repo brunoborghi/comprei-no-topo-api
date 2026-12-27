@@ -44,6 +44,13 @@ class WorkerManifestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             manifest(self.api, "worker@test.invalid")
 
+    def test_worker_does_not_inherit_api_proxies(self):
+        self.api["containers"][0]["env"].append({"name": "Proxy__KnownProxies", "value": "192.0.2.1"})
+        data = manifest(self.api, "worker@test.invalid", known_proxies="192.0.2.2")
+        self.assertNotIn("192.0.2.1", str(data))
+        self.assertIn("192.0.2.2", str(data))
+        self.assertNotIn("Proxy__KnownProxies", str(manifest(self.api, "worker@test.invalid")))
+
     def test_mounts_must_be_read_only(self):
         self.api["volumes"] = [{"name": "release", "csi": {"driver": "gcsfuse.run.googleapis.com"}}]
         with self.assertRaises(ValueError):

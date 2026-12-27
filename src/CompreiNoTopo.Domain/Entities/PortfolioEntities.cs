@@ -208,7 +208,7 @@ public sealed record PortfolioConsolidatedSummary(
     List<MonthlyProfitabilityPoint>? MonthlyProfitability = null,
     DividendsConsolidatedSummary? DividendsSummary = null,
     CompreiNoTopo.Domain.Services.ReturnReport? Returns = null,
-    [property:System.Text.Json.Serialization.JsonIgnore] CompreiNoTopo.Domain.Services.ReturnReport? PriorReturns = null)
+    [property: System.Text.Json.Serialization.JsonIgnore] CompreiNoTopo.Domain.Services.ReturnReport? PriorReturns = null)
 {
     [System.Text.Json.Serialization.JsonIgnore] public string? DividendRelease { get; init; }
     public string? PreviousReturnsRevision => PriorReturns?.Revision;
@@ -239,8 +239,8 @@ public sealed record PortfolioCoverage(
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string? ReadToken { get; init; }
-    public long TargetRevision {get;init;}
-    public DateTimeOffset? LastProjectionAt {get;init;}
+    public long TargetRevision { get; init; }
+    public DateTimeOffset? LastProjectionAt { get; init; }
     public long ImportEpoch { get; init; }
     public string? RestoreId { get; init; }
     public bool ResetEnabled { get; init; }

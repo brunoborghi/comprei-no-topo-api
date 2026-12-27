@@ -1,3 +1,4 @@
+using CompreiNoTopo.Infrastructure.Caching;
 using System.Text.Json;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.Abstractions;
@@ -40,9 +41,9 @@ public sealed partial class DadosDeMercadoService
 
     private void CacheHistory(FlowHistory history)
     {
-        _cache.Set(HistoryKey, history, TimeSpan.FromMinutes(5));
+        _cache.Store(HistoryKey, history, TimeSpan.FromMinutes(5));
         if (history.Sessions.Count > 0 && !history.Retained)
-            _cache.Set(HistoryKey + ":last", history, TimeSpan.FromDays(2));
+            _cache.Store(HistoryKey + ":last", history, TimeSpan.FromDays(2));
     }
 
     private async Task<FlowHistory> ReadHistoryAsync(CancellationToken ct)
@@ -65,8 +66,10 @@ public sealed partial class DadosDeMercadoService
                 _cache.TryGetValue(HistoryKey + ":last", out FlowHistory? prior) && prior != null)
                 history = new FlowHistory
                 {
-                    Sessions = prior.Sessions, MissingSessions = prior.MissingSessions,
-                    UpdatedAt = prior.UpdatedAt, Retained = true
+                    Sessions = prior.Sessions,
+                    MissingSessions = prior.MissingSessions,
+                    UpdatedAt = prior.UpdatedAt,
+                    Retained = true
                 };
             if (history.Sessions.Count == 0 && _dumpFlowSeries.Count > 0)
                 history = history.Merge("dump", _dumpFlowSeries, _flowCollectedAt);

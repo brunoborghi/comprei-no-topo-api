@@ -85,18 +85,18 @@ public sealed class AccessTests
                 http.SetEndpoint(route);
                 http.Request.Method = method;
                 async Task<bool> Allows(ClaimsPrincipal p) => (await auth.AuthorizeAsync(p, http, rule.Policy)).Succeeded;
-                var valid = rule.Policy == "MarketJob" ? Workload(rule.Capability) : Actor("portfolio:read", firebase:true);
+                var valid = rule.Policy == "MarketJob" ? Workload(rule.Capability) : Actor("portfolio:read", firebase: true);
                 Assert.True(await Allows(valid), key);
                 Assert.False(await Allows(new ClaimsPrincipal()), key);
                 Assert.False(await Allows(Actor("unknown")), key);
-                Assert.False(await Allows(Actor("portfolio:read",expired:true)), key);
-                Assert.False(await Allows(Actor("portfolio:read", verified:false)), key);
-                Assert.False(await Allows(Actor("portfolio:read", uid:"")), key);
+                Assert.False(await Allows(Actor("portfolio:read", expired: true)), key);
+                Assert.False(await Allows(Actor("portfolio:read", verified: false)), key);
+                Assert.False(await Allows(Actor("portfolio:read", uid: "")), key);
                 if (rule.Policy == "MarketJob")
                 {
                     Assert.False(await Allows(Workload(rule.Capability == "job:official" ? "job:fundamentals" : "job:official")));
                     Assert.False(await Allows(Workload(rule.Capability, "refs/heads/topic")));
-                    Assert.False(await Allows(Workload(rule.Capability, expired:true)));
+                    Assert.False(await Allows(Workload(rule.Capability, expired: true)));
                     continue;
                 }
                 Assert.False(await Allows(Workload("job:official")));
@@ -112,27 +112,36 @@ public sealed class AccessTests
         Assert.False((await auth.AuthorizeAsync(Actor("portfolio:read"), unknown, "AllowlistedInvestor")).Succeeded);
     }
 
-    private static ClaimsPrincipal Actor(string grant, bool firebase=false, bool expired=false, bool verified=true, string uid=Email) =>
-        new(new ClaimsIdentity(new Dictionary<string,string>
+    private static ClaimsPrincipal Actor(string grant, bool firebase = false, bool expired = false, bool verified = true, string uid = Email) =>
+        new(new ClaimsIdentity(new Dictionary<string, string>
         {
-            ["iss"]= firebase ? "https://securetoken.google.com/demo-identity" : "comprei-no-topo-oauth",
-            ["email"]=Email, ["sub"]=uid, ["email_verified"]=verified.ToString(),
-            ["scope"]=grant, ["client_id"]="comprei-no-topo-flutter", ["token_use"]="access",
-            ["exp"]=DateTimeOffset.UtcNow.AddMinutes(expired ? -1 : 1).ToUnixTimeSeconds().ToString(),
-            ["auth_time"]=DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds().ToString()
-        }.Select(x => new Claim(x.Key,x.Value)), "test"));
+            ["iss"] = firebase ? "https://securetoken.google.com/demo-identity" : "comprei-no-topo-oauth",
+            ["email"] = Email,
+            ["sub"] = uid,
+            ["email_verified"] = verified.ToString(),
+            ["scope"] = grant,
+            ["client_id"] = "comprei-no-topo-flutter",
+            ["token_use"] = "access",
+            ["exp"] = DateTimeOffset.UtcNow.AddMinutes(expired ? -1 : 1).ToUnixTimeSeconds().ToString(),
+            ["auth_time"] = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds().ToString()
+        }.Select(x => new Claim(x.Key, x.Value)), "test"));
 
-    private static ClaimsPrincipal Workload(string cap, string branch="refs/heads/main", bool expired=false)
+    private static ClaimsPrincipal Workload(string cap, string branch = "refs/heads/main", bool expired = false)
     {
-        var workflow = cap switch { "job:official"=>"official-market-data", "job:fundamentals"=>"portfolio-fundamentals", _=>"investor-flow" };
-        return new(new ClaimsIdentity(new Dictionary<string,string>
+        var workflow = cap switch { "job:official" => "official-market-data", "job:fundamentals" => "portfolio-fundamentals", _ => "investor-flow" };
+        return new(new ClaimsIdentity(new Dictionary<string, string>
         {
-            ["iss"]=JobIdentity.Issuer, ["aud"]=JobIdentity.Audience, ["ref"]=branch,
-            ["repository_id"]="1504154265", ["repository"]="brunoborghi/comprei-no-topo-api",
-            ["workflow_ref"]=$"brunoborghi/comprei-no-topo-api/.github/workflows/sync-{workflow}.yml@{branch}",
-            ["event_name"]="schedule", ["run_id"]="123", ["run_attempt"]="1",
-            ["exp"]=DateTimeOffset.UtcNow.AddMinutes(expired ? -1 : 1).ToUnixTimeSeconds().ToString()
-        }.Select(x => new Claim(x.Key,x.Value)), "job"));
+            ["iss"] = JobIdentity.Issuer,
+            ["aud"] = JobIdentity.Audience,
+            ["ref"] = branch,
+            ["repository_id"] = "1504154265",
+            ["repository"] = "brunoborghi/comprei-no-topo-api",
+            ["workflow_ref"] = $"brunoborghi/comprei-no-topo-api/.github/workflows/sync-{workflow}.yml@{branch}",
+            ["event_name"] = "schedule",
+            ["run_id"] = "123",
+            ["run_attempt"] = "1",
+            ["exp"] = DateTimeOffset.UtcNow.AddMinutes(expired ? -1 : 1).ToUnixTimeSeconds().ToString()
+        }.Select(x => new Claim(x.Key, x.Value)), "job"));
     }
 
     [Fact]
@@ -141,19 +150,19 @@ public sealed class AccessTests
         using var host = Host(new Revoked());
         using var http = host.CreateClient();
         http.DefaultRequestHeaders.Add("X-Sync-Secret", "obsolete");
-        Assert.Equal(HttpStatusCode.Unauthorized,(await http.PostAsync("/api/v1/admin/market/sync-official",null)).StatusCode);
-        http.DefaultRequestHeaders.Authorization = new("Bearer",AdminDividendHttpTests.MintToken(Email,true,"portfolio:read",-1));
-        Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync("/api/auth/me")).StatusCode);
-        http.DefaultRequestHeaders.Authorization = new("Bearer",AdminDividendHttpTests.MintToken(Email,true,"portfolio:read"));
-        Assert.Equal(HttpStatusCode.OK,(await http.GetAsync("/api/auth/me")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden,(await http.PostAsync("/api/v1/portfolio/reconcile",null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync("/api/v1/admin/system/status")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/api/v1/admin/market/sync-official", null)).StatusCode);
+        http.DefaultRequestHeaders.Authorization = new("Bearer", AdminDividendHttpTests.MintToken(Email, true, "portfolio:read", -1));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/auth/me")).StatusCode);
+        http.DefaultRequestHeaders.Authorization = new("Bearer", AdminDividendHttpTests.MintToken(Email, true, "portfolio:read"));
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync("/api/v1/portfolio/reconcile", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/admin/system/status")).StatusCode);
         var denied = await http.GetAsync("/api/v1/portfolio/export");
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-        Assert.Contains("ACCESS_REVOKED",await denied.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.Forbidden,(await http.PostAsync("/api/v1/admin/market/sync-official",null)).StatusCode);
+        Assert.Contains("ACCESS_REVOKED", await denied.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync("/api/v1/admin/market/sync-official", null)).StatusCode);
         var health = await http.GetStringAsync("/api/health");
-        Assert.DoesNotContain("Configured",health);
+        Assert.DoesNotContain("Configured", health);
     }
 
     [Fact]
@@ -177,22 +186,22 @@ public sealed class AccessTests
         void Sign(string audience)
         {
             var identity = Workload("job:official");
-            var signed = new JwtSecurityToken(JobIdentity.Issuer,audience,
-                identity.Claims.Where(c=>c.Type is not ("iss" or "aud" or "exp")),
-                DateTime.UtcNow.AddMinutes(-1),DateTime.UtcNow.AddMinutes(2),
-                new SigningCredentials(key,SecurityAlgorithms.RsaSha256));
-            http.DefaultRequestHeaders.Authorization = new("Bearer",new JwtSecurityTokenHandler().WriteToken(signed));
+            var signed = new JwtSecurityToken(JobIdentity.Issuer, audience,
+                identity.Claims.Where(c => c.Type is not ("iss" or "aud" or "exp")),
+                DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddMinutes(2),
+                new SigningCredentials(key, SecurityAlgorithms.RsaSha256));
+            http.DefaultRequestHeaders.Authorization = new("Bearer", new JwtSecurityTokenHandler().WriteToken(signed));
         }
         const string path = "/api/v1/admin/market/sync-official";
         Sign("wrong-target");
-        Assert.Equal(HttpStatusCode.Unauthorized,(await http.PostAsync(path,null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync(path, null)).StatusCode);
         Sign(JobIdentity.Audience);
-        Assert.Equal(HttpStatusCode.Forbidden,(await http.PostAsync("/api/v1/admin/market/sync-fundamentals",null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync("/api/v1/portfolio")).StatusCode);
-        var first = await http.PostAsync(path,null);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync("/api/v1/admin/market/sync-fundamentals", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/portfolio")).StatusCode);
+        var first = await http.PostAsync(path, null);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, first.StatusCode);
-        Assert.Contains("publication_paused",await first.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.Forbidden,(await http.PostAsync(path,null)).StatusCode);
+        Assert.Contains("publication_paused", await first.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync(path, null)).StatusCode);
     }
 
     [Fact]
@@ -200,73 +209,79 @@ public sealed class AccessTests
     {
         using var host = Host(new Unavailable());
         using var http = host.CreateClient();
-        http.DefaultRequestHeaders.Authorization = new("Bearer",AdminDividendHttpTests.MintToken(Email,true));
+        http.DefaultRequestHeaders.Authorization = new("Bearer", AdminDividendHttpTests.MintToken(Email, true));
         using var response = await http.GetAsync("/api/v1/portfolio/export");
-        Assert.Equal(HttpStatusCode.ServiceUnavailable,response.StatusCode);
-        Assert.Contains("IDENTITY_UNAVAILABLE",await response.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.OK,(await http.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("IDENTITY_UNAVAILABLE", await response.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/auth/me")).StatusCode);
     }
 
     [Fact]
     public void OAuthClientOriginAndRedirectAreExplicit()
     {
         var auth = new OAuthPkceService(new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string,string?> {
-                ["PUBLIC_API_ORIGIN"]="https://api.example.test",
-                ["Security:CorsAllowedOrigins"]="https://app.example.test",
-                ["OAUTH_REDIRECT_URIS"]="scalar-sandbox=https://api.example.test/callback"
+            new Dictionary<string, string?>
+            {
+                ["PUBLIC_API_ORIGIN"] = "https://api.example.test",
+                ["Security:CorsAllowedOrigins"] = "https://app.example.test",
+                ["OAUTH_REDIRECT_URIS"] = "scalar-sandbox=https://api.example.test/callback"
             }).Build());
         Assert.False(auth.IsAllowedClient("comprei-no-topo-web"));
         Assert.False(auth.IsAllowedOrigin("http://localhost:3000"));
         Assert.False(auth.IsAllowedOrigin("https://app.example.test:8443"));
         Assert.True(auth.IsAllowedOrigin("https://app.example.test"));
-        Assert.True(auth.IsAllowedRedirectUri("https://api.example.test/callback","scalar-sandbox"));
-        Assert.False(auth.IsAllowedRedirectUri("https://api.example.test/callback","comprei-no-topo-flutter"));
-        Assert.False(auth.IsAllowedRedirectUri("compreinotopo://auth/callback-other","comprei-no-topo-flutter"));
+        Assert.True(auth.IsAllowedRedirectUri("https://api.example.test/callback", "scalar-sandbox"));
+        Assert.False(auth.IsAllowedRedirectUri("https://api.example.test/callback", "comprei-no-topo-flutter"));
+        Assert.False(auth.IsAllowedRedirectUri("compreinotopo://auth/callback-other", "comprei-no-topo-flutter"));
         Assert.False(OAuthPkceService.ValidScopes("portfolio:read unknown"));
     }
 
     [Fact]
     public void AccountLookupRequiresCorrectIdentityAndCurrentSession()
     {
-        var account = JsonSerializer.SerializeToElement(new {users = new[]{new
-            {localId="A",email=Email,emailVerified=true,disabled=false,validSince="100"}}});
-        Assert.True(FirebaseAccountStatus.IsCurrent(account,"A",Email,100));
-        Assert.False(FirebaseAccountStatus.IsCurrent(account,"A",Email,99));
-        Assert.False(FirebaseAccountStatus.IsCurrent(account,"B",Email,200));
-        Assert.False(FirebaseAccountStatus.IsCurrent(account,"A","other@test.com",200));
+        var account = JsonSerializer.SerializeToElement(new
+        {
+            users = new[]{new
+            {localId="A",email=Email,emailVerified=true,disabled=false,validSince="100"}}
+        });
+        Assert.True(FirebaseAccountStatus.IsCurrent(account, "A", Email, 100));
+        Assert.False(FirebaseAccountStatus.IsCurrent(account, "A", Email, 99));
+        Assert.False(FirebaseAccountStatus.IsCurrent(account, "B", Email, 200));
+        Assert.False(FirebaseAccountStatus.IsCurrent(account, "A", "other@test.com", 200));
     }
 
-    [Trait("Category","Integration"), Trait("Suite","Identity"), IntegrationFact("TEST_IDENTITY")]
+    [Trait("Category", "Integration"), Trait("Suite", "Identity"), IntegrationFact("TEST_IDENTITY")]
     public async Task SharedStoreAdmitsOnlyOneReplicaAndRejectsExpiredCode()
     {
-        Assert.Equal("127.0.0.1:18582",Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        Assert.Equal("127.0.0.1:18582", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var clock = new Clock();
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Security:AllowedEmails"]=Email, ["OAuth:JwtSecret"]=AdminDividendHttpTests.JwtSecret
+            ["Security:AllowedEmails"] = Email,
+            ["OAuth:JwtSecret"] = AdminDividendHttpTests.JwtSecret
         }).Build();
-        var issuer = new OAuthPkceService(config,clock);
-        var second = new OAuthPkceService(config,clock);
+        var issuer = new OAuthPkceService(config, clock);
+        var second = new OAuthPkceService(config, clock);
         FirestoreAccessStore Replica() => new(new FirestoreDbFactory(new FirestoreDbBuilder
         {
-            ProjectId = "demo-cnt-identity", EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+            ProjectId = "demo-cnt-identity",
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
         }.Build()), clock);
         var a = Replica();
         var b = Replica();
         const string client = "comprei-no-topo-flutter", redirect = "compreinotopo://auth/callback";
-        var verifier = new string('v',64);
+        var verifier = new string('v', 64);
         var challenge = Base64UrlEncoder.Encode(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(verifier)));
-        Task<string> Issue() => issuer.IssueAuthorizationCodeAsync(a,client,redirect,challenge,"portfolio:read",
-            "A",Email,"Demo",clock.Now.ToUnixTimeSeconds(),default);
+        Task<string> Issue() => issuer.IssueAuthorizationCodeAsync(a, client, redirect, challenge, "portfolio:read",
+            "A", Email, "Demo", clock.Now.ToUnixTimeSeconds(), default);
         var code = await Issue();
-        var results = await Task.WhenAll(issuer.ExchangeCodeAsync(a,code,client,redirect,verifier,default),
-            second.ExchangeCodeAsync(b,code,client,redirect,verifier,default));
+        var results = await Task.WhenAll(issuer.ExchangeCodeAsync(a, code, client, redirect, verifier, default),
+            second.ExchangeCodeAsync(b, code, client, redirect, verifier, default));
         Assert.Single(results, x => x.Success);
-        Assert.False((await second.ExchangeCodeAsync(b,code,client,redirect,verifier,default)).Success);
+        Assert.False((await second.ExchangeCodeAsync(b, code, client, redirect, verifier, default)).Success);
         var late = await Issue();
         clock.Now = clock.Now.AddMinutes(2);
-        Assert.False((await second.ExchangeCodeAsync(b,late,client,redirect,verifier,default)).Success);
-        Assert.Single(await Task.WhenAll(a.TryBeginAsync("run/1",default),b.TryBeginAsync("run/1",default)), x => x);
+        Assert.False((await second.ExchangeCodeAsync(b, late, client, redirect, verifier, default)).Success);
+        Assert.Single(await Task.WhenAll(a.TryBeginAsync("run/1", default), b.TryBeginAsync("run/1", default)), x => x);
     }
 }

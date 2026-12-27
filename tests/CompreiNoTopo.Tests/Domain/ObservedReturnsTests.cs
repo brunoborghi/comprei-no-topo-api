@@ -29,22 +29,22 @@ public class ObservedReturnsTests
             new("2026-03",120,100,0,0,0,null,null,"close"),
             new("2026-04",null,100,0,0,0,null,null,"close","ptax")
         ]);
-        Assert.Equal(new[] {"verified","estimated","verified","unavailable"}, series.Points.Select(x=>x.Quality));
-        Assert.Equal(new[] {"verified","estimated","estimated","unavailable"}, series.Points.Select(x=>x.LinkedQuality));
+        Assert.Equal(new[] { "verified", "estimated", "verified", "unavailable" }, series.Points.Select(x => x.Quality));
+        Assert.Equal(new[] { "verified", "estimated", "estimated", "unavailable" }, series.Points.Select(x => x.LinkedQuality));
     }
     [Fact]
     public void MonthlyEvidenceRequiresExactMultiplicityAndMatchingPaidIncome()
     {
-        var proof=new CorroboratedMonth("ABC11","BRABC1CTF000","2025-01",
-            [new("2025-01-01","2025-01-10",1m,"fnet-test")],100m,"20250131");
-        var right=new IncomeRight("a","1",1,"ABC11","Rendimento","b3",null,"2025-01-01",
-            "2025-01-02","2025-01-10",5,1,5,0,0,5,"BRL",1,null,null,5,"paid",null,null,false);
-        Assert.True(proof.Matches([right],5));
-        Assert.False(proof.Matches([],0));
-        Assert.False(proof.Matches([right,right],10));
-        Assert.False(proof.Matches([right with { UnitNative=2 }],5));
-        Assert.False(proof.Matches([right with { PaymentDate="2025-01-11" }],5));
-        Assert.False(proof.Matches([right],6));
+        var proof = new CorroboratedMonth("ABC11", "BRABC1CTF000", "2025-01",
+            [new("2025-01-01", "2025-01-10", 1m, "fnet-test")], 100m, "20250131");
+        var right = new IncomeRight("a", "1", 1, "ABC11", "Rendimento", "b3", null, "2025-01-01",
+            "2025-01-02", "2025-01-10", 5, 1, 5, 0, 0, 5, "BRL", 1, null, null, 5, "paid", null, null, false);
+        Assert.True(proof.Matches([right], 5));
+        Assert.False(proof.Matches([], 0));
+        Assert.False(proof.Matches([right, right], 10));
+        Assert.False(proof.Matches([right with { UnitNative = 2 }], 5));
+        Assert.False(proof.Matches([right with { PaymentDate = "2025-01-11" }], 5));
+        Assert.False(proof.Matches([right], 6));
     }
     static PortfolioTransaction Tx(string id, string date, string type, double qty, double price, double fee = 0) =>
         new(id, "u", date, "Negociação", type, "ABC3", "Ações BR", qty, price, qty * price, fee, "Confirmado", "");
@@ -65,7 +65,7 @@ public class ObservedReturnsTests
             Assert.Equal(System.Text.Json.JsonSerializer.Serialize(complete with { UpdatedAt = "" }),
                 System.Text.Json.JsonSerializer.Serialize(incremental with { UpdatedAt = "" }));
         }
-        var appended = Build([..Book, later], Market(), prior).Returns!;
+        var appended = Build([.. Book, later], Market(), prior).Returns!;
         Assert.Same(prior.Portfolio.Points[0], appended.Portfolio.Points[0]);
         var corrected = Build([Book[0]], Market(), prior).Returns!;
         Assert.NotSame(prior.Portfolio.Points[1], corrected.Portfolio.Points[1]);
@@ -99,7 +99,8 @@ public class ObservedReturnsTests
     {
         var rows = new[] { 10000d, 0.01d, 0.02d, 0.07d, 0.13d, 0.29d }
             .Select((value, i) => Tx($"first-{i}", $"2025-01-{day:D2}", "Compra", 1, value)
-                with { ExternalId = $"inv10:{i}" }).ToArray();
+                with
+            { ExternalId = $"inv10:{i}" }).ToArray();
         var replay = rows.Select((t, i) => t with { Id = $"second-{rows.Length - i}" }).Reverse().ToArray();
         var first = Build(rows, Market()).Returns!;
         var second = Build(replay, Market()).Returns!;
@@ -148,11 +149,11 @@ public class ObservedReturnsTests
     [Fact]
     public void StatementRoundingOnlyAppliesToOneCentAcrossTheEntireNubankHistory()
     {
-        var row=Book[1] with {Ticker="RDB-NU-FII",ExternalId="nubank-rdb:RDB-NU-FII:2022-10-14:1"};
-        Assert.False(FixedIncomeYieldEngine.BlocksValuation(0.01,[row]));
-        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.02,[row]));
-        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.01,[row,row with {ExternalId=null}]));
-        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.01,[row with {Ticker="RDB-NU-CLT"}]));
+        var row = Book[1] with { Ticker = "RDB-NU-FII", ExternalId = "nubank-rdb:RDB-NU-FII:2022-10-14:1" };
+        Assert.False(FixedIncomeYieldEngine.BlocksValuation(0.01, [row]));
+        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.02, [row]));
+        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.01, [row, row with { ExternalId = null }]));
+        Assert.True(FixedIncomeYieldEngine.BlocksValuation(0.01, [row with { Ticker = "RDB-NU-CLT" }]));
     }
 
     [Fact]

@@ -128,7 +128,7 @@ public partial class InvestorHistoryReplay
         var dailyPtax = TreasuryPriceService.ParseBcbDailySeries(File.ReadAllText(Source("1")));
         if (Environment.GetEnvironmentVariable("INV14_INDEPENDENT") == "1")
         {
-            using var history = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, releases.Versions.Prices==null && Environment.GetEnvironmentVariable("INV14_HISTORY") == "1" ? "14-extended.json" : "14-independent.json")));
+            using var history = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, releases.Versions.Prices == null && Environment.GetEnvironmentVariable("INV14_HISTORY") == "1" ? "14-extended.json" : "14-independent.json")));
             Assert.Equal(releases.Versions.Dividends, history.RootElement.GetProperty("release").GetString());
             foreach (var symbol in history.RootElement.GetProperty("usd").EnumerateObject())
             {
@@ -136,13 +136,13 @@ public partial class InvestorHistoryReplay
                 Assert.NotEmpty(trades);
                 Assert.All(trades, t => Assert.Equal("USD", t.Currency));
                 var prices = closes.TryGetValue(symbol.Name, out var prior)
-                    ? new Dictionary<string,double>(prior) : new();
+                    ? new Dictionary<string, double>(prior) : new();
                 foreach (var point in symbol.Value.EnumerateObject())
                 {
                     var day = DateOnly.ParseExact(point.Value.GetProperty("day").GetString()!, "yyyy-MM-dd", Inv);
                     Assert.Equal(point.Name, day.ToString("yyyy-MM", Inv));
                     Assert.True(new DateOnly(day.Year, day.Month, 1).AddMonths(1).AddDays(-1) <= Cut);
-                    Assert.DoesNotContain(trades, t => t.Type == "Desdobramento" && DateOnly.Parse(t.Date,Inv) >= day);
+                    Assert.DoesNotContain(trades, t => t.Type == "Desdobramento" && DateOnly.Parse(t.Date, Inv) >= day);
                     var price = double.Parse(point.Value.GetProperty("price").GetString()!, Inv);
                     Assert.True(price > 0 && double.IsFinite(price));
                     Assert.True(prices.TryAdd(point.Name, price));
@@ -154,15 +154,15 @@ public partial class InvestorHistoryReplay
         var ctx = new ConsolidationMarketContext(AsOfDate: Cut, HistoricalDailyCdiPct: cdi, MonthlyUsdBrl: fx,
             TreasuryUnitPrices: pu.LatestPrices, HistoricalMonthlyTreasuryPu: pu.MonthlyHistory, MonthlyClosesByTicker: closes, RawCloseTickers: closes.Keys.ToHashSet(),
             DailyPtaxSales: dailyPtax, CorporateDividendsByTicker: sources, IncomeMonths: new Dictionary<string, IReadOnlySet<string>>(), IncomeUnavailable: true);
-        ctx=releases.Prices(ctx);
+        ctx = releases.Prices(ctx);
         if (Environment.GetEnvironmentVariable("INV14_MONTHLY") == "1")
         {
-            using var proof = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work,"14-months-private.json")));
+            using var proof = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, "14-months-private.json")));
             var header = proof.RootElement;
             Assert.NotNull(releases.Versions.Dividends);
             Assert.Equal(releases.Versions.Dividends, header.GetProperty("release").GetString());
             Assert.Equal(Cut.ToString("yyyy-MM-dd", Inv), header.GetProperty("through").GetString());
-            var months = new Dictionary<string,IReadOnlySet<string>>();
+            var months = new Dictionary<string, IReadOnlySet<string>>();
             foreach (var entry in header.GetProperty("months").EnumerateObject())
             {
                 Assert.Contains(entry.Name, symbols);
@@ -210,34 +210,38 @@ public partial class InvestorHistoryReplay
         string Fiscal() => JsonSerializer.Serialize(Enumerable.Range(2020, 7)
             .Select(year => TaxReport.Build(basis, uid, year, Cut)));
         var beforeFx = Fiscal();
-        if (releases.Archive is {} archive)
+        if (releases.Archive is { } archive)
         {
-            var rightsH = archive.Project(basis.Transactions,Cut);
-            Assert.Empty(archive.Project([],Cut));
-            Assert.Equal(422,archive.Parcels.Length);
-            var reference = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work,"14-ledger-private.json")));
-            var inventory = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work,"14d-private.json")));
-            var lines = inventory.RootElement.EnumerateArray().ToDictionary(e=>e.GetProperty("line").GetInt32());
+            var rightsH = archive.Project(basis.Transactions, Cut);
+            Assert.Empty(archive.Project([], Cut));
+            Assert.Equal(422, archive.Parcels.Length);
+            var reference = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, "14-ledger-private.json")));
+            var inventory = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, "14d-private.json")));
+            var lines = inventory.RootElement.EnumerateArray().ToDictionary(e => e.GetProperty("line").GetInt32());
             var foreignChecks = reference.RootElement.GetProperty("rights").EnumerateArray()
-                .Where(e=>e.GetProperty("state").GetString()=="reconstructed").ToArray();
-            Assert.Equal(92,foreignChecks.Length);
-            foreach(var check in foreignChecks)
+                .Where(e => e.GetProperty("state").GetString() == "reconstructed").ToArray();
+            Assert.Equal(92, foreignChecks.Length);
+            foreach (var check in foreignChecks)
             {
                 var line = lines[check.GetProperty("line").GetInt32()];
                 var detail = check.GetProperty("detail");
-                var projection = Assert.Single(rightsH,x=>x.Ticker==line.GetProperty("ticker").GetString()
-                    && x.Pay==DateOnly.Parse(line.GetProperty("payment").GetString()!,Inv)
-                    && x.EligibilityDay==DateOnly.Parse(detail.GetProperty("ex").GetString()!,Inv));
-                Assert.Equal(decimal.Parse(detail.GetProperty("grossUsd").GetString()!,NumberStyles.Float,Inv),projection.EstimatedGross);
+                var projection = Assert.Single(rightsH, x => x.Ticker == line.GetProperty("ticker").GetString()
+                    && x.Pay == DateOnly.Parse(line.GetProperty("payment").GetString()!, Inv)
+                    && x.EligibilityDay == DateOnly.Parse(detail.GetProperty("ex").GetString()!, Inv));
+                Assert.Equal(decimal.Parse(detail.GetProperty("grossUsd").GetString()!, NumberStyles.Float, Inv), projection.EstimatedGross);
             }
-            Assert.Equal(3,archive.Transitions.Length);
-            Assert.Contains(archive.Parcels,p=>p.Ticker=="IRIM15" && p.Isin=="BRIRIMR05M15");
-            Assert.All(rightsH.Where(x=>x.Status!="estimated"),x=>Assert.Null(x.EstimatedGross));
-            Assert.Equal(beforeFx,Fiscal());
-            File.WriteAllText(Path.Combine(work,"14-api-h.json"),JsonSerializer.Serialize(new {
-                version=releases.Versions.Instruments, archive.Parent, parcels=archive.Parcels.Length,
-                foreign=archive.Foreign.Length, states=rightsH.GroupBy(x=>x.Currency+"_"+x.Status)
-                    .ToDictionary(g=>g.Key,g=>g.Count())
+            Assert.Equal(3, archive.Transitions.Length);
+            Assert.Contains(archive.Parcels, p => p.Ticker == "IRIM15" && p.Isin == "BRIRIMR05M15");
+            Assert.All(rightsH.Where(x => x.Status != "estimated"), x => Assert.Null(x.EstimatedGross));
+            Assert.Equal(beforeFx, Fiscal());
+            File.WriteAllText(Path.Combine(work, "14-api-h.json"), JsonSerializer.Serialize(new
+            {
+                version = releases.Versions.Instruments,
+                archive.Parent,
+                parcels = archive.Parcels.Length,
+                foreign = archive.Foreign.Length,
+                states = rightsH.GroupBy(x => x.Currency + "_" + x.Status)
+                    .ToDictionary(g => g.Key, g => g.Count())
             }));
         }
         Assert.Equal(1682, basis.Transactions.Count);
@@ -264,7 +268,7 @@ public partial class InvestorHistoryReplay
             summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, basis.Transactions, assets, Cut, ctx);
             if (i > 0) { times.Add(watch.Elapsed.TotalMilliseconds); allocations.Add(GC.GetAllocatedBytesForCurrentThread() - mem); }
         }
-        if (releases.Versions.Dividends is {} release)
+        if (releases.Versions.Dividends is { } release)
         {
             Assert.Equal(Environment.GetEnvironmentVariable("INV14_HASH"), release);
             summary = summary with { DividendRelease = release };
@@ -333,16 +337,16 @@ public partial class InvestorHistoryReplay
         }));
         if (Environment.GetEnvironmentVariable("INV14_PTAX") == "1")
         {
-            using var file = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work,"market14","ptax-cost.json")));
+            using var file = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, "market14", "ptax-cost.json")));
             var rates = file.RootElement.GetProperty("value").EnumerateArray().GroupBy(
-                x => DateOnly.ParseExact(x.GetProperty("dataHoraCotacao").GetString()![..10],"yyyy-MM-dd",Inv),
+                x => DateOnly.ParseExact(x.GetProperty("dataHoraCotacao").GetString()![..10], "yyyy-MM-dd", Inv),
                 x => x.GetProperty("cotacaoVenda").GetDecimal()).ToDictionary(g => g.Key, g => g.Distinct().Single());
             var estimates = new List<TradeFxEstimate>();
             var scenario = basis.Transactions.Select(t =>
             {
                 if (t.Currency != "USD" || t.Type is not ("Compra" or "Venda") ||
-                    t.ExternalId?.StartsWith("inv10:",StringComparison.Ordinal)!=true) return t;
-                var estimate = TradeFxEstimate.Calculate(DateOnly.Parse(t.Date,Inv), (decimal)t.TotalBrl, rates);
+                    t.ExternalId?.StartsWith("inv10:", StringComparison.Ordinal) != true) return t;
+                var estimate = TradeFxEstimate.Calculate(DateOnly.Parse(t.Date, Inv), (decimal)t.TotalBrl, rates);
                 estimates.Add(estimate);
                 return t;
             }).ToList();
@@ -361,12 +365,14 @@ public partial class InvestorHistoryReplay
             }
             Assert.Single(fxRows, x => x.StartsWith("2026-05-01|2026-04-30|"));
             Assert.Equal(82, simulated.Portfolio.Points.Count);
-            File.WriteAllText(Path.Combine(work,"14-ptax-scenario.json"),JsonSerializer.Serialize(new {
-                source = TradeFxEstimate.Source, estimated = estimates.Count(e=>e.EstimatedBrl!=null),
-                missing = estimates.Count(e=>e.EstimatedBrl==null),
+            File.WriteAllText(Path.Combine(work, "14-ptax-scenario.json"), JsonSerializer.Serialize(new
+            {
+                source = TradeFxEstimate.Source,
+                estimated = estimates.Count(e => e.EstimatedBrl != null),
+                missing = estimates.Count(e => e.EstimatedBrl == null),
                 baseline = report.Revision,
-                portfolio = simulated.Portfolio.Points.GroupBy(x=>x.Gap ?? "available").ToDictionary(x=>x.Key,x=>x.Count()),
-                instrument = simulated.Instruments.SelectMany(i=>i.Points).GroupBy(x=>x.Gap ?? "available").ToDictionary(x=>x.Key,x=>x.Count())
+                portfolio = simulated.Portfolio.Points.GroupBy(x => x.Gap ?? "available").ToDictionary(x => x.Key, x => x.Count()),
+                instrument = simulated.Instruments.SelectMany(i => i.Points).GroupBy(x => x.Gap ?? "available").ToDictionary(x => x.Key, x => x.Count())
             }));
         }
         var fullIncome = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(basis.Transactions, assets, Cut, ctx, int.MaxValue);
@@ -523,7 +529,8 @@ public partial class InvestorHistoryReplay
             reloadMs,
             times,
             allocations,
-            summaryBytes, separateBytes,
+            summaryBytes,
+            separateBytes,
             packed,
             snapshotBytes,
             assets = assets.Count,
@@ -552,46 +559,48 @@ public partial class InvestorHistoryReplay
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (releases.Archive != null)
         {
-            using var http = await client.GetAsync(url+"/income-evidence");
+            using var http = await client.GetAsync(url + "/income-evidence");
             http.EnsureSuccessStatusCode();
             Assert.True(http.Headers.CacheControl!.NoStore);
             using var evidenceDoc = JsonDocument.Parse(await http.Content.ReadAsStringAsync());
             var root = evidenceDoc.RootElement;
             Assert.True(root.GetProperty("managementOnly").GetBoolean());
-            if (releases.Versions.Equities!=null)
+            if (releases.Versions.Equities != null)
             {
-                var gross=root.GetProperty("estimatedGrossMonths").EnumerateArray().ToArray();
+                var gross = root.GetProperty("estimatedGrossMonths").EnumerateArray().ToArray();
                 Assert.NotEmpty(gross);
-                Assert.Equal(gross.Length,gross.DistinctBy(x=>(x.GetProperty("ticker").GetString(),x.GetProperty("month").GetString())).Count());
-                Assert.All(gross,x=>Assert.True(x.GetProperty("grossBrl").GetDecimal()>0));
-                Assert.Contains(report.Instruments.SelectMany(s=>s.Points),x=>x.Input.Estimate=="equity_income" && x.Quality=="estimated");
+                Assert.Equal(gross.Length, gross.DistinctBy(x => (x.GetProperty("ticker").GetString(), x.GetProperty("month").GetString())).Count());
+                Assert.All(gross, x => Assert.True(x.GetProperty("grossBrl").GetDecimal() > 0));
+                Assert.Contains(report.Instruments.SelectMany(s => s.Points), x => x.Input.Estimate == "equity_income" && x.Quality == "estimated");
             }
-            var liquidation=Assert.Single(root.GetProperty("liquidations").EnumerateArray());
+            var liquidation = Assert.Single(root.GetProperty("liquidations").EnumerateArray());
             Assert.False(liquidation.GetProperty("fiscalCostConfirmed").GetBoolean());
             Assert.False(liquidation.GetProperty("fractionCreditConfirmed").GetBoolean());
-            Assert.Equal("2026-01-14",liquidation.GetProperty("fractionPaymentDay").GetString());
-            Assert.Equal(decimal.Round(liquidation.GetProperty("fraction").GetDecimal()*67.9790661m,2,MidpointRounding.AwayFromZero),
+            Assert.Equal("2026-01-14", liquidation.GetProperty("fractionPaymentDay").GetString());
+            Assert.Equal(decimal.Round(liquidation.GetProperty("fraction").GetDecimal() * 67.9790661m, 2, MidpointRounding.AwayFromZero),
                 liquidation.GetProperty("estimatedFractionBrl").GetDecimal());
-            Assert.Equal(78.09312078m,liquidation.GetProperty("totalPerUnit").GetDecimal());
+            Assert.Equal(78.09312078m, liquidation.GetProperty("totalPerUnit").GetDecimal());
             var rows = root.GetProperty("contributions").EnumerateArray().ToArray();
-            if (releases.Versions.Months!=null)
+            if (releases.Versions.Months != null)
             {
-                var late=Assert.Single(rows,r=>r.GetProperty("ticker").GetString()=="BTI" && r.GetProperty("pay").GetString()=="2021-05-17");
-                Assert.Equal("no_monthly_position",late.GetProperty("basisGap").GetString());
-                Assert.True(late.GetProperty("grossBrl").GetDecimal()>0);
-                Assert.Equal(JsonValueKind.Null,late.GetProperty("percentagePoints").ValueKind);
+                var late = Assert.Single(rows, r => r.GetProperty("ticker").GetString() == "BTI" && r.GetProperty("pay").GetString() == "2021-05-17");
+                Assert.Equal("no_monthly_position", late.GetProperty("basisGap").GetString());
+                Assert.True(late.GetProperty("grossBrl").GetDecimal() > 0);
+                Assert.Equal(JsonValueKind.Null, late.GetProperty("percentagePoints").ValueKind);
             }
-            Assert.Equal(91, rows.Count(x=>x.GetProperty("fxDay").ValueKind==JsonValueKind.String));
-            Assert.Contains(root.GetProperty("evidence").EnumerateArray(),x=>x.GetProperty("ticker").GetString()=="IRIM15" && x.GetProperty("status").GetString()=="estimated");
-            File.WriteAllText(Path.Combine(work,"14-http.json"),JsonSerializer.Serialize(new {
-                grossMonths=releases.Versions.Equities==null ? 0 : root.GetProperty("estimatedGrossMonths").GetArrayLength(),
-                priceVersion=releases.Versions.Prices,
-                gaps=rows.Where(x=>x.GetProperty("percentagePoints").ValueKind!=JsonValueKind.Number)
-                    .GroupBy(x=>x.GetProperty("basisGap").GetString()!).ToDictionary(g=>g.Key,g=>g.Count()),
-                evidence=root.GetProperty("evidence").GetArrayLength(), contributions=rows.Length,
-                states=root.GetProperty("evidence").EnumerateArray().GroupBy(x=>x.GetProperty("status").GetString()!).ToDictionary(g=>g.Key,g=>g.Count()),
-                brl=rows.Count(r=>r.GetProperty("grossBrl").ValueKind==JsonValueKind.Number),
-                points=rows.Count(r=>r.GetProperty("percentagePoints").ValueKind==JsonValueKind.Number)
+            Assert.Equal(91, rows.Count(x => x.GetProperty("fxDay").ValueKind == JsonValueKind.String));
+            Assert.Contains(root.GetProperty("evidence").EnumerateArray(), x => x.GetProperty("ticker").GetString() == "IRIM15" && x.GetProperty("status").GetString() == "estimated");
+            File.WriteAllText(Path.Combine(work, "14-http.json"), JsonSerializer.Serialize(new
+            {
+                grossMonths = releases.Versions.Equities == null ? 0 : root.GetProperty("estimatedGrossMonths").GetArrayLength(),
+                priceVersion = releases.Versions.Prices,
+                gaps = rows.Where(x => x.GetProperty("percentagePoints").ValueKind != JsonValueKind.Number)
+                    .GroupBy(x => x.GetProperty("basisGap").GetString()!).ToDictionary(g => g.Key, g => g.Count()),
+                evidence = root.GetProperty("evidence").GetArrayLength(),
+                contributions = rows.Length,
+                states = root.GetProperty("evidence").EnumerateArray().GroupBy(x => x.GetProperty("status").GetString()!).ToDictionary(g => g.Key, g => g.Count()),
+                brl = rows.Count(r => r.GetProperty("grossBrl").ValueKind == JsonValueKind.Number),
+                points = rows.Count(r => r.GetProperty("percentagePoints").ValueKind == JsonValueKind.Number)
             }));
         }
         var response = await client.GetAsync(url);
@@ -634,8 +643,8 @@ public partial class InvestorHistoryReplay
             File.WriteAllText(Path.Combine(work, "inv14-reconciliation.json"), JsonSerializer.Serialize(new
             {
                 release = rebuilt.ConsolidatedSummary.DividendRelease,
-                estimatedAssets = rebuilt.ConsolidatedSummary.Returns?.Instruments.SelectMany(s=>s.Points).Count(p=>p.Input.Estimate=="distribution" && p.ReturnPct!=null),
-                estimatedClasses = rebuilt.ConsolidatedSummary.Returns?.Classes.SelectMany(s=>s.Points).Count(p=>p.Input.Estimate=="distribution" && p.ReturnPct!=null),
+                estimatedAssets = rebuilt.ConsolidatedSummary.Returns?.Instruments.SelectMany(s => s.Points).Count(p => p.Input.Estimate == "distribution" && p.ReturnPct != null),
+                estimatedClasses = rebuilt.ConsolidatedSummary.Returns?.Classes.SelectMany(s => s.Points).Count(p => p.Input.Estimate == "distribution" && p.ReturnPct != null),
                 readRevision = report.Revision,
                 rebuiltRevision = rebuilt.ConsolidatedSummary.Returns?.Revision
             }));
@@ -651,7 +660,7 @@ public partial class InvestorHistoryReplay
         }
     }
 
-    sealed class EmptyMarkets(IReadOnlyDictionary<DateOnly,double>? rates=null) : OfflineQuoteProvider, ITreasuryPriceProvider
+    sealed class EmptyMarkets(IReadOnlyDictionary<DateOnly, double>? rates = null) : OfflineQuoteProvider, ITreasuryPriceProvider
     {
         static Task<IReadOnlyDictionary<TKey, TValue>> Empty<TKey, TValue>() where TKey : notnull =>
             Task.FromResult<IReadOnlyDictionary<TKey, TValue>>(new Dictionary<TKey, TValue>());
@@ -660,7 +669,7 @@ public partial class InvestorHistoryReplay
         public Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct) =>
             Empty<string, IReadOnlyDictionary<string, double>>();
         public Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct) => Empty<string, double>();
-        public Task<IReadOnlyDictionary<DateOnly,double>> GetDailyPtaxSalesAsync(CancellationToken ct) => Task.FromResult(rates ?? new Dictionary<DateOnly,double>());
+        public Task<IReadOnlyDictionary<DateOnly, double>> GetDailyPtaxSalesAsync(CancellationToken ct) => Task.FromResult(rates ?? new Dictionary<DateOnly, double>());
         public Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyDictionary<string, double>>(new Dictionary<string, double>());
         public Task<(double CdiAnnualPct, double IpcaAnnualPct)> GetReferenceRatesAsync(CancellationToken ct) => Task.FromResult((0d, 0d));
     }

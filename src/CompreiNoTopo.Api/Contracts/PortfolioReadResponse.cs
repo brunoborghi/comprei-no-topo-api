@@ -31,7 +31,10 @@ public sealed record PortfolioReadResponse(
         new(book.OwnerId, book.Assets, book.Transactions, book.CustomProducts, book.PriceAlerts,
             book.CorporateEventOverrides, book.ClassTargets, book.ExportedAt, book.ConsolidatedSummary, book.Coverage)
         {
-            Fire = book.Fire, Risk = book.Risk, ManagementComparison = book.ManagementComparison,
-            IncomeEvidence = evidence, IncomeEvidenceUnavailable = evidence is null ? true : null
+            Fire = book.Fire,
+            Risk = book.Risk,
+            ManagementComparison = book.ManagementComparison,
+            IncomeEvidence = evidence,
+            IncomeEvidenceUnavailable = evidence is null ? true : null
         };
 }

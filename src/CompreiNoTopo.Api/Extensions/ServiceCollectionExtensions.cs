@@ -1,3 +1,7 @@
+using CompreiNoTopo.Api.Configuration;
+using CompreiNoTopo.Infrastructure.Jobs;
+using Microsoft.AspNetCore.HttpOverrides;
+using System.Net;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Api.Security;
 using Microsoft.AspNetCore.Authorization;
@@ -14,42 +18,90 @@ using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
+using Polly;
 
 namespace CompreiNoTopo.Api.Extensions;
 
 public static class ServiceCollectionExtensions
 {
+    private static void AddUpstreamResilience(this IHttpClientBuilder client, int seconds)
+    {
+        var timeout = TimeSpan.FromSeconds(seconds);
+        client.AddStandardResilienceHandler(options =>
+        {
+            options.TotalRequestTimeout.Timeout = timeout;
+            options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(Math.Max(2, seconds * 0.7));
+            options.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(Math.Max(30, seconds * 2));
+            var transient = options.Retry.ShouldHandle;
+            options.Retry.ShouldHandle = args =>
+                args.Context.GetRequestMessage()?.Method.Method is "GET" or "HEAD" or "OPTIONS"
+                    ? transient(args) : ValueTask.FromResult(false);
+            options.Retry.MaxRetryAttempts = 1;
+            options.Retry.Delay = TimeSpan.FromMilliseconds(150);
+            options.Retry.UseJitter = true;
+        });
+        // The standard handler sets an infinite HttpClient timeout. Bound body buffering too.
+        client.ConfigureHttpClient(http => http.Timeout = timeout);
+    }
+
+    // Authorization services are also constructed on anonymous probes. Only a job needs the store.
+    private sealed class JobReceipts(Func<IJobReceipts> resolve) : IJobReceipts
+    {
+        public Task<bool> TryBeginAsync(string run, CancellationToken ct) => resolve().TryBeginAsync(run, ct);
+    }
+
     public static IServiceCollection AddCompreiNoTopoCore(this IServiceCollection services, IConfiguration config)
     {
-        services.AddMemoryCache();
+        services.AddMemoryCache(options => options.SizeLimit = 512);
+        services.AddHealthChecks().AddCheck("process", () => Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Healthy());
+        services.AddProblemDetails();
+        services.AddExceptionHandler<SafeExceptionHandler>();
+        services.PostConfigure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            options.ForwardLimit = 1;
+            // Exact peers only. A whole private subnet cannot identify the immediate proxy.
+            options.KnownProxies.Clear();
+            options.KnownProxies.Add(IPAddress.Loopback);
+            options.KnownProxies.Add(IPAddress.IPv6Loopback);
+            options.KnownIPNetworks.Clear();
+            foreach (var ip in (config["Proxy:KnownProxies"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var address = IPAddress.Parse(ip);
+                if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+                if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ||
+                    address.Equals(IPAddress.Broadcast) || address.IsIPv6Multicast ||
+                    address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && address.GetAddressBytes()[0] >= 224)
+                    throw new InvalidOperationException("Proxy:KnownProxies requires individual unicast addresses");
+                if (!options.KnownProxies.Contains(address)) options.KnownProxies.Add(address);
+            }
+        });
         services.AddSingleton<JobReservations>();
         services.AddScoped<PortfolioMaintenanceWorker>();
         services.AddScoped<WealthHistoryBackfill>();
-        services.AddScoped<MarketRoutines>();
+        services.AddScoped<IMarketRoutines, MarketRoutines>();
         services.AddSingleton<MarketEnrichment>();
         services.AddSingleton<OfficialMarketCollector>();
+        services.AddSingleton<IPortfolioIndicators>(sp => sp.GetRequiredService<OfficialMarketCollector>());
         services.AddSingleton<BrazilDisclosures>();
         services.AddSingleton<EdgarDisclosures>();
         services.AddHttpClient("OfficialDisclosures", client =>
         {
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
-            client.Timeout = TimeSpan.FromSeconds(45);
             client.MaxResponseContentBufferSize = 64_000_000;
-        });
+        }).AddUpstreamResilience(45);
         services.AddScoped<PortfolioFundamentalsWorker>();
         services.AddHttpClient("MarketPages", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(6);
             client.MaxResponseContentBufferSize = 6_000_000;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
-        });
+        }).AddUpstreamResilience(6);
         services.AddSingleton<FundamentalsWorker>();
         services.AddHttpClient("Fundamentus", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(15);
             client.MaxResponseContentBufferSize = 8_000_000;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
-        });
+        }).AddUpstreamResilience(15);
         services.AddHttpContextAccessor();
 
         var oauthService = new OAuthPkceService(config);
@@ -63,14 +115,14 @@ public static class ServiceCollectionExtensions
         services.AddScoped<CreateProductHandler>();
         services.AddSingleton<FirestoreAccessStore>();
         services.AddSingleton<ICodeStore>(sp => sp.GetRequiredService<FirestoreAccessStore>());
-        services.AddSingleton<IJobReceipts>(sp => sp.GetRequiredService<FirestoreAccessStore>());
-        services.AddHttpClient<IAccountStatus, FirebaseAccountStatus>(http => http.Timeout = TimeSpan.FromSeconds(5));
+        services.AddSingleton<IJobReceipts>(sp => new JobReceipts(() => sp.GetRequiredService<FirestoreAccessStore>()));
+        services.AddHttpClient<IAccountStatus, FirebaseAccountStatus>().AddUpstreamResilience(5);
         services.AddScoped<IAuthorizationHandler, OperationHandler>();
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, AccessResultHandler>();
         services.AddSingleton<B3OfficialMarketDataService>();
         services.AddSingleton<CvmFiiDividendsService>();
         services.AddSingleton<MarketProxyService>();
-        services.AddSingleton<BenchmarkHistory>();
+        services.AddSingleton<IBenchmarkHistory, BenchmarkHistory>();
         services.AddSingleton<IDividendMarketProbe, DividendMarketProbe>();
         services.AddSingleton<IDividendSourceReconciliationService, DividendSourceReconciliationService>();
         services.AddSingleton<IOfficialDividendCacheSyncService, OfficialDividendCacheSyncService>();
@@ -84,10 +136,9 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient("B3InvestorFlow", client =>
         {
             client.BaseAddress = new Uri("https://arquivos.b3.com.br/bdi/table/");
-            client.Timeout = TimeSpan.FromSeconds(15);
             client.MaxResponseContentBufferSize = 512_000;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
-        });
+        }).AddUpstreamResilience(15);
         services.AddSingleton<DadosDeMercadoService>();
         // Reuse each provider's cache, locks and cooldown state across the read ports and workers.
         services.AddSingleton<IMarketDiscovery>(sp => sp.GetRequiredService<MarketProxyService>());
@@ -149,48 +200,42 @@ public static class ServiceCollectionExtensions
         // Upstream HTTP Clients
         services.AddHttpClient("MarketUpstream", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(8);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
-        }).AddStandardResilienceHandler();
+        }).AddUpstreamResilience(8);
 
         services.AddHttpClient("B3OfficialUpstream", client =>
         {
-            client.Timeout = TimeSpan.FromMinutes(5);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
-        });
+        }).AddUpstreamResilience(300);
 
         services.AddHttpClient("DadosDeMercadoUpstream", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(6);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo-DotNet10/3.0");
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-        });
+        }).AddUpstreamResilience(6);
 
         services.AddHttpClient("BcbCalendarUpstream", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(8);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-        });
+        }).AddUpstreamResilience(8);
 
         services.AddHttpClient("FedCalendarUpstream", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(8);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
             client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
-        });
+        }).AddUpstreamResilience(8);
 
         services.AddHttpClient("LogoUpstream", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(4);
+            client.MaxResponseContentBufferSize = LogoPolicy.MaxBytes;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
-        });
+        }).ConfigurePrimaryHttpMessageHandler(LogoPolicy.Transport).AddUpstreamResilience(4);
 
         services.AddHttpClient("GeminiUpstream", client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(30);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo-DotNet10/3.0");
-        });
+        }).AddUpstreamResilience(30);
 
         services.AddSingleton<JobProviderLimits>();
         services.AddTransient<JobProviderHandler>();
@@ -268,10 +313,17 @@ public static class ServiceCollectionExtensions
 
         static TokenValidationParameters Validation(string issuer, string audience, string algorithm) => new()
         {
-            ValidateIssuerSigningKey = true, RequireSignedTokens = true, ValidAlgorithms = [algorithm],
-            ValidateIssuer = true, ValidIssuer = issuer, ValidateAudience = true, ValidAudience = audience,
+            ValidateIssuerSigningKey = true,
+            RequireSignedTokens = true,
+            ValidAlgorithms = [algorithm],
+            ValidateIssuer = true,
+            ValidIssuer = issuer,
+            ValidateAudience = true,
+            ValidAudience = audience,
             IgnoreTrailingSlashWhenValidatingAudience = false,
-            ValidateLifetime = true, RequireExpirationTime = true, ClockSkew = TimeSpan.Zero
+            ValidateLifetime = true,
+            RequireExpirationTime = true,
+            ClockSkew = TimeSpan.Zero
         };
     }
 
@@ -308,7 +360,9 @@ public static class ServiceCollectionExtensions
             }
             static FixedWindowRateLimiterOptions Window(int limit) => new()
             {
-                PermitLimit = limit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+                PermitLimit = limit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
             };
         });
     }

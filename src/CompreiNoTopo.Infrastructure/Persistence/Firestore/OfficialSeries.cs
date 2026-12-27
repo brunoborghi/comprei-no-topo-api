@@ -39,29 +39,29 @@ public static class OfficialSeries
     }
 
     public static async Task<int> Publish(FirestoreDb db, string ticker, string source,
-        IReadOnlyDictionary<string,double> points, DateTimeOffset started, CancellationToken ct, JobPublication? publication = null)
+        IReadOnlyDictionary<string, double> points, DateTimeOffset started, CancellationToken ct, JobPublication? publication = null)
     {
         var clean = Symbol(ticker);
-        if (points.Count == 0 || points.Any(x => !DateOnly.TryParseExact(x.Key+"-01","yyyy-MM-dd",
-            CultureInfo.InvariantCulture,DateTimeStyles.None,out _) || !double.IsFinite(x.Value) || x.Value <= 0))
+        if (points.Count == 0 || points.Any(x => !DateOnly.TryParseExact(x.Key + "-01", "yyyy-MM-dd",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out _) || !double.IsFinite(x.Value) || x.Value <= 0))
             throw new InvalidDataException("Partição inválida.");
         var reference = db.Collection("market").Document("shared").Collection("monthlyCloses")
             .Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
         return await db.RunTransactionAsync(async tx =>
         {
-            var doc = await tx.GetSnapshotAsync(reference,ct);
+            var doc = await tx.GetSnapshotAsync(reference, ct);
             if (doc.Exists && (doc.GetValue<string>("ticker") != clean ||
                 doc.UpdateTime!.Value.ToDateTimeOffset() > started))
                 throw new InvalidDataException("Colisão ou versão concorrente.");
-            var closes = doc.Exists ? doc.GetValue<Dictionary<string,double>>("closes") : new();
-            var origins = doc.Exists && doc.TryGetValue<Dictionary<string,string>>("origins",out var map)
-                ? map : new Dictionary<string,string>();
-            var previous = new Dictionary<string,object>();
-            var changes = new Dictionary<string,double>();
-            foreach (var (month,value) in points)
+            var closes = doc.Exists ? doc.GetValue<Dictionary<string, double>>("closes") : new();
+            var origins = doc.Exists && doc.TryGetValue<Dictionary<string, string>>("origins", out var map)
+                ? map : new Dictionary<string, string>();
+            var previous = new Dictionary<string, object>();
+            var changes = new Dictionary<string, double>();
+            foreach (var (month, value) in points)
             {
-                var origin = origins.GetValueOrDefault(month,"legacy");
-                if (closes.TryGetValue(month,out var old))
+                var origin = origins.GetValueOrDefault(month, "legacy");
+                if (closes.TryGetValue(month, out var old))
                 {
                     if (origin != "legacy" && origin != source) throw new InvalidDataException("Bases distintas.");
                     if (old == value && origin == source) continue;
@@ -74,11 +74,19 @@ public static class OfficialSeries
                 return publication.Lease.Rehearsal ? changes.Count : 0;
             if (changes.Count == 0) return 0;
             var revision = reference.Collection("seriesRevisions").Document();
-            tx.Create(revision,new {source, previous, changes, collectedAt = FieldValue.ServerTimestamp});
-            tx.Set(reference,new { ticker = clean, closes, origins, revision = revision.Id,
-                through = closes.Keys.Order().Last(), monthsCount = closes.Count, updatedAt = FieldValue.ServerTimestamp },
+            tx.Create(revision, new { source, previous, changes, collectedAt = FieldValue.ServerTimestamp });
+            tx.Set(reference, new
+            {
+                ticker = clean,
+                closes,
+                origins,
+                revision = revision.Id,
+                through = closes.Keys.Order().Last(),
+                monthsCount = closes.Count,
+                updatedAt = FieldValue.ServerTimestamp
+            },
                 SetOptions.MergeAll);
             return changes.Count;
-        },cancellationToken:ct);
+        }, cancellationToken: ct);
     }
 }

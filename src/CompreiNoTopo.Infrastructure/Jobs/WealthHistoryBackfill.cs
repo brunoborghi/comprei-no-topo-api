@@ -1,10 +1,11 @@
+using Microsoft.Extensions.Logging;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-namespace CompreiNoTopo.Api.Extensions;
+namespace CompreiNoTopo.Infrastructure.Jobs;
 
 // Legacy reports persisted monthly returns without their closing marks.
 // Only migrate the chart projection. Never republish the ledger or return series.
@@ -14,9 +15,9 @@ internal sealed class WealthHistoryBackfill(IPortfolioMaintenance maintenance, J
     public async Task Recover(PortfolioSnapshot book, CancellationToken ct)
     {
         if (book.ConsolidatedSummary is not
-            { Returns: { DailyTwr: { Months.Count: > 1 } daily } report, DividendsSummary: {} income } summary ||
-            daily.Months.Any(m=>m.ClosingBalanceBrl.HasValue) ||
-            summary.MonthlyHistory.Count>1 && summary.MonthlyHistory.Any(p=>p.Month==daily.Months[^1].Month)) return;
+            { Returns: { DailyTwr: { Months.Count: > 1 } daily } report, DividendsSummary: { } income } summary ||
+            daily.Months.Any(m => m.ClosingBalanceBrl.HasValue) ||
+            summary.MonthlyHistory.Count > 1 && summary.MonthlyHistory.Any(p => p.Month == daily.Months[^1].Month)) return;
 
         var version = $"{book.Coverage!.Revision}/{book.Coverage.ReadToken}";
         await jobs.RunAsync("history/" + book.OwnerId, version, TimeSpan.FromSeconds(75),
@@ -33,14 +34,14 @@ internal sealed class WealthHistoryBackfill(IPortfolioMaintenance maintenance, J
         var context = releases.Attach(book.Transactions, new ConsolidationMarketContext(
             HistoricalDailyCdiPct: await treasury.GetHistoricalDailyCdiPctAsync(ct),
             DailyPtaxSales: await treasury.GetDailyPtaxSalesAsync(ct)));
-        context = await TwrMarketRefresh.ExtendAsync(context,book.Transactions,quotes,ct);
-        context = AtOriginalCutoff(context,daily);
-        var end = DateOnly.ParseExact(report.Through,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-        var replay = ObservedReturns.Build(book.Transactions,book.Assets,end,context,income).DailyTwr;
+        context = await TwrMarketRefresh.ExtendAsync(context, book.Transactions, quotes, ct);
+        context = AtOriginalCutoff(context, daily);
+        var end = DateOnly.ParseExact(report.Through, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var replay = ObservedReturns.Build(book.Transactions, book.Assets, end, context, income).DailyTwr;
         if (replay == null) { logger.LogWarning("Monthly wealth recovery missing daily prices"); return false; }
-        var points = RecoverPoints(summary,report,daily,replay);
+        var points = RecoverPoints(summary, report, daily, replay);
         logger.LogInformation("Monthly wealth recovery: previous={Old}, matched={New}, months={Total}",
-            summary.MonthlyHistory.Count,points.Count,daily.Months.Count);
+            summary.MonthlyHistory.Count, points.Count, daily.Months.Count);
         if (points.Count <= summary.MonthlyHistory.Count || points.Count < 2) return false;
         await maintenance.PublishHistoryAsync(book, points, publication, ct);
         return true;
@@ -52,24 +53,24 @@ internal sealed class WealthHistoryBackfill(IPortfolioMaintenance maintenance, J
         // each original cutoff independently, including the CDI publication lag.
         return context with
         {
-            DailyBrlPrices = daily.LastQuoteDate is {} quote
-                ? context.DailyBrlPrices?.Where(p=>p.Key.Day<=quote).ToDictionary()
+            DailyBrlPrices = daily.LastQuoteDate is { } quote
+                ? context.DailyBrlPrices?.Where(p => p.Key.Day <= quote).ToDictionary()
                 : context.DailyBrlPrices,
-            HistoricalDailyCdiPct = daily.LastCdiDate is {} cdi
-                ? context.HistoricalDailyCdiPct?.Where(p=>p.Key<=cdi).ToDictionary()
+            HistoricalDailyCdiPct = daily.LastCdiDate is { } cdi
+                ? context.HistoricalDailyCdiPct?.Where(p => p.Key <= cdi).ToDictionary()
                 : context.HistoricalDailyCdiPct
         };
     }
 
     internal static List<MonthlyWealthPoint> RecoverPoints(PortfolioConsolidatedSummary summary,
-        ReturnReport report,DailyTwr daily,DailyTwr replay)
+        ReturnReport report, DailyTwr daily, DailyTwr replay)
     {
         var verified = daily.Months.Zip(replay.Months)
-            .TakeWhile(pair=>pair.First.Month==pair.Second.Month && pair.First.ReturnPct.HasValue &&
-                pair.First.ReturnPct==pair.Second.ReturnPct && pair.First.DietzPct==pair.Second.DietzPct)
-            .Select(pair=>pair.Second).ToList();
-        var projected = ObservedReturns.Project(summary,report with { DailyTwr=daily with { Months=verified } });
-        return summary.MonthlyHistory.Concat(projected.MonthlyHistory).DistinctBy(p=>p.Month)
-            .OrderBy(p=>p.Month,StringComparer.Ordinal).ToList();
+            .TakeWhile(pair => pair.First.Month == pair.Second.Month && pair.First.ReturnPct.HasValue &&
+                pair.First.ReturnPct == pair.Second.ReturnPct && pair.First.DietzPct == pair.Second.DietzPct)
+            .Select(pair => pair.Second).ToList();
+        var projected = ObservedReturns.Project(summary, report with { DailyTwr = daily with { Months = verified } });
+        return summary.MonthlyHistory.Concat(projected.MonthlyHistory).DistinctBy(p => p.Month)
+            .OrderBy(p => p.Month, StringComparer.Ordinal).ToList();
     }
 }

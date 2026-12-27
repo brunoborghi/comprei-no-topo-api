@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.Abstractions;
 using System.Text;
@@ -6,7 +8,7 @@ using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Google.Cloud.Firestore;
 
-namespace CompreiNoTopo.Api.Extensions;
+namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClientFactory clients,
     IConfiguration config, ILogger<FundamentalsWorker> logger)
@@ -79,8 +81,13 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
             if (rows.Count < Math.Max(50, (table.Current?.Rows.Count ?? 0) * 0.8))
                 throw new InvalidDataException("Incomplete Fundamentus table");
             var next = new Snapshot(now, rows);
-            var data = new Dictionary<string, object> { ["json"] = JsonSerializer.Serialize(next),
-                ["source"] = "fundamentus", ["collectedAt"] = now.UtcDateTime, ["count"] = rows.Count };
+            var data = new Dictionary<string, object>
+            {
+                ["json"] = JsonSerializer.Serialize(next),
+                ["source"] = "fundamentus",
+                ["collectedAt"] = now.UtcDateTime,
+                ["count"] = rows.Count
+            };
             await JobDocuments.SaveAsync(saved, data, publication, ct);
             if (!publication.Lease.Rehearsal)
             {
