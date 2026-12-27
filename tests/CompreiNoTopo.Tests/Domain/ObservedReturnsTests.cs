@@ -147,6 +147,61 @@ public class ObservedReturnsTests
     }
 
     [Fact]
+    public void FixedIncomeAccumulatesAcrossIdleMonthsWithoutCreatingMonthlyReturns()
+    {
+        var buy = Tx("buy", "2025-01-01", "Compra", 100, 1) with
+        { Ticker = "RDB-TEST", AssetClass = "Renda Fixa", YieldCurve = new("pct_cdi", 100, "CDI") };
+        PortfolioTransaction[] rows =
+        [
+            buy,
+            buy with { Id = "exit", Date = "2025-02-28", Type = "Venda", Quantity = 110, TotalBrl = 110 },
+            buy with { Id = "resume", Date = "2025-05-01" }
+        ];
+        var rates = Market().HistoricalDailyCdiPct!.ToDictionary();
+        rates[new(2025, 3, 10)] = 0;
+        rates[new(2025, 1, 3)] = 10;
+        rates[new(2025, 5, 5)] = 5;
+        var market = Market() with { HistoricalDailyCdiPct = rates };
+        var report = Build(rows, market).Returns!;
+        var series = Assert.Single(report.Instruments);
+        Assert.Equal(10m, series.Points[1].LinkedPct);
+        foreach (var point in series.Points.Skip(2).Take(2))
+        {
+            Assert.Null(point.ReturnPct);
+            Assert.Equal(10m, point.LinkedPct);
+            Assert.Null(point.CommonCdiPct);
+            Assert.Equal("estimated", point.LinkedQuality);
+        }
+        Assert.Equal(5m, series.Points[4].ReturnPct);
+        Assert.Equal(15.5m, series.Points[^1].LinkedPct);
+        Assert.Null(report.Portfolio.Points[^1].LinkedPct);
+
+        // An old stored prefix classified idle months as ordinary curve observations.
+        var legacy = ObservedReturns.Link("instrument", buy.Ticker!, series.Points
+            .Select(p => p.Input with { Source = "contract_curve", Estimate = "curve" }).ToList());
+        Assert.Null(legacy.Points[^1].LinkedPct);
+        var refreshed = Build(rows, market, report with { Instruments = [legacy] }).Returns!;
+        Assert.Equal(report.Revision, refreshed.Revision);
+        Assert.Equal(15.5m, refreshed.Instruments.Single().Points[^1].LinkedPct);
+        Assert.Null(Build(rows, Market()).Returns!.Instruments.Single().Points[^1].LinkedPct);
+    }
+
+    [Fact]
+    public void InactiveMonthDoesNotBridgeMissingDataOrAnActualCashFlow()
+    {
+        var exit = new ReturnInput("2025-01", 0, 0, -110, 0, 0, 1, null, "contract_curve");
+        var idle = new ReturnInput("2025-02", 0, 0, 0, 0, 0, 1, null, "closed");
+        var resumed = new ReturnInput("2025-03", 105, 100, 100, 100, 0, 1, null, "contract_curve");
+        var start = new ReturnInput("2024-12", 100, 100, 100, 100, 0, 1, null, "contract_curve");
+        foreach (var invalid in new[] { idle with { Income = 1 }, idle with { Flow = -5 },
+            idle with { WeightedFlow = -1 }, idle with { Balance = null }, idle with { Capital = null },
+            idle with { Gap = "missing_close" }, idle with { Income = null } })
+            Assert.Null(ObservedReturns.Link("instrument", "RDB", [start, exit, invalid, resumed]).Points[^1].LinkedPct);
+        Assert.Null(ObservedReturns.Link("instrument", "RDB", [start, exit, resumed]).Points[^1].LinkedPct);
+        Assert.Null(ObservedReturns.Link("instrument", "RDB", [exit, idle, resumed]).Points[^1].LinkedPct);
+    }
+
+    [Fact]
     public void StatementRoundingOnlyAppliesToOneCentAcrossTheEntireNubankHistory()
     {
         var row = Book[1] with { Ticker = "RDB-NU-FII", ExternalId = "nubank-rdb:RDB-NU-FII:2022-10-14:1" };

@@ -87,7 +87,12 @@ public static class ObservedReturns
                 result == null || basis == null ? "missing_flow" : basis <= 0 ? "nonpositive_base" : null);
             decimal? rate = gap == null ? result * 100m / basis : null;
             if (gap != null && item.Gap != null) result = null;
-            var linked = rate == null || prior == null && points.Count > 0 || prior != null && prior.LinkedPct == null ? (decimal?)null : Chain(prior?.LinkedPct, rate.Value);
+            // A fully redeemed investment has no monthly return while idle. Keep the
+            // accumulated return, but do not add a month to the CDI comparison.
+            var idle = scope == "instrument" && prior?.Input is { Balance: 0, Capital: 0 } &&
+                item is { Source: "closed", Balance: 0, Capital: 0, Flow: 0, WeightedFlow: 0, Income: 0, Gap: null };
+            decimal? linked = idle ? prior?.LinkedPct :
+                rate == null || points.Count > 0 && prior?.LinkedPct == null ? null : Chain(prior?.LinkedPct, rate.Value);
             bool both = rate != null && item.CdiPct != null;
             points.Add(new(item, delta, result, rate, linked,
                 both ? Chain(prior?.CommonPortfolioPct, rate!.Value) : null,
@@ -350,6 +355,11 @@ public static class ObservedReturns
                 var gap = unmatchedWithdrawal || money && last == end && position?.Pricing?.Reason == "unmatched_withdrawal" ? "unmatched_withdrawal" : invalid ? "unsupported_book" : rows.Any(t => t.Group == "Conversão") ? "conversion_basis" : ambiguousSplit ? "split_basis" : balance == null ? "missing_close" : capital == null ? "missing_cost" :
                     unknownIncome ? "income_coverage" : paid != 0 && listed && !rawBasis && !corroborated ? "unknown_basis" : null;
                 if (opening == 0 && quantity == 0 && !rows.Any() && paid == 0 && !money) continue;
+                // Mark a confirmed empty month in the input itself. This also invalidates
+                // cached prefixes that previously broke the chain at the first idle month.
+                if (cls == "Renda Fixa" && source == "contract_curve" && gap == null && !rows.Any() &&
+                    balance == 0 && capital == 0 && paid == 0 && inputs.LastOrDefault() is { Balance: 0, Capital: 0 })
+                    source = "closed";
                 var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxBasis ? "ptax" : source == "supplemental_close_fx" ? "market" : estimatedIncome?.Contains(ym) == true ? "tax" :
                     source is "contract_curve" or "curve" ? "curve" : null;
                 inputs.Add(new(ym, balance, capital, flow, weighted, unknownIncome ? null : paid, partialOpening ? null : benchmarks[ym], gap, source,
