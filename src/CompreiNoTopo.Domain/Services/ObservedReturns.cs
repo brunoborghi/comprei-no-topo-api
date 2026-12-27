@@ -216,6 +216,13 @@ public static class ObservedReturns
             var fxBasis = false;
             var estimatedIncome = income.IncomeBook?.Rights.Where(r => r.Ticker == key && r.EstimatedTax && r.Status == "paid")
                 .Select(r => r.PaymentDate?[..7]).ToHashSet();
+            // Without the declaration the basis of the closes is unknown and the legacy rule applies.
+            var plan = listed && context?.SplitAdjustedCloses == true && !rawBasis
+                ? SplitReconciliation.Resolve(dated.SelectMany(g => g).ToList(),
+                    context.CorporateSplitsByTicker?.GetValueOrDefault(key), end)
+                : null;
+            // The quote is in dollars even when the ledger is kept in reais.
+            var quoteUsd = usd || cls == "Cripto" && !key.EndsWith("-BRL", StringComparison.Ordinal);
             for (; month <= end; month = month.AddMonths(1))
             {
                 var ym = month.ToString("yyyy-MM", CultureInfo.InvariantCulture);
@@ -274,6 +281,7 @@ public static class ObservedReturns
                 var paid = payments[(key, ym)].Sum(p => (decimal)p.NetTotalBrl);
                 var source = "missing";
                 decimal? balance = null;
+                var restated = false;
                 var closingDate = last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 var datedManual = money ? manualHistory.Where(r => r.AsOf == closingDate).MaxBy(r => r.Version) : null;
                 if (!money && quantity == 0) { balance = 0; source = "closed"; }
@@ -317,9 +325,16 @@ public static class ObservedReturns
                     var prices = listed ? context?.MonthlyClosesByTicker : context?.HistoricalMonthlyTreasuryPu;
                     if (prices?.TryGetValue(key, out var closes) == true && closes.TryGetValue(ym, out var price) && price > 0 && double.IsFinite(price))
                     {
-                        decimal? currency = usd ? context?.MonthlyUsdBrl?.TryGetValue(ym, out var fx) == true && fx > 0 ? (decimal)fx : null : 1m;
-                        balance = quantity * (decimal)price * currency;
-                        source = usd ? "close_fx" : "close";
+                        var foreign = listed ? quoteUsd : usd;
+                        decimal? currency = foreign ? context?.MonthlyUsdBrl?.TryGetValue(ym, out var fx) == true && fx > 0 ? (decimal)fx : null : 1m;
+                        // An adjusted close equals the raw price divided by every later factor.
+                        // The ledger changes the quantity only when the event is posted.
+                        var factor = 1m;
+                        if (listed && plan is { Reconciled: true })
+                            foreach (var item in plan.Pending.Where(p => p.Applied > last)) factor *= item.Factor;
+                        restated = factor != 1m;
+                        balance = quantity * factor * (decimal)price * currency;
+                        source = foreign ? "close_fx" : "close";
                     }
                 }
                 if (listed && usd && quantity > 0 && source == "missing" &&
@@ -349,7 +364,8 @@ public static class ObservedReturns
                     last.Day == DateTime.DaysInMonth(last.Year, last.Month) &&
                     rightsByMonth != null && proof!.Matches(rightsByMonth[ym], paid);
                 var unknownIncome = (!covered && !corroborated) || unresolved || unverifiedEvent;
-                var ambiguousSplit = (firstSplit <= last || split) && !rawBasis && !verifiedClose;
+                var ambiguousSplit = plan == null ? (firstSplit <= last || split) && !rawBasis && !verifiedClose
+                    : !plan.Reconciled && !verifiedClose;
                 if (ambiguousSplit && source is "close" or "close_fx") balance = null;
                 var partialOpening = ym == start && first.Date != start + "-01";
                 var gap = unmatchedWithdrawal || money && last == end && position?.Pricing?.Reason == "unmatched_withdrawal" ? "unmatched_withdrawal" : invalid ? "unsupported_book" : rows.Any(t => t.Group == "Conversão") ? "conversion_basis" : ambiguousSplit ? "split_basis" : balance == null ? "missing_close" : capital == null ? "missing_cost" :
@@ -360,7 +376,7 @@ public static class ObservedReturns
                 if (cls == "Renda Fixa" && source == "contract_curve" && gap == null && !rows.Any() &&
                     balance == 0 && capital == 0 && paid == 0 && inputs.LastOrDefault() is { Balance: 0, Capital: 0 })
                     source = "closed";
-                var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxBasis ? "ptax" : source == "supplemental_close_fx" ? "market" : estimatedIncome?.Contains(ym) == true ? "tax" :
+                var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxBasis ? "ptax" : restated ? "split_adjusted" : source == "supplemental_close_fx" ? "market" : estimatedIncome?.Contains(ym) == true ? "tax" :
                     source is "contract_curve" or "curve" ? "curve" : null;
                 inputs.Add(new(ym, balance, capital, flow, weighted, unknownIncome ? null : paid, partialOpening ? null : benchmarks[ym], gap, source,
                     estimate, fxRows.Count == 0 ? null : string.Join(";", fxRows)));
