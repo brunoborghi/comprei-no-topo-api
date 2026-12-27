@@ -73,6 +73,27 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
     [GeneratedRegex(@"503|429|500|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|timeout|aborted", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex TransientErrorRegex();
 
+    // Schema guidance to the provider is not a guarantee about its response.
+    private static void ValidateAnalysis(JsonElement content, string[] required)
+    {
+        static bool HasText(JsonElement item) =>
+            item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString());
+
+        static bool IsValid(string key, JsonElement value) => key switch
+        {
+            "strengths" or "risks" or "macroHighlights" or "watchToday" =>
+                value.ValueKind == JsonValueKind.Array && value.EnumerateArray().All(HasText),
+            "sentiment" => HasText(value) && value.GetString() is "Construtivo" or "Neutro" or "Cauteloso" or "Volátil",
+            _ => HasText(value)
+        };
+
+        if (content.ValueKind != JsonValueKind.Object ||
+            required.Any(key => !content.TryGetProperty(key, out var value) || !IsValid(key, value)))
+        {
+            throw new GeminiApiException(502, "A IA retornou uma resposta incompleta ou inválida. Tente novamente.");
+        }
+    }
+
     public async Task<object> AnalyzeAssetAsync(AnalyzeAssetRequest body, CancellationToken ct)
     {
         var ticker = (body.Ticker ?? string.Empty).Trim().ToUpperInvariant();
@@ -132,6 +153,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
             schema,
             ct);
 
+        ValidateAnalysis(result.Data, schema.required);
         return new
         {
             analysis = result.Data,
@@ -221,14 +243,11 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
             schema,
             ct);
 
-        // Merge result.Data properties + metadata under "briefing" to match Node.js 1:1
+        ValidateAnalysis(result.Data, schema.required);
         var briefingDict = new Dictionary<string, object?>(StringComparer.Ordinal);
-        if (result.Data.ValueKind == JsonValueKind.Object)
+        foreach (var prop in result.Data.EnumerateObject())
         {
-            foreach (var prop in result.Data.EnumerateObject())
-            {
-                briefingDict[prop.Name] = prop.Value.Clone();
-            }
+            briefingDict[prop.Name] = prop.Value.Clone();
         }
         briefingDict["generatedAt"] = result.GeneratedAt;
         briefingDict["model"] = result.Model;
