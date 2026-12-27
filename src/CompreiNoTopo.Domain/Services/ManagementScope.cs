@@ -7,9 +7,15 @@ public sealed record ManagementMonth(string Month, decimal? ReturnPct, decimal? 
     Dictionary<string, int> Estimates, Dictionary<string, int> Blockers,
     decimal? CommonPortfolioPct, decimal? CommonCdiPct, string LinkedQuality);
 
+/// Cumulative management return of one held instrument. A blocker leaves the rate empty.
+public sealed record ManagementInstrument(string Key, decimal? LinkedPct, string LinkedQuality,
+    string? From, int Months, Dictionary<string, int> Estimates, string? Blocker, string? BlockerMonth);
+
 /// Separate analytical series. Neither fiscal projections nor observed portfolio returns consume it.
 public sealed record ManagementScope(List<ManagementMonth> Months)
 {
+    // Scope describes Months only. Instruments covers every held position, RDB included.
+    public List<ManagementInstrument> Instruments { get; init; } = [];
     public string Scope => "portfolio_ex_rdb";
     public bool ManagementOnly => true;
 
