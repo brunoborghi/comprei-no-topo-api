@@ -53,6 +53,7 @@ jobs:
       - name: Build, check the tagged revision and promote
         env:
           RUNTIME: ${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
+          CLOUD_RUN_API_KNOWN_PROXIES: ${{ vars.CLOUD_RUN_API_KNOWN_PROXIES }}
           Market__BdiEnabled: ${{ vars.BDI_ENABLED || 'true' }}
           PUBLIC_API_ORIGIN: ${{ vars.PUBLIC_API_ORIGIN || 'https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' }}
           OAUTH_REDIRECT_URIS: ${{ vars.OAUTH_REDIRECT_URIS }}

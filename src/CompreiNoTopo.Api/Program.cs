@@ -30,6 +30,8 @@ if (role is not ("worker" or "rehearsal") && !app.Environment.IsDevelopment() &&
     origin.Scheme != "https" || origin.UserInfo.Length != 0 || origin.GetLeftPart(UriPartial.Authority) != auth.PublicOrigin))
     throw new InvalidOperationException("Configure identidade, lista de acesso, chave OAuth e PUBLIC_API_ORIGIN HTTPS.");
 
+// Capture the socket before the middleware rewrites the remote address.
+app.Use(CompreiNoTopo.Api.Security.ProxyDeploymentCheck.VerifyAsync);
 app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseCors("StrictInvestorCors");

@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+from cloud_run import trusted_peers
+
 
 PUBLIC_SETTINGS = {
     "FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID", "Market__BdiEnabled", "Market__PauseOfficialPublication",
@@ -14,7 +16,7 @@ PUBLIC_SETTINGS = {
 }
 
 
-def manifest(spec, runtime, role="rehearsal"):
+def manifest(spec, runtime, role="rehearsal", *, known_proxies=""):
     if not runtime or runtime == spec["serviceAccountName"] or role not in ("rehearsal", "worker"):
         raise ValueError("A dedicated worker identity and a valid role are required")
     source, = spec["containers"]
@@ -26,6 +28,9 @@ def manifest(spec, runtime, role="rehearsal"):
     if any(not any(v["name"] == key and v.get("value") for v in config)
            for key in ("FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID")):
         raise ValueError("The API database must be explicit")
+    peers = trusted_peers(known_proxies)
+    if peers:
+        config.append({"name": "Proxy__KnownProxies", "value": peers})
     config.extend([
         {"name": "Jobs__Role", "value": role},
         {"name": "Market__OfficialOwners",
@@ -55,8 +60,9 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--runtime", required=True)
     parser.add_argument("--role", choices=("worker", "rehearsal"), default="rehearsal")
+    parser.add_argument("--known-proxies", default="", help="Exact verified worker proxy addresses, comma-separated")
     args = parser.parse_args()
     revision = json.loads(args.revision.read_text(encoding="utf-8-sig"))
-    data = manifest(revision["spec"], args.runtime, args.role)
+    data = manifest(revision["spec"], args.runtime, args.role, known_proxies=args.known_proxies)
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump(data, stream, indent=2)

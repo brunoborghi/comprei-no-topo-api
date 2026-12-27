@@ -60,14 +60,21 @@ public static class ServiceCollectionExtensions
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
             options.ForwardLimit = 1;
-            // Cloud Run terminates TLS. Keep loopback trust and accept only explicit proxy addresses.
-            if (options.KnownProxies.Count == 0 && options.KnownIPNetworks.Count == 0)
-            {
-                options.KnownProxies.Add(IPAddress.Loopback);
-                options.KnownProxies.Add(IPAddress.IPv6Loopback);
-            }
+            // Exact peers only. A whole private subnet cannot identify the immediate proxy.
+            options.KnownProxies.Clear();
+            options.KnownProxies.Add(IPAddress.Loopback);
+            options.KnownProxies.Add(IPAddress.IPv6Loopback);
+            options.KnownIPNetworks.Clear();
             foreach (var ip in (config["Proxy:KnownProxies"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                options.KnownProxies.Add(IPAddress.Parse(ip));
+            {
+                var address = IPAddress.Parse(ip);
+                if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+                if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ||
+                    address.Equals(IPAddress.Broadcast) || address.IsIPv6Multicast ||
+                    address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && address.GetAddressBytes()[0] >= 224)
+                    throw new InvalidOperationException("Proxy:KnownProxies requires individual unicast addresses");
+                if (!options.KnownProxies.Contains(address)) options.KnownProxies.Add(address);
+            }
         });
         services.AddSingleton<JobReservations>();
         services.AddScoped<PortfolioMaintenanceWorker>();

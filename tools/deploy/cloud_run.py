@@ -1,4 +1,5 @@
 """Deploy this existing service without changing traffic before validation."""
+import ipaddress
 import json
 import os
 import re
@@ -37,10 +38,32 @@ def plain_env(container):
             if "valueFrom" not in v}
 
 
+def trusted_peers(value):
+    # Addresses, not forwarding headers or subnet ranges, from the reviewed environment.
+    if not value:
+        return ""
+    peers = []
+    for item in value.split(","):
+        ip = ipaddress.ip_address(item.strip())
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if ip.is_unspecified or ip.is_multicast or getattr(ip, "scope_id", None) or str(ip) == "255.255.255.255":
+            raise ValueError("Invalid proxy address")
+        peers.append(str(ip))
+    return ",".join(dict.fromkeys(peers))
+
+
 def settings(container, env):
     # Keep settings managed outside Actions from the serving revision only.
     values = plain_env(container)
     values.pop("MARKET_SYNC_SECRET", None)
+    for key in list(values):
+        if key.casefold() in {"proxy__knownproxies", "aspnetcore_forwardedheaders_enabled",
+                              "dotnet_forwardedheaders_enabled", "forwardedheaders_enabled"}:
+            del values[key]
+    peers = trusted_peers(env.get("CLOUD_RUN_API_KNOWN_PROXIES", ""))
+    if peers:
+        values["Proxy__KnownProxies"] = peers
     for key in KEYS:
         value = env[key]
         if key == "Market__OfficialOwners" and not value:
@@ -72,10 +95,14 @@ def verify_revision(spec, expected, refs, runtime):
     require(actual == refs, "Unexpected secret references")
 
 
-def smoke(url):
+def smoke(url, *, verify_peer=True):
     require(url.startswith("https://"), "HTTPS required")
-    with urlopen(url + "/api/v1/health", timeout=60) as response:
-        require(response.status == 200, "Health check failed")
+    health = Request(url + "/api/v1/health", headers={"X-Cnt-Proxy-Probe": "1"} if verify_peer else {})
+    with urlopen(health, timeout=60) as response:
+        require(response.status == 200 and response.geturl() == health.full_url, "Health check failed")
+        if verify_peer:
+            require(response.headers.get("X-Cnt-Proxy-Verified") == "1",
+                    "Cloud Run peer unverified. Review the immediate proxy before promotion.")
     path = url + "/api/auth/me"
     request = Request(path, method="OPTIONS", headers={
         "Origin": WEB, "Access-Control-Request-Method": "GET",
@@ -118,7 +145,7 @@ def release(service, url, previous, candidate, tag):
         if serving(routes()) == candidate:
             switch(previous)
             require(serving(routes()) == previous, "Rollback not confirmed")
-            smoke(url)
+            smoke(url, verify_peer=False)  # The rollback target may predate this probe.
             print("Restored", previous, flush=True)
         raise
     print("Serving", candidate, flush=True)
@@ -130,7 +157,7 @@ def deploy(source):
     runtime = env["RUNTIME"]
     suffix = f'gh-{env["GITHUB_RUN_ID"]}-{env["GITHUB_RUN_ATTEMPT"]}'
     candidate = f"{service}-{suffix}"
-    tag = "cnt-check"
+    tag = f"cnt-check-{suffix}"
     previous = serving(gcloud("services", "describe", service)["status"]["traffic"])
     active = gcloud("revisions", "describe", previous)["spec"]
     require(active["serviceAccountName"] == runtime, "Review runtime before deployment")
@@ -145,10 +172,12 @@ def deploy(source):
                "--no-traffic", "--tag", tag, "--revision-suffix", suffix,
                "--env-vars-file", config.name, "--set-secrets",
                ",".join(f"{key}={ref}:latest" for key, ref in refs.items()))
-    spec = gcloud("revisions", "describe", candidate)["spec"]
-    verify_revision(spec, values, refs, runtime)
-    release(service, values["PUBLIC_API_ORIGIN"], previous, candidate, tag)
-    gcloud("services", "update-traffic", service, f"--remove-tags={tag}")
+    try:
+        spec = gcloud("revisions", "describe", candidate)["spec"]
+        verify_revision(spec, values, refs, runtime)
+        release(service, values["PUBLIC_API_ORIGIN"], previous, candidate, tag)
+    finally:
+        gcloud("services", "update-traffic", service, f"--remove-tags={tag}")
 
 
 if __name__ == "__main__":

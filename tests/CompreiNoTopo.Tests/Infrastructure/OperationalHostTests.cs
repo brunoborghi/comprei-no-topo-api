@@ -86,6 +86,55 @@ public sealed class OperationalHostTests(WebApplicationFactory<Program> factory)
     }
 
     [Theory]
+    [InlineData("worker")]
+    [InlineData("rehearsal")]
+    public async Task WorkerChecksOwnPeerOnItsHealthRoute(string role)
+    {
+        using var host = factory.WithWebHostBuilder(web =>
+            web.UseSetting("Jobs:Role", role).UseSetting("Proxy:KnownProxies", "192.0.2.8"));
+        var context = await host.Server.SendAsync(http =>
+        {
+            http.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.8");
+            http.Request.Method = "GET";
+            http.Request.Path = "/api/health";
+            http.Request.Scheme = "http";
+            http.Request.Headers["X-Cnt-Proxy-Probe"] = "1";
+            http.Request.Headers["X-Forwarded-Proto"] = "https";
+            http.Request.Headers["X-Forwarded-For"] = "203.0.113.8";
+        });
+        Assert.Equal(200, context.Response.StatusCode);
+        Assert.Equal("1", context.Response.Headers["X-Cnt-Proxy-Verified"].ToString());
+    }
+
+    [Theory]
+    [InlineData("192.0.2.1", "https", "203.0.113.8", true)]
+    [InlineData("::ffff:192.0.2.1", "https", "198.51.100.4, 203.0.113.8", true)]
+    [InlineData("192.0.2.2", "https", "203.0.113.8", false)]
+    [InlineData("192.0.2.1", "http", "203.0.113.8", false)]
+    [InlineData("192.0.2.1", "https", "invalid", false)]
+    [InlineData("192.0.2.1", "https", "", false)]
+    [InlineData("127.0.0.2", "https", "203.0.113.8", false)]
+    public async Task DeploymentProofRequiresActualTrustedHop(string peer, string proto, string chain, bool verified)
+    {
+        using var host = factory.WithWebHostBuilder(web => web.UseSetting("Proxy:KnownProxies", "192.0.2.1"));
+        var context = await host.Server.SendAsync(http =>
+        {
+            http.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+            http.Request.Method = "GET";
+            http.Request.Path = "/api/v1/health";
+            http.Request.Scheme = "http";
+            http.Request.Headers["X-Cnt-Proxy-Probe"] = "1";
+            http.Request.Headers["X-Cnt-Proxy-Verified"] = "1";
+            http.Request.Headers["X-Original-For"] = "192.0.2.1";
+            http.Request.Headers["X-Forwarded-For"] = chain;
+            http.Request.Headers["X-Forwarded-Proto"] = proto;
+        });
+        Assert.Equal(200, context.Response.StatusCode);
+        Assert.Equal(verified ? "1" : "", context.Response.Headers["X-Cnt-Proxy-Verified"].ToString());
+        if (verified) Assert.Equal("203.0.113.8", context.Connection.RemoteIpAddress?.ToString());
+    }
+
+    [Theory]
     [InlineData("192.0.2.1", "192.0.2.1", "https", "203.0.113.10")]
     [InlineData("192.0.2.2", "192.0.2.1", "http", "192.0.2.2")]
     [InlineData("192.0.2.2", "", "http", "192.0.2.2")]
@@ -108,5 +157,6 @@ public sealed class OperationalHostTests(WebApplicationFactory<Program> factory)
         Assert.Equal(scheme, context.Request.Scheme);
         Assert.Equal(address, context.Connection.RemoteIpAddress?.ToString());
         Assert.Equal("api.example", context.Request.Host.Host);
+        Assert.False(context.Response.Headers.ContainsKey("X-Cnt-Proxy-Verified"));
     }
 }
