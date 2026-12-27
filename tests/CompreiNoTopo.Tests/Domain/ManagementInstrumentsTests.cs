@@ -1,0 +1,171 @@
+using System.Text.Json;
+using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using Xunit;
+
+namespace CompreiNoTopo.Tests.Domain;
+
+public class ManagementInstrumentsTests
+{
+    private static readonly DateOnly March = new(2025, 3, 31);
+
+    private static PortfolioTransaction Tx(string id, string date, string type, double qty, double price) =>
+        new(id, "u", date, "Negociação", type, "ABC3", "Ações BR", qty, price, qty * price, 0, "Confirmado", "");
+
+    private static PortfolioAsset Held(double qty, double balance, double invested, string ticker = "ABC3") =>
+        new(ticker, "u", ticker, ticker, "Ações BR", "Outros", "BRL", qty, invested / qty, balance / qty, 1, balance, invested);
+
+    private static ConsolidationMarketContext Market(DateOnly end, Dictionary<string, double> prices, bool raw = true,
+        bool incomeUnavailable = false) => new(AsOfDate: end,
+        MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>> { ["ABC3"] = prices },
+        CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>> { ["ABC3"] = [] },
+        IncomeUnavailable: incomeUnavailable, RawCloseBasis: raw);
+
+    private static ReturnReport Build(PortfolioTransaction[] rows, PortfolioAsset[] assets, DateOnly end,
+        ConsolidationMarketContext market) =>
+        PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, rows, assets, end, market).Returns!;
+
+    private static Dictionary<string, double> Prices(params double[] closes) =>
+        closes.Select((close, i) => (Month: $"2025-{i + 1:D2}", close)).Where(x => x.close > 0)
+            .ToDictionary(x => x.Month, x => x.close);
+
+    private static ManagementInstrument One(ReturnReport report) => report.ManagementScope!.Instruments.Single();
+
+    [Fact]
+    public void VerifiedSeriesMatchesTheObservedCumulativeRate()
+    {
+        var report = Build([Tx("b", "2025-01-01", "Compra", 10, 10)], [Held(10, 90, 100)], March,
+            Market(March, Prices(11, 12, 9)));
+        var item = One(report);
+        Assert.Equal("ABC3", item.Key);
+        Assert.Equal(report.Instruments.Single().Points[^1].LinkedPct, item.LinkedPct);
+        Assert.Equal(-10m, decimal.Round(item.LinkedPct!.Value, 10));
+        Assert.Equal("verified", item.LinkedQuality);
+        Assert.Empty(item.Estimates);
+        Assert.Equal(("2025-01", 3), (item.From, item.Months));
+        Assert.Null(item.Blocker);
+    }
+
+    [Fact]
+    public void UncoveredIncomeUsesKnownPaymentsWithoutChangingTheObservedSeries()
+    {
+        PortfolioTransaction[] rows = [Tx("b", "2025-01-01", "Compra", 10, 10), Tx("d", "2025-02-10", "Dividendo", 1, 4)];
+        var report = Build(rows, [Held(10, 90, 100)], March, Market(March, Prices(11, 12, 9), incomeUnavailable: true));
+        var item = One(report);
+        // 1.10 * (124 / 110) * 0.75 - 1
+        Assert.Equal(-7m, decimal.Round(item.LinkedPct!.Value, 10));
+        Assert.Equal("estimated", item.LinkedQuality);
+        Assert.True(item.Estimates["known_payments_only"] >= 1);
+        var strict = report.Instruments.Single().Points[^1];
+        Assert.Null(strict.LinkedPct);
+        Assert.Equal("income_coverage", strict.Gap);
+    }
+
+    [Fact]
+    public void MissingCloseInTheMiddleDoesNotBlock()
+    {
+        var report = Build([Tx("b", "2025-01-01", "Compra", 10, 10)], [Held(10, 90, 100)], March,
+            Market(March, Prices(11, 0, 9)));
+        var item = One(report);
+        Assert.Null(item.Blocker);
+        Assert.Equal(-10m, decimal.Round(item.LinkedPct!.Value, 10));
+        Assert.Equal("estimated", item.LinkedQuality);
+        Assert.True(item.Estimates.ContainsKey("prior_close") || item.Estimates.ContainsKey("ledger_cost"));
+    }
+
+    [Fact]
+    public void QuantityEventMarksEveryMarketCloseAtCostAndAnchorsOnThePosition()
+    {
+        PortfolioTransaction[] rows =
+        [
+            Tx("b", "2025-01-01", "Compra", 10, 10),
+            Tx("s", "2025-02-02", "Desdobramento", 0, 0) with { EventFactor = 2 }
+        ];
+        var market = Market(March, Prices(5, 5, 5), raw: false) with
+        {
+            CorporateSplitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>>
+            {
+                ["ABC3"] = [new(new DateOnly(2025, 2, 2), 2)]
+            }
+        };
+        var report = Build(rows, [Held(20, 130, 100)], March, market);
+        // The observed close before the event multiplies old units by an adjusted price.
+        Assert.Equal(50m, report.Instruments.Single().Points[0].Input.Balance);
+        var item = One(report);
+        Assert.Equal(30m, decimal.Round(item.LinkedPct!.Value, 10));
+        Assert.Equal(2, item.Estimates["split_cost"]);
+        Assert.Equal(1, item.Estimates["position_mark"]);
+        Assert.Equal("estimated", item.LinkedQuality);
+    }
+
+    [Fact]
+    public void ReopenedPositionKeepsTheChainAndSkipsIdleMonths()
+    {
+        var end = new DateOnly(2025, 6, 30);
+        PortfolioTransaction[] rows =
+        [
+            Tx("b1", "2025-01-01", "Compra", 10, 10), Tx("v", "2025-02-10", "Venda", 10, 12),
+            Tx("d", "2025-03-10", "Dividendo", 1, 4), Tx("b2", "2025-05-02", "Compra", 10, 10)
+        ];
+        var item = One(Build(rows, [Held(10, 120, 100)], end, Market(end, Prices(11, 12, 12, 12, 11, 12))));
+        Assert.Null(item.Blocker);
+        // 1.10 * (120 / 110) * 1.10 * (120 / 110) - 1. The sale is measured on the opening balance.
+        Assert.Equal(44m, decimal.Round(item.LinkedPct!.Value, 10));
+        Assert.Equal(4, item.Months);
+        Assert.Equal(1, item.Estimates["no_exposure"]);
+    }
+
+    [Fact]
+    public void RateAtOrBelowMinusOneHundredBlocksTheInstrument()
+    {
+        PortfolioTransaction[] rows = [Tx("b1", "2025-01-01", "Compra", 10, 10), Tx("b2", "2025-02-27", "Compra", 20, 10)];
+        var item = One(Build(rows, [Held(30, 30, 300)], March, Market(March, Prices(11, 1, 1))));
+        Assert.Null(item.LinkedPct);
+        Assert.Equal("unavailable", item.LinkedQuality);
+        Assert.Equal(("invalid_rate", "2025-02"), (item.Blocker, item.BlockerMonth));
+        Assert.Equal(("2025-01", 1), (item.From, item.Months));
+    }
+
+    [Fact]
+    public void OrphanPositionIsListedWithItsReason()
+    {
+        var report = Build([Tx("b", "2025-01-01", "Compra", 10, 10)], [Held(10, 90, 100), Held(5, 50, 50, "XYZ3")],
+            March, Market(March, Prices(11, 12, 9)));
+        var items = report.ManagementScope!.Instruments;
+        Assert.Equal(new[] { "ABC3", "XYZ3" }, items.Select(x => x.Key));
+        Assert.Equal((null, "unavailable", "unsupported_book", 0),
+            (items[1].LinkedPct, items[1].LinkedQuality, items[1].Blocker, items[1].Months));
+        Assert.NotNull(items[0].LinkedPct);
+    }
+
+    [Fact]
+    public void ClosedPositionsAreNotListed()
+    {
+        PortfolioTransaction[] rows = [Tx("b", "2025-01-01", "Compra", 10, 10), Tx("v", "2025-02-10", "Venda", 10, 12)];
+        var report = Build(rows, [], March, Market(March, Prices(11, 12, 9)));
+        Assert.Empty(report.ManagementScope!.Instruments);
+    }
+
+    [Fact]
+    public void OpeningMonthIsMeasuredOnTheAmountInvested()
+    {
+        var end = new DateOnly(2025, 1, 31);
+        var report = Build([Tx("b", "2025-01-31", "Compra", 10, 10.2)], [Held(10, 100, 102)], end,
+            Market(end, Prices(10)));
+        Assert.True(report.Instruments.Single().Points[0].ReturnPct < -50m);
+        Assert.InRange(One(report).LinkedPct!.Value, -2.1m, -1.9m);
+    }
+
+    [Fact]
+    public void InstrumentsSurvivePersistenceAndKeepTheRevisionStable()
+    {
+        PortfolioTransaction[] rows = [Tx("b", "2025-01-01", "Compra", 10, 10), Tx("d", "2025-02-10", "Dividendo", 1, 4)];
+        ReturnReport Run() => Build(rows, [Held(10, 90, 100)], March, Market(March, Prices(11, 12, 9), incomeUnavailable: true));
+        var report = Run();
+        var restored = FirestorePortfolioRepository.UnpackReturns(FirestorePortfolioRepository.PackReturns(report));
+        Assert.Equal(JsonSerializer.Serialize(report.ManagementScope), JsonSerializer.Serialize(restored!.ManagementScope));
+        Assert.Single(restored.ManagementScope!.Instruments);
+        Assert.Equal(report.Revision, Run().Revision);
+    }
+}
