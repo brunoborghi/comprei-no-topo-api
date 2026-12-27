@@ -157,7 +157,9 @@ def deploy(source):
     runtime = env["RUNTIME"]
     suffix = f'gh-{env["GITHUB_RUN_ID"]}-{env["GITHUB_RUN_ATTEMPT"]}'
     candidate = f"{service}-{suffix}"
-    tag = f"cnt-check-{suffix}"
+    # The traffic tag shares the Cloud Run hostname budget with the service.
+    tag = suffix
+    require(len(service) + len(tag) <= 46, "Cloud Run service and traffic tag exceed 46 characters")
     previous = serving(gcloud("services", "describe", service)["status"]["traffic"])
     active = gcloud("revisions", "describe", previous)["spec"]
     require(active["serviceAccountName"] == runtime, "Review runtime before deployment")

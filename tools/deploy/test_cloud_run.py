@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +19,33 @@ class DeploymentTests(unittest.TestCase):
         self.old = [{"revisionName": "previous", "percent": 100},
                     {"revisionName": "candidate", "tag": "check", "url": "https://tag.test"}]
         self.new = [{"revisionName": "candidate", "percent": 100}]
+
+    def test_candidate_tag_fits_real_cloud_run_service_and_is_unique_per_attempt(self):
+        service = "comprei-no-topo-api-dotnet10"
+        env = dict(self.env, CLOUD_RUN_SERVICE=service, RUNTIME="runtime",
+                   GITHUB_RUN_ID="52138835237", RUNNER_TEMP=tempfile.gettempdir())
+        for attempt in ("1", "2"):
+            with self.subTest(attempt=attempt), patch.dict(deploy.os.environ, env, GITHUB_RUN_ATTEMPT=attempt), \
+                    patch.object(deploy, "gcloud") as cli, patch.object(deploy, "release") as release, \
+                    patch.object(deploy, "verify_revision"):
+                cli.return_value = {"status": {"traffic": self.old},
+                                    "spec": {"serviceAccountName": "runtime", "containers": [{}]}}
+                deploy.deploy("source")
+                command = next(c.args for c in cli.call_args_list if c.args[0] == "deploy")
+                tag = command[command.index("--tag") + 1]
+                self.assertLessEqual(len(service) + len(tag), 46)
+                self.assertEqual(tag, f"gh-52138835237-{attempt}")
+                self.assertIn("--no-traffic", command)
+                release.assert_called_once_with(service, "", "previous", f"{service}-{tag}", tag)
+                cli.assert_called_with("services", "update-traffic", service, f"--remove-tags={tag}")
+
+    def test_oversized_tag_rejected_before_cloud_access(self):
+        with patch.dict(deploy.os.environ, CLOUD_RUN_SERVICE="s" * 31, RUNTIME="runtime",
+                        GITHUB_RUN_ID="52138835237", GITHUB_RUN_ATTEMPT="1"), \
+                patch.object(deploy, "gcloud") as cli:
+            with self.assertRaisesRegex(RuntimeError, "46"):
+                deploy.deploy("source")
+            cli.assert_not_called()
 
     def test_round_trip_preserves_commas_and_omits_secrets(self):
         existing = {"env": [{"name": "MANUAL", "value": "keep"},
