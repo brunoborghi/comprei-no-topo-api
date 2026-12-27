@@ -20,12 +20,34 @@ env:
   CLOUD_RUN_SERVICE: comprei-no-topo-api-dotnet10
 
 jobs:
+  # Dispensa a verificação quando a CI do PR já aprovou exatamente este código.
+  reuse:
+    name: Find the verified pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      verified: ${{ steps.reuse.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: reuse
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/ci/reuse-verification.cjs
   verify:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/ci-pr.yml
   build-and-deploy:
-    needs: verify
+    needs: [reuse, verify]
+    if: >-
+      ${{ !cancelled() && (needs.verify.result == 'success' ||
+      (needs.verify.result == 'skipped' && needs.reuse.outputs.verified == 'true')) }}
     name: Build & Deploy Cloud Run
     runs-on: ubuntu-latest
     steps:

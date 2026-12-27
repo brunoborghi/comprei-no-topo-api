@@ -2,10 +2,15 @@ param(
     [Parameter(Mandatory)][string] $EmulatorJar,
     [ValidateSet('All','Layout','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload','Authority','Distribution','IndexAudit')]
     [string] $Suite = 'All',
+    # Grupos que outro job executa. Um grupo novo entra automaticamente no restante.
+    [string[]] $Skip = @(),
+    # Metade do Workload. A comparação entre cenários exige as duas.
+    [ValidateSet(0,1,2)][int] $Part = 0,
     [string] $Output = 'artifacts/integration',
     [string] $DistributionFile
 )
 $ErrorActionPreference = 'Stop'
+if ($Part -and $Suite -ne 'Workload') { throw 'Use -Part somente com -Suite Workload.' }
 $jar = (Resolve-Path -LiteralPath $EmulatorJar).Path
 if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '05FC86A1B77FD2C2CB145B54A23755A48FDD990699AFF2916B8D560BFF55867A') {
     throw 'Use o Firestore Emulator 1.23.0 verificado.'
@@ -36,7 +41,10 @@ function Test-LocalPort([int]$Port) {
     finally { $connection.Dispose() }
 }
 
+foreach ($name in $Skip) { if (-not $groups.Contains($name)) { throw "Grupo desconhecido em -Skip: $name" } }
+
 foreach ($name in $groups.Keys) {
+    if ($name -in $Skip) { continue }
     if ($Suite -ne 'All' -and $Suite -ne $name) { continue }
     $port,$minimum = $groups[$name]
     if (Test-LocalPort $port) { throw "Porta $port em uso. O ensaio exige um emulador novo." }
@@ -97,9 +105,17 @@ foreach ($name in $groups.Keys) {
                 $report -notmatch '(?m)^# skipped 0\s*$') { throw 'Regras de acesso sem validação completa.' }
             continue
         }
-        dotnet test CompreiNoTopo.sln -c Release --no-build --filter "Suite=$name" --results-directory $dir --logger "trx;LogFileName=$name.trx"
+        $filter = "Suite=$name"
+        $trx = "$name.trx"
+        if ($Part) {
+            # Um cenário sem Part fica na segunda metade e nunca deixa de ser executado.
+            $filter += if ($Part -eq 1) { '&Part=1' } else { '&Part!=1' }
+            $trx = "$name-$Part.trx"
+            $minimum = 4
+        }
+        dotnet test CompreiNoTopo.sln -c Release --no-build --filter $filter --results-directory $dir --logger "trx;LogFileName=$trx"
         if ($LASTEXITCODE -ne 0) { throw "Falha em $name." }
-        $result = [xml](Get-Content -Raw -LiteralPath "$dir/$name.trx")
+        $result = [xml](Get-Content -Raw -LiteralPath "$dir/$trx")
         $counts = $result.TestRun.ResultSummary.Counters
         if ([int]$counts.passed -lt $minimum -or $counts.passed -ne $counts.total) {
             throw "Integrações obrigatórias ausentes, ignoradas ou com falha em $name."
@@ -108,7 +124,7 @@ foreach ($name in $groups.Keys) {
             node "$PSScriptRoot/compare-portfolio-distribution.cjs" $DistributionFile $dir "$dir/distribution-blocks-optimized.json"
             if ($LASTEXITCODE -ne 0) { throw 'Distribuição ou resultado divergente.' }
         }
-        if ($name -eq 'Workload') {
+        if ($name -eq 'Workload' -and -not $Part) {
             node "$PSScriptRoot/compare-portfolio-reads.cjs" "$dir/workload.json" "$dir/workload-inclusion.json" "$dir/workload-opening.json" "$dir/workload-ledger.json" "$dir/workload-commands.json" "$dir/workload-blocks.json" "$dir/workload-blocks-commands.json" "$dir/workload-blocks-optimized.json"
             if ($LASTEXITCODE -ne 0) { throw 'Carga de carteira divergente.' }
         }

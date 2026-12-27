@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci:
-    name: CI (.NET 10 Build & Test)
+  unit:
+    name: Build, Format & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -39,13 +39,12 @@ jobs:
       - name: Check dependencies and reviewed API artifact
         run: node tools/architecture/check.cjs
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
+      - name: Test the deploy verification gate
+        run: node --test tools/ci/reuse-verification.test.cjs
 
       - name: Restore dependencies
         run: dotnet restore CompreiNoTopo.sln
+
       - name: Verify formatting
         run: dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore
 
@@ -74,6 +73,59 @@ jobs:
           $counts = $report.TestRun.ResultSummary.Counters
           if ([int]$counts.passed -lt 1 -or $counts.passed -ne $counts.total) { throw 'Missing or skipped unit tests' }
 
+      - name: Keep the contract captures for the final job
+        run: |
+          mkdir -p artifacts/contract
+          cp "$RUNNER_TEMP/contracts.runtime.json" "$RUNNER_TEMP/financial.json" artifacts/contract/
+
+      - name: Unit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-unit
+          path: artifacts/
+          retention-days: 1
+
+  # Cada grupo usa um runner e um emulador próprios.
+  integration:
+    name: Integrations (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Recovery
+            args: -Suite Recovery
+          - name: Workload 1
+            args: -Suite Workload -Part 1
+          - name: Workload 2
+            args: -Suite Workload -Part 2
+          - name: Others
+            args: -Skip Recovery,Workload
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Restore dependencies
+        run: dotnet restore CompreiNoTopo.sln
+
+      - name: Build (.NET 10 Release)
+        run: dotnet build CompreiNoTopo.sln -c Release --no-restore
+
       - name: Download Firestore emulator
         run: curl -fsSL --retry 3 https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.23.0.jar -o "$RUNNER_TEMP/firestore.jar"
 
@@ -83,7 +135,65 @@ jobs:
       - name: Mandatory integrations on loopback
         shell: pwsh
         timeout-minutes: 20
-        run: ./tools/verify-integration.ps1 -EmulatorJar "$env:RUNNER_TEMP/firestore.jar"
+        run: ./tools/verify-integration.ps1 -EmulatorJar "$env:RUNNER_TEMP/firestore.jar" ${{ matrix.args }}
+
+      # Layout e Recovery gravam 23-restore-*.json. O contrato usa os do Recovery.
+      - name: Integration reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-integration-${{ strategy.job-index }}
+          retention-days: 1
+          path: |
+            artifacts/integration/*.trx
+            ${{ matrix.name == 'Recovery' && 'artifacts/integration/23-*.json' || '' }}
+            artifacts/integration/ledger-pages.json
+            artifacts/integration/rules.tap
+            artifacts/integration/workload*.json
+
+  # Check obrigatório no ruleset protect-main. Não renomear.
+  ci:
+    name: CI (.NET 10 Build & Test)
+    needs: [unit, integration]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do test "$result" = success; done
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Collect unit reports
+        uses: actions/download-artifact@v4
+        with:
+          name: part-unit
+          path: artifacts
+
+      - name: Collect integration reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part-integration-*
+          path: artifacts/integration
+          merge-multiple: true
+
+      - name: Compare every workload scenario
+        working-directory: artifacts/integration
+        run: >-
+          node ../../tools/compare-portfolio-reads.cjs
+          workload.json workload-inclusion.json workload-opening.json workload-ledger.json
+          workload-commands.json workload-blocks.json workload-blocks-commands.json workload-blocks-optimized.json
+
+      - name: Restore the contract captures
+        run: mv artifacts/contract/*.json "$RUNNER_TEMP/"
 
       - name: Publish reviewed contract and synthetic samples
         uses: actions/upload-artifact@v4
@@ -97,7 +207,6 @@ jobs:
             artifacts/integration/ledger-pages.json
 
       - name: Test reports
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: api-tests-${{ github.sha }}
