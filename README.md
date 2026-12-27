@@ -61,6 +61,8 @@ Abra o **Scalar Sandbox** em:
 
 O workflow `.github/workflows/deploy-cloudrun.yml` valida o build `.NET 10` e realiza o deploy automático no projeto GCP `comprei-no-topo-api` (`us-west2`) a cada `push` na branch `main` (ou disparo manual via `workflow_dispatch`), usando **Workload Identity Federation (WIF)** sem chaves JSON estáticas.
 
+A CI executa em paralelo os testes unitários e quatro grupos de integração (`Recovery`, duas metades de `Workload` e os demais). O check obrigatório `CI (.NET 10 Build & Test)` exige todos e compara os cenários do Workload. O deploy dispensa a repetição somente quando a CI do PR aprovou exatamente o mesmo código, conforme `tools/ci/reuse-verification.cjs`. Em caso de dúvida, executa a verificação completa.
+
 ### 1. Identidades
 
 Siga o [roteiro da E02](docs/E02.md) antes de liberar o deploy. Use o provedor WIF do GitHub para implantação, a conta dedicada para a API e OIDC específico para as coletas. Preserve a separação de acessos. A revisão de produção anterior ainda usa a conta padrão.

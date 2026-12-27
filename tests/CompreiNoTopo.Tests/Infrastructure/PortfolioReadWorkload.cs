@@ -115,11 +115,11 @@ public sealed partial class PortfolioReadWorkload
     [IntegrationFact("E01_REPORT", null)]
     public Task ReferencePortfolio() => MeasurePortfolio(combine: false);
 
-    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload"), Trait("Part", "1")]
     [IntegrationFact("E01_REPORT", null)]
     public Task PortfolioWithIncomeEvidence() => MeasurePortfolio(combine: true);
 
-    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload"), Trait("Part", "1")]
     [IntegrationFact("E01_REPORT", null)]
     public Task PortfolioOpening() => MeasurePortfolio(combine: true, projected: true);
 

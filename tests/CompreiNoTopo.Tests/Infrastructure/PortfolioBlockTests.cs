@@ -11,11 +11,11 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 public sealed partial class PortfolioReadWorkload
 {
-    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload"), Trait("Part", "1")]
     [IntegrationFact("E01_REPORT", null)]
     public Task PhysicalBlocks() => MeasurePortfolio(combine: true, projected: true, paged: true, blocks: true);
 
-    [Trait("Category", "Integration"), Trait("Suite", "Workload")]
+    [Trait("Category", "Integration"), Trait("Suite", "Workload"), Trait("Part", "1")]
     [IntegrationFact("E01_REPORT", null)]
     public Task PhysicalBlocksWithVerifiedCommands() =>
         MeasurePortfolio(combine: true, projected: true, paged: true, blocks: true, commands: true);
