@@ -10,17 +10,44 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
     IOperationReceipts, IImportProgress, IPortfolioRecovery, IClassTargets, ITaxInputsStore, IPortfolioMaintenance
 {
     private readonly Func<FirestoreDb> database;
-    public FirestorePortfolioRepository(FirestoreDbFactory factory, Microsoft.Extensions.Configuration.IConfiguration config)
+    private readonly bool reuseCommandReads;
+    private readonly PortfolioReleases releases;
+    public FirestorePortfolioRepository(FirestoreDbFactory factory, Microsoft.Extensions.Configuration.IConfiguration config,
+        PortfolioReleases releases)
     {
+        this.releases = releases;
         resetDays = () => config["Portfolio:ResetEnabled"] == "true" &&
             int.TryParse(config["Portfolio:ApprovedRetentionDays"], out var days) ? days : 0;
+        useOpeningCache = bool.TryParse(config["Portfolio:RequireVersionedCommands"], out var strict) && strict &&
+            !string.Equals(config["Portfolio:DisableOpeningCache"], "true", StringComparison.OrdinalIgnoreCase);
+        reuseCommandReads = useOpeningCache &&
+            !string.Equals(config["Portfolio:DisableCommandCache"], "true", StringComparison.OrdinalIgnoreCase);
+        useLedgerPaging = strict &&
+            !string.Equals(config["Portfolio:DisableLedgerPagination"], "true", StringComparison.OrdinalIgnoreCase);
         database = factory.GetRequiredDb;
         IsConfigured = factory.IsConfigured;
     }
 
-    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null)
+    // The marker travels with the revision, never with a process-wide flag.
+    // A stale replica cannot choose an individual writer for a packed book.
+    private readonly DailyLedger? testLayout;
+    private DailyLedger? Layout(DocumentSnapshot state)
     {
+        if (!state.Exists || !state.ContainsField("ledgerLayout")) return testLayout;
+        if (state.ToDictionary()["ledgerLayout"] is not 1L) throw InvalidView();
+        return DailyLedger.Current;
+    }
+
+    internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null, bool ledgerPaging = true,
+        bool reuseCommandReads = false, DailyLedger? blocks = null, PortfolioReleases? releases = null)
+    {
+        this.releases = releases ?? PortfolioReleases.Empty;
+        if (blocks != null && !emulator.ProjectId.StartsWith("demo-", StringComparison.Ordinal))
+            throw new ArgumentException("Blocos restritos ao ensaio local.", nameof(blocks));
+        testLayout = blocks;
         resetDays = retention ?? (() => 0);
+        useLedgerPaging = ledgerPaging;
+        this.reuseCommandReads = reuseCommandReads;
         database = () => emulator;
         IsConfigured = true;
     }
@@ -122,7 +149,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
         return map;
     }
 
-    private static Dictionary<string, object> ToFirestoreTransaction(PortfolioTransaction t, string uid)
+    internal static Dictionary<string, object> ToFirestoreTransaction(PortfolioTransaction t, string uid)
     {
         var map = new Dictionary<string, object>
         {
@@ -300,15 +327,17 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
                 System.Text.Json.JsonSerializer.Deserialize<PricingBasis>(json, System.Text.Json.JsonSerializerOptions.Web) : null);
     }
 
-    private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid)
+    private static PortfolioTransaction? MapTransaction(DocumentSnapshot doc, string uid) =>
+        MapTransaction(doc.Id, doc.ToDictionary(), uid);
+
+    internal static PortfolioTransaction? MapTransaction(string id, Dictionary<string, object> data, string uid)
     {
-        var data = doc.ToDictionary();
         var date = GetString(data, "date");
         var type = GetString(data, "type");
         if (string.IsNullOrWhiteSpace(date) || string.IsNullOrWhiteSpace(type)) return null;
 
         return new PortfolioTransaction(
-            Id: doc.Id,
+            Id: id,
             OwnerId: GetString(data, "ownerId", uid),
             Date: date,
             Group: GetString(data, "group", "Negociação"),

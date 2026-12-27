@@ -1,3 +1,5 @@
+using CompreiNoTopo.Application.UseCases.Market;
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -85,7 +87,7 @@ public class PortfolioFundamentalsTests
         var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
         var official = new OfficialMarketCollector(factory, new BrazilDisclosures(pages, cache),
             new EdgarDisclosures(pages, config, cache), new B3OfficialMarketDataService(pages, cache), treasury,
-            new MarketProxyService(pages, cache), pages, cache, config, NullLogger<OfficialMarketCollector>.Instance);
+            new MarketProxyService(pages, cache), pages, cache, config, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
         var jobs = new JobReservations(factory, config);
         Task<JobLease> Reserve() => jobs.ReserveAsync("bond", "v1", TimeSpan.FromSeconds(40), ct);
         Task<OfficialIndicators?> Sync(JobLease lease) => official.Sync(null, "TESOURO-IPCA45", "Tesouro",
@@ -132,7 +134,7 @@ public class PortfolioFundamentalsTests
             new EdgarDisclosures(pages,config,cache),new B3OfficialMarketDataService(pages,cache),
             new TreasuryPriceService(pages,cache,new DadosDeMercadoService(pages,cache)),
             new MarketProxyService(pages,cache),pages,cache,
-            config,NullLogger<OfficialMarketCollector>.Instance);
+            config,NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
         var jobs = new JobReservations(factory, config);
         var reader = new FirestorePortfolioRepository(db);
         var worker = new PortfolioFundamentalsWorker(reader,market,config,NullLogger<PortfolioFundamentalsWorker>.Instance,official,jobs);

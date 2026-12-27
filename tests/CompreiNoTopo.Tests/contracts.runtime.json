@@ -51,7 +51,9 @@
     "GET /api/v1/portfolio/income-evidence": "AllowlistedInvestor",
     "GET /api/v1/portfolio/ledger": "AllowlistedInvestor",
     "GET /api/v1/portfolio/operations/{operationId}": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/positions": "AllowlistedInvestor",
     "GET /api/v1/portfolio/reset/{id}": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/summary": "AllowlistedInvestor",
     "GET /api/v1/portfolio/tax-report": "AllowlistedInvestor",
     "POST /api/ai/analyze-asset": "AllowlistedInvestor",
     "POST /api/ai/analyze-import": "AllowlistedInvestor",
@@ -881,10 +883,120 @@
         }
       }
     },
+    "/api/v1/portfolio/summary": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioSummaryView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/positions": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioPositionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/portfolio": {
       "get": {
         "tags": [
           "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "includeIncomeEvidence",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "returnsRevision",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "useProjection",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -5393,6 +5505,49 @@
         }
       }
     },
+    "PortfolioPositionPage": {
+      "required": [
+        "ownerId",
+        "revision",
+        "total",
+        "items",
+        "nextAfter"
+      ],
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "total": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PortfolioAsset"
+          }
+        },
+        "nextAfter": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
     "PortfolioSnapshot": {
       "required": [
         "ownerId",
@@ -5502,6 +5657,110 @@
               "$ref": "#/components/schemas/RiskReport"
             }
           ]
+        },
+        "incomeEvidence": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/IncomeEvidenceResponse"
+            }
+          ]
+        },
+        "incomeEvidenceUnavailable": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        }
+      }
+    },
+    "PortfolioSummaryView": {
+      "required": [
+        "ownerId",
+        "revision",
+        "importEpoch",
+        "transactionCount",
+        "assetCount",
+        "totalBalanceBrl",
+        "totalInvestedBrl",
+        "totalProfitBrl",
+        "totalProfitPct",
+        "publishedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "importEpoch": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "transactionCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "assetCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "totalBalanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalInvestedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalProfitBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalProfitPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     },

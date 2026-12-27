@@ -11,7 +11,7 @@ public sealed partial class FirestorePortfolioRepository
     {
         var db = database();
         var user = UserDoc(db, basis.OwnerId);
-        basis.RequireComplete(user.Id).RequireCurrent();
+        basis.RequireComplete(user.Id).RequireCurrent(releases);
         var rows = points.Select(p => new Dictionary<string, object> {
             ["month"] = p.Month, ["label"] = p.Label, ["wealthBrl"] = p.WealthBrl, ["investedBrl"] = p.InvestedBrl
         }).ToList();

@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -8,7 +9,7 @@ namespace CompreiNoTopo.Api.Extensions;
 
 internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, MarketEnrichment market,
     IConfiguration config, ILogger<PortfolioFundamentalsWorker> logger, OfficialMarketCollector official,
-    JobReservations jobs, WealthHistoryBackfill? history = null)
+    JobReservations jobs, WealthHistoryBackfill? history = null, PortfolioReleases? releases = null)
 {
     public async Task<(int Total, int Missing)?> Sweep(CancellationToken ct)
     {
@@ -21,7 +22,7 @@ internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, M
         var missing = 0;
         foreach (var uid in ids)
         {
-            var book = (await portfolios.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+            var book = (await portfolios.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent(releases);
             foreach (var asset in book.Assets)
             {
                 if (Position(uid, asset) is not { } symbol) continue;

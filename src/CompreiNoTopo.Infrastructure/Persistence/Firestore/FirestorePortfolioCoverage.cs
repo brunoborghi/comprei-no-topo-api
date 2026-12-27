@@ -14,8 +14,11 @@ public sealed partial class FirestorePortfolioRepository
     private static readonly string[] Collections = ["transactions", "assets", "customProducts", "priceAlerts", "corporateEventOverrides"];
 
     private sealed record Book(DocumentSnapshot Profile, DocumentSnapshot State, DocumentSnapshot Summary, DocumentSnapshot? History,
-        Dictionary<string, List<DocumentSnapshot>> Groups)
+        Dictionary<string, List<DocumentSnapshot>> Groups, List<PortfolioTransaction>? Expanded)
     {
+        public int TransactionCount => Expanded?.Count ?? Groups["transactions"].Count;
+        public bool ContainsTransaction(string id) =>
+            Expanded?.Any(t => t.Id == id) ?? Groups["transactions"].Any(d => d.Id == id);
         public long Revision => State.Exists ? State.GetValue<long>("revision") : 0;
 
         // Also compare unversioned writes from legacy SDKs, including deletes and same-size replacements.
@@ -30,7 +33,7 @@ public sealed partial class FirestorePortfolioRepository
             (History == null || History.Exists && History.UpdateTime == State.UpdateTime &&
                 History.TryGetValue<long>("projectionRevision", out var historyRevision) && historyRevision == Revision) &&
             new[] { "transactions", "assets" }.All(name =>
-                State.TryGetValue<long>(name, out var count) && count == Groups[name].Count &&
+                State.TryGetValue<long>(name, out var count) && count == (name == "transactions" ? TransactionCount : Groups[name].Count) &&
                 Groups[name].All(d => d.UpdateTime!.Value.CompareTo(State.UpdateTime!.Value) <= 0));
     }
 
@@ -74,18 +77,28 @@ public sealed partial class FirestorePortfolioRepository
     }
 
     // Firestore pins every page and both projection documents to one transaction snapshot.
-    private static async Task<Book> ReadBookAsync(Transaction tx, DocumentReference user, CancellationToken ct,
-        string? transfer = null, int? expectedTransactions = null)
+    private async Task<Book> ReadBookAsync(Transaction tx, DocumentReference user, CancellationToken ct,
+        string? transfer = null, int? expectedTransactions = null, OpeningCache? openings = null,
+        string? requiredTransaction = null)
     {
         var (state, summary) = await ReadProjectionAsync(tx, user, ct);
         if (state.Exists && state.TryGetValue<string>("transfer", out var active) && active != transfer)
             throw new PortfolioConflictException("Recuperação em andamento. Retome a operação antes de consultar a carteira.");
+        var blocks = Layout(state);
+        var history = await ReadHistoryAsync(tx, user, summary, ct);
+        var header = openings == null ? null : CurrentSummary(user.Id, state, summary, history);
         var profile = await tx.GetSnapshotAsync(user, ct);
         var groups = new Dictionary<string, List<DocumentSnapshot>>();
         foreach (var name in Collections)
         {
             var collection = user.Collection(name);
-            if (name == "transactions" && transfer != null && expectedTransactions is int expected)
+            if (name == "transactions" && header != null && openings!.Find(state, header) is { } rows &&
+                (requiredTransaction == null || rows.Any(row =>
+                    blocks?.Contains(row, requiredTransaction) ?? row.Id == requiredTransaction)))
+            {
+                groups[name] = rows.ToList();
+            }
+            else if (name == "transactions" && transfer != null && expectedTransactions is int expected)
             {
                 // Only the final transfer check knows the exact verified size. A sentinel
                 // catches insertions, including IDs ordered after the last restored row.
@@ -99,16 +112,25 @@ public sealed partial class FirestorePortfolioRepository
         }
         foreach (var doc in groups.Values.SelectMany(x => x).Append(profile).Append(summary).Append(state))
             if (doc.Exists && doc.TryGetValue<string>("ownerId", out var owner) && owner != user.Id)
+            {
+                openingCache.Suspend(state);
                 throw new PortfolioConflictException("Titular divergente na carteira.");
-        DocumentSnapshot? history = null;
-        if (summary.Exists && summary.TryGetValue<bool>("separateReturns", out var separate) && separate)
+            }
+        List<PortfolioTransaction>? expanded;
+        try
         {
-            history = await tx.GetSnapshotAsync(user.Collection("consolidated").Document("returns"), ct);
-            if (!history.Exists || !history.TryGetValue<string>("ownerId", out var ownerId) || ownerId != user.Id ||
-                !history.ContainsField("returnsV1"))
-                throw new PortfolioConflictException("Histórico ausente ou inválido.");
+            expanded = transfer == LayoutFence && state.Exists && state.ContainsField("transfer")
+                ? null : blocks?.Expand(groups["transactions"], user.Id);
         }
-        return new Book(profile, state, summary, history, groups);
+        catch (PortfolioConflictException)
+        {
+            openingCache.Suspend(state);
+            throw;
+        }
+        var book = new Book(profile, state, summary, history, groups, expanded);
+        if (state.Exists && summary.Exists && transfer == null && !book.Current)
+            openingCache.Suspend(state);
+        return book;
     }
 
     private static List<T> MapChecked<T>(Book book, string group, Func<DocumentSnapshot, string, T?> map) where T : class
@@ -120,13 +142,37 @@ public sealed partial class FirestorePortfolioRepository
         return values;
     }
 
-    public async Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct)
+    public Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct) =>
+        ReadSnapshotAsync(uid, null, ct);
+
+    public Task<PortfolioSnapshot> ReadOpeningAsync(string owner, CancellationToken ct) =>
+        ReadSnapshotAsync(owner, useOpeningCache ? openingCache : null, ct);
+
+    public Task<PortfolioSnapshot> ReadRecalculationBasisAsync(string uid, string? deleteId, CancellationToken ct) =>
+        ReadSnapshotAsync(uid, reuseCommandReads ? openingCache : null, ct, deleteId);
+
+    private async Task<PortfolioSnapshot> ReadSnapshotAsync(string uid, OpeningCache? openings, CancellationToken ct,
+        string? requiredTransaction = null)
     {
         var db = database();
         var user = UserDoc(db, uid);
-        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct), cancellationToken: ct);
+        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct, openings: openings,
+            requiredTransaction: requiredTransaction), cancellationToken: ct);
+        try
+        {
+            return MapSnapshot(uid, book, openings);
+        }
+        catch (PortfolioConflictException)
+        {
+            openingCache.Suspend(book.State);
+            throw;
+        }
+    }
+
+    private PortfolioSnapshot MapSnapshot(string uid, Book book, OpeningCache? openings)
+    {
         var assets = MapChecked(book, "assets", MapAsset);
-        var transactions = MapChecked(book, "transactions", MapTransaction);
+        var transactions = book.Expanded ?? MapChecked(book, "transactions", MapTransaction);
         var targets = new Dictionary<string, double>(StringComparer.Ordinal);
         if (book.Profile.Exists && book.Profile.TryGetValue<Dictionary<string, object>>("classTargets", out var raw))
             foreach (var (key, value) in raw)
@@ -145,7 +191,7 @@ public sealed partial class FirestorePortfolioRepository
             ResetEnabled = resetDays() is > 0 and <= 365 && status == "current" && CanBackUp(book),
             RestoreId = status == "empty" && !Source(book).Any() && book.State.TryGetValue<string>("restoreId", out var id) ? id : null
         };
-        return new PortfolioSnapshot(uid, assets, transactions,
+        var result = new PortfolioSnapshot(uid, assets, transactions,
             MapChecked(book, "customProducts", MapCustomProduct),
             MapChecked(book, "priceAlerts", MapPriceAlert),
             MapChecked(book, "corporateEventOverrides", MapOverride), targets,
@@ -154,6 +200,13 @@ public sealed partial class FirestorePortfolioRepository
             Fire = book.Profile.Exists && book.Profile.TryGetValue<Dictionary<string,object>>("fireTarget", out var goal)
                 ? new(CompreiNoTopo.Domain.Services.FireReference.ReadGoal(goal), null) : null
         };
+        if (openings != null && current &&
+            CurrentSummary(uid, book.State, book.Summary, book.History) is { } header)
+        {
+            result.RequireComplete(uid).RequireCurrent(releases);
+            openings.Remember(book, header);
+        }
+        return result;
     }
 
     private static ImportProgress? DecodeImport(DocumentSnapshot doc, string uid)
@@ -189,6 +242,8 @@ public sealed partial class FirestorePortfolioRepository
                 if (prior.Exists)
                     new PortfolioAttempt(receipt.OperationId, receipt.Action, receipt.Signature, null).Check(Decode(prior));
             }
+            // Always audit every row inside the write transaction, including
+            // unversioned updates and same-size replacements. Never use the cache here.
             var book = await ReadBookAsync(tx, user, ct);
             if (basis.Coverage!.Revision != book.Revision || basis.Coverage.ReadToken != book.Token)
                 throw new PortfolioConflictException("Carteira alterada durante a leitura. Atualize antes de repetir.");
@@ -218,13 +273,15 @@ public sealed partial class FirestorePortfolioRepository
     private static long ImportEpoch(Book book) => book.State.Exists &&
         book.State.TryGetValue<long>("importEpoch", out var epoch) ? epoch : 0;
 
-    private static void SetRevision(Transaction tx, Book book, long revision, int transactions, int assets, bool reset, string? restoreId = null, bool restoring = false)
+    private void SetRevision(Transaction tx, Book book, long revision, int transactions, int assets, bool reset, string? restoreId = null, bool restoring = false,
+        IReadOnlyList<PortfolioTransaction>? additions = null, string? deleteId = null)
     {
         var fields = new Dictionary<string, object>
         {
             ["ownerId"] = book.Profile.Id, ["revision"] = revision, ["transactions"] = transactions,
             ["assets"] = assets, ["reset"] = reset, ["updatedAt"] = FieldValue.ServerTimestamp
         };
+        if (book.State.Exists && book.State.ContainsField("ledgerLayout")) fields["ledgerLayout"] = 1;
         var epoch = ImportEpoch(book);
         if (restoreId != null)
         {
@@ -236,6 +293,9 @@ public sealed partial class FirestorePortfolioRepository
             book.State.TryGetValue<bool>("reset", out var wasReset) && wasReset && restoring)
             epoch = previous;
         fields["importEpoch"] = epoch;
+        if (useLedgerPaging && !reset && transactions <= LedgerIndex.MaxRows &&
+            EncodeLedgerDays(book, revision, transactions, additions, deleteId) is { } ledger)
+            fields["ledgerDaysV1"] = ledger;
         tx.Set(book.State.Reference, fields);
     }
 
@@ -243,14 +303,16 @@ public sealed partial class FirestorePortfolioRepository
         PortfolioConsolidatedSummary summary, OperationReceipt? receipt, CancellationToken ct) =>
         CommitAsync(basis, [], null, assets, summary, ct, receipt);
 
-    public Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions,
+    public async Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions,
         string? deleteId, IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt = null, ImportPublication? publication = null)
-        => PublishAsync(basis, (tx, book, revision) =>
+    {
+        var committed = await PublishAsync(basis, (tx, book, revision) =>
         {
             var user = book.Profile.Reference;
             var ledger = user.Collection("transactions");
+            var blocks = Layout(book.State);
             if (additions.Any(entry => entry.OwnerId != user.Id) || assets.Any(asset => asset.OwnerId != user.Id) ||
-                deleteId != null && (additions.Count > 0 || !book.Groups["transactions"].Any(d => d.Id == deleteId)))
+                deleteId != null && (additions.Count > 0 || !book.ContainsTransaction(deleteId)))
                 throw new PortfolioConflictException("Lançamento ou posição incompatível com a carteira.");
             if (receipt != null && (receipt.AssetCount != assets.Count || receipt.Action switch
             {
@@ -268,10 +330,16 @@ public sealed partial class FirestorePortfolioRepository
                 publication.Progress.Batches[^1].Assets != assets.Count))
                 throw new PortfolioConflictException("A alteração não corresponde ao lote.");
 
-            foreach (var entry in additions)
-                tx.Create(ledger.Document(entry.Id), ToFirestoreTransaction(entry, user.Id));
+            if (blocks != null && additions.Count > 0)
+                DailyLedger.Insert(tx, ledger, book.Groups["transactions"], book.Expanded!, additions);
+            else
+                foreach (var entry in additions)
+                    tx.Create(ledger.Document(entry.Id), ToFirestoreTransaction(entry, user.Id));
             if (deleteId != null)
-                tx.Delete(book.Groups["transactions"].Single(d => d.Id == deleteId).Reference);
+            {
+                if (blocks != null) blocks.Delete(tx, book.Groups["transactions"], deleteId);
+                else tx.Delete(book.Groups["transactions"].Single(d => d.Id == deleteId).Reference);
+            }
 
             var keep = new HashSet<string>(StringComparer.Ordinal);
             foreach (var asset in assets)
@@ -310,9 +378,17 @@ public sealed partial class FirestorePortfolioRepository
             else if (book.History != null) tx.Delete(book.History.Reference);
             projection["projectionRevision"] = revision;
             tx.Set(book.Summary.Reference, projection);
-            SetRevision(tx, book, revision, book.Groups["transactions"].Count + additions.Count -
-                (deleteId == null ? 0 : 1), assets.Count, false);
-            return revision;
+            SetRevision(tx, book, revision, book.TransactionCount + additions.Count -
+                (deleteId == null ? 0 : 1), assets.Count, false, additions: additions, deleteId: deleteId);
+            return book;
         }, ct, receipt, publication);
+
+        // RunTransactionAsync may retry the callback. Only its successful result
+        // can supply immutable snapshots for the next revision.
+        if (reuseCommandReads && (deleteId == null || Layout(committed.State)?.ReuseAfterDelete != false) &&
+            committed.Current && publication == null && additions.Count == 0 &&
+            (receipt == null || receipt.Action is "reconcile" or "delete"))
+            await RememberPublicationAsync(committed, deleteId, assets.Count, summary, ct);
+    }
 
 }

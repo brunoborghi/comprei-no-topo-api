@@ -26,7 +26,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioProducts
             });
 
             // A new product has no positions or movements. Carry forward only an already current projection.
-            var transactions = book.Groups["transactions"].Count;
+            var transactions = book.TransactionCount;
             var assets = book.Groups["assets"].Count;
             if (book.Current)
             {

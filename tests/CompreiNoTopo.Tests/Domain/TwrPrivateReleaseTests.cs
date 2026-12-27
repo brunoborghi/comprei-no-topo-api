@@ -57,7 +57,7 @@ public sealed class TwrPrivateReleaseTests : IDisposable
             });
             var hash=Convert.ToHexStringLower(SHA256.HashData(bytes));
             File.WriteAllBytes(Path.Combine(dir.FullName,hash+".json"),bytes);
-            var release=TwrPrivateRelease.Load(dir.FullName,hash);
+            var release=TestReleaseFiles.Personal(dir.FullName,hash);
             Assert.Equal(expected,Assert.Single(release.VerifiedHistory("A",[trade,next],[],[],[])!.Days).Dated);
         }
     }
@@ -66,7 +66,7 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     public void HistoryRespectsScopeAndHoldsPrincipalAndChangesForReview()
     {
         var fund = Row with { Ticker="FUND11", AssetClass="FIIs", YieldCurve=null };
-        var release = TwrPrivateRelease.Load(dir.FullName, Write(symbol:"FUND11", rows:[fund],
+        var release = TestReleaseFiles.Personal(dir.FullName, Write(symbol:"FUND11", rows:[fund],
             instrumentDigests:new(){["FUND11"]=TwrPrivateRelease.Digest([fund])}));
         var day = new DateOnly(2024,1,2);
         var parcel = new IncomeEvidence("FUND11",null,"Amortizacao",day,day,1,"BRL",1,null,"principal_review",[]);
@@ -90,7 +90,7 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     public void OnlyMatchingStockHistoryAndOwnerReceiveThePrivateReference()
     {
         var stock = Row with { Ticker="XYZ", AssetClass="Stocks EUA", Currency="USD", YieldCurve=null };
-        var release = TwrPrivateRelease.Load(dir.FullName, Write(symbol:"XYZ", rows:[stock], instrumentDigests:new(){["XYZ"]=TwrPrivateRelease.Digest([stock])}));
+        var release = TestReleaseFiles.Personal(dir.FullName, Write(symbol:"XYZ", rows:[stock], instrumentDigests:new(){["XYZ"]=TwrPrivateRelease.Digest([stock])}));
         var day = new DateOnly(2024,1,2);
         var uncertain = new IncomeEvidence("XYZ", null, "distribution", day, day, 1, "USD",
             null, null, "position_review", []);
@@ -103,7 +103,7 @@ public sealed class TwrPrivateReleaseTests : IDisposable
         Assert.Empty(release.VerifiedStocks("B", [stock]));
         Assert.Empty(release.VerifiedStocks("A", [stock with { Quantity=9 }]));
         Assert.Empty(release.VerifiedStocks("A", [stock with { OwnerId="B" }]));
-        Assert.Empty(TwrPrivateRelease.Load(dir.FullName, Write()).VerifiedStocks("A", [Row]));
+        Assert.Empty(TestReleaseFiles.Personal(dir.FullName, Write()).VerifiedStocks("A", [Row]));
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public sealed class TwrPrivateReleaseTests : IDisposable
         var stock=Row with {Ticker="ABC3",ExternalId="inv10:2",AssetClass="Ações BR",YieldCurve=null};
         var box=Row with {Ticker="RDB-NU-FII",ExternalId="nubank-rdb:RDB-NU-FII:1"};
         var mark=new BankMark("A",box.Ticker!,day,104,102,TwrPrivateRelease.Digest([box]));
-        var release=TwrPrivateRelease.Load(dir.FullName,Write(symbol:"ABC3",rows:[Row,stock],
+        var release=TestReleaseFiles.Personal(dir.FullName,Write(symbol:"ABC3",rows:[Row,stock],
             instrumentDigests:new(){["ABC3"]=TwrPrivateRelease.Digest([stock]),["RDB-X"]=TwrPrivateRelease.Digest([Row])},
             bankMarks:[mark]));
         var context=release.Apply([box,stock],new());
@@ -142,7 +142,7 @@ public sealed class TwrPrivateReleaseTests : IDisposable
         var statement = new FixedIncomeStatement([], [new("sale", 100, 90, 2, 3)]);
         var mark = new BankMark("A", box.Ticker!, new DateOnly(2024,1,2), 104, 102,
             TwrPrivateRelease.Digest([box]), statement);
-        var release = TwrPrivateRelease.Load(dir.FullName, Write(bankMarks:[mark]));
+        var release = TestReleaseFiles.Personal(dir.FullName, Write(bankMarks:[mark]));
         Assert.Null(release.Apply([box with { OwnerId = "B" }], new()).BankMarks);
         Assert.Throws<InvalidDataException>(() => release.Apply([box],new()));
     }
@@ -162,9 +162,9 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     public void ConversionProjectionIsOptionalBoundToDigestAndNeverMutatesLedger()
     {
         PortfolioTransaction[] rows = [Row,Sale,Purchase];
-        var legacy = TwrPrivateRelease.Load(dir.FullName,Write(rows:rows));
+        var legacy = TestReleaseFiles.Personal(dir.FullName,Write(rows:rows));
         Assert.Null(legacy.Apply(rows,new()).InvestorConversions);
-        var release = TwrPrivateRelease.Load(dir.FullName,Write(rows:rows,conversions:new[]{Pair()}));
+        var release = TestReleaseFiles.Personal(dir.FullName,Write(rows:rows,conversions:new[]{Pair()}));
         var context = release.Apply(rows,new());
         var projection = Assert.IsType<TwrConversionProjection>(context.InvestorConversions);
         Assert.Equal(new[]{Row,Sale with { Group="Conversão" },Purchase with { Group="Conversão" }},
@@ -187,20 +187,20 @@ public sealed class TwrPrivateReleaseTests : IDisposable
         })
         {
             PortfolioTransaction[] rows = [Row,invalid,Purchase];
-            var release = TwrPrivateRelease.Load(dir.FullName,Write(rows:rows,conversions:new[]{Pair()}));
+            var release = TestReleaseFiles.Personal(dir.FullName,Write(rows:rows,conversions:new[]{Pair()}));
             var context = release.Apply(rows,new());
             Assert.Null(context.InvestorConversions);
             Assert.NotNull(context.InvestorPayments);
         }
         foreach (var malformed in new[]{new[]{Pair(),Pair()},new[]{Pair("inv10:3")},new[]{Pair("unknown")}})
             Assert.Throws<InvalidDataException>(() =>
-                TwrPrivateRelease.Load(dir.FullName,Write(conversions:malformed)));
+                TestReleaseFiles.Personal(dir.FullName,Write(conversions:malformed)));
     }
 
     [Fact]
     public void DigestPinsHistoricalEconomicsAndOwnerButAllowsFutureRows()
     {
-        var release = TwrPrivateRelease.Load(dir.FullName,Write());
+        var release = TestReleaseFiles.Personal(dir.FullName,Write());
         var later = Row with {Id="next", ExternalId=null, Date="2024-01-03"};
         var accepted = release.Apply([later,Row with {Id="reimported"}],new());
         Assert.Equal(105m,accepted.InvestorRdbBalances![("A","RDB-X",new(2024,1,2))]);
@@ -221,7 +221,7 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     [Fact]
     public void UnrelatedInstrumentCannotReplaceOfficialPayments()
     {
-        var release = TwrPrivateRelease.Load(dir.FullName,Write(symbol:"other"));
+        var release = TestReleaseFiles.Personal(dir.FullName,Write(symbol:"other"));
         var context = release.Apply([Row],new());
         Assert.Null(context.InvestorRdbBalances);
         Assert.Null(context.InvestorPayments);
@@ -230,7 +230,7 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     [Fact]
     public void HostedManifestDrivesPrimaryButExpiresAtCutoff()
     {
-        var release=TwrPrivateRelease.Load(dir.FullName,Write());
+        var release=TestReleaseFiles.Personal(dir.FullName,Write());
         var end=new DateOnly(2024,1,3);
         var context=release.Apply([Row],new(DailyBrlPrices:new Dictionary<(string,DateOnly),decimal>
             { [("A",end)] = 1 }, HistoricalDailyCdiPct:new Dictionary<DateOnly,double>
@@ -249,11 +249,11 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     [Fact]
     public void RejectsInvalidManifestOrTampering()
     {
-        Assert.Throws<InvalidDataException>(()=>TwrPrivateRelease.Load(dir.FullName,Write("2024-01-03")));
-        Assert.Throws<InvalidDataException>(()=>TwrPrivateRelease.Load(dir.FullName,Write(duplicate:true)));
+        Assert.Throws<InvalidDataException>(()=>TestReleaseFiles.Personal(dir.FullName,Write("2024-01-03")));
+        Assert.Throws<InvalidDataException>(()=>TestReleaseFiles.Personal(dir.FullName,Write(duplicate:true)));
         var hash = Write();
         File.AppendAllText(Path.Combine(dir.FullName,hash+".json")," ");
-        Assert.Throws<InvalidDataException>(()=>TwrPrivateRelease.Load(dir.FullName,hash));
-        Assert.Throws<InvalidDataException>(()=>TwrPrivateRelease.Load(dir.FullName,"../invalid"));
+        Assert.Throws<InvalidDataException>(()=>TestReleaseFiles.Personal(dir.FullName,hash));
+        Assert.Throws<InvalidDataException>(()=>TestReleaseFiles.Personal(dir.FullName,"../invalid"));
     }
 }

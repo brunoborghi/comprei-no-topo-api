@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using System.Globalization;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
@@ -15,7 +16,8 @@ namespace CompreiNoTopo.Api.Extensions;
 internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, BrazilDisclosures brazil,
     EdgarDisclosures sec, B3OfficialMarketDataService b3, ITreasuryIndicatorReader treasury,
     ILiveQuoteProvider quotes, IHttpClientFactory clients,
-    IMemoryCache cache, IConfiguration config, ILogger<OfficialMarketCollector> logger)
+    IMemoryCache cache, IConfiguration config, ILogger<OfficialMarketCollector> logger,
+    PortfolioReleases releases) : IOfficialIndicatorsReader
 {
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
     private readonly SemaphoreSlim gate = new(1);
@@ -228,8 +230,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         var uid = snapshot.OwnerId;
         var revision = (snapshot.Coverage!.Revision, JobLease.Digest(snapshot.Coverage.ReadToken ?? ""));
         var output = new Dictionary<(string,string),OfficialIndicators>();
-        var bankMarks = TwrPrivateRelease.Attach(snapshot.Transactions,
-            ReturnPriceRelease.Attach(new ConsolidationMarketContext())).BankMarks;
+        var bankMarks = releases.Attach(snapshot.Transactions, new ConsolidationMarketContext()).BankMarks;
         IReadOnlyDictionary<DateOnly,double>? rates = null;
         foreach (var asset in snapshot.Assets.Where(a=>a.OwnerId==uid && a.Quantity>0 && Private(a.AssetClass)))
         {

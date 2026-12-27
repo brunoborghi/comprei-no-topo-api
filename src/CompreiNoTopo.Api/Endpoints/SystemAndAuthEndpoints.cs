@@ -3,10 +3,6 @@ using System.Security.Claims;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
-using CompreiNoTopo.Infrastructure.Ai;
-using CompreiNoTopo.Infrastructure.Auth;
-using CompreiNoTopo.Infrastructure.Intelligence;
-using CompreiNoTopo.Infrastructure.Market;
 
 namespace CompreiNoTopo.Api.Endpoints;
 
@@ -14,7 +10,7 @@ public static class SystemAndAuthEndpoints
 {
     public static void MapSystemAndAuthEndpoints(this WebApplication app)
     {
-        app.MapGet("/.well-known/oauth-authorization-server", (OAuthPkceService security) =>
+        app.MapGet("/.well-known/oauth-authorization-server", (IInvestorSignIn security) =>
         {
             var baseUrl = security.PublicOrigin;
             return Results.Ok(new
@@ -47,7 +43,7 @@ public static class SystemAndAuthEndpoints
         app.MapGet("/api/health", healthHandler).AllowAnonymous().WithTags("Sistema").ExcludeFromDescription();
 
         // Auth Me (v1 + legacy alias)
-        Delegate authMeHandler = (ClaimsPrincipal user, OAuthPkceService oauth) =>
+        Delegate authMeHandler = (ClaimsPrincipal user, IInvestorSignIn oauth) =>
         {
             var uid = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub") ?? string.Empty;
             var email = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email") ?? string.Empty;
@@ -86,7 +82,7 @@ public static class SystemAndAuthEndpoints
     {
         var authorizeEp = app.MapGet($"{prefix}/authorize", (
             HttpRequest req,
-            OAuthPkceService oauth,
+            IInvestorSignIn oauth,
             string? response_type,
             string? client_id,
             string? redirect_uri,
@@ -102,11 +98,11 @@ public static class SystemAndAuthEndpoints
             if (!oauth.IsAllowedRedirectUri(redirect_uri, client_id))
                 return Results.BadRequest(new { error = "invalid_request", error_description = "redirect_uri não permitido." });
             if (!string.Equals(code_challenge_method, "S256", StringComparison.OrdinalIgnoreCase) ||
-                !OAuthPkceService.ValidChallenge(code_challenge) || !OAuthPkceService.ValidScopes(OAuthPkceService.RequestedScopes(scope)))
+                !oauth.AcceptsChallengeAndScopes(code_challenge, scope))
                 return Results.BadRequest(new { error = "invalid_request", error_description = "PKCE S256 obrigatório." });
 
             var safeClient = WebUtility.HtmlEncode(client_id);
-            var safeScope = WebUtility.HtmlEncode(OAuthPkceService.RequestedScopes(scope));
+            var safeScope = WebUtility.HtmlEncode(oauth.ResolveScopes(scope));
             var bootstrap = JsonSerializer.Serialize(new
             {
                 firebaseConfig = new
@@ -122,7 +118,7 @@ public static class SystemAndAuthEndpoints
                     redirectUri = redirect_uri,
                     state = state ?? string.Empty,
                     codeChallenge = code_challenge,
-                    scope = OAuthPkceService.RequestedScopes(scope)
+                    scope = oauth.ResolveScopes(scope)
                 }
             }).Replace("<", "\\u003c");
 
@@ -213,13 +209,12 @@ public static class SystemAndAuthEndpoints
         var issueEp = app.MapPost($"{prefix}/authorize/issue", async (
             HttpRequest req,
             ClaimsPrincipal user,
-            OAuthPkceService oauth,
-            ICodeStore store, IssueCodeRequest body) =>
+            IInvestorSignIn oauth,
+            IAuthorizationCodes codes, IssueCodeRequest body) =>
         {
             if (!oauth.IsAllowedClient(body.ClientId) ||
                 !oauth.IsAllowedRedirectUri(body.RedirectUri, body.ClientId) ||
-                !OAuthPkceService.ValidChallenge(body.CodeChallenge) ||
-                !OAuthPkceService.ValidScopes(OAuthPkceService.RequestedScopes(body.Scope)) ||
+                !oauth.AcceptsChallengeAndScopes(body.CodeChallenge, body.Scope) ||
                 (body.Scope?.Split(' ').Contains("admin:write") == true && !oauth.IsAdmin(user)))
                 return Results.BadRequest(new { error = "Parâmetros OAuth 2.0 inválidos." });
 
@@ -227,11 +222,11 @@ public static class SystemAndAuthEndpoints
             var email = user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email") ?? string.Empty;
             var name = user.FindFirstValue("name") ?? email.Split('@')[0];
 
-            var code = await oauth.IssueAuthorizationCodeAsync(store,
+            var code = await codes.IssueAsync(
                 body.ClientId,
                 body.RedirectUri,
                 body.CodeChallenge,
-                OAuthPkceService.RequestedScopes(body.Scope),
+                oauth.ResolveScopes(body.Scope),
                 uid,
                 email,
                 name, req.HttpContext.Features.Get<Security.ActorContext>()!.AuthTime, req.HttpContext.RequestAborted);
@@ -241,7 +236,7 @@ public static class SystemAndAuthEndpoints
             return Results.Ok(new { redirectUrl = $"{body.RedirectUri}{sep}code={Uri.EscapeDataString(code)}{statePart}" });
         }).RequireAuthorization("AllowlistedInvestor").RequireRateLimiting("oauth").WithTags("Autenticação");
 
-        var tokenEp = app.MapPost($"{prefix}/token", async (HttpRequest req, OAuthPkceService oauth, ICodeStore store) =>
+        var tokenEp = app.MapPost($"{prefix}/token", async (HttpRequest req, IAuthorizationCodes codes) =>
         {
             string grantType = "", code = "", clientId = "", redirectUri = "", codeVerifier = "";
             if (req.HasFormContentType)
@@ -269,7 +264,7 @@ public static class SystemAndAuthEndpoints
             if (grantType != "authorization_code")
                 return Results.BadRequest(new { error = "unsupported_grant_type" });
 
-            var result = await oauth.ExchangeCodeAsync(store, code, clientId, redirectUri, codeVerifier, req.HttpContext.RequestAborted);
+            var result = await codes.ExchangeAsync(code, clientId, redirectUri, codeVerifier, req.HttpContext.RequestAborted);
             if (!result.Success)
                 return Results.BadRequest(new { error = "invalid_grant", error_description = result.Error });
 

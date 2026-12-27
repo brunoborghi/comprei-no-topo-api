@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.Abstractions;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -19,8 +20,12 @@ public sealed record PendingAuthCode(
     long AuthTime,
     DateTimeOffset ExpiresAt);
 
-public sealed class OAuthPkceService
+public sealed class OAuthPkceService : IInvestorSignIn
 {
+    bool IInvestorSignIn.AcceptsChallengeAndScopes(string? challenge, string? scope) =>
+        ValidChallenge(challenge) && ValidScopes(RequestedScopes(scope));
+    string IInvestorSignIn.ResolveScopes(string? scope) => RequestedScopes(scope);
+
     private static readonly HashSet<string> AllowedClients = new(StringComparer.Ordinal)
     {
         "scalar-sandbox",

@@ -1,6 +1,6 @@
-using CompreiNoTopo.Infrastructure.Intelligence;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.DTOs;
-using CompreiNoTopo.Infrastructure.Ai;
 
 namespace CompreiNoTopo.Api.Endpoints;
 
@@ -27,41 +27,39 @@ public static class AiEndpoints
 
         if (excludeFromOpenApi) group.ExcludeFromDescription();
 
-        group.MapGet("/status", (GeminiAiService ai) => Results.Ok(ai.GetStatus()));
+        group.MapGet("/status", (IInvestorAnalysis ai) => Results.Ok(ai.GetStatus()));
 
-        group.MapPost("/analyze-asset", async (AnalyzeAssetRequest body, DadosDeMercadoService ddm, GeminiAiService ai, CancellationToken ct) =>
+        group.MapPost("/analyze-asset", async (AnalyzeAssetRequest body, AnalyzeAsset analyze, CancellationToken ct) =>
         {
             try
             {
-                var report = body.AssetClass == "Ações BR" && !string.IsNullOrWhiteSpace(body.Ticker)
-                    ? await ddm.GetCvmFinancialsAsync(body.Ticker, ct) : null;
-                return Results.Ok(await ai.AnalyzeAssetAsync(DadosDeMercadoService.AnalysisContext(body,report), ct));
+                return Results.Ok(await analyze.ExecuteAsync(body, ct));
             }
-            catch (GeminiApiException ex)
+            catch (AnalysisUnavailableException ex)
             {
                 return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
             }
         }).RequireRateLimiting("ai");
 
-        group.MapPost("/market-briefing", async (MarketBriefingRequest body, GeminiAiService ai, CancellationToken ct) =>
+        group.MapPost("/market-briefing", async (MarketBriefingRequest body, IInvestorAnalysis ai, CancellationToken ct) =>
         {
             try
             {
                 return Results.Ok(await ai.GenerateMarketBriefingAsync(body, ct));
             }
-            catch (GeminiApiException ex)
+            catch (AnalysisUnavailableException ex)
             {
                 return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
             }
         }).RequireRateLimiting("ai");
 
-        group.MapPost("/analyze-import", async (AnalyzeImportRequest body, GeminiAiService ai, CancellationToken ct) =>
+        group.MapPost("/analyze-import", async (AnalyzeImportRequest body, IInvestorAnalysis ai, CancellationToken ct) =>
         {
             try
             {
                 return Results.Ok(await ai.AnalyzeImportAsync(body, ct));
             }
-            catch (GeminiApiException ex)
+            catch (AnalysisUnavailableException ex)
             {
                 return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
             }

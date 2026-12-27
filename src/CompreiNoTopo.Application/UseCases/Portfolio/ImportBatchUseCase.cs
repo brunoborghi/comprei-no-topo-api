@@ -24,8 +24,11 @@ public sealed record ImportPublication(ImportProgress Progress, int ExpectedInde
 
 public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommitter committer,
     IImportProgress imports, ITreasuryPriceProvider? treasury = null,
-    ILiveQuoteProvider? liveQuoteProvider = null)
+    ILiveQuoteProvider? liveQuoteProvider = null,
+    TimeProvider? clock = null, PortfolioReleases? releases = null)
 {
+    private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
+
     public async Task<ImportReceipt> ExecuteAsync(string uid, string id, ImportBatch batch, CancellationToken ct)
     {
         if (!PortfolioAttempt.Valid(id) || batch.Version != 1 || batch.Total is < 1 or > 100000 ||
@@ -44,7 +47,7 @@ public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommit
                 throw new PortfolioConflictException($"Lote {batch.Index + 1} já confirmado com outras linhas ou decisões.");
             return previous;
         }
-        var basis = (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+        var basis = (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent(_releases);
         if (progress.Revision != batch.Revision || basis.Coverage!.Revision != batch.Revision)
             throw new PortfolioConflictException("Revisão alterada. Atualize o extrato e revise as linhas restantes.");
         var external = basis.Transactions.Select(x => x.ExternalId).Where(x => !string.IsNullOrWhiteSpace(x))
@@ -53,7 +56,8 @@ public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommit
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var additions = new List<PortfolioTransaction>();
         var outcomes = new char[batch.Rows.Count];
-        var now = DateTimeOffset.UtcNow.ToString("O");
+        var time = ConsolidationContextHelper.Capture(clock);
+        var now = time.Timestamp;
         for (int i = 0; i < batch.Rows.Count; i++)
         {
             int position = batch.Index * 400 + i + 1;
@@ -81,11 +85,13 @@ public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommit
         }
 
         var all = basis.Transactions.Concat(additions).ToList();
-        var context = DividendArchive.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, ct));
-        context = await TwrMarketRefresh.ExtendAsync(context, all, liveQuoteProvider, ct);
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, all,
+        var context = _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, ct));
+        context = await TwrMarketRefresh.ExtendAtAsync(context, all, liveQuoteProvider, ct, time.Instant);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, all,
             basis.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(all, assets, marketContext: context) with { DividendRelease = DividendArchive.Version };
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(time,
+            all, assets, marketContext: context, previous: ConsolidationContextHelper.EligiblePrefix(basis, _releases))
+            with { DividendRelease = _releases.Versions.Dividends };
         var receipt = new ImportReceipt(batch.Index, progress.Processed + 1, new string(outcomes), additions.Count,
             outcomes.Length - additions.Count, checked(batch.Revision + 1), digest, assets.Count);
         var updated = progress with { Revision = receipt.Revision, Batches = [..progress.Batches, receipt] };

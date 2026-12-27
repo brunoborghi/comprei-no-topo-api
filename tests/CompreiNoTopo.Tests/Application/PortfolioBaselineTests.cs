@@ -20,7 +20,7 @@ public sealed class PortfolioBaselineTests
             var all = Enumerable.Range(0, size).Select(i => new PortfolioTransaction(
                 $"tx{i:D6}", "fixture", new DateOnly(2025, 1, 1).AddDays(i%365).ToString("yyyy-MM-dd"),
                 "Negociação", "Compra", $"SYN{i%10:D2}", "Ações BR", 1, 10, 10, 0, "Confirmado", "")).ToList();
-            var assets = PortfolioConsolidationEngine.ConsolidatePositions("fixture", all);
+            var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "fixture", all);
             Assert.Equal(size, assets.Sum(a => a.Quantity));
             foreach (var count in new[] {Math.Min(size, 5000), size}.Distinct())
             foreach (var warm in new[] {false, true})
@@ -30,7 +30,7 @@ public sealed class PortfolioBaselineTests
                 repo.Assets.AddRange(assets);
                 if (warm && size > 0)
                     await repo.SaveConsolidatedSummaryAsync("fixture",
-                        PortfolioConsolidationEngine.BuildConsolidatedSummary(all, assets), default);
+                        PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, all, assets), default);
                 var get = new GetPortfolioUseCase(repo);
                 var samples = new List<double>();
                 var build = new List<double>();

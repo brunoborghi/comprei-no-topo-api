@@ -46,6 +46,9 @@ public partial class InvestorHistoryReplay
     [IntegrationFact("INV14_EXPORT", null)]
     public async Task LocalOnly()
     {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder();
+        var settings = Microsoft.Extensions.Configuration.EnvironmentVariablesExtensions.AddEnvironmentVariables(config).Build();
+        var releases = new PortfolioReleases(new CompreiNoTopo.Infrastructure.Market.FilePortfolioReleaseSource(settings));
         var directory = Environment.GetEnvironmentVariable("INV14_EXPORT");
         Assert.False(string.IsNullOrWhiteSpace(directory));
         Assert.Equal("127.0.0.1:18614", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
@@ -125,8 +128,8 @@ public partial class InvestorHistoryReplay
         var dailyPtax = TreasuryPriceService.ParseBcbDailySeries(File.ReadAllText(Source("1")));
         if (Environment.GetEnvironmentVariable("INV14_INDEPENDENT") == "1")
         {
-            using var history = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, ReturnPriceRelease.Version==null && Environment.GetEnvironmentVariable("INV14_HISTORY") == "1" ? "14-extended.json" : "14-independent.json")));
-            Assert.Equal(DividendArchive.Version, history.RootElement.GetProperty("release").GetString());
+            using var history = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, releases.Versions.Prices==null && Environment.GetEnvironmentVariable("INV14_HISTORY") == "1" ? "14-extended.json" : "14-independent.json")));
+            Assert.Equal(releases.Versions.Dividends, history.RootElement.GetProperty("release").GetString());
             foreach (var symbol in history.RootElement.GetProperty("usd").EnumerateObject())
             {
                 var trades = txs.Where(t => t.Ticker == symbol.Name).ToArray();
@@ -151,13 +154,13 @@ public partial class InvestorHistoryReplay
         var ctx = new ConsolidationMarketContext(AsOfDate: Cut, HistoricalDailyCdiPct: cdi, MonthlyUsdBrl: fx,
             TreasuryUnitPrices: pu.LatestPrices, HistoricalMonthlyTreasuryPu: pu.MonthlyHistory, MonthlyClosesByTicker: closes, RawCloseTickers: closes.Keys.ToHashSet(),
             DailyPtaxSales: dailyPtax, CorporateDividendsByTicker: sources, IncomeMonths: new Dictionary<string, IReadOnlySet<string>>(), IncomeUnavailable: true);
-        ctx=ReturnPriceRelease.Attach(ctx);
+        ctx=releases.Prices(ctx);
         if (Environment.GetEnvironmentVariable("INV14_MONTHLY") == "1")
         {
             using var proof = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work,"14-months-private.json")));
             var header = proof.RootElement;
-            Assert.NotNull(DividendArchive.Version);
-            Assert.Equal(DividendArchive.Version, header.GetProperty("release").GetString());
+            Assert.NotNull(releases.Versions.Dividends);
+            Assert.Equal(releases.Versions.Dividends, header.GetProperty("release").GetString());
             Assert.Equal(Cut.ToString("yyyy-MM-dd", Inv), header.GetProperty("through").GetString());
             var months = new Dictionary<string,IReadOnlySet<string>>();
             foreach (var entry in header.GetProperty("months").EnumerateObject())
@@ -176,7 +179,7 @@ public partial class InvestorHistoryReplay
             ctx = ctx with { IncomeMonths = months, IncomeUnavailable = false };
         }
         var db = new FirestoreDbBuilder { ProjectId = "demo-cnt-returns", EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
-        var repo = new FirestorePortfolioRepository(db);
+        var repo = new FirestorePortfolioRepository(db, releases: releases);
         var user = db.Collection("users").Document(uid);
         var ct = CancellationToken.None;
         var payloadRows = JsonSerializer.Deserialize<List<AddTransactionRequest>>(File.ReadAllText(Path.Combine(work, "inv14-import.json")), JsonSerializerOptions.Web)!;
@@ -189,7 +192,7 @@ public partial class InvestorHistoryReplay
                 Math.Abs(dto.TotalBrl - original.TotalBrl) < 0.000001 && dto.YieldCurve?.RateValue == original.YieldCurve?.RateValue,
                 $"Divergência na linha {n + 1}");
         }
-        var importer = new ImportBatchUseCase(repo, repo, repo);
+        var importer = new ImportBatchUseCase(repo, repo, repo, releases: releases);
         var index = 0;
         watch.Restart();
         foreach (var chunk in payloadRows.Chunk(400))
@@ -207,7 +210,7 @@ public partial class InvestorHistoryReplay
         string Fiscal() => JsonSerializer.Serialize(Enumerable.Range(2020, 7)
             .Select(year => TaxReport.Build(basis, uid, year, Cut)));
         var beforeFx = Fiscal();
-        if (InstrumentRelease.Active is {} archive)
+        if (releases.Archive is {} archive)
         {
             var rightsH = archive.Project(basis.Transactions,Cut);
             Assert.Empty(archive.Project([],Cut));
@@ -232,7 +235,7 @@ public partial class InvestorHistoryReplay
             Assert.All(rightsH.Where(x=>x.Status!="estimated"),x=>Assert.Null(x.EstimatedGross));
             Assert.Equal(beforeFx,Fiscal());
             File.WriteAllText(Path.Combine(work,"14-api-h.json"),JsonSerializer.Serialize(new {
-                version=InstrumentRelease.Version, archive.Parent, parcels=archive.Parcels.Length,
+                version=releases.Versions.Instruments, archive.Parent, parcels=archive.Parcels.Length,
                 foreign=archive.Foreign.Length, states=rightsH.GroupBy(x=>x.Currency+"_"+x.Status)
                     .ToDictionary(g=>g.Key,g=>g.Count())
             }));
@@ -257,11 +260,11 @@ public partial class InvestorHistoryReplay
         {
             var mem = GC.GetAllocatedBytesForCurrentThread();
             watch.Restart();
-            assets = PortfolioConsolidationEngine.ConsolidatePositions(uid, basis.Transactions, null, ctx);
-            summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(basis.Transactions, assets, Cut, ctx);
+            assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, uid, basis.Transactions, null, ctx);
+            summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, basis.Transactions, assets, Cut, ctx);
             if (i > 0) { times.Add(watch.Elapsed.TotalMilliseconds); allocations.Add(GC.GetAllocatedBytesForCurrentThread() - mem); }
         }
-        if (DividendArchive.Version is {} release)
+        if (releases.Versions.Dividends is {} release)
         {
             Assert.Equal(Environment.GetEnvironmentVariable("INV14_HASH"), release);
             summary = summary with { DividendRelease = release };
@@ -343,8 +346,8 @@ public partial class InvestorHistoryReplay
                 estimates.Add(estimate);
                 return t;
             }).ToList();
-            var holdings = PortfolioConsolidationEngine.ConsolidatePositions(uid, scenario, null, ctx);
-            var simulated = PortfolioConsolidationEngine.BuildConsolidatedSummary(scenario, holdings, Cut, ctx).Returns!;
+            var holdings = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, uid, scenario, null, ctx);
+            var simulated = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, scenario, holdings, Cut, ctx).Returns!;
             Assert.Equal(87, estimates.Count);
             Assert.Equal(report.Revision, simulated.Revision);
             var fxRows = report.Instruments.SelectMany(s => s.Points)
@@ -367,24 +370,24 @@ public partial class InvestorHistoryReplay
             }));
         }
         var fullIncome = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(basis.Transactions, assets, Cut, ctx, int.MaxValue);
-        var again = PortfolioConsolidationEngine.BuildConsolidatedSummary(basis.Transactions, assets, Cut, ctx, report);
+        var again = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, basis.Transactions, assets, Cut, ctx, report);
         Assert.Equal(report.Revision, again.Returns!.Revision);
         Assert.True(JsonElement.DeepEquals(scopeJson, JsonSerializer.SerializeToElement(again.Returns.ManagementScope, JsonSerializerOptions.Web)));
         watch.Restart();
         await repo.CommitAsync(basis, [], null, assets, summary, ct);
         var commitMs = watch.ElapsedMilliseconds;
         watch.Restart();
-        var stored = (await repo.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
+        var stored = (await repo.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent(releases);
         var reloadMs = watch.ElapsedMilliseconds;
         Assert.Equal(report.Revision, stored.ConsolidatedSummary!.Returns!.Revision);
         Assert.True(JsonElement.DeepEquals(scopeJson, JsonSerializer.SerializeToElement(stored.ConsolidatedSummary.Returns.ManagementScope, JsonSerializerOptions.Web)));
         Assert.Equal(1682, stored.Transactions.Count);
-        if (DividendArchive.Version != null)
+        if (releases.Versions.Dividends != null)
         {
-            Assert.Equal(DividendArchive.Version, stored.ConsolidatedSummary.DividendRelease);
+            Assert.Equal(releases.Versions.Dividends, stored.ConsolidatedSummary.DividendRelease);
             var stale = stored with { ConsolidatedSummary = stored.ConsolidatedSummary with { DividendRelease = "prior" } };
-            Assert.Throws<PortfolioConflictException>(() => stale.RequireCurrent());
-            var ledger = await new MarketEvidenceReader(new InMemorySharedMarketRepository(), new EmptyMarkets())
+            Assert.Throws<PortfolioConflictException>(() => stale.RequireCurrent(releases));
+            var ledger = await new MarketEvidenceReader(new InMemorySharedMarketRepository(), new EmptyMarkets(), releases)
                 .ReadMarketAsync(stored, ct);
             Assert.True(ledger.IncomeUnavailable);
             Assert.NotEmpty(ledger.CorporateDividendsByTicker!);
@@ -547,7 +550,7 @@ public partial class InvestorHistoryReplay
         var url = "http://127.0.0.1:18615/api/v1/portfolio";
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(url)).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        if (InstrumentRelease.Active != null)
+        if (releases.Archive != null)
         {
             using var http = await client.GetAsync(url+"/income-evidence");
             http.EnsureSuccessStatusCode();
@@ -555,7 +558,7 @@ public partial class InvestorHistoryReplay
             using var evidenceDoc = JsonDocument.Parse(await http.Content.ReadAsStringAsync());
             var root = evidenceDoc.RootElement;
             Assert.True(root.GetProperty("managementOnly").GetBoolean());
-            if (EquityRelease.Version!=null)
+            if (releases.Versions.Equities!=null)
             {
                 var gross=root.GetProperty("estimatedGrossMonths").EnumerateArray().ToArray();
                 Assert.NotEmpty(gross);
@@ -571,7 +574,7 @@ public partial class InvestorHistoryReplay
                 liquidation.GetProperty("estimatedFractionBrl").GetDecimal());
             Assert.Equal(78.09312078m,liquidation.GetProperty("totalPerUnit").GetDecimal());
             var rows = root.GetProperty("contributions").EnumerateArray().ToArray();
-            if (MonthlyRelease.Version!=null)
+            if (releases.Versions.Months!=null)
             {
                 var late=Assert.Single(rows,r=>r.GetProperty("ticker").GetString()=="BTI" && r.GetProperty("pay").GetString()=="2021-05-17");
                 Assert.Equal("no_monthly_position",late.GetProperty("basisGap").GetString());
@@ -581,8 +584,8 @@ public partial class InvestorHistoryReplay
             Assert.Equal(91, rows.Count(x=>x.GetProperty("fxDay").ValueKind==JsonValueKind.String));
             Assert.Contains(root.GetProperty("evidence").EnumerateArray(),x=>x.GetProperty("ticker").GetString()=="IRIM15" && x.GetProperty("status").GetString()=="estimated");
             File.WriteAllText(Path.Combine(work,"14-http.json"),JsonSerializer.Serialize(new {
-                grossMonths=EquityRelease.Version==null ? 0 : root.GetProperty("estimatedGrossMonths").GetArrayLength(),
-                priceVersion=ReturnPriceRelease.Version,
+                grossMonths=releases.Versions.Equities==null ? 0 : root.GetProperty("estimatedGrossMonths").GetArrayLength(),
+                priceVersion=releases.Versions.Prices,
                 gaps=rows.Where(x=>x.GetProperty("percentagePoints").ValueKind!=JsonValueKind.Number)
                     .GroupBy(x=>x.GetProperty("basisGap").GetString()!).ToDictionary(g=>g.Key,g=>g.Count()),
                 evidence=root.GetProperty("evidence").GetArrayLength(), contributions=rows.Length,
@@ -622,11 +625,11 @@ public partial class InvestorHistoryReplay
             }
             finally { File.Delete(path); }
         }
-        if (DividendArchive.Version != null)
+        if (releases.Versions.Dividends != null)
         {
-            await new ReconcilePortfolioUseCase(repo, repo, repo, null, new EmptyMarkets()).ExecuteAsync(uid, ct);
-            var rebuilt = (await repo.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent();
-            Assert.Equal(DividendArchive.Version, rebuilt.ConsolidatedSummary!.DividendRelease);
+            await new ReconcilePortfolioUseCase(repo, repo, repo, null, new EmptyMarkets(), releases: releases).ExecuteAsync(uid, ct);
+            var rebuilt = (await repo.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent(releases);
+            Assert.Equal(releases.Versions.Dividends, rebuilt.ConsolidatedSummary!.DividendRelease);
             Assert.NotEmpty(rebuilt.ConsolidatedSummary.DividendsSummary!.IncomeBook!.Rights);
             File.WriteAllText(Path.Combine(work, "inv14-reconciliation.json"), JsonSerializer.Serialize(new
             {

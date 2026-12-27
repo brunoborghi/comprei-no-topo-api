@@ -6,15 +6,8 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 // Only market observations belong here. Never load portfolio balances into this shared index.
 public static class DailyPriceRelease
 {
-    internal static readonly Lazy<Dictionary<(string,DateOnly),decimal>?> Active = new(() =>
-        Environment.GetEnvironmentVariable("DAILY_BRL_SHA256") is { Length: > 0 } hash
-            ? Load(Environment.GetEnvironmentVariable("DIVIDEND_ARCHIVE_DIR") ?? AppContext.BaseDirectory, hash)
-            : null);
-
-    public static Dictionary<(string,DateOnly),decimal> Load(string directory, string hash)
+    public static Dictionary<(string, DateOnly), decimal> Parse(Stream input, string hash)
     {
-        if (hash.Length != 64 || !hash.All(Uri.IsHexDigit)) throw new InvalidDataException();
-        using var input = File.OpenRead(Path.Combine(directory, hash + ".csv"));
         if (Convert.ToHexStringLower(SHA256.HashData(input)) != hash) throw new InvalidDataException("Daily price hash");
         input.Position = 0;
         using var reader = new StreamReader(input);

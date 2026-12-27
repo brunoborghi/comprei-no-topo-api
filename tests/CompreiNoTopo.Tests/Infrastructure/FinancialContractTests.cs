@@ -1,7 +1,8 @@
+using CompreiNoTopo.Application.UseCases.Market;
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using System.Text.Json;
 using CompreiNoTopo.Api.Contracts;
 using CompreiNoTopo.Domain.Services;
-using CompreiNoTopo.Infrastructure.Intelligence;
 using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
@@ -11,8 +12,15 @@ public sealed class FinancialContractTests
     [Fact]
     public void V1KeepsNullsEstimatesAndPercentageUnits()
     {
+        var book = new CompreiNoTopo.Domain.Entities.PortfolioSnapshot(
+            "synthetic", [], [], [], [], [], new(), "", Coverage: new(19, 19, 0, 0, 0, true, "current"));
+        var cutoff = new DateOnly(2026, 3, 12);
         var payload = new
         {
+            tax = TaxReport.Build(book, "synthetic", 2026, cutoff) with
+            {
+                ReconciliationTemplate = TaxReconciliation.Template(book, 2026, cutoff)
+            },
             benchmarks = new BenchmarkResponse([
                 new("^BVSP", "Ibovespa", "BRL", new Dictionary<string,decimal> { ["2025-01"] = -1.25m, ["2025-02"] = 0 }),
                 new("IFIX", "IFIX", "BRL", new Dictionary<string,decimal>())]),
@@ -22,6 +30,10 @@ public sealed class FinancialContractTests
                 19, null, [], [], [], null, null, null, null)
         };
         var json = JsonSerializer.SerializeToElement(payload, JsonSerializerOptions.Web);
+        var tax = json.GetProperty("tax");
+        Assert.Equal(3, tax.GetProperty("calendar").GetArrayLength());
+        Assert.Equal(3, tax.GetProperty("assessment").GetProperty("periods").GetArrayLength());
+        Assert.Equal(19, tax.GetProperty("revision").GetInt64());
         var indices = json.GetProperty("benchmarks").GetProperty("indices");
         Assert.Equal(-1.25m,indices[0].GetProperty("returnsPct").GetProperty("2025-01").GetDecimal());
         Assert.Empty(indices[1].GetProperty("returnsPct").EnumerateObject());

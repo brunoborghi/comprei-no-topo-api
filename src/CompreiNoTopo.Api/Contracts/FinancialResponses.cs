@@ -1,24 +1,11 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using System.Text.Json.Serialization;
 using CompreiNoTopo.Api.Extensions;
-using CompreiNoTopo.Application.UseCases.Portfolio;
-using CompreiNoTopo.Infrastructure.Intelligence;
 
 namespace CompreiNoTopo.Api.Contracts;
 
 public sealed record BenchmarkResponse(IndexHistory[] Indices);
 public sealed record FundamentalsSyncResponse(int Total, int Missing);
-public sealed record StockPaymentResponse(string Ticker, string Date, double NetBrl);
-public sealed record IncomeEvidenceResponse(
-    string? Version, string Parent, DateOnly Through, InstrumentObservation[] Instruments,
-    IEnumerable<InstrumentChange> Transitions, IEnumerable<string> Review,
-    IncomeEvidence[] Evidence, long? Revision, TwrPrivateRelease.PaymentHistory? PaymentHistory,
-    StockPaymentResponse[] StockPayments, IncomeContribution[] Contributions,
-    IEnumerable<LiquidationBreakdown> Liquidations, string? ConfiguredPriceVersion,
-    string? ConfiguredMonthVersion, string? EquityVersion, List<GrossMonth>? EstimatedGrossMonths)
-{
-    public bool ManagementOnly => true;
-}
-
 // O v1 tem duas representações. Não emitir campos do provedor nacional na resposta internacional.
 [JsonDerivedType(typeof(OfficialFundamentalsResponse))]
 [JsonDerivedType(typeof(ConsolidatedFundamentalsResponse))]

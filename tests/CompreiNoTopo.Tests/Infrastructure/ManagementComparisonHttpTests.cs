@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Hosting;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -9,12 +10,17 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 public partial class PortfolioOperationTests
 {
-    [Fact]
-    public async Task ManagementComparisonTracksSelectedRevisionWithoutChangingAccountsOrReports()
+    [Theory]
+    [InlineData("0", "0")]
+    [InlineData("1", "0")]
+    [InlineData("0", "1")]
+    [InlineData("1", "1")]
+    public async Task ManagementComparisonTracksSelectedRevisionWithoutChangingAccountsOrReports(
+        string disableRisk, string disableFire)
     {
         var repo = new PortfolioUseCasesTests.FakePortfolioRepository();
         var basis = await repo.ReadCompleteAsync("test", default);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary([], []);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [], []);
         ReturnReport Report(string revision, decimal close)
         {
             var covered = ObservedReturns.Link("instrument", "A", [
@@ -31,7 +37,10 @@ public partial class PortfolioOperationTests
         var saved = ObservedReturns.Project(summary, current) with { PriorReturns = prior };
         await repo.CommitAsync(basis, [], null, [], saved, default);
         var revision = repo.Revision;
-        using var host = Host(repo);
+        using var parent = Host(repo);
+        using var host = parent.WithWebHostBuilder(builder => builder
+            .UseSetting("CNT_DISABLE_RISK", disableRisk)
+            .UseSetting("CNT_DISABLE_FIRE", disableFire));
         using var client = Client(host);
         using var anonymous = host.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(Base)).StatusCode);
@@ -41,6 +50,8 @@ public partial class PortfolioOperationTests
             response.EnsureSuccessStatusCode();
             Assert.True(response.Headers.CacheControl!.NoStore && response.Headers.CacheControl.Private);
             var payload = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(disableRisk != "1", payload.TryGetProperty("risk", out var risk) && risk.ValueKind == JsonValueKind.Object);
+            Assert.Equal(disableFire != "1", payload.TryGetProperty("fire", out var fire) && fire.ValueKind == JsonValueKind.Object);
             var comparison = payload.GetProperty("managementComparison");
             Assert.True(comparison.GetProperty("managementOnly").GetBoolean());
             Assert.Equal(key, comparison.GetProperty("revision").GetString());

@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Api.Security;
 using Microsoft.AspNetCore.Authorization;
 using System.IdentityModel.Tokens.Jwt;
@@ -53,7 +54,11 @@ public static class ServiceCollectionExtensions
 
         var oauthService = new OAuthPkceService(config);
         services.AddSingleton(oauthService);
+        services.AddSingleton<IInvestorSignIn>(sp => sp.GetRequiredService<OAuthPkceService>());
+        services.AddScoped<IAuthorizationCodes, AuthorizationCodes>();
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(sp => PortfolioReportOptions.Read(
+            sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<PortfolioReportOptions>>()));
         services.AddSingleton<IPortfolioProducts>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddScoped<CreateProductHandler>();
         services.AddSingleton<FirestoreAccessStore>();
@@ -84,12 +89,26 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
         });
         services.AddSingleton<DadosDeMercadoService>();
+        // Reuse each provider's cache, locks and cooldown state across the read ports and workers.
+        services.AddSingleton<IMarketDiscovery>(sp => sp.GetRequiredService<MarketProxyService>());
+        services.AddSingleton<IMarketIntelligence>(sp => sp.GetRequiredService<DadosDeMercadoService>());
+        services.AddSingleton<IMarketMedia>(sp => sp.GetRequiredService<NewsAndLogoService>());
+        services.AddSingleton<IMarketCalendar>(sp => sp.GetRequiredService<MarketCalendarService>());
+        services.AddSingleton<IInvestorAnalysis>(sp => sp.GetRequiredService<GeminiAiService>());
+        services.AddSingleton<IOfficialIndicatorsReader>(sp => sp.GetRequiredService<OfficialMarketCollector>());
+        services.AddSingleton<IConsolidatedMarketReader>(sp => sp.GetRequiredService<MarketEnrichment>());
+        services.AddScoped<QueryMarketQuotes>();
+        services.AddScoped<QueryCorporateEvents>();
+        services.AddScoped<QueryAssetProfile>();
+        services.AddScoped<AnalyzeAsset>();
         services.AddSingleton<TreasuryPriceService>();
         services.AddSingleton<ITreasuryPriceProvider>(sp => sp.GetRequiredService<TreasuryPriceService>());
         services.AddSingleton<ITreasuryIndicatorReader>(sp => sp.GetRequiredService<TreasuryPriceService>());
 
         // Firestore Persistence (Named Database via ADC)
         services.AddSingleton<FirestoreDbFactory>();
+        services.AddSingleton<IPortfolioReleaseSource, FilePortfolioReleaseSource>();
+        services.AddSingleton<PortfolioReleases>();
         services.AddSingleton<FirestorePortfolioRepository>();
         services.AddSingleton<IPortfolioReader>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddSingleton<IPortfolioCommitter>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
@@ -105,7 +124,14 @@ public static class ServiceCollectionExtensions
         // Application UseCases (Portfolio)
         if (config.GetValue<bool>("Portfolio:NamedAlerts"))
             services.AddSingleton<IPortfolioAlerts>(_ => new NamedPortfolioAlerts());
+        services.AddSingleton<IPortfolioOverview>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddScoped<QueryPortfolioOverview>();
         services.AddScoped<GetPortfolioUseCase>();
+        services.AddScoped(sp => new ProjectIncomeEvidence(
+            () => sp.GetRequiredService<PortfolioReleases>().Archive,
+            ct => sp.GetRequiredService<ITreasuryPriceProvider>().GetDailyPtaxSalesAsync(ct),
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<PortfolioReleases>()));
+        services.AddSingleton<ITransactionPageReader>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddScoped<ILedgerReader, LedgerReader>();
         services.AddScoped<IMarketEvidenceReader, MarketEvidenceReader>();
         services.AddScoped<QueryLedgerHandler>();
@@ -291,6 +317,9 @@ public static class ServiceCollectionExtensions
     {
         services.AddOpenApi("v1", options =>
         {
+            var defaultId = options.CreateSchemaReferenceId;
+            options.CreateSchemaReferenceId = type => type.Type == typeof(Contracts.PortfolioReadResponse)
+                ? "PortfolioSnapshot" : defaultId(type);
             options.AddSchemaTransformer((schema, context, _) =>
             {
                 // These subtypes are identified by shape. JSON v1 never writes a $type tag.

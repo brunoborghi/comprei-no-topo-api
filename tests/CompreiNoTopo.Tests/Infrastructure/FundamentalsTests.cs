@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using System.Text.Json;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -90,7 +91,7 @@ public class FundamentalsTests
     {
         var fake = JsonSerializer.SerializeToElement(new { roicPct = 78 });
         var request = new AnalyzeAssetRequest(ticker, "nome", assetClass, null, 22, "BRL", fake, fake, 98, fake, false);
-        var effective = AnalysisContext(request, Report(Series()));
+        var effective = AnalyzeAsset.AnalysisContext(request, Report(Series()));
         Assert.Null(effective.Valuation);
         Assert.Null(effective.Score);
         Assert.Equal(ticker == "PETR3", effective.DreSummary.HasValue);

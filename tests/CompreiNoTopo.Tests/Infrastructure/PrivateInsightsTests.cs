@@ -16,6 +16,15 @@ public sealed class PrivateInsightsTests
     {
         public List<string> Requests { get; } = [];
         public bool Reject { get; set; }
+        public string? Response { get; init; }
+        public static string Valid(string marker) => JsonSerializer.Serialize(new
+        {
+            headline = marker, summary = marker, sentiment = "Neutro",
+            macroHighlights = new[] { "Selic" }, portfolioImpact = "Estável", watchToday = new[] { "IPCA" },
+            strengths = new[] { "Margem" }, risks = new[] { "Dívida" }, valuationRead = "Teste",
+            dividendRead = "Teste", verdictLabel = "Teste",
+            sheets = new[] { new { sheetName = "Planilha 1" } }
+        });
         public HttpClient CreateClient(string name) => new(this, false);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -25,8 +34,7 @@ public sealed class PrivateInsightsTests
             if (Reject) return new(HttpStatusCode.Forbidden) { Content = new StringContent("PRIVATE_ERROR") };
             var marker = prompt.Contains("ACCOUNT_A") ? "ACCOUNT_A" :
                 prompt.Contains("ACCOUNT_B") ? "ACCOUNT_B" : $"generation-{Requests.Count}";
-            var text = JsonSerializer.Serialize(new { headline = marker, summary = marker,
-                sheets = new[] { new { sheetName = "Planilha 1" } } });
+            var text = Response ?? Valid(marker);
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new {
                 candidates = new[] { new { content = new { parts = new[] { new { text } } } } }
             }) };
@@ -68,6 +76,64 @@ public sealed class PrivateInsightsTests
             Assert.DoesNotContain(share == 90 ? "ACCOUNT_B" : "ACCOUNT_A", content);
         }
         Assert.Equal(2, provider.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData("/api/ai/analyze-asset", "{}")]
+    [InlineData("/api/v1/ai/analyze-asset", "[]")]
+    [InlineData("/api/ai/market-briefing", "{}")]
+    [InlineData("/api/v1/ai/market-briefing", "{\"model\":\"PRIVATE_CONTENT\"}")]
+    public async Task EmptyProviderResultIsRejectedWithoutRetryOrExposure(string route, string payload)
+    {
+        using var provider = new Provider { Response = payload };
+        using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
+            builder.UseSetting("Security:AllowedEmails", "user@test.com");
+            builder.ConfigureTestServices(services =>
+                services.AddSingleton(new GeminiAiService(provider, () => "stub")));
+        });
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", AdminDividendHttpTests.MintToken("user@test.com", false));
+        using var response = route.EndsWith("analyze-asset", StringComparison.Ordinal)
+            ? await client.PostAsJsonAsync(route, new { ticker = "TEST", name = "Teste", assetClass = "Stocks EUA" })
+            : await client.PostAsJsonAsync(route, Brief("ACCOUNT_A", 90));
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.True(response.Headers.CacheControl?.Private);
+        Assert.Single(provider.Requests);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("PRIVATE_CONTENT", body);
+        Assert.DoesNotContain("ACCOUNT_A", body);
+        using var json = JsonDocument.Parse(body);
+        Assert.False(string.IsNullOrWhiteSpace(json.RootElement.GetProperty("error").GetString()));
+    }
+
+    [Theory]
+    [InlineData(true, "summary", "\"   \"")]
+    [InlineData(true, "strengths", "[null]")]
+    [InlineData(true, "risks", "{}")]
+    [InlineData(true, "valuationRead", "null")]
+    [InlineData(true, "verdictLabel", "123")]
+    [InlineData(true, "dividendRead", "false")]
+    [InlineData(false, "sentiment", "\"inventado\"")]
+    [InlineData(false, "macroHighlights", "[1]")]
+    [InlineData(false, "portfolioImpact", "null")]
+    [InlineData(false, "watchToday", "[\" \"]")]
+    [InlineData(false, "headline", "\"\"")]
+    [InlineData(false, "summary", "null")]
+    public async Task InvalidRequiredFieldIsNotSuccessful(bool asset, string key, string replacement)
+    {
+        var result = System.Text.Json.Nodes.JsonNode.Parse(Provider.Valid("synthetic"))!.AsObject();
+        result[key] = System.Text.Json.Nodes.JsonNode.Parse(replacement);
+        using var provider = new Provider { Response = result.ToJsonString() };
+        var service = new GeminiAiService(provider, () => "stub");
+        var error = await Assert.ThrowsAsync<GeminiApiException>(() => asset
+            ? service.AnalyzeAssetAsync(new("TEST", "Teste", "Stocks EUA", null, 10, "USD", null, null, null, null, false), default)
+            : service.GenerateMarketBriefingAsync(Brief("ACCOUNT_A", 90), default));
+        Assert.Equal(502, error.StatusCode);
+        Assert.Single(provider.Requests);
     }
 
     [Fact]

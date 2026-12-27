@@ -16,7 +16,13 @@ internal static class PortfolioWrite
             attempt.Check(await receipts.FindOperationAsync(uid, attempt.Id, ct));
         }
 
-        var basis = (await reader.ReadCompleteAsync(uid, ct)).RequireComplete(uid);
+        var snapshot = action switch
+        {
+            "reconcile" => await reader.ReadRecalculationBasisAsync(uid, null, ct),
+            "delete" when payload is string id => await reader.ReadRecalculationBasisAsync(uid, id, ct),
+            _ => await reader.ReadCompleteAsync(uid, ct)
+        };
+        var basis = snapshot.RequireComplete(uid);
         if (attempt != null && attempt.ExpectedRevision != basis.Coverage!.Revision)
         {
             // A concurrent request may have committed after our first lookup.

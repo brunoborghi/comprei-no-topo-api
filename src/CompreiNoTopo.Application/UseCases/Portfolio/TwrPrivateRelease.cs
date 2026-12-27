@@ -20,11 +20,6 @@ public sealed class TwrPrivateRelease
     private readonly Dictionary<string,string>? instrumentDigests;
     private readonly BankMark[] marks;
 
-    private static readonly Lazy<TwrPrivateRelease?> Active = new(() =>
-        Environment.GetEnvironmentVariable("TWR_PRIVATE_SHA256") is { Length: > 0 } hash
-            ? Load(Environment.GetEnvironmentVariable("TWR_PRIVATE_DIR") ?? throw new InvalidDataException("Missing private mount"), hash)
-            : null);
-
     private readonly string digest;
     private readonly TwrPayments reference;
     private readonly Conversion[] conversions;
@@ -77,11 +72,8 @@ public sealed class TwrPrivateRelease
         reference = new(file.Owner,file.From,file.Through,entries.AsReadOnly());
     }
 
-    public static TwrPrivateRelease Load(string directory, string hash)
+    public static TwrPrivateRelease Parse(byte[] bytes, string hash)
     {
-        if (!Path.IsPathFullyQualified(directory) || hash.Length != 64 || !hash.All(Uri.IsHexDigit))
-            throw new InvalidDataException("Invalid private reference location");
-        var bytes = File.ReadAllBytes(Path.Combine(directory, hash + ".json"));
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != hash)
             throw new InvalidDataException("Invalid private reference hash");
         try
@@ -112,10 +104,6 @@ public sealed class TwrPrivateRelease
     public sealed record PaymentDay(string Ticker, string Date, decimal NetBrl, int Count, bool Dated, bool Blocked,
         decimal[] Installments, bool Principal);
     public sealed record PaymentHistory(DateOnly From, DateOnly Through, string[] Symbols, PaymentDay[] Days);
-
-    public static PaymentHistory? History(string owner, PortfolioSnapshot snapshot, IncomeEvidence[] evidence)
-        => Active.Value?.VerifiedHistory(owner, snapshot.Transactions, snapshot.CorporateEventOverrides,
-            evidence, EquityRelease.Active.Value?.Domestic ?? []);
 
     // Published nominal and adjusted dividends per share, not personal net amounts.
     // https://www.bbseguridaderi.com.br/servicos-aos-acionistas/dividendos-e-recompras
@@ -188,9 +176,6 @@ public sealed class TwrPrivateRelease
         return new(payments.From, payments.Through, symbols.Order().ToArray(), days);
     }
 
-    public static IEnumerable<ConsolidatedDividendEntry> StockPayments(string owner, IEnumerable<PortfolioTransaction> rows)
-        => Active.Value?.VerifiedStocks(owner, rows.ToArray()) ?? [];
-
     public IEnumerable<ConsolidatedDividendEntry> VerifiedStocks(string owner, PortfolioTransaction[] rows)
     {
         if (owner != reference.OwnerId || rows.Length == 0 || rows.Any(t => t.OwnerId != owner)) return [];
@@ -199,9 +184,6 @@ public sealed class TwrPrivateRelease
         if (symbols.Count == 0 || Apply(rows, new()).InvestorPayments is not { } payments) return [];
         return payments.Entries.Where(e => symbols.Contains(e.Ticker) && e.NetTotalBrl > 0);
     }
-
-    public static ConsolidationMarketContext Attach(IEnumerable<PortfolioTransaction> rows, ConsolidationMarketContext context)
-        => context.DailyBrlPrices is { Count: > 0 } && Active.Value is {} release ? release.Apply(rows,context) : context;
 
     public ConsolidationMarketContext Apply(IEnumerable<PortfolioTransaction> rows, ConsolidationMarketContext context)
     {

@@ -88,7 +88,7 @@ public partial class PortfolioOperationTests
     {
         var repo=new PortfolioUseCasesTests.FakePortfolioRepository();
         var basis=await repo.ReadCompleteAsync("test",default);
-        var summary=CompreiNoTopo.Domain.Services.PortfolioConsolidationEngine.BuildConsolidatedSummary([],[]);
+        var summary=CompreiNoTopo.Domain.Services.PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [],[]);
         var prior=summary.Returns! with {Revision="prior"};
         await repo.CommitAsync(basis,[],null,[],summary with {PriorReturns=prior},default);
         var revision=repo.Revision;
@@ -252,9 +252,15 @@ public partial class PortfolioOperationTests
 
     [Trait("Category", "Integration"), Trait("Suite", "Recovery")]
     [IntegrationFact("TEST_BACKUP")]
-    public async Task ResetHttpRecovery()
+    public Task ResetHttpRecovery() => CheckHttpRecoveryAsync(false);
+
+    [Trait("Category", "Integration"), Trait("Suite", "Layout")]
+    [IntegrationFact("TEST_BACKUP")]
+    public Task ConvertedResetHttpRecovery() => CheckHttpRecoveryAsync(true);
+
+    private static async Task CheckHttpRecoveryAsync(bool converted)
     {
-        Assert.Equal("127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        Assert.Equal(converted ? "127.0.0.1:18591" : "127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {
             DatabaseId = "acceptance-p0", ProjectId = "demo-reset-" + Guid.NewGuid().ToString("N")[..10],
@@ -264,6 +270,8 @@ public partial class PortfolioOperationTests
         using var client = Client(host);
         var jan = Buy with { Notes = "" };
         var receipt = await Receipt(await Send(client, "before", 0, jan));
+        if (converted)
+            await new FirestorePortfolioRepository(db).ConvertLedgerAsync("user@test.com", 1, true, true, default);
         await Receipt(await Send(client, "feb", 1, jan with { Date = "2025-02-03" }));
         var before = await client.GetFromJsonAsync<CompreiNoTopo.Domain.Entities.PortfolioSnapshot>(Base);
         var coverage = (await client.GetFromJsonAsync<JsonElement>(Base)).GetProperty("coverage");

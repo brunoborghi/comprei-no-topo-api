@@ -9,13 +9,18 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 public static class TwrMarketRefresh
 {
     // Extend the private snapshot only after its cutoff. Never change the shared index.
-    public static async Task<ConsolidationMarketContext> ExtendAsync(
+    public static Task<ConsolidationMarketContext> ExtendAsync(
         ConsolidationMarketContext context, IEnumerable<PortfolioTransaction> rows,
-        ILiveQuoteProvider? provider, CancellationToken ct, TimeProvider? clock = null)
+        ILiveQuoteProvider? provider, CancellationToken ct, TimeProvider? clock = null) =>
+        ExtendAtAsync(context, rows, provider, ct, (clock ?? TimeProvider.System).GetUtcNow());
+
+    internal static async Task<ConsolidationMarketContext> ExtendAtAsync(
+        ConsolidationMarketContext context, IEnumerable<PortfolioTransaction> rows,
+        ILiveQuoteProvider? provider, CancellationToken ct, DateTimeOffset instant)
     {
         ct.ThrowIfCancellationRequested();
         if (provider == null || context.DailyBrlPrices is not { Count: > 0 } prices) return context;
-        var today = DateOnly.FromDateTime((clock ?? TimeProvider.System).GetUtcNow().ToOffset(TimeSpan.FromHours(-3)).DateTime);
+        var today = DateOnly.FromDateTime(instant.ToOffset(TimeSpan.FromHours(-3)).DateTime);
         var cutoff = prices.Keys.Max(k => k.Day);
         if (cutoff >= today.AddDays(-1)) return context;
         var symbols = rows.Where(r =>

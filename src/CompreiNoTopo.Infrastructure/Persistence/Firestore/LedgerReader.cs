@@ -8,13 +8,17 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed class LedgerReader(IPortfolioReader portfolios) : ILedgerReader
+public sealed class LedgerReader(IPortfolioReader portfolios, ITransactionPageReader pages) : ILedgerReader, ITransactionPageReader
 {
     public Task<PortfolioSnapshot> ReadPortfolioAsync(string ownerId, CancellationToken ct) =>
         portfolios.ReadCompleteAsync(ownerId, ct);
+
+    public Task<LedgerPage?> ReadPageAsync(string ownerId, DateOnly today, LedgerFilter filter, string? cursor,
+        CancellationToken ct) => pages.ReadPageAsync(ownerId, today, filter, cursor, ct);
 }
 
-public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasuryPriceProvider treasury) : IMarketEvidenceReader
+public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasuryPriceProvider treasury,
+    PortfolioReleases? releases = null) : IMarketEvidenceReader
 {
     public async Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct)
     {
@@ -34,7 +38,7 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                 {
                     Interlocked.Increment(ref missing);
                     var partial = new List<HistoricalDividendEvent>();
-                    if (DividendArchive.Supplement(ticker, partial)) events[ticker] = partial;
+                    if ((releases ?? PortfolioReleases.Empty).Supplement(ticker, partial)) events[ticker] = partial;
                     return;
                 }
                 var list = new List<HistoricalDividendEvent>();
@@ -49,7 +53,7 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                         ev.AmountPerShare.Value, ev.Currency, kind == "jcp", payment, ev.Source, ev.Label,
                         ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate));
                 }
-                if (DividendArchive.Supplement(ticker, list)) Interlocked.Increment(ref missing);
+                if ((releases ?? PortfolioReleases.Empty).Supplement(ticker, list)) Interlocked.Increment(ref missing);
                 events[ticker] = CorporateDividendCanonicalizer.Canonicalize(list, ticker: ticker);
             });
         var fx = events.Values.SelectMany(v => v).Any(v => v.Currency == "USD")

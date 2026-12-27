@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using Xunit;
 
@@ -8,7 +9,7 @@ public class FundamentusTests
     [Fact]
     public void ParsesByHeaderAndRespectsDisabledFields()
     {
-        var rows = FundamentusRow.Parse("""
+        var rows = FundamentusTable.Parse("""
             <tr><th>Papel</th><th>ROE</th><th>P/VP</th><th>Div.Yield</th><th>P/L</th>
             <th>EV/EBITDA</th><th>ROIC</th><th>Cotação</th></tr>
             <tr><td><a>PETR4</a></td><td>27,82%</td><td>1,05</td><td>9,53%</td><td>-3,77</td>
@@ -19,13 +20,13 @@ public class FundamentusTests
         Assert.Equal(27.82, row.RoePct);
         Assert.Null(row.EvEbitda);
         Assert.Null(row.Filter("roePct, dy12m").DividendYieldPct);
-        Assert.Empty(FundamentusRow.Parse("<html>blocked</html>", false));
+        Assert.Empty(FundamentusTable.Parse("<html>blocked</html>", false));
     }
 
     [Fact]
     public void FundUsesSeparateColumns()
     {
-        var row = FundamentusRow.Parse("""
+        var row = FundamentusTable.Parse("""
             <tr><th>Papel</th><th>Cotação</th><th>FFO Yield</th><th>Dividend Yield</th>
             <th>P/VP</th><th>Vacância Média</th></tr>
             <tr><td>HGLG11</td><td>148,72</td><td>7,70%</td><td>9,04%</td>

@@ -81,7 +81,7 @@ public sealed class FixedIncomeAndValuationEnginesTests
                 ManualBalanceBrl: null)
         };
 
-        var assets = PortfolioConsolidationEngine.ConsolidatePositions(
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time,
             "uid-1",
             txs,
             existing,
@@ -122,7 +122,7 @@ public sealed class FixedIncomeAndValuationEnginesTests
             new("tx1", "uid-1", "2024-06-01", "Negociação", "Compra", "TESOURO-IPCA45", "Tesouro",
                 11.87, 1263.16, 14993.71, 0, "Confirmado", "")
         };
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time,
             "uid-1",
             txs,
             marketContext: new ConsolidationMarketContext(TreasuryUnitPrices: map, AsOfDate: new DateOnly(2026, 12, 18)));
@@ -165,7 +165,7 @@ public sealed class FixedIncomeAndValuationEnginesTests
                 184.39, 8.3134, 11.76, 5.65, 12251.61, 1532.91, DailyChangePct: 3.52)
         };
 
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(
+        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time,
             "uid-1",
             txs,
             existing,

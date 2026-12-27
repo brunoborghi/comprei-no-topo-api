@@ -53,7 +53,7 @@ public sealed record FireReference(FireGoal? Goal, FireIncome? Income)
 
     public static PortfolioSnapshot Attach(PortfolioSnapshot snapshot, bool enabled = true)
     {
-        if (!enabled || Environment.GetEnvironmentVariable("CNT_DISABLE_FIRE") == "1") return snapshot with { Fire = null };
+        if (!enabled) return snapshot with { Fire = null };
         var income = snapshot.Coverage is { Status: not "current" } ? null : ReadIncome(snapshot.ConsolidatedSummary?.DividendsSummary?.IncomeBook);
         return snapshot with { Fire = new(snapshot.Fire?.Goal, income) };
     }

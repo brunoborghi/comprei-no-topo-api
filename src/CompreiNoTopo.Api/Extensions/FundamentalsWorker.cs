@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.Abstractions;
 using System.Text;
 using System.Text.Json;
@@ -74,7 +75,7 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
             var bytes = await client.GetByteArrayAsync($"https://www.fundamentus.com.br/{table.Page}.php", ct);
             var html = Encoding.UTF8.GetString(bytes);
             if (html.Contains('\uFFFD')) html = Encoding.Latin1.GetString(bytes);
-            var rows = FundamentusRow.Parse(html, table == funds);
+            var rows = FundamentusTable.Parse(html, table == funds);
             if (rows.Count < Math.Max(50, (table.Current?.Rows.Count ?? 0) * 0.8))
                 throw new InvalidDataException("Incomplete Fundamentus table");
             var next = new Snapshot(now, rows);

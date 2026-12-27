@@ -1,8 +1,9 @@
 param(
     [Parameter(Mandatory)][string] $EmulatorJar,
-    [ValidateSet('All','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload','Authority')]
+    [ValidateSet('All','Layout','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload','Authority','Distribution','IndexAudit')]
     [string] $Suite = 'All',
-    [string] $Output = 'artifacts/integration'
+    [string] $Output = 'artifacts/integration',
+    [string] $DistributionFile
 )
 $ErrorActionPreference = 'Stop'
 $jar = (Resolve-Path -LiteralPath $EmulatorJar).Path
@@ -11,14 +12,22 @@ if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '05FC86A1B77FD2C
 }
 $dir = (New-Item -ItemType Directory -Path $Output -Force).FullName
 $groups = [ordered]@{
+    Layout = @(18591,7)
     Rules = @(18583,2)
     Identity = @(18582,1)
     Recovery = @(18585,9)
-    Operations = @(18587,10)
+    Operations = @(18587,16)
     Fiscal = @(18581,1)
     Fundamentals = @(18631,9)
-    Workload = @(18581,1)
+    Workload = @(18581,8)
     Authority = @(18589,1)
+}
+# A local, optional replay. The standard CI workload never needs a personal profile.
+if ($Suite -in 'Distribution','IndexAudit') {
+    if (-not $DistributionFile) { throw 'Informe o histograma agregado em -DistributionFile.' }
+    $DistributionFile = (Resolve-Path -LiteralPath $DistributionFile).Path
+    $groups.Distribution = @(18588,1)
+    $groups.IndexAudit = @(18590,1)
 }
 function Test-LocalPort([int]$Port) {
     $connection = [Net.Sockets.TcpClient]::new()
@@ -43,8 +52,11 @@ foreach ($name in $groups.Keys) {
         TEST_TAX_INPUTS = '1'
         ACCEPTANCE_23 = "$dir/23-http.json"
         ACCEPTANCE_BACKUP = $dir
+        LEDGER_PAGES_FIXTURE = "$dir/ledger-pages.json"
         E01_REPORT = "$dir/workload.json"
     }
+    if ($name -in 'Distribution','IndexAudit') { $settings.E06_DISTRIBUTION = $DistributionFile }
+    if ($name -in 'Workload','Distribution') { $settings.REQUIRE_LEDGER_CONVERSION = '1' }
     $old = @{}
     $params = @{
         FilePath = 'java'
@@ -91,6 +103,14 @@ foreach ($name in $groups.Keys) {
         $counts = $result.TestRun.ResultSummary.Counters
         if ([int]$counts.passed -lt $minimum -or $counts.passed -ne $counts.total) {
             throw "Integrações obrigatórias ausentes, ignoradas ou com falha em $name."
+        }
+        if ($name -eq 'Distribution') {
+            node "$PSScriptRoot/compare-portfolio-distribution.cjs" $DistributionFile $dir "$dir/distribution-blocks-optimized.json"
+            if ($LASTEXITCODE -ne 0) { throw 'Distribuição ou resultado divergente.' }
+        }
+        if ($name -eq 'Workload') {
+            node "$PSScriptRoot/compare-portfolio-reads.cjs" "$dir/workload.json" "$dir/workload-inclusion.json" "$dir/workload-opening.json" "$dir/workload-ledger.json" "$dir/workload-commands.json" "$dir/workload-blocks.json" "$dir/workload-blocks-commands.json" "$dir/workload-blocks-optimized.json"
+            if ($LASTEXITCODE -ne 0) { throw 'Carga de carteira divergente.' }
         }
     } finally {
         if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }

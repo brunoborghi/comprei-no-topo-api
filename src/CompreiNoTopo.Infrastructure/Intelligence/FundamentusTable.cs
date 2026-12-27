@@ -1,30 +1,12 @@
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
-using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Market;
 
 namespace CompreiNoTopo.Infrastructure.Intelligence;
 
-public sealed record FundamentusRow(double? Pl, double? Pvp, double? RoePct, double? DividendYieldPct,
-    double? EvEbitda, double? RoicPct, double? FfoYieldPct, double? VacancyPct, double? Lpa = null, double? Vpa = null)
+public static class FundamentusTable
 {
-    public FundamentusRow Filter(string? disabled)
-    {
-        var off = (disabled ?? "").Split(',', StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        double? Allow(string key, double? value) => off.Contains(key) ? null : value;
-        return new(Allow("pl", Pl), Allow("pvp", Pvp), Allow("roePct", RoePct),
-            Allow("dy12m", Allow("dividendYieldPct", DividendYieldPct)), Allow("evEbitda", EvEbitda),
-            Allow("roicPct", RoicPct), Allow("ffoYieldPct", FfoYieldPct), Allow("vacancyPct", VacancyPct), Allow("lpa", Lpa), Allow("vpa", Vpa));
-    }
-
-    public DynamicAssetProfilePayload Fill(DynamicAssetProfilePayload profile, string source = "fundamentus")
-    {
-        var f = profile.Fundamentals;
-        // The source's yield does not necessarily use the profile's 365-day window.
-        var merged = f with { Pl = f.Pl ?? Pl, Pvp = f.Pvp ?? Pvp, RoePct = f.RoePct ?? RoePct, Lpa = f.Lpa ?? Lpa, Vpa = f.Vpa ?? Vpa };
-        return merged == f ? profile : profile with { Fundamentals = merged, Source = profile.Source + "+" + source };
-    }
-
     public static Dictionary<string, FundamentusRow> Parse(string html, bool fii)
     {
         var rows = new Dictionary<string, FundamentusRow>();

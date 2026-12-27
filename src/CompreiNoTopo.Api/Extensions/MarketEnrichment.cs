@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application.UseCases.Market;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
 using System.Text.RegularExpressions;
@@ -8,8 +9,11 @@ using Microsoft.Extensions.Caching.Memory;
 namespace CompreiNoTopo.Api.Extensions;
 
 internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFactory factory, IHttpClientFactory clients,
-    IMemoryCache cache, IConfiguration config, ILogger<MarketEnrichment> logger, OfficialMarketCollector? collector = null)
+    IMemoryCache cache, IConfiguration config, ILogger<MarketEnrichment> logger, OfficialMarketCollector? collector = null) : IConsolidatedMarketReader
 {
+    Task<ConsolidatedMarket?> IConsolidatedMarketReader.ReadAsync(string ticker, string? category, CancellationToken ct)
+        => Find(ticker, category, ct);
+
     private sealed record Pages(MarketReading[] Readings, string[] Unavailable, DateTimeOffset RetryAt);
     private readonly SemaphoreSlim[] locks = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1)).ToArray();
 

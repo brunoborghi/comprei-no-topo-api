@@ -8,36 +8,8 @@ public sealed record Disclosure(string Ticker, DateOnly Record, DateOnly Pay, do
 
 public static class DividendArchive
 {
-    public static string? Version { get; } = Environment.GetEnvironmentVariable("DIVIDEND_ARCHIVE_SHA256") is { Length: > 0 } value ? value : null;
-
-    public static ConsolidationMarketContext ForMutation(IEnumerable<CompreiNoTopo.Domain.Entities.PortfolioTransaction> transactions, ConsolidationMarketContext context)
+    public static Disclosure[] Parse(byte[] bytes, string hash)
     {
-        context = TwrPrivateRelease.Attach(transactions, ReturnPriceRelease.Attach(context));
-        if (Version == null) return context;
-        var map = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var ticker in transactions.Select(x => x.Ticker).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            var list = new List<HistoricalDividendEvent>();
-            if (Supplement(ticker, list)) map[ticker] = list;
-        }
-        return map.Count == 0 ? context : context with { CorporateDividendsByTicker = map, IncomeUnavailable = true };
-    }
-
-    public static bool Applies(string ticker) => Release.Value?.Contains(ticker) == true;
-
-    // Immutable release selected at process startup. An absent release preserves legacy reads.
-    private static readonly Lazy<ILookup<string, Disclosure>?> Release = new(() =>
-    {
-        var hash = Version;
-        if (string.IsNullOrEmpty(hash)) return null;
-        return Load(Environment.GetEnvironmentVariable("DIVIDEND_ARCHIVE_DIR") ?? AppContext.BaseDirectory, hash)
-            .ToLookup(x => x.Ticker, StringComparer.OrdinalIgnoreCase);
-    });
-
-    public static Disclosure[] Load(string directory, string hash)
-    {
-        if (hash.Length != 64 || !hash.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid release");
-        var bytes = File.ReadAllBytes(Path.Combine(directory, hash + ".json"));
         if (!Convert.ToHexString(SHA256.HashData(bytes)).Equals(hash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Dividend release hash mismatch");
         var rows = JsonSerializer.Deserialize<Disclosure[]>(bytes) ?? throw new InvalidDataException();
@@ -49,15 +21,6 @@ public static class DividendArchive
             rows.DistinctBy(x => (x.Ticker,x.Record,x.Pay,x.Jcp)).Count() != rows.Length)
             throw new InvalidDataException("Invalid or duplicate distribution");
         return rows;
-    }
-
-    public static bool Supplement(string ticker, List<HistoricalDividendEvent> events)
-    {
-        var archive = Release.Value;
-        if (archive == null || !archive.Contains(ticker)) return false;
-        var rows = archive[ticker].ToList();
-        foreach (var row in rows) Reconcile(events, row, rows);
-        return true; // Evidence of events alone never certifies interval completeness.
     }
 
     public static string Reconcile(List<HistoricalDividendEvent> events, Disclosure item, IReadOnlyList<Disclosure> rows)

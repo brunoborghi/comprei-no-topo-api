@@ -29,6 +29,7 @@ public sealed partial class FirestorePortfolioRepository
         null => new object[] { "null" },
         IDictionary<string, object> map => new object[] { "map", map.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => new object[] { x.Key, Canonical(x.Value) }).ToArray() },
+        Blob blob => new object[] { "bytes", blob.ByteString.ToBase64() },
         byte[] bytes => new object[] { "bytes", Convert.ToBase64String(bytes) },
         System.Collections.IEnumerable list when value is not string =>
             new object[] { "list", list.Cast<object?>().Select(Canonical).ToArray() },
@@ -39,6 +40,15 @@ public sealed partial class FirestorePortfolioRepository
     };
 
     private static byte[] Bytes(object value) => JsonSerializer.SerializeToUtf8Bytes(Canonical(value));
+    internal static int RowWeight(Dictionary<string, object> row)
+    {
+        // Timestamps are transforms until commit. Reserve more than their
+        // canonical size instead of persisting a client-side approximation.
+        var fields = row.ToDictionary(p => p.Key, p => ReferenceEquals(p.Value, FieldValue.ServerTimestamp)
+            ? new string('0', 64) : p.Value);
+        return Bytes(fields).Length;
+    }
+
     private static string Digest(object value) => Convert.ToHexString(SHA256.HashData(Bytes(value)));
 
     private sealed record Row(string Group, string Id, Dictionary<string, object> Data);
@@ -57,8 +67,23 @@ public sealed partial class FirestorePortfolioRepository
         if (book.Summary.Exists) yield return new("consolidated", "summary", book.Summary.ToDictionary());
     }
 
-    private static Dictionary<string, int> Counts(IEnumerable<Row> rows) =>
-        ResetGroups.ToDictionary(name => name, name => rows.Count(r => r.Group == name));
+    // v2 retains the physical block and its upper boundary exactly, while
+    // the public status and the revision count logical movements.
+    private static Dictionary<string, int> Counts(IEnumerable<Row> rows, bool packed = false)
+    {
+        var result = ResetGroups.ToDictionary(name => name, _ => 0);
+        foreach (var row in rows)
+        {
+            if (packed && row.Group == "transactions")
+            {
+                if (row.Data.GetValueOrDefault("rows") is not Dictionary<string, object> members ||
+                    members.Count is < 1 or > DailyLedger.Capacity) throw InvalidCopy();
+                result[row.Group] += members.Count;
+            }
+            else result[row.Group]++;
+        }
+        return result;
+    }
 
     private const int MaxParts = 128;
 
@@ -94,7 +119,7 @@ public sealed partial class FirestorePortfolioRepository
     private ResetStatus ParseStatus(DocumentSnapshot doc, string uid, bool maintenance = false)
     {
         Check(doc.Exists && doc.TryGetValue<string>("ownerId", out var owner) && owner == uid &&
-            doc.TryGetValue<long>("version", out var version) && version == 1 &&
+            doc.TryGetValue<long>("version", out var version) && version is 1 or 2 &&
             doc.TryGetValue<string>("id", out var id) && id == doc.Id);
         Dictionary<string, int> ReadCounts(string field)
         {
@@ -171,13 +196,15 @@ public sealed partial class FirestorePortfolioRepository
             }
         }
         Check(doc.TryGetValue<string>("checksum", out var seal) && seal == Seal(OriginalDeadline(doc, state), hashes));
-        foreach (var (name, n) in Counts(rows)) Check(state.Counts[name] == n && state.Progress[name] == n);
+        var packed = doc.GetValue<int>("version") == 2;
+        if (packed) Check(doc.GetValue<int>("physicalProgress") == rows.Count);
+        foreach (var (name, n) in Counts(rows, packed)) Check(state.Counts[name] == n && state.Progress[name] == n);
         return new(rows, seal!, OriginalDeadline(doc, state).ExpiresAt);
     }
 
     public async Task<Dictionary<string, int>> ResetPortfolioCollectionsAsync(PortfolioSnapshot basis, CancellationToken ct)
     {
-        basis.RequireComplete(basis.OwnerId).RequireCurrent();
+        basis.RequireComplete(basis.OwnerId).RequireCurrent(releases);
         var days = resetDays();
         if (days <= 0 || days > 365)
             throw new FirestoreUnavailableException("Reset pausado até a aprovação da retenção e da recuperação da cópia.");
@@ -202,14 +229,16 @@ public sealed partial class FirestorePortfolioRepository
             return Convert.ToHexString(SHA256.HashData(bytes));
         }).ToArray();
         BackupMeasured?.Invoke(parts.Count, serialized);
-        var counts = Counts(rows);
+        var packed = Layout(book.State) != null;
+        var counts = Counts(rows, packed);
+        Check(counts["transactions"] == book.TransactionCount);
         var state = new ResetStatus(id, book.Revision, "preparing",
             DateTimeOffset.FromUnixTimeMilliseconds(Now().AddDays(days).ToUnixTimeMilliseconds()), counts, Counts([]));
         await db.RunTransactionAsync(async tx =>
         {
             var existing = await tx.GetSnapshotAsync(manifest, ct);
             if (!existing.Exists)
-                tx.Create(manifest, new { ownerId = uid, version = 1, id, revision = book.Revision,
+                tx.Create(manifest, new { ownerId = uid, version = packed ? 2 : 1, physicalProgress = 0, id, revision = book.Revision,
                     status = state.Status, counts, progress = state.Progress, parts = parts.Count,
                     expiresAt = state.ExpiresAt, checksum = Seal(state, hashes) });
         }, cancellationToken: ct);
@@ -227,8 +256,9 @@ public sealed partial class FirestorePortfolioRepository
                     doc.TryGetValue<long>("parts", out var partCount) && partCount == parts.Count &&
                     counts.All(pair => saved.Counts[pair.Key] == pair.Value) &&
                     doc.TryGetValue<string>("checksum", out var seal) && seal == Seal(saved, hashes));
-                var completed = saved.Progress.Values.Sum(n => (long)n);
-                Check(completed <= rows.Count && Counts(rows.Take((int)completed))
+                Check(doc.GetValue<int>("version") == (packed ? 2 : 1));
+                var completed = packed ? doc.GetValue<long>("physicalProgress") : saved.Progress.Values.Sum(n => (long)n);
+                Check(completed >= 0 && completed <= rows.Count && Counts(rows.Take((int)completed), packed)
                     .All(pair => saved.Progress[pair.Key] == pair.Value));
                 var target = manifest.Collection("parts").Document($"{index:D6}");
                 var existing = await tx.GetSnapshotAsync(target, ct);
@@ -242,7 +272,9 @@ public sealed partial class FirestorePortfolioRepository
                 Check(completed == offset && !existing.Exists);
                 tx.Create(target,
                     new { ownerId = uid, checksum = hashes[index], items = parts[index] });
-                tx.Update(manifest, "progress", Counts(rows.Take(next)));
+                var progress = new Dictionary<string, object> { ["progress"] = Counts(rows.Take(next), packed) };
+                if (packed) progress["physicalProgress"] = next;
+                tx.Update(manifest, progress);
             }, cancellationToken: ct);
             offset = next;
             AfterBackupPart?.Invoke(offset);

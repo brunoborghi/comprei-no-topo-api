@@ -17,16 +17,8 @@ public sealed record IncomeEvidence(string Ticker, string? Isin, string Kind, Da
 public sealed record InstrumentRelease(string Parent, DateOnly Through, InstrumentObservation[] Observations,
     InstrumentChange[] Transitions, string[] Blocked, IncomeParcel[] Parcels, ArchiveDistribution[] Foreign)
 {
-    public static readonly string? Version = Environment.GetEnvironmentVariable("INSTRUMENT_ARCHIVE_SHA256");
-    private static readonly Lazy<InstrumentRelease?> Current = new(() => string.IsNullOrEmpty(Version) ? null :
-        Load(Environment.GetEnvironmentVariable("DIVIDEND_ARCHIVE_DIR") ?? AppContext.BaseDirectory,
-            Version, DividendArchive.Version ?? throw new InvalidDataException("Missing parent")));
-    public static InstrumentRelease? Active => Current.Value;
-
-    public static InstrumentRelease Load(string directory, string version, string parent)
+    public static InstrumentRelease Parse(byte[] bytes, string version, string parent)
     {
-        if (version.Length != 64 || !version.All(Uri.IsHexDigit)) throw new InvalidDataException();
-        var bytes = File.ReadAllBytes(Path.Combine(directory, version + ".json"));
         if (!Convert.ToHexStringLower(SHA256.HashData(bytes)).Equals(version,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Instrument release hash mismatch");
         var r = JsonSerializer.Deserialize<InstrumentRelease>(bytes,new JsonSerializerOptions(JsonSerializerDefaults.Web)
