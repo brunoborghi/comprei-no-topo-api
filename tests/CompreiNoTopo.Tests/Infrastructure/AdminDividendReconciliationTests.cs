@@ -163,16 +163,27 @@ public sealed class AdminDividendReconciliationTests
     {
         var repo = new InMemorySharedMarketRepository();
         var late = new TaskCompletionSource<DividendSourceProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var probes = new FakeDividendMarketProbe { Slow = _ => late.Task, Brapi = FakeDividendMarketProbe.Ok("brapi", [Cash(1)]) };
-        var service = new DividendSourceReconciliationService(repo, probes)
-        { ProbeBudget = TimeSpan.FromMilliseconds(120), TotalBudget = TimeSpan.FromMilliseconds(300) };
-        var result = await service.DiagnoseAsync("PETR4", default).WaitAsync(TimeSpan.FromSeconds(2));
+        // Under instrumentation, scheduling the first cache read alone can exceed 120 ms.
+        // Use the real probe budget and hold only B3 until the deadline.
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probes = new FakeDividendMarketProbe
+        {
+            Slow = _ => { started.TrySetResult(); return late.Task; },
+            Brapi = FakeDividendMarketProbe.Ok("brapi", [Cash(1)])
+        };
+        var service = CreateService(repo, probes);
+        var result = await service.DiagnoseAsync("PETR4", default).WaitAsync(service.TotalBudget);
+        Assert.True(started.Task.IsCompletedSuccessfully);
         Assert.Equal("empty", result.CacheStatus);
         Assert.Equal("timeout", result.Sources[0].Status);
         Assert.Equal("empty", result.Sources[1].Status);
         Assert.Equal("ok", result.Sources[2].Status);
-        using var cancel = new CancellationTokenSource(20);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.DiagnoseAsync("PETR4", cancel.Token));
+        started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancel = new CancellationTokenSource();
+        var second = service.DiagnoseAsync("PETR4", cancel.Token);
+        await started.Task.WaitAsync(service.ProbeBudget);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(TimeSpan.FromSeconds(2)));
         late.SetResult(FakeDividendMarketProbe.Ok("b3", [Cash(2)]));
         Assert.Empty(result.Sources[0].Events);
         Assert.Equal(0, repo.SaveCount);
