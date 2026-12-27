@@ -46,10 +46,13 @@ public class InvestorFlowTests(ITestOutputHelper log)
             Calls++;
             if (request.Method == HttpMethod.Get)
                 return Task.FromResult(denied ? new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden)
-                    : new HttpResponseMessage { Content = System.Net.Http.Json.JsonContent.Create(new[]
+                    : new HttpResponseMessage
+                    {
+                        Content = System.Net.Http.Json.JsonContent.Create(new[]
                     {
                         "2026-12-17","2026-12-18","2026-12-21","2026-12-22","2026-12-23","2026-12-24"
-                    }) });
+                    })
+                    });
             var issue = request.RequestUri!.Segments[2].Trim('/');
             var result = issue switch
             {
@@ -57,8 +60,13 @@ public class InvestorFlowTests(ITestOutputHelper log)
                 "2026-12-22" => Bulletin("18/12/2026"),
                 _ => JsonSerializer.SerializeToElement(new
                 {
-                    status = 3, table = new { name = "SharesInvesVolum", values = Array.Empty<object>(),
-                        texts = new[] { new { textPt = "Dados acumulados do início do mês até o dia 22/12/2026." } } }
+                    status = 3,
+                    table = new
+                    {
+                        name = "SharesInvesVolum",
+                        values = Array.Empty<object>(),
+                        texts = new[] { new { textPt = "Dados acumulados do início do mês até o dia 22/12/2026." } }
+                    }
                 })
             };
             return Task.FromResult(new HttpResponseMessage { Content = System.Net.Http.Json.JsonContent.Create(result) });
@@ -68,7 +76,7 @@ public class InvestorFlowTests(ITestOutputHelper log)
     [Fact]
     public async Task ForbiddenCalendarStopsBeforeBulletinsAndAnEmptyEditionDoesNotAdvanceTheSession()
     {
-        var day = new DateOnly(2026,12,26);
+        var day = new DateOnly(2026, 12, 26);
         using var denied = new CalendarProbe(true);
         var failure = await Assert.ThrowsAsync<HttpRequestException>(
             () => new B3InvestorFlow(denied).FetchAsync(day, "2026-12-21", default));
@@ -158,8 +166,11 @@ public class InvestorFlowTests(ITestOutputHelper log)
     public async Task LiveBulletinsSurviveColdStartAndFailedRefresh()
     {
         Assert.Equal("127.0.0.1:18647", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
-        var db = new FirestoreDbBuilder { ProjectId = "demo-bdi-" + Guid.NewGuid().ToString("N")[..10],
-            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-bdi-" + Guid.NewGuid().ToString("N")[..10],
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
         var store = new FirestoreInvestorFlowStore(new FirestoreDbFactory(db));
         using var memory = new MemoryCache(new MemoryCacheOptions());
         var online = new ClientFactory(true);

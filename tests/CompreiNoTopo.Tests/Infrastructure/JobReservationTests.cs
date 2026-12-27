@@ -1,4 +1,4 @@
-using CompreiNoTopo.Api.Extensions;
+using CompreiNoTopo.Infrastructure.Jobs;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Domain.Entities;
@@ -85,8 +85,11 @@ public sealed class JobReservationTests
     private static FirestoreDb Database()
     {
         Assert.Equal("127.0.0.1:18631", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
-        return new FirestoreDbBuilder { ProjectId = "demo-jobs-" + Guid.NewGuid().ToString("N")[..8],
-            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+        return new FirestoreDbBuilder
+        {
+            ProjectId = "demo-jobs-" + Guid.NewGuid().ToString("N")[..8],
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
     }
 
     private static JobReservations Replica(FirestoreDb db, string role = "compatibility") =>
@@ -261,8 +264,17 @@ public sealed class JobReservationTests
     {
         var db = Database();
         var portfolio = new FirestorePortfolioRepository(db);
-        await db.Document("users/u/transactions/t").SetAsync(new { ownerId = "u", date = "2025-01-02",
-            type = "Compra", ticker = "TEST3", assetClass = "Ações BR", quantity = 1, unitPrice = 10, totalBrl = 10 });
+        await db.Document("users/u/transactions/t").SetAsync(new
+        {
+            ownerId = "u",
+            date = "2025-01-02",
+            type = "Compra",
+            ticker = "TEST3",
+            assetClass = "Ações BR",
+            quantity = 1,
+            unitPrice = 10,
+            totalBrl = 10
+        });
         await new ReconcilePortfolioUseCase(portfolio, portfolio, portfolio).ExecuteAsync("u", default);
         var before = await portfolio.ReadCompleteAsync("u", default);
         var lease = await Replica(db).ReserveAsync("history", "v1", TimeSpan.FromSeconds(45), default);

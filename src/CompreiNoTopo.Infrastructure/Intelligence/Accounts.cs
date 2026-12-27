@@ -8,7 +8,7 @@ public sealed record Accounts(string Name, string Cnpj, DateOnly End, DateOnly F
     double? Minority, double? Common, double? Preferred)
 {
     public bool ReconciledIncome { get; init; }
-    public void Apply(OfficialIndicators report, IReadOnlyDictionary<string,double> prices)
+    public void Apply(OfficialIndicators report, IReadOnlyDictionary<string, double> prices)
     {
         report.Name = Name;
         report.IssuerId = Cnpj;
@@ -37,14 +37,14 @@ public sealed record Accounts(string Name, string Cnpj, DateOnly End, DateOnly F
                 report.Add("roePct", 200 * Income / (OpeningEquity + Equity), "%", "TTM parent income / mean parent equity");
         }
         else report.Issues.Add("earnings_manual_review");
-        if (OfficialIndicators.Restricted(ticker,"evEbitda"))
+        if (OfficialIndicators.Restricted(ticker, "evEbitda"))
         {
             report.Issues.Add("industrial_metrics_not_applicable");
             return;
         }
         report.Add("ebit", Ebit, "BRL", "CVM DRE 3.05 TTM");
         report.Add("ebitda", Ebit + Depreciation, "BRL", "EBIT + abs(DVA 7.04.01 TTM)", "provisional");
-        if (!OfficialIndicators.Restricted(ticker,"roicPct") && Capital > 0 && OpeningCapital > 0)
+        if (!OfficialIndicators.Restricted(ticker, "roicPct") && Capital > 0 && OpeningCapital > 0)
         {
             report.Add("openingCapital", OpeningCapital, "BRL", "consolidated equity + net debt, t-12m");
             report.Add("capital", Capital, "BRL", "consolidated equity + net debt");
@@ -76,6 +76,6 @@ public sealed record Accounts(string Name, string Cnpj, DateOnly End, DateOnly F
             _ => 0
         };
         if (verified == 0 || total >= verified * 500d) return 1;
-        return end == new DateOnly(2026,9,30) && total == verified ? 1000 : null;
+        return end == new DateOnly(2026, 9, 30) && total == verified ? 1000 : null;
     }
 }

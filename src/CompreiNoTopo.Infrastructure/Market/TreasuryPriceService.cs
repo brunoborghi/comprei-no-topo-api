@@ -1,3 +1,4 @@
+using CompreiNoTopo.Infrastructure.Caching;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -65,7 +66,7 @@ public sealed partial class TreasuryPriceService(
                 if (snap is not null &&
                     DateTimeOffset.TryParse(snap.UpdatedAt, out var updatedAt) &&
                     DateTimeOffset.UtcNow - updatedAt < TimeSpan.FromHours(12) &&
-                    snap.Summary.GetValueOrDefault("basis")?.ToString()=="redemption.v1" &&
+                    snap.Summary.GetValueOrDefault("basis")?.ToString() == "redemption.v1" &&
                     snap.Summary.TryGetValue("unitPrices", out var rawPrices) &&
                     rawPrices is Dictionary<string, object> priceObjMap &&
                     priceObjMap.Count > 0)
@@ -81,7 +82,7 @@ public sealed partial class TreasuryPriceService(
 
                     if (fromSnap.Count > 0)
                     {
-                        cache.Set(cacheKey, fromSnap, TimeSpan.FromHours(6));
+                        cache.Store(cacheKey, fromSnap, TimeSpan.FromHours(6));
                         return fromSnap;
                     }
                 }
@@ -114,7 +115,7 @@ public sealed partial class TreasuryPriceService(
                 }
                 if (publishSnapshot && csvHistory.Count > 0)
                 {
-                    cache.Set(TreasuryHistoryCacheKey, csvHistory, TimeSpan.FromHours(6));
+                    cache.Store(TreasuryHistoryCacheKey, csvHistory, TimeSpan.FromHours(6));
                 }
             }
         }
@@ -161,7 +162,7 @@ public sealed partial class TreasuryPriceService(
             // Graceful fallback when Tesouro Direto endpoint is unreachable
         }
 
-        cache.Set(cacheKey, map, map.Count > 0 ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(10));
+        cache.Store(cacheKey, map, map.Count > 0 ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(10));
 
         if (publishSnapshot && map.Count > 0 && sharedMarketRepository is { IsConfigured: true })
         {
@@ -172,7 +173,7 @@ public sealed partial class TreasuryPriceService(
                     new SharedMarketSnapshot(
                         SnapshotKey: "treasury",
                         Source: "tesouro_transparente_ckan",
-                        Summary: new Dictionary<string, object?> { ["basis"]="redemption.v1", ["unitPrices"] = summaryObj },
+                        Summary: new Dictionary<string, object?> { ["basis"] = "redemption.v1", ["unitPrices"] = summaryObj },
                         RecordCount: map.Count,
                         UpdatedBy: "system",
                         UpdatedAt: DateTimeOffset.UtcNow.ToString("O")),
@@ -241,8 +242,8 @@ public sealed partial class TreasuryPriceService(
                         : new Dictionary<DateOnly, double>(previous);
                     foreach (var (day, value) in updates) merged[day] = value;
                     var snapshot = merged.AsReadOnly();
-                    cache.Set(key, snapshot);
-                    cache.Set(key + ".fresh", true, TimeSpan.FromHours(1));
+                    cache.Store(key, snapshot);
+                    cache.Store(key + ".fresh", true, TimeSpan.FromHours(1));
                     return snapshot;
                 }
             }
@@ -254,8 +255,8 @@ public sealed partial class TreasuryPriceService(
 
             ct.ThrowIfCancellationRequested();
             var fallback = previous ?? new Dictionary<DateOnly, double>().AsReadOnly();
-            cache.Set(key, fallback);
-            cache.Set(key + ".fresh", true, TimeSpan.FromMinutes(5));
+            cache.Store(key, fallback);
+            cache.Store(key + ".fresh", true, TimeSpan.FromMinutes(5));
             return fallback;
         }
         finally
@@ -284,7 +285,7 @@ public sealed partial class TreasuryPriceService(
                 var parsed = ParseBcbMonthlySeries(json);
                 if (parsed.Count > 0)
                 {
-                    cache.Set(MonthlyIpcaCacheKey, parsed, TimeSpan.FromHours(12));
+                    cache.Store(MonthlyIpcaCacheKey, parsed, TimeSpan.FromHours(12));
                     return parsed;
                 }
             }
@@ -434,8 +435,8 @@ public sealed partial class TreasuryPriceService(
                 continue;
 
             var puVenda = ParsePtBrDouble(parts[6]);
-            if (!DateOnly.TryParseExact(maturityRaw,"dd/MM/yyyy",CultureInfo.InvariantCulture,DateTimeStyles.None,out var maturity)) continue;
-            var pu = baseDate>=maturity ? 0 : puVenda;
+            if (!DateOnly.TryParseExact(maturityRaw, "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var maturity)) continue;
+            var pu = baseDate >= maturity ? 0 : puVenda;
 
             var roundedPu = Math.Round(pu, 2);
             var key = $"{bondType} {maturityRaw}";

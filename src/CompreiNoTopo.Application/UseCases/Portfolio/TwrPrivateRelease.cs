@@ -15,9 +15,9 @@ public sealed class TwrPrivateRelease
     private sealed record Conversion(string SaleExternalId, string PurchaseExternalId, DateOnly Day, decimal TotalBrl);
     private sealed record Manifest(string Owner, DateOnly From, DateOnly Through, string TransactionDigest,
         Balance[] Balances, Payment[] Payments, Conversion[]? Conversions = null,
-        Dictionary<string,string>? InstrumentDigests = null, BankMark[]? BankMarks = null);
+        Dictionary<string, string>? InstrumentDigests = null, BankMark[]? BankMarks = null);
 
-    private readonly Dictionary<string,string>? instrumentDigests;
+    private readonly Dictionary<string, string>? instrumentDigests;
     private readonly BankMark[] marks;
 
     private readonly string digest;
@@ -34,14 +34,14 @@ public sealed class TwrPrivateRelease
         digest = file.TransactionDigest;
         instrumentDigests = file.InstrumentDigests;
         marks = file.BankMarks ?? [];
-        if (marks.Any(m=>m.Owner!=file.Owner || !m.Symbol.StartsWith("RDB-NU-",StringComparison.Ordinal)
-            || m.Day==default || m.Gross<=0 || m.Net<0 || m.Net>m.Gross || m.Digest.Length!=64) ||
-            marks.DistinctBy(m=>(m.Symbol,m.Day)).Count()!=marks.Length)
+        if (marks.Any(m => m.Owner != file.Owner || !m.Symbol.StartsWith("RDB-NU-", StringComparison.Ordinal)
+            || m.Day == default || m.Gross <= 0 || m.Net < 0 || m.Net > m.Gross || m.Digest.Length != 64) ||
+            marks.DistinctBy(m => (m.Symbol, m.Day)).Count() != marks.Length)
             throw new InvalidDataException("Invalid bank marks");
         conversions = file.Conversions ?? [];
         var days = new HashSet<DateOnly>();
         var legs = new HashSet<string>(StringComparer.Ordinal);
-        bool UniqueLeg(string? id) => id?.StartsWith("inv10:",StringComparison.Ordinal) == true &&
+        bool UniqueLeg(string? id) => id?.StartsWith("inv10:", StringComparison.Ordinal) == true &&
             !string.IsNullOrWhiteSpace(id[6..]) && legs.Add(id);
         foreach (var pair in conversions)
         {
@@ -55,7 +55,7 @@ public sealed class TwrPrivateRelease
             if (row == null || string.IsNullOrWhiteSpace(row.Symbol) ||
                 !(row.Symbol == "RDB" || row.Symbol.StartsWith("RDB-", StringComparison.Ordinal)) ||
                 row.Day != file.Through || row.BalanceAmount < 0 ||
-                !index.TryAdd((file.Owner,row.Symbol,row.Day),row.BalanceAmount))
+                !index.TryAdd((file.Owner, row.Symbol, row.Day), row.BalanceAmount))
                 throw new InvalidDataException("Invalid private balance");
         }
         balances = index.AsReadOnly();
@@ -69,7 +69,7 @@ public sealed class TwrPrivateRelease
             entries.Add(new("inv10:" + row.Id, row.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 "", row.Symbol, "", "Rendimento", 0, 0, "BRL", 1, (double)row.NetBrl, "investidor10", ""));
         }
-        reference = new(file.Owner,file.From,file.Through,entries.AsReadOnly());
+        reference = new(file.Owner, file.From, file.Through, entries.AsReadOnly());
     }
 
     public static TwrPrivateRelease Parse(byte[] bytes, string hash)
@@ -95,8 +95,21 @@ public sealed class TwrPrivateRelease
     {
         var basis = rows.OrderBy(t => t.ExternalId, StringComparer.Ordinal).Select(t => new
         {
-            t.ExternalId,t.Date,t.Group,t.Type,t.Ticker,t.AssetClass,t.Quantity,t.UnitPrice,t.TotalBrl,t.FeesBrl,
-            t.Status,t.Currency,t.EventFactor,t.YieldCurve,t.CustomProductId
+            t.ExternalId,
+            t.Date,
+            t.Group,
+            t.Type,
+            t.Ticker,
+            t.AssetClass,
+            t.Quantity,
+            t.UnitPrice,
+            t.TotalBrl,
+            t.FeesBrl,
+            t.Status,
+            t.Currency,
+            t.EventFactor,
+            t.YieldCurve,
+            t.CustomProductId
         });
         return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(basis)));
     }
@@ -146,7 +159,7 @@ public sealed class TwrPrivateRelease
             payments.CoveredSymbols?.Contains(t.Ticker) != false).Select(t => t.Ticker!).ToHashSet();
         var dated = domestic.SelectMany(m => m.Events.Select(e => (m.Symbol, e.Pay))).ToHashSet();
         var proofs = evidence.ToLookup(e => (e.Ticker, e.Pay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
-        bool IsPrincipal((string,string) key, decimal net)
+        bool IsPrincipal((string, string) key, decimal net)
         {
             var matches = proofs[key].ToArray();
             return matches.Length == 1 && matches[0].Status == "principal_review" &&
@@ -187,52 +200,53 @@ public sealed class TwrPrivateRelease
 
     public ConsolidationMarketContext Apply(IEnumerable<PortfolioTransaction> rows, ConsolidationMarketContext context)
     {
-        var clean = context with { InvestorPayments = null, InvestorRdbBalances = null, InvestorConversions = null, BankMarks=null };
+        var clean = context with { InvestorPayments = null, InvestorRdbBalances = null, InvestorConversions = null, BankMarks = null };
         var all = rows.ToArray();
-        if (all.Any(t=>t.OwnerId!=reference.OwnerId)) return clean;
-        var validMarks = marks.Where(m=>Digest(all.Where(t=>t.Ticker==m.Symbol &&
-            string.CompareOrdinal(t.Date,m.Day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture))<=0))==m.Digest).ToArray();
+        if (all.Any(t => t.OwnerId != reference.OwnerId)) return clean;
+        var validMarks = marks.Where(m => Digest(all.Where(t => t.Ticker == m.Symbol &&
+            string.CompareOrdinal(t.Date, m.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) <= 0)) == m.Digest).ToArray();
         foreach (var mark in validMarks)
             ValidateStatement(mark, all);
-        if (validMarks.Length>0) clean=clean with { BankMarks=validMarks };
-        var through = reference.Through.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+        if (validMarks.Length > 0) clean = clean with { BankMarks = validMarks };
+        var through = reference.Through.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var history = new List<PortfolioTransaction>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in all)
         {
             if (row.OwnerId != reference.OwnerId) return clean;
-            if (string.CompareOrdinal(row.Date,through) > 0) continue;
-            if (instrumentDigests == null && (row.ExternalId?.StartsWith("inv10:",StringComparison.Ordinal) != true || !ids.Add(row.ExternalId)))
+            if (string.CompareOrdinal(row.Date, through) > 0) continue;
+            if (instrumentDigests == null && (row.ExternalId?.StartsWith("inv10:", StringComparison.Ordinal) != true || !ids.Add(row.ExternalId)))
                 return clean;
             history.Add(row);
         }
         if (instrumentDigests != null)
         {
-            var valid=history.GroupBy(t=>t.Ticker).Where(g=>g.Key!=null &&
-                instrumentDigests.GetValueOrDefault(g.Key)==Digest(g)).Select(g=>g.Key!).ToHashSet(StringComparer.Ordinal);
-            history.RemoveAll(t=>t.Ticker==null || !valid.Contains(t.Ticker));
-            var payments=reference.Entries.Where(e=>valid.Contains(e.Ticker)).ToArray();
-            clean=clean with {
-                InvestorPayments=payments.Length==0 ? null : reference with { Entries=payments, CoveredSymbols=valid },
-                InvestorRdbBalances=balances.Where(p=>valid.Contains(p.Key.Item2)).ToDictionary()
+            var valid = history.GroupBy(t => t.Ticker).Where(g => g.Key != null &&
+                instrumentDigests.GetValueOrDefault(g.Key) == Digest(g)).Select(g => g.Key!).ToHashSet(StringComparer.Ordinal);
+            history.RemoveAll(t => t.Ticker == null || !valid.Contains(t.Ticker));
+            var payments = reference.Entries.Where(e => valid.Contains(e.Ticker)).ToArray();
+            clean = clean with
+            {
+                InvestorPayments = payments.Length == 0 ? null : reference with { Entries = payments, CoveredSymbols = valid },
+                InvestorRdbBalances = balances.Where(p => valid.Contains(p.Key.Item2)).ToDictionary()
             };
-            if(history.Any(t=>string.IsNullOrEmpty(t.ExternalId) || !ids.Add(t.ExternalId))) return clean;
+            if (history.Any(t => string.IsNullOrEmpty(t.ExternalId) || !ids.Add(t.ExternalId))) return clean;
         }
         else if (history.Count == 0 || Digest(history) != digest) return clean;
         var symbols = history.Select(t => t.Ticker).ToHashSet(StringComparer.Ordinal);
-        if (instrumentDigests==null && (balances.Keys.Any(k => !symbols.Contains(k.Item2)) ||
+        if (instrumentDigests == null && (balances.Keys.Any(k => !symbols.Contains(k.Item2)) ||
             reference.Entries.Any(e => !symbols.Contains(e.Ticker)))) return clean;
-        var accepted = instrumentDigests==null ? clean with { InvestorPayments = reference, InvestorRdbBalances = balances } : clean;
+        var accepted = instrumentDigests == null ? clean with { InvestorPayments = reference, InvestorRdbBalances = balances } : clean;
         if (conversions.Length == 0) return accepted;
-        var transactions = history.ToDictionary(t => t.ExternalId!,StringComparer.Ordinal);
+        var transactions = history.ToDictionary(t => t.ExternalId!, StringComparer.Ordinal);
         var legs = new List<PortfolioTransaction>();
         foreach (var pair in conversions)
         {
-            var day = pair.Day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
-            if (!transactions.TryGetValue(pair.SaleExternalId,out var sale) ||
-                !transactions.TryGetValue(pair.PurchaseExternalId,out var purchase) ||
-                !Matches(sale,"Venda",day,pair.TotalBrl) || !Matches(purchase,"Compra",day,pair.TotalBrl) ||
-                string.Equals(sale.Ticker!.Trim(),purchase.Ticker!.Trim(),StringComparison.OrdinalIgnoreCase) ||
+            var day = pair.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (!transactions.TryGetValue(pair.SaleExternalId, out var sale) ||
+                !transactions.TryGetValue(pair.PurchaseExternalId, out var purchase) ||
+                !Matches(sale, "Venda", day, pair.TotalBrl) || !Matches(purchase, "Compra", day, pair.TotalBrl) ||
+                string.Equals(sale.Ticker!.Trim(), purchase.Ticker!.Trim(), StringComparison.OrdinalIgnoreCase) ||
                 Math.Abs((decimal)sale.TotalBrl - (decimal)purchase.TotalBrl) > 0.01m ||
                 history.Any(t => t.Date == day && t.Group == "Conversão")) return accepted;
             legs.Add(sale);

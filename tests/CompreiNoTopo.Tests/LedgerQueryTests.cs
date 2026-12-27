@@ -351,9 +351,9 @@ public class LedgerQueryTests
         var handler = new QueryLedgerHandler(reader, reader, new FixedClock());
         var first = await handler.ExecuteAsync("a", new(), null, null, default);
         await handler.ExecuteAsync("a", new(), null, first.QueryId, default);
-        foreach (var filter in new LedgerFilter[] {new("income"), new("rights"), new(Q: "PRIVATE"), new(Status: "Pago")})
+        foreach (var filter in new LedgerFilter[] { new("income"), new("rights"), new(Q: "PRIVATE"), new(Status: "Pago") })
             await handler.ExecuteAsync("a", filter, null, null, default);
-        foreach (var reason in new[] {"income", "rights", "search", "filter", "export", "unavailable"})
+        foreach (var reason in new[] { "income", "rights", "search", "filter", "export", "unavailable" })
             Assert.Contains("path=full." + reason, paths);
         Assert.All(paths, value => Assert.True(value.StartsWith("path=full.") || value == "path=page"));
         Assert.DoesNotContain(paths, value => value.Contains("PRIVATE"));

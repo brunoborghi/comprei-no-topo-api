@@ -79,7 +79,7 @@ public sealed class PortfolioReleaseTests : IDisposable
     public void RequiresMatchingParentAndCutoff()
     {
         Seed();
-        Store("RETURN_EQUITY_SHA256", new EquityRelease(new string('a',64), [], []));
+        Store("RETURN_EQUITY_SHA256", new EquityRelease(new string('a', 64), [], []));
         Assert.Throws<InvalidDataException>(() => Load().Prices(new()));
         settings.Remove("RETURN_EQUITY_SHA256");
         Store("RETURN_MONTH_SHA256", new MonthlyRelease(settings["INSTRUMENT_ARCHIVE_SHA256"]!, through.AddDays(-1), []));
@@ -107,8 +107,11 @@ public sealed class PortfolioReleaseTests : IDisposable
         var selected = Load();
         var repo = new PortfolioUseCasesTests.FakePortfolioRepository();
         var book = await repo.ReadCompleteAsync("A", default);
-        var basis = book with { ConsolidatedSummary =
-            PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [], []) with { DividendRelease = hash } };
+        var basis = book with
+        {
+            ConsolidatedSummary =
+            PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [], []) with { DividendRelease = hash }
+        };
         Assert.Same(basis, basis.RequireCurrent(selected));
         Assert.Throws<PortfolioConflictException>(() => basis.RequireCurrent(PortfolioReleases.Empty));
         Assert.Equal(2025, TaxReport.Build(basis, "A", 2025, new(2026, 1, 31), releases: selected).Year);

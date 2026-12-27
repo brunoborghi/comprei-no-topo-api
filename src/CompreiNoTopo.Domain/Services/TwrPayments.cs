@@ -36,7 +36,7 @@ public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through
         foreach (var entry in official.Entries)
         {
             if (entry.Status != "Pago") selected.Add(entry);
-            else if (!Covered(entry.Date) || CoveredSymbols?.Contains(entry.Ticker)==false)
+            else if (!Covered(entry.Date) || CoveredSymbols?.Contains(entry.Ticker) == false)
                 selected.Add(entry with { Id = "official:" + entry.Id });
         }
         return official with { Entries = selected };
@@ -44,13 +44,13 @@ public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through
 
     // Compare cash by payment date, not entitlement date. Split installments
     // and different source IDs do not imply additional cash.
-    internal Dictionary<string,PaymentComparison> Compare(DividendsConsolidatedSummary book, DateOnly end)
+    internal Dictionary<string, PaymentComparison> Compare(DividendsConsolidatedSummary book, DateOnly end)
     {
         var cutoff = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var rows = Entries.Select(e => (Entry:e, Reference:true))
+        var rows = Entries.Select(e => (Entry: e, Reference: true))
             .Concat(book.Entries.Where(e => e.Status == "Pago" && Covered(e.Date) &&
-                CoveredSymbols?.Contains(e.Ticker)!=false).Distinct()
-                .Select(e => (Entry:e, Reference:false)))
+                CoveredSymbols?.Contains(e.Ticker) != false).Distinct()
+                .Select(e => (Entry: e, Reference: false)))
             .Where(x => string.CompareOrdinal(x.Entry.Date, cutoff) <= 0);
         return rows.GroupBy(x => x.Entry.Date[..7]).ToDictionary(m => m.Key, m =>
         {
@@ -63,7 +63,7 @@ public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through
                     matched++;
                 else different++;
             }
-            return new PaymentComparison(matched,referenceOnly,bookOnly,different);
+            return new PaymentComparison(matched, referenceOnly, bookOnly, different);
         });
     }
 

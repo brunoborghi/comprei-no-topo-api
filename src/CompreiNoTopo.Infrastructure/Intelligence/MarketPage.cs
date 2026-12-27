@@ -71,22 +71,22 @@ public static class MarketPage
         var firm = i10 && !fund ? Capture(@"Valor de firma \? R\$ [^?]{1,50}?R\$ (\d{1,3}(?:\.\d{3})+)(?: |$)") : null;
         return new(source, now, values, title.Length is > 0 and <= 180 ? title : null,
             id != null && ValidCnpj(id) ? id : null, legal, i10 ? CashTable(text) : null,
-            long.TryParse(firm?.Replace(".",""),out var value) && value > 0 ? value : null);
+            long.TryParse(firm?.Replace(".", ""), out var value) && value > 0 ? value : null);
     }
 
     private static CashObservation[] CashTable(string text)
     {
-        var start = text.IndexOf("tipo data com pagamento valor",StringComparison.OrdinalIgnoreCase);
+        var start = text.IndexOf("tipo data com pagamento valor", StringComparison.OrdinalIgnoreCase);
         if (start < 0) return [];
         var rows = new List<CashObservation>();
-        foreach (Match m in Regex.Matches(text.Substring(start,Math.Min(12000,text.Length-start)),
-            @"\b(Dividendos?|JSCP|JCP) (\d{2}/\d{2}/\d{4}) (\d{2}/\d{2}/\d{4}) (\d+,\d+)",Options,Limit))
+        foreach (Match m in Regex.Matches(text.Substring(start, Math.Min(12000, text.Length - start)),
+            @"\b(Dividendos?|JSCP|JCP) (\d{2}/\d{2}/\d{4}) (\d{2}/\d{2}/\d{4}) (\d+,\d+)", Options, Limit))
         {
-            if (!DateOnly.TryParseExact(m.Groups[2].Value,"dd/MM/yyyy",CultureInfo.InvariantCulture,DateTimeStyles.None,out var record) ||
-                !DateOnly.TryParseExact(m.Groups[3].Value,"dd/MM/yyyy",CultureInfo.InvariantCulture,DateTimeStyles.None,out var payment) ||
-                payment < record || !double.TryParse(m.Groups[4].Value,NumberStyles.Number,CultureInfo.GetCultureInfo("pt-BR"),out var amount) ||
-                !double.IsFinite(amount) || amount<=0) continue;
-            rows.Add(new(record,payment,amount,m.Groups[1].Value.StartsWith("J",StringComparison.OrdinalIgnoreCase)));
+            if (!DateOnly.TryParseExact(m.Groups[2].Value, "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var record) ||
+                !DateOnly.TryParseExact(m.Groups[3].Value, "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var payment) ||
+                payment < record || !double.TryParse(m.Groups[4].Value, NumberStyles.Number, CultureInfo.GetCultureInfo("pt-BR"), out var amount) ||
+                !double.IsFinite(amount) || amount <= 0) continue;
+            rows.Add(new(record, payment, amount, m.Groups[1].Value.StartsWith("J", StringComparison.OrdinalIgnoreCase)));
             if (rows.Count >= 80) break;
         }
         return rows.Distinct().ToArray();

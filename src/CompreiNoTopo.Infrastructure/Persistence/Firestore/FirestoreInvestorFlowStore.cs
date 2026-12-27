@@ -17,8 +17,12 @@ public sealed record FlowSession
     internal InvestorFlowPoint Point() => new(Date, ForeignMn, InstitutionalMn, IndividualMn, OthersMn);
     internal static FlowSession From(string source, InvestorFlowPoint p) => new()
     {
-        Source = source, Date = p.Date, ForeignMn = p.ForeignMn, InstitutionalMn = p.InstitutionalMn,
-        IndividualMn = p.IndividualMn, OthersMn = p.OthersMn
+        Source = source,
+        Date = p.Date,
+        ForeignMn = p.ForeignMn,
+        InstitutionalMn = p.InstitutionalMn,
+        IndividualMn = p.IndividualMn,
+        OthersMn = p.OthersMn
     };
 }
 
@@ -88,8 +92,13 @@ public sealed class FirestoreInvestorFlowStore(FirestoreDbFactory factory)
                     if (run.GetValue<List<string>>("cursor").Contains(publication.Id)) return saved;
                     if (!publication.Lease.Rehearsal && saved.Sessions.Count > 0 && !saved.Retained)
                         tx.Update(doc, nameof(FlowHistory.Retained), true);
-                    return new FlowHistory { Sessions = saved.Sessions, MissingSessions = saved.MissingSessions,
-                        UpdatedAt = saved.UpdatedAt, Retained = true };
+                    return new FlowHistory
+                    {
+                        Sessions = saved.Sessions,
+                        MissingSessions = saved.MissingSessions,
+                        UpdatedAt = saved.UpdatedAt,
+                        Retained = true
+                    };
                 }
                 if (!await JobReservations.StageAsync(tx, doc.Database, publication, ct))
                     return publication.Lease.Rehearsal ? merged : saved;

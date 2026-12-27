@@ -21,7 +21,9 @@ public static class AccessMatrix
             .Skip(1).Select(line => line.Split(','))
             .ToFrozenDictionary(row => row[0], row => new AccessRule(row[1], row[2], row[3] switch
             {
-                "current" => true, "token" => false, _ => throw new InvalidDataException("Validação de rota inválida")
+                "current" => true,
+                "token" => false,
+                _ => throw new InvalidDataException("Validação de rota inválida")
             }), StringComparer.Ordinal);
     }
 

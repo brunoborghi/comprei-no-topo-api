@@ -18,35 +18,44 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
         var usable = official != null && official.Ticker == ticker && official.AssetClass == AssetClass &&
             official.CollectedAt.AddDays(1) > now && IdentityStatus != "conflict" &&
             (Cnpj == null || official.IssuerId == Cnpj);
-        var checks = new Dictionary<string,IndicatorCheck>(Checks);
-        double? Select(string key,double? alternate)
+        var checks = new Dictionary<string, IndicatorCheck>(Checks);
+        double? Select(string key, double? alternate)
         {
-            checks.TryGetValue(key,out var check);
-            if (OfficialIndicators.Restricted(ticker,key) && !(usable && official!.VerifiedException(key)))
+            checks.TryGetValue(key, out var check);
+            if (OfficialIndicators.Restricted(ticker, key) && !(usable && official!.VerifiedException(key)))
             {
                 if (check != null) checks[key] = check with { Selected = "withheld" };
                 return null;
             }
-            if (!usable || !official!.Metrics.TryGetValue(key,out var metric) || metric.Value is not double chosen)
-                return usable && CollectedAt.AddDays(1)<=now ? null : alternate;
-            var values = new Dictionary<string,double>(check?.Values ?? []) { [official.Source] = chosen };
-            var tolerance = key.EndsWith("Pct") ? .5 : Math.Max(.01,values.Values.Max(Math.Abs)*.05);
-            checks[key] = new(official.Source,values.Count==1 ? "single" :
-                values.Values.Max()-values.Values.Min() <= tolerance ? "consistent" : "divergent",values);
+            if (!usable || !official!.Metrics.TryGetValue(key, out var metric) || metric.Value is not double chosen)
+                return usable && CollectedAt.AddDays(1) <= now ? null : alternate;
+            var values = new Dictionary<string, double>(check?.Values ?? []) { [official.Source] = chosen };
+            var tolerance = key.EndsWith("Pct") ? .5 : Math.Max(.01, values.Values.Max(Math.Abs) * .05);
+            checks[key] = new(official.Source, values.Count == 1 ? "single" :
+                values.Values.Max() - values.Values.Min() <= tolerance ? "consistent" : "divergent", values);
             return chosen;
         }
         var data = Data with
         {
-            Pl = Select("pl",Data.Pl), Pvp = Select("pvp",Data.Pvp), Lpa = Select("lpa",Data.Lpa),
-            Vpa = Select("vpa",Data.Vpa), RoePct = Select("roePct",Data.RoePct),
-            DividendYieldPct = Select("dividendYieldPct",Data.DividendYieldPct),
-            EvEbitda = Select("evEbitda",Data.EvEbitda), RoicPct = Select("roicPct",Data.RoicPct),
-            VacancyPct = Select("vacancyPct",Data.VacancyPct)
+            Pl = Select("pl", Data.Pl),
+            Pvp = Select("pvp", Data.Pvp),
+            Lpa = Select("lpa", Data.Lpa),
+            Vpa = Select("vpa", Data.Vpa),
+            RoePct = Select("roePct", Data.RoePct),
+            DividendYieldPct = Select("dividendYieldPct", Data.DividendYieldPct),
+            EvEbitda = Select("evEbitda", Data.EvEbitda),
+            RoicPct = Select("roicPct", Data.RoicPct),
+            VacancyPct = Select("vacancyPct", Data.VacancyPct)
         };
-        return this with { Data=data, Checks=checks, Official=usable ? official : null,
-            LegalName=usable ? official!.Name ?? LegalName : LegalName,
-            Cnpj=usable ? official!.IssuerId ?? Cnpj : Cnpj,
-            CollectedAt=usable && official!.CollectedAt>CollectedAt ? official.CollectedAt : CollectedAt };
+        return this with
+        {
+            Data = data,
+            Checks = checks,
+            Official = usable ? official : null,
+            LegalName = usable ? official!.Name ?? LegalName : LegalName,
+            Cnpj = usable ? official!.IssuerId ?? Cnpj : Cnpj,
+            CollectedAt = usable && official!.CollectedAt > CollectedAt ? official.CollectedAt : CollectedAt
+        };
     }
 
     public static ConsolidatedMarket Merge(string category, MarketReading[] readings, string[] unavailable,
@@ -58,7 +67,7 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
         var ids = active.Select(x => x.Cnpj).OfType<string>().Distinct().ToArray();
         var conflict = ids.Length > 1;
         var checks = new Dictionary<string, IndicatorCheck>();
-        double? Pick(string key, Func<FundamentusRow,double?> get, bool pct = false)
+        double? Pick(string key, Func<FundamentusRow, double?> get, bool pct = false)
         {
             var values = active.Where(x => get(x.Values).HasValue)
                 .ToDictionary(x => x.Source, x => get(x.Values)!.Value);

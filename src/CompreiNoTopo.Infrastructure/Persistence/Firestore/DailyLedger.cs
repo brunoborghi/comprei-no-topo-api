@@ -44,7 +44,9 @@ internal class DailyLedger(bool optimized = true)
             var members = new Dictionary<string, object>(StringComparer.Ordinal);
             Block Finish() => new(members.Keys.Last(), new()
             {
-                ["ownerId"] = owner, ["date"] = day.Key, ["rows"] = members
+                ["ownerId"] = owner,
+                ["date"] = day.Key,
+                ["rows"] = members
             }, weight);
             foreach (var item in day.OrderBy(r => r.Id, StringComparer.Ordinal))
             {

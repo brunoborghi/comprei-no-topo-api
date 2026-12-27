@@ -38,15 +38,21 @@ public partial class PortfolioOperationTests
         {
             batch.Create(owner.Collection("transactions").Document($"t{i:D3}"), new
             {
-                ownerId = uid, date = dates[i % dates.Length], type = "Compra", ticker = "TEST3",
-                assetClass = "Ações BR", quantity = 1, unitPrice = 1.23, totalBrl = 1.23 + i
+                ownerId = uid,
+                date = dates[i % dates.Length],
+                type = "Compra",
+                ticker = "TEST3",
+                assetClass = "Ações BR",
+                quantity = 1,
+                unitPrice = 1.23,
+                totalBrl = 1.23 + i
             });
         }
         await batch.CommitAsync();
         const string route = Base + "ledger?size=";
         var legacy = await client.GetFromJsonAsync<LedgerPage>(route + "3");
         Assert.Equal(61, legacy!.KnownCount);
-        await new ReconcilePortfolioUseCase(repo,repo,repo).ExecuteAsync(uid, default);
+        await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid, default);
         if (converted)
         {
             var old = (await client.GetFromJsonAsync<LedgerPage>(route + "3"))!;
@@ -59,7 +65,7 @@ public partial class PortfolioOperationTests
         var whole = await repo.ReadCompleteAsync(uid, default);
         const string from = "2024-11-01", to = "2025-05-31";
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Sao_Paulo"));
-        var expected = LedgerQuery.Build(whole,uid,today,new(From:from,To:to,Size:200));
+        var expected = LedgerQuery.Build(whole, uid, today, new(From: from, To: to, Size: 200));
         foreach (var size in new[] { 1, 5, 7, 16, 50, 61, 200 })
         {
             var url = route + size + "&from=" + from + "&to=" + to;
@@ -116,13 +122,13 @@ public partial class PortfolioOperationTests
         Assert.Equal(expected.Rows.Skip(3).Take(3), originalPage2.Rows);
         var next = "&cursor=" + Uri.EscapeDataString(first.NextCursor!);
         var csv = "&exportQuery=" + first.QueryId;
-        foreach (var suffix in new[] { "4"+next, "3&from=2024-01-01"+next, "3"+next+"X", "3"+next+csv, "3&q=t"+csv })
+        foreach (var suffix in new[] { "4" + next, "3&from=2024-01-01" + next, "3" + next + "X", "3" + next + csv, "3&q=t" + csv })
             await Restart(client, suffix);
         await Restart(fallbackClient, "3" + next);
         await Restart(other, "3" + next);
         await Restart(other, "3" + csv);
         var second = new FirestorePortfolioRepository(db);
-        await new DeleteTransactionUseCase(second,second,second).ExecuteAsync(uid, "t004", default);
+        await new DeleteTransactionUseCase(second, second, second).ExecuteAsync(uid, "t004", default);
         await Restart(client, "3" + next);
         await Restart(client, "3" + csv);
         var after = (await client.GetFromJsonAsync<LedgerPage>(route + "3"))!;

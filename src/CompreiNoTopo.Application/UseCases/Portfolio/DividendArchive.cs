@@ -15,10 +15,10 @@ public static class DividendArchive
         var rows = JsonSerializer.Deserialize<Disclosure[]>(bytes) ?? throw new InvalidDataException();
         if (rows.Length == 0 || rows.Any(x => x.Record == default || x.Pay < x.Record || !(x.Rate > 0) ||
             x.Revision < 1 || string.IsNullOrWhiteSpace(x.Ticker) || string.IsNullOrWhiteSpace(x.Id) ||
-            x.Hash is not {Length: 64} || !x.Hash.All(Uri.IsHexDigit) ||
+            x.Hash is not { Length: 64 } || !x.Hash.All(Uri.IsHexDigit) ||
             x.Source is not ("ri" or "cvm-ipe" or "fundosnet" or "ri-bancos")) ||
             rows.DistinctBy(x => x.Id).Count() != rows.Length ||
-            rows.DistinctBy(x => (x.Ticker,x.Record,x.Pay,x.Jcp)).Count() != rows.Length)
+            rows.DistinctBy(x => (x.Ticker, x.Record, x.Pay, x.Jcp)).Count() != rows.Length)
             throw new InvalidDataException("Invalid or duplicate distribution");
         return rows;
     }

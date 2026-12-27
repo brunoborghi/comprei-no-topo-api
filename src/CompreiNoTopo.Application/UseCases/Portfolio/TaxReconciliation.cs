@@ -272,7 +272,8 @@ public static class TaxReconciliation
             else
             {
                 Add(balances, label, annual + " · Conferência documental sem diferença.", origin, "matched");
-                balances[^1] = balances[^1] with {
+                balances[^1] = balances[^1] with
+                {
                     Property = new(Issuer: s.Issuer, Opening: s.OpeningBrl, Closing: s.ClosingBrl,
                         Units: CustodyUnits(s.Product) ? s.ClosingUnits : null)
                 };

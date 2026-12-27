@@ -56,8 +56,15 @@ public sealed class DividendSourceReconciliationService(
                 "ok" or "empty" or "timeout" or "not_applicable" => value.Status,
                 _ => "unavailable"
             };
-            return value with { Source = source, Status = normalized, ElapsedMs = ms, Error = null,
-                Truncated = truncated, Events = value.Events.Take(EventCap).ToList() };
+            return value with
+            {
+                Source = source,
+                Status = normalized,
+                ElapsedMs = ms,
+                Error = null,
+                Truncated = truncated,
+                Events = value.Events.Take(EventCap).ToList()
+            };
         }
 
         var cache = Measure(token => sharedRepo.ReadDividendBaseAsync(clean, token));

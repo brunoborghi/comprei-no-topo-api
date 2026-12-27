@@ -1,11 +1,10 @@
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.UseCases.Market;
 using System.Text.Json.Serialization;
-using CompreiNoTopo.Api.Extensions;
 
 namespace CompreiNoTopo.Api.Contracts;
 
 public sealed record BenchmarkResponse(IndexHistory[] Indices);
-public sealed record FundamentalsSyncResponse(int Total, int Missing);
 // O v1 tem duas representações. Não emitir campos do provedor nacional na resposta internacional.
 [JsonDerivedType(typeof(OfficialFundamentalsResponse))]
 [JsonDerivedType(typeof(ConsolidatedFundamentalsResponse))]
@@ -14,7 +13,7 @@ public abstract record TickerFundamentalsResponse(string Ticker, string Source, 
 
 public sealed record OfficialFundamentalsResponse : TickerFundamentalsResponse
 {
-    public Dictionary<string,double?> Fundamentals { get; }
+    public Dictionary<string, double?> Fundamentals { get; }
 
     public OfficialFundamentalsResponse(string ticker, OfficialIndicators report, DateTimeOffset now)
         : base(ticker, report.Source, report.AssetClass, report.Name, report.CollectedAt,
@@ -29,7 +28,7 @@ public sealed record ConsolidatedFundamentalsResponse : TickerFundamentalsRespon
     public string? LegalName { get; }
     public string? Cnpj { get; }
     public string IdentityStatus { get; }
-    public Dictionary<string,IndicatorCheck> Checks { get; }
+    public Dictionary<string, IndicatorCheck> Checks { get; }
     public MarketReading[] Sources { get; }
     public string[] Unavailable { get; }
     public FundamentusRow Fundamentals { get; }

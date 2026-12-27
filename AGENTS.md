@@ -1,6 +1,6 @@
 # Comprei no Topo · instruções para a API
 
-Estas regras valem para alterações humanas e automatizadas. O produto ativo é a API .NET 10 com o cliente Flutter para Web, Android e iOS. O protótipo React/Node foi retirado do escopo. Preservar os dados existentes e a compatibilidade dos consumidores suportados. Até o aceite E10, limitar as mudanças às entregas da reestruturação.
+Estas regras valem para alterações humanas e automatizadas. O produto ativo é a API .NET 10 com o cliente Flutter para Web, Android e iOS. O protótipo React/Node foi retirado do escopo. Preservar os dados existentes e a compatibilidade dos consumidores suportados. A [E10](docs/E10.md) encerrou o congelamento em 27/12/2026. Preserve os controles de aceite nas próximas entregas.
 
 ## Antes de editar
 
@@ -19,7 +19,13 @@ Estas regras valem para alterações humanas e automatizadas. O produto ativo é
 
 Para adicionar uma consulta, ligue endpoint → caso de uso → porta de leitura → adaptador. Para uma escrita, faça a autorização antes do acesso, confronte a revisão esperada e persista a alteração e o recibo de forma atômica. Repetir a chave com outra carga deve falhar. Em perda da resposta, consulte o recibo. Propague cancelamento até os limites em que a operação pode ser interrompida com segurança.
 
+Os orquestradores de coleta, manutenção e enriquecimento ficam em `Infrastructure/Jobs`. Mantenha em `Api/Extensions` somente composição e rotas. Restrinja a referência a Firestore no host a `ServiceCollectionExtensions.cs`. Use `await` para consumir tarefas, inclusive depois de `Task.WhenAll`. A referência de arquitetura deve continuar em `[]`.
+
 ## Segurança, desempenho e operação
+
+- Grave no cache global com `Store` ou declare o tamanho na fábrica da entrada. Para novos clientes HTTP, use a política de resiliência comum com limite explícito e teste o tratamento de falha. Não repita uma escrita automaticamente.
+- Preserve a verificação do destino de logos na conexão, a validação do conteúdo e os cabeçalhos defensivos. Preserve a sonda sem leituras do banco, o tratamento seguro de exceções e a confiança explícita em proxies.
+- Execute `dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore` após a restauração. As suítes sem instrumentação e com emuladores são obrigatórias, mesmo com o relatório de cobertura.
 
 - Classifique **todo método e alias** em `Security/access.csv`. Aplique a política correspondente no endpoint. Exceções públicas exigem classificação explícita e teste. Sempre obtenha o titular do principal validado e confronte o recurso no adaptador. Não aceite UID do corpo como autoridade.
 - Invista em testes de conta alheia, credencial expirada, escopo errado, revogação e indisponibilidade. Identidades de tarefas, deploy, migração e investidores têm finalidades separadas. Nunca versione chaves ou e-mails de acesso. Registre rota, decisão e correlação sem tokens, documentos ou valores financeiros.

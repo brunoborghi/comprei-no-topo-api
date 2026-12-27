@@ -32,8 +32,8 @@ public sealed record TaxInputs([property: JsonRequired] long Version, [property:
         {
             if (!condition) throw new InvalidDataException(message);
         }
-        Require(Version is >= 0 and < 9007199254740991 && Openings is {Length: <= 6} && Executions is {Length: <= 4000} &&
-            Rights is {Length: <= 1000} && JsonSerializer.SerializeToUtf8Bytes(this).Length < 700000,
+        Require(Version is >= 0 and < 9007199254740991 && Openings is { Length: <= 6 } && Executions is { Length: <= 4000 } &&
+            Rights is { Length: <= 1000 } && JsonSerializer.SerializeToUtf8Bytes(this).Length < 700000,
             "Confira o tamanho e os campos do arquivo.");
         Require(Receipts is { Length: <= 24 } && Receipts.All(r => r != null &&
             TaxRules.Supports(r.Year) && r.Month is >= 1 and <= 12 && new DateOnly(r.Year, r.Month, 1) <= today &&

@@ -18,11 +18,17 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioProducts
 
             tx.Create(user.Collection("customProducts").Document(product.Id), new Dictionary<string, object?>
             {
-                ["ownerId"] = user.Id, ["code"] = product.Code, ["name"] = product.Name,
-                ["category"] = product.Category, ["institution"] = product.Institution,
-                ["taxRegime"] = product.TaxRegime, ["curveType"] = product.CurveType,
-                ["rateValue"] = product.RateValue, ["notes"] = product.Notes,
-                ["createdAt"] = FieldValue.ServerTimestamp, ["updatedAt"] = FieldValue.ServerTimestamp
+                ["ownerId"] = user.Id,
+                ["code"] = product.Code,
+                ["name"] = product.Name,
+                ["category"] = product.Category,
+                ["institution"] = product.Institution,
+                ["taxRegime"] = product.TaxRegime,
+                ["curveType"] = product.CurveType,
+                ["rateValue"] = product.RateValue,
+                ["notes"] = product.Notes,
+                ["createdAt"] = FieldValue.ServerTimestamp,
+                ["updatedAt"] = FieldValue.ServerTimestamp
             });
 
             // A new product has no positions or movements. Carry forward only an already current projection.

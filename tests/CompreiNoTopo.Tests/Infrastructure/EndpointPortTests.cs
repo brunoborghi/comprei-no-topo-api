@@ -117,8 +117,12 @@ public partial class PortfolioOperationTests
         using var client = Client(host);
         using var response = await client.PostAsJsonAsync(prefix + "/analyze-asset", new
         {
-            ticker = "SYN", assetClass = "Stocks EUA", score = 90, valuation = new { value = 20 },
-            fundamentals = new { pl = 1 }, dreSummary = new[] { 1 }
+            ticker = "SYN",
+            assetClass = "Stocks EUA",
+            score = 90,
+            valuation = new { value = 20 },
+            fundamentals = new { pl = 1 },
+            dreSummary = new[] { 1 }
         });
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
@@ -145,7 +149,7 @@ public partial class PortfolioOperationTests
             => Task.FromResult<ConsolidatedMarket?>(null);
         public Task<DynamicAssetProfilePayload?> GetDynamicAssetProfileAsync(string ticker, CancellationToken ct)
             => Task.FromResult<DynamicAssetProfilePayload?>(new(ticker, "Synthetic", "Stocks EUA", "Tech",
-                "NASDAQ", "USD", 1, null, [], null, null, null, [], new(null,null,null,null,null,null,null,null),
+                "NASDAQ", "USD", 1, null, [], null, null, null, [], new(null, null, null, null, null, null, null, null),
                 [], "market", false, "2026-01-01"));
         public Task<List<ServerCorporateEvent>> ReadEventsAsync(string ticker, string range, CancellationToken ct)
             => Task.FromResult<List<ServerCorporateEvent>>([new("one", ticker, "dividend", "2026-02-01",

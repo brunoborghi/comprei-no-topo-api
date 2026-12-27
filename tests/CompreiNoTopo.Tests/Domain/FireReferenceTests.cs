@@ -13,7 +13,7 @@ public class FireReferenceTests
     public void NonFiniteFxDoesNotHideValidPayments()
     {
         var result = FireReference.ReadIncome(Book(Paid, Paid with
-            { EventId = "foreign", Currency = "USD", Fx = double.PositiveInfinity, FxSource = "fixture" }))!;
+        { EventId = "foreign", Currency = "USD", Fx = double.PositiveInfinity, FxSource = "fixture" }))!;
         Assert.False(result.Complete);
         Assert.Equal(1, result.Unresolved);
         Assert.Equal(10, result.ReceivedBrl);

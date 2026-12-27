@@ -62,8 +62,8 @@ public sealed partial class FirestorePortfolioRepository
         {
             var query = cursor == null ? ordered : ordered.StartAfter(cursor);
             return (await tx.GetSnapshotAsync(query, ct)).Documents;
-        // Every page uses the same Firestore transaction. A read outside that
-        // transaction charged an extra document per page and mixed revisions.
+            // Every page uses the same Firestore transaction. A read outside that
+            // transaction charged an extra document per page and mixed revisions.
         }, null, ct);
     }
 
@@ -183,9 +183,10 @@ public sealed partial class FirestorePortfolioRepository
             !book.Summary.Exists && transactions.Count == 0 && assets.Count == 0 &&
             book.State.TryGetValue<bool>("reset", out var reset) && reset ? "empty" : "pending";
         var coverage = new PortfolioCoverage(book.Revision, current ? book.Revision : null,
-            transactions.Count, assets.Count, 0, true, status) {
-            TargetRevision=book.Profile.Exists && book.Profile.TryGetValue<long>("targetRevision",out var version)?version:0,
-            LastProjectionAt=current?book.Summary.UpdateTime?.ToDateTimeOffset():null,
+            transactions.Count, assets.Count, 0, true, status)
+        {
+            TargetRevision = book.Profile.Exists && book.Profile.TryGetValue<long>("targetRevision", out var version) ? version : 0,
+            LastProjectionAt = current ? book.Summary.UpdateTime?.ToDateTimeOffset() : null,
             ReadToken = book.Token,
             ImportEpoch = ImportEpoch(book),
             ResetEnabled = resetDays() is > 0 and <= 365 && status == "current" && CanBackUp(book),
@@ -197,7 +198,7 @@ public sealed partial class FirestorePortfolioRepository
             MapChecked(book, "corporateEventOverrides", MapOverride), targets,
             DateTimeOffset.UtcNow.ToString("O"), current ? MapConsolidatedSummary(book.Summary, book.History) : null, coverage)
         {
-            Fire = book.Profile.Exists && book.Profile.TryGetValue<Dictionary<string,object>>("fireTarget", out var goal)
+            Fire = book.Profile.Exists && book.Profile.TryGetValue<Dictionary<string, object>>("fireTarget", out var goal)
                 ? new(CompreiNoTopo.Domain.Services.FireReference.ReadGoal(goal), null) : null
         };
         if (openings != null && current &&
@@ -278,8 +279,12 @@ public sealed partial class FirestorePortfolioRepository
     {
         var fields = new Dictionary<string, object>
         {
-            ["ownerId"] = book.Profile.Id, ["revision"] = revision, ["transactions"] = transactions,
-            ["assets"] = assets, ["reset"] = reset, ["updatedAt"] = FieldValue.ServerTimestamp
+            ["ownerId"] = book.Profile.Id,
+            ["revision"] = revision,
+            ["transactions"] = transactions,
+            ["assets"] = assets,
+            ["reset"] = reset,
+            ["updatedAt"] = FieldValue.ServerTimestamp
         };
         if (book.State.Exists && book.State.ContainsField("ledgerLayout")) fields["ledgerLayout"] = 1;
         var epoch = ImportEpoch(book);
@@ -353,24 +358,26 @@ public sealed partial class FirestorePortfolioRepository
 
             var projection = ToFirestoreConsolidatedSummary(summary, user.Id);
             projection["dividendRelease"] = summary.DividendRelease ?? "";
-            if(summary.Returns is {} report)
+            if (summary.Returns is { } report)
             {
-                var packed=PackReturns(report);
-                var bytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(projection).Length;
-                if(bytes>900000 || packed.Length>900000)
+                var packed = PackReturns(report);
+                var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(projection).Length;
+                if (bytes > 900000 || packed.Length > 900000)
                     throw new PortfolioConflictException("Histórico excede a capacidade da projeção. Nenhum dado foi publicado.");
                 projection["separateReturns"] = true;
                 var history = new Dictionary<string, object>
                 {
-                    ["ownerId"] = user.Id, ["projectionRevision"] = revision, ["returnsV1"] = packed
+                    ["ownerId"] = user.Id,
+                    ["projectionRevision"] = revision,
+                    ["returnsV1"] = packed
                 };
-                if(additions.Count==0 && deleteId==null && basis.ConsolidatedSummary is {} prior)
+                if (additions.Count == 0 && deleteId == null && basis.ConsolidatedSummary is { } prior)
                 {
-                    var old=prior.Returns?.Revision==report.Revision?prior.PriorReturns:prior.Returns;
-                    if(old!=null && old.Through==report.Through)
+                    var old = prior.Returns?.Revision == report.Revision ? prior.PriorReturns : prior.Returns;
+                    if (old != null && old.Through == report.Through)
                     {
-                        var backup=PackReturns(old);
-                        if(packed.Length+backup.Length<=900000) history["previousReturnsV1"]=backup;
+                        var backup = PackReturns(old);
+                        if (packed.Length + backup.Length <= 900000) history["previousReturnsV1"] = backup;
                     }
                 }
                 tx.Set(user.Collection("consolidated").Document("returns"), history);

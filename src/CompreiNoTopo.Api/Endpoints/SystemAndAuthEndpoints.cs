@@ -27,17 +27,22 @@ public static class SystemAndAuthEndpoints
         }).AllowAnonymous().WithTags("Autenticação");
 
         // Health (v1 + legacy alias)
-        Delegate healthHandler = () => Results.Ok(new
+        Delegate healthHandler = async (Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckService health, CancellationToken ct) =>
         {
-            status = "ok",
-            service = "comprei-no-topo-api-dotnet10",
-            version = "3.0.0",
-            runtime = ".NET 10",
-            architecture = "clean-architecture",
-            authMode = "oauth2-pkce+firebase-oidc-allowlist+rbac",
-            scalarUrl = "/scalar",
-            timestamp = DateTimeOffset.UtcNow.ToString("O")
-        });
+            if ((await health.CheckHealthAsync(ct)).Status != Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy)
+                return (IResult)Results.StatusCode(503);
+            return (IResult)Results.Ok(new
+            {
+                status = "ok",
+                service = "comprei-no-topo-api-dotnet10",
+                version = "3.0.0",
+                runtime = ".NET 10",
+                architecture = "clean-architecture",
+                authMode = "oauth2-pkce+firebase-oidc-allowlist+rbac",
+                scalarUrl = "/scalar",
+                timestamp = DateTimeOffset.UtcNow.ToString("O")
+            });
+        };
 
         app.MapGet("/api/v1/health", healthHandler).AllowAnonymous().WithTags("Sistema");
         app.MapGet("/api/health", healthHandler).AllowAnonymous().WithTags("Sistema").ExcludeFromDescription();

@@ -40,8 +40,8 @@ public sealed class OfficialDividendCacheSyncService(
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, b3Events);
             if (merged.Count > 250) return false;
             if (existing.SequenceEqual(merged)) return true;
-            await sharedRepo.PublishOfficialEventsAsync(ticker,merged,document?.Revision,
-                adminChoice ? new CorporateEventsCacheWriteMeta(null,null,null) : null,ct,publication);
+            await sharedRepo.PublishOfficialEventsAsync(ticker, merged, document?.Revision,
+                adminChoice ? new CorporateEventsCacheWriteMeta(null, null, null) : null, ct, publication);
             marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
             return true;
         }
@@ -58,12 +58,12 @@ public sealed class OfficialDividendCacheSyncService(
                 "10y",
                 ct,
                 bypassCache: true,
-                includeOfficialDividends: false, publish:false);
+                includeOfficialDividends: false, publish: false);
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, warmed);
             if (merged.Count > 250 || warmed.Count == 0) return false;
             if (merged.Count > 0)
             {
-                await sharedRepo.PublishOfficialEventsAsync(ticker,merged,document?.Revision,null,ct,publication);
+                await sharedRepo.PublishOfficialEventsAsync(ticker, merged, document?.Revision, null, ct, publication);
                 marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
             }
 

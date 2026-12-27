@@ -1,11 +1,15 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("CompreiNoTopo.Tests")]
 
-namespace CompreiNoTopo.Api.Extensions;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("CompreiNoTopo.Api")]
+
+namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, MarketEnrichment market,
     IConfiguration config, ILogger<PortfolioFundamentalsWorker> logger, OfficialMarketCollector official,
@@ -41,7 +45,7 @@ internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, M
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     missing++;
-                    logger.LogWarning("Portfolio sweep failed for {Category}: {Kind}",symbol.Category,ex.GetType().Name);
+                    logger.LogWarning("Portfolio sweep failed for {Category}: {Kind}", symbol.Category, ex.GetType().Name);
                 }
             }
             if (history != null) await history.Recover(book, ct);
@@ -63,8 +67,13 @@ internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, M
     }
 
     internal static (string Ticker, string Category)? Position(string uid, PortfolioAsset asset) =>
-        Position(uid, new Dictionary<string, object> { ["ticker"] = asset.Ticker, ["assetClass"] = asset.AssetClass,
-            ["quantity"] = asset.Quantity, ["ownerId"] = asset.OwnerId });
+        Position(uid, new Dictionary<string, object>
+        {
+            ["ticker"] = asset.Ticker,
+            ["assetClass"] = asset.AssetClass,
+            ["quantity"] = asset.Quantity,
+            ["ownerId"] = asset.OwnerId
+        });
 
     internal static (string Ticker, string Category)? Position(string uid, IReadOnlyDictionary<string, object> data)
     {
@@ -82,7 +91,7 @@ internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, M
             "Renda Fixa" or "Tesouro" or "Previdência / Outros" => @"^[A-Z0-9][A-Z0-9_-]{0,79}$",
             _ => null
         };
-        if (pattern == null || !System.Text.RegularExpressions.Regex.IsMatch(ticker,pattern)) return null;
+        if (pattern == null || !System.Text.RegularExpressions.Regex.IsMatch(ticker, pattern)) return null;
         return (ticker, category);
     }
 }

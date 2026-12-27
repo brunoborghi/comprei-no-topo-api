@@ -11,7 +11,7 @@ public sealed record LedgerIndex(string Fingerprint, LedgerDay[] Days, string Ch
     public const int MaxRows = 20000;
     public static bool IsPaged(string? value) => value?.StartsWith("p1.", StringComparison.Ordinal) == true;
     public static bool Supports(LedgerFilter filter) => filter is
-        { Valid: true, View: "transactions", Status: null, AssetClass: null, Source: null, Instrument: null, Q: null };
+    { Valid: true, View: "transactions", Status: null, AssetClass: null, Source: null, Instrument: null, Q: null };
 
     private static bool ValidDate(string date) => DateOnly.TryParseExact(date, "yyyy-MM-dd",
         CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && d.Year is >= 1900 and <= 2200;

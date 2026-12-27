@@ -1,7 +1,7 @@
 using System.Text.Json;
 using CompreiNoTopo.Domain.Services;
 
-namespace CompreiNoTopo.Api.Extensions;
+namespace CompreiNoTopo.Api.Configuration;
 
 internal sealed record PortfolioReportOptions(bool RiskEnabled, bool FireEnabled, RiskInputs? Inputs)
 {

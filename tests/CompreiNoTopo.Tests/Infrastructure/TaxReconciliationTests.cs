@@ -119,15 +119,43 @@ public class TaxReconciliationTests
     public void SameIssuerCdbFullAndPartialRedemptionsRemainDocumentary()
     {
         const string product = "Renda Fixa";
-        var closed = A with { Product = product, Ticker = "CDB", Contract = "C1", ClosingBrl = 0,
-            OpeningUnits = null, ClosingUnits = null, IncomeBrl = 10, WithheldBrl = 2 };
-        var partial = closed with { Id = "B", PreviousDocument = "p2", Contract = "C2",
-            ClosingBrl = 60, IncomeBrl = 4, WithheldBrl = 0.8m };
-        var first = Tx("full", "Venda") with { AssetClass = product, Ticker = "CDB",
-            CustomProductId = "C1", TotalBrl = 110 };
+        var closed = A with
+        {
+            Product = product,
+            Ticker = "CDB",
+            Contract = "C1",
+            ClosingBrl = 0,
+            OpeningUnits = null,
+            ClosingUnits = null,
+            IncomeBrl = 10,
+            WithheldBrl = 2
+        };
+        var partial = closed with
+        {
+            Id = "B",
+            PreviousDocument = "p2",
+            Contract = "C2",
+            ClosingBrl = 60,
+            IncomeBrl = 4,
+            WithheldBrl = 0.8m
+        };
+        var first = Tx("full", "Venda") with
+        {
+            AssetClass = product,
+            Ticker = "CDB",
+            CustomProductId = "C1",
+            TotalBrl = 110
+        };
         var second = first with { Id = "part", CustomProductId = "C2", Quantity = 4, TotalBrl = 44 };
-        var redemption = Row("full", "Venda", 10, "investment") with { GrossBrl = 110,
-            IncomeBrl = 10, WithheldBrl = 2, Nature = "resgate", Payer = A.Issuer, Market = "banco" };
+        var redemption = Row("full", "Venda", 10, "investment") with
+        {
+            GrossBrl = 110,
+            IncomeBrl = 10,
+            WithheldBrl = 2,
+            Nature = "resgate",
+            Payer = A.Issuer,
+            Market = "banco"
+        };
         var file = FileA with
         {
             Statements = [closed, partial],

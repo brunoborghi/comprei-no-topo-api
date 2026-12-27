@@ -35,7 +35,45 @@ assert.equal(scan([['src/CompreiNoTopo.Domain/Rule.cs','using CompreiNoTopo.Infr
 assert.deepEqual(scan([['src/CompreiNoTopo.Api/Endpoints/A.cs',
   'using Alias = global::CompreiNoTopo.Infrastructure.Auth.OAuthPkceService;']]),
   ['endpoint | src/CompreiNoTopo.Api/Endpoints/A.cs | CompreiNoTopo.Infrastructure.Auth.OAuthPkceService']);
+assert.deepEqual(JSON.parse(fs.readFileSync(baseline,'utf8')),[],'A referência precisa permanecer vazia');
+function operatingRules(file,source){
+  if(file.startsWith('src/CompreiNoTopo.Api/') && file!=='src/CompreiNoTopo.Api/Extensions/ServiceCollectionExtensions.cs'){
+    assert.doesNotMatch(source,/\bGoogle\s*\.\s*Cloud\s*\.\s*Firestore\b/,file);
+    if(file.includes('/Extensions/'))assert.match(source,/\b(?:IServiceCollection|IEndpointRouteBuilder|WebApplication)\s+\w+/,file);
+  }
+  if(/\/(?:MarketProxyService|DadosDeMercadoService|PortfolioUseCases|.*UseCase|ConsolidationContextHelper)(?:\.\w+)?\.cs$/.test(file))
+    assert.doesNotMatch(source,/\b\w+\s*\.\s*Result\b/,file);
+  if(!file.endsWith('/Caching/BoundedCache.cs'))assert.doesNotMatch(source,/\b_?cache\s*\.\s*Set\s*\(/i,file);
+  for(const factory of source.matchAll(/\.GetOrCreate(?:Async)?\s*\([\s\S]*?=>\s*\{([^}]*)/g))
+    assert.match(factory[1],/\.SetSize\s*\(/,file);
+}
+for(const example of ['using Db=global::Google.Cloud.Firestore.FirestoreDb;', 'cache.Set(k,v);','cache.GetOrCreateAsync(k, e=>{return 0;});'])
+  assert.throws(()=>operatingRules('src/CompreiNoTopo.Api/Test.cs',example));
+assert.throws(()=>operatingRules('src/CompreiNoTopo.Infrastructure/Market/MarketProxyService.Catalog.cs','catalog.Result'));
+function hostRules(di,host){
+  assert.match(di,/AddMemoryCache\([^;]*\bSizeLimit\s*=\s*[1-9]/);
+  assert.match(di,/\.AddStandardResilienceHandler\s*\(/);
+  const registrations=di.split(/\.AddHttpClient(?:<[^>]+>)?\s*\(/).slice(1);
+  assert.ok(registrations.length>0);
+  for(const registration of registrations){
+    // A second registration may append the job lease handler to an existing client.
+    if(/^\s*name\)\.AddHttpMessageHandler<JobProviderHandler>\(\);/.test(registration))continue;
+    const chain=registration.split(/(?<=\);)\s*(?:\n\s*(?:services\.|return )|$)/)[0];
+    assert.match(chain,/\.AddUpstreamResilience\(\d+\)/,'HttpClient sem política de resiliência');
+  }
+  assert.match(di,/\.AddHealthChecks\(/);
+  assert.match(di,/\.AddProblemDetails\(/);
+  assert.match(di,/\.AddExceptionHandler<SafeExceptionHandler>/);
+  assert.match(host,/\.UseExceptionHandler\(/);
+  assert.match(host,/\.UseForwardedHeaders\(/);
+}
 const files = sources('src','.cs');
+const hostFiles=new Map(files);
+const diSource=hostFiles.get('src/CompreiNoTopo.Api/Extensions/ServiceCollectionExtensions.cs');
+const appSource=hostFiles.get('src/CompreiNoTopo.Api/Program.cs');
+hostRules(diSource,appSource);
+assert.throws(()=>hostRules(diSource+'\nservices.AddHttpClient("forgotten");',appSource));
+assert.throws(()=>hostRules(diSource.replace('SizeLimit','Other'),appSource));
 assert.ok(files.some(([p])=>p.includes('/CompreiNoTopo.Domain/')));
 
 function checkFinancialBoundary(file,source) {
@@ -50,6 +88,7 @@ assert.throws(()=>checkFinancialBoundary('src/CompreiNoTopo.Api/Endpoints/A.cs',
 assert.throws(()=>checkFinancialBoundary('src/CompreiNoTopo.Api/Extensions/Worker.cs','db.Collection("users")'));
 for(const [file,source] of files) checkFinancialBoundary(file,source);
 
+for(const [file,source] of files) operatingRules(file,source);
 const current = scan(files);
 assert.deepEqual(current.filter(x=>x.startsWith('endpoint | ')), [],
   'Endpoints devem consumir portas da aplicação, sem referência direta à infraestrutura');

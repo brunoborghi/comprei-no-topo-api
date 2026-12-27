@@ -50,23 +50,23 @@ internal sealed class TaxCalculation
         public bool Missing, Estimated;
     }
 
-    readonly Dictionary<(int Year,int Month,string Mode),Totals> sums = [];
-    readonly Dictionary<(int Year,int Month),HashSet<string>> alerts = [];
-    readonly Dictionary<(string Product,string Symbol),Position> positions = [];
+    readonly Dictionary<(int Year, int Month, string Mode), Totals> sums = [];
+    readonly Dictionary<(int Year, int Month), HashSet<string>> alerts = [];
+    readonly Dictionary<(string Product, string Symbol), Position> positions = [];
     readonly List<TaxChoice> choices = [];
-    readonly Dictionary<(string Product,string Symbol),decimal?> openingValues = [];
-    readonly HashSet<(string Product,string Symbol)> touched = [];
+    readonly Dictionary<(string Product, string Symbol), decimal?> openingValues = [];
+    readonly HashSet<(string Product, string Symbol)> touched = [];
     void CaptureOpening()
     {
         foreach (var (key, holding) in positions)
             openingValues[key] = holding.Unknown ? null : Round(holding.Basis);
     }
     TaxHolding[] Holdings() => positions.Where(kv => kv.Key.Product != "Direitos" &&
-            (touched.Contains(kv.Key) || kv.Value.Units != 0 || openingValues.GetValueOrDefault(kv.Key,0) != 0))
+            (touched.Contains(kv.Key) || kv.Value.Units != 0 || openingValues.GetValueOrDefault(kv.Key, 0) != 0))
         .OrderBy(kv => kv.Key.Symbol, StringComparer.Ordinal).Select(kv =>
         {
             var p = kv.Value;
-            return new TaxHolding(kv.Key.Product, kv.Key.Symbol, openingValues.GetValueOrDefault(kv.Key,0),
+            return new TaxHolding(kv.Key.Product, kv.Key.Symbol, openingValues.GetValueOrDefault(kv.Key, 0),
                 p.Unknown ? null : Round(p.Basis), p.Unknown ? null : p.Units,
                 p.Unknown || p.Units == 0 ? null : decimal.Round(p.Basis / p.Units, 6));
         }).ToArray();
@@ -75,7 +75,7 @@ internal sealed class TaxCalculation
     readonly TaxInputs inputs;
     readonly int year;
     readonly HashSet<string> converted = [];
-    readonly Dictionary<string,string> notes = [];
+    readonly Dictionary<string, string> notes = [];
     public readonly List<TaxLine> Events = [];
     public readonly List<TaxLine> Results = [];
     public bool IsTransfer(PortfolioTransaction t) => converted.Contains(t.Id) || t.Group == "Conversão";
@@ -108,7 +108,7 @@ internal sealed class TaxCalculation
     }
     void Warn(DateOnly d, string message)
     {
-        var key = (d.Year,d.Month);
+        var key = (d.Year, d.Month);
         if (!alerts.TryGetValue(key, out var warnings)) alerts[key] = warnings = [];
         warnings.Add(message);
     }
@@ -127,7 +127,7 @@ internal sealed class TaxCalculation
         this.year = year;
         this.inputs = inputs;
         edits = inputs.Executions.ToDictionary(e => e.Transaction);
-        var eligibility = new DateOnly(2026,3,10);
+        var eligibility = new DateOnly(2026, 3, 10);
         var checkRights = cut > eligibility && year == 2026 && !history.Any(x => TaxInputs.Symbol(x.Tx.Ticker) == "VAMO1");
         var market = history.Where(o => TaxInputs.Market(o.Tx.AssetClass) || o.Tx.AssetClass == "Direitos")
             .Where(o => o.Tx.Type is not ("Dividendo" or "JCP" or "Rendimento")).OrderBy(o => o.Day);
@@ -144,7 +144,7 @@ internal sealed class TaxCalculation
             if (day.Year == year)
             {
                 if (!captured) { CaptureOpening(); captured = true; }
-                foreach (var tx in trades) touched.Add((tx.AssetClass,TaxInputs.Symbol(tx.Ticker)));
+                foreach (var tx in trades) touched.Add((tx.AssetClass, TaxInputs.Symbol(tx.Ticker)));
             }
             foreach (var (action, exit, entry) in TaxConversion.Match(trades))
             {
@@ -198,14 +198,15 @@ internal sealed class TaxCalculation
     void CheckVamos()
     {
         // Notice of 2026-03-10, section on preferential rights. No sale inferred.
-        if (positions.GetValueOrDefault(("Ações BR","VAMO3")) is not { Unknown:false, Units: > 0 } p) return;
+        if (positions.GetValueOrDefault(("Ações BR", "VAMO3")) is not { Unknown: false, Units: > 0 } p) return;
         var amount = decimal.Floor(p.Units * 0.1461976396m);
         if (amount is <= 0 or > 100000000) return;
         suggestedRights = (int)amount;
         var text = $"A posição de {p.Units} ações em 10/03 indica {amount} direitos VAMO1. Confira o crédito e as vendas na nota.";
-        Warn(new(2026,3,11), text);
-        Events.Add(new("VAMO1 · direito a conferir","incomplete",text,text){
-            Origin = new("Direitos","VAMO1",Month:3,Kind:"Subscrição"),
+        Warn(new(2026, 3, 11), text);
+        Events.Add(new("VAMO1 · direito a conferir", "incomplete", text, text)
+        {
+            Origin = new("Direitos", "VAMO1", Month: 3, Kind: "Subscrição"),
             DocumentUrl = "https://investidor10.com.br/acoes/link_comunicado/vamo3/33555/#page=11"
         });
     }
@@ -286,7 +287,7 @@ internal sealed class TaxCalculation
                     if (t.AssetClass is "ETFs" or "Direitos")
                     {
                         bucket.Missing = true;
-                        Bucket(day,Mode(t)).Missing = true;
+                        Bucket(day, Mode(t)).Missing = true;
                         Warn(day, $"{t.Ticker} · modalidade intradiária especial. Confira a nota.");
                     }
                     if (buy) { buys -= dt; bucket.Cost += part + cost; }
@@ -318,7 +319,7 @@ internal sealed class TaxCalculation
                 }
                 total.Cost += basis.Value;
                 var code = TaxInputs.Symbol(t.Ticker);
-                if (t.AssetClass == "Ações BR" && code.EndsWith("11",StringComparison.Ordinal))
+                if (t.AssetClass == "Ações BR" && code.EndsWith("11", StringComparison.Ordinal))
                     Warn(day, $"{code} · unit considerada em operações comuns, fora da faixa de isenção de ações. Confira no ReVar.");
                 if (t.AssetClass == "Ações BR" && code.Length == 5 && code[^1] is '3' or '4' or '5' or '6' or '7' or '8')
                 {
@@ -357,9 +358,9 @@ internal sealed class TaxCalculation
                 if (result.HasValue && prior.HasValue)
                 {
                     var net = result.Value - exempt;
-                    used = Math.Min(Math.Max(net,0), prior.Value);
-                    basis = Math.Max(net,0) - used.Value;
-                    remain = prior.Value - used + Math.Max(0,-net);
+                    used = Math.Min(Math.Max(net, 0), prior.Value);
+                    basis = Math.Max(net, 0) - used.Value;
+                    remain = prior.Value - used + Math.Max(0, -net);
                     estimate = TaxRules.Tax(basis.Value, mode);
                 }
                 losses[mode] = remain;
@@ -372,19 +373,21 @@ internal sealed class TaxCalculation
                 var detail = $"Vendas {Cash(b.Sales)} · custo vendido {Cash(b.Cost)} · despesas de venda {Cash(b.Fees)} · resultado {Cash(b.Result)} · ganho isento {Cash(b.Exempt)} · perda anterior {Cash(b.Prior)} · usada {Cash(b.Used)} · restante {Cash(b.Remaining)} · base {Cash(b.Base)} · IR estimado antes de créditos {Cash(b.Estimate)}.";
                 if (b.AssumedOpening) detail += " Abertura não informada. Projeção a partir de zero.";
                 if (b.EstimatedFees) detail += " Inclui despesas estimadas.";
-                Results.Add(new(title, "incomplete", detail, title + " — " + detail) {
-                    Origin = new(Name(mode), null, Month: d.Month, Mode: mode) });
+                Results.Add(new(title, "incomplete", detail, title + " — " + detail)
+                {
+                    Origin = new(Name(mode), null, Month: d.Month, Mode: mode)
+                });
             }
             var receipt = inputs.Receipts.FirstOrDefault(r => r.Year == d.Year && r.Month == d.Month);
-            var settlement = collections.Apply(d, [..balances], receipt);
+            var settlement = collections.Apply(d, [.. balances], receipt);
             if (d.Year == year)
             {
                 if (settlement.Withheld == null) Warn(d, "Confira o IRRF de cada modalidade nas notas do mês. Informe zero se não houve retenção.");
                 if (settlement.Outstanding < 0) Warn(d, "O principal informado supera o cálculo. Confira o comprovante.");
-                periods.Add(new(d.Month, [..balances], alerts.TryGetValue((year,d.Month),out var issues) ? [..issues] : [])
-                    { Settlement = settlement });
+                periods.Add(new(d.Month, [.. balances], alerts.TryGetValue((year, d.Month), out var issues) ? [.. issues] : [])
+                { Settlement = settlement });
             }
         }
-        return new([..periods], [..choices.OrderByDescending(c => c.SameDay).ThenByDescending(c => c.Label)], inputs, suggestedRights, Holdings());
+        return new([.. periods], [.. choices.OrderByDescending(c => c.SameDay).ThenByDescending(c => c.Label)], inputs, suggestedRights, Holdings());
     }
 }

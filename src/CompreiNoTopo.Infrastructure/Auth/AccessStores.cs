@@ -83,7 +83,8 @@ public sealed class FirestoreAccessStore(FirestoreDbFactory factory, TimeProvide
     public async Task SaveAsync(string code, PendingAuthCode entry, CancellationToken ct) =>
         await Reference("oauthCodes", code).CreateAsync(new
         {
-            payload = JsonSerializer.Serialize(entry), expiresAt = entry.ExpiresAt.UtcDateTime
+            payload = JsonSerializer.Serialize(entry),
+            expiresAt = entry.ExpiresAt.UtcDateTime
         }, ct);
 
     public Task<PendingAuthCode?> ConsumeAsync(string code, CancellationToken ct)

@@ -15,7 +15,7 @@ public sealed record WithdrawalEvidence(string Account, string Contract, string 
         foreach (var row in rows)
         {
             if (row.Account != account || row.Contract != contract || row.Lot != lot ||
-                new[] {account, contract, lot, row.Movement, row.Document}.Any(string.IsNullOrWhiteSpace) ||
+                new[] { account, contract, lot, row.Movement, row.Document }.Any(string.IsNullOrWhiteSpace) ||
                 !ids.Add(row.Movement) || row.Date == default || row.Date < day) return "review_identity";
             if (row.OpeningPrincipal != previous || row.RedeemedPrincipal is null or <= 0 ||
                 row.ClosingPrincipal is null or < 0 || previous - row.RedeemedPrincipal != row.ClosingPrincipal)

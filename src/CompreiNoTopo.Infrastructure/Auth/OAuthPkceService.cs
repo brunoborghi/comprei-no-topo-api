@@ -161,7 +161,7 @@ public sealed class OAuthPkceService : IInvestorSignIn
     public async Task<(bool Success, string? AccessToken, string? Scope, string? Error)> ExchangeCodeAsync(
         ICodeStore store, string code, string clientId, string redirectUri, string codeVerifier, CancellationToken ct)
     {
-        if (!Enabled || !ValidChallenge(code) || !IsAllowedClient(clientId) || !IsAllowedRedirectUri(redirectUri,clientId) ||
+        if (!Enabled || !ValidChallenge(code) || !IsAllowedClient(clientId) || !IsAllowedRedirectUri(redirectUri, clientId) ||
             await store.ConsumeAsync(code, ct) is not { } entry)
         {
             return (false, null, null, "invalid_grant: código inválido ou expirado.");

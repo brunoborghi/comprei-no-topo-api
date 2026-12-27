@@ -33,25 +33,25 @@ public sealed record ReturnReport(string Version, string Revision, string Throug
     {
         get
         {
-            if (DailyTwr is {} daily)
+            if (DailyTwr is { } daily)
             {
-                if (daily.Months.LastOrDefault() is not {} m || m.Month != Through[..7]) return null;
-                return new(daily.Method,daily.Scope,"dailyTwr",m.Month,m.ReturnPct,m.LinkedPct,m.Quality,
-                    m.Provisional,"modified_dietz_monthly",m.DietzPct,m.DietzLinkedPct);
+                if (daily.Months.LastOrDefault() is not { } m || m.Month != Through[..7]) return null;
+                return new(daily.Method, daily.Scope, "dailyTwr", m.Month, m.ReturnPct, m.LinkedPct, m.Quality,
+                    m.Provisional, "modified_dietz_monthly", m.DietzPct, m.DietzLinkedPct);
             }
-            if (ManagementScope?.Months.LastOrDefault() is not {} old || old.Month != Through[..7]) return null;
-            return new(Method,ManagementScope.Scope,"managementScope",old.Month,old.ReturnPct,old.LinkedPct,
-                old.Quality,old.Provisional,null,null,null);
+            if (ManagementScope?.Months.LastOrDefault() is not { } old || old.Month != Through[..7]) return null;
+            return new(Method, ManagementScope.Scope, "managementScope", old.Month, old.ReturnPct, old.LinkedPct,
+                old.Quality, old.Provisional, null, null, null);
         }
     }
-    public string Quality => Portfolio.Points.LastOrDefault() is {} p && p.Input.Month == Through[..7]
+    public string Quality => Portfolio.Points.LastOrDefault() is { } p && p.Input.Month == Through[..7]
         ? p.LinkedQuality : "unavailable";
 }
 
 public static class ObservedReturns
 {
     // Management reporting only. Missing data on a business day is not a holiday.
-    public static (DateOnly Day, decimal Rate)? PtaxSale(DateOnly trade, IReadOnlyDictionary<DateOnly,double>? rates)
+    public static (DateOnly Day, decimal Rate)? PtaxSale(DateOnly trade, IReadOnlyDictionary<DateOnly, double>? rates)
     {
         if (rates == null) return null;
         var day = trade;
@@ -61,7 +61,7 @@ public static class ObservedReturns
             day = day.AddDays(-1);
         }
         return rates.TryGetValue(day, out var rate) && double.IsFinite(rate) && rate > 0 && rate < 1000000
-            ? (day,(decimal)rate) : null;
+            ? (day, (decimal)rate) : null;
     }
     // Reuse only the identical prefix. Any change invalidates all dependent points.
     public static ReturnSeries Link(string scope, string key, List<ReturnInput> input, ReturnSeries? previous = null)
@@ -207,10 +207,10 @@ public static class ObservedReturns
             var eventsKnown = !listed || cls == "Cripto" || context is { IncomeUnavailable: false } &&
                 context.CorporateDividendsByTicker?.ContainsKey(key) == true;
             var unresolved = income.IncomeBook?.Rights.Any(r => r.Ticker == key && r.Status is "review" or "missing_payment" or "missing_fx") == true;
-            var rightsByMonth=income.IncomeBook?.Rights.Where(r=>r.Ticker==key && r.PaymentDate is {Length:>=7}).ToLookup(r=>r.PaymentDate![..7]);
+            var rightsByMonth = income.IncomeBook?.Rights.Where(r => r.Ticker == key && r.PaymentDate is { Length: >= 7 }).ToLookup(r => r.PaymentDate![..7]);
             var fxBasis = false;
-            var estimatedIncome = income.IncomeBook?.Rights.Where(r=>r.Ticker==key && r.EstimatedTax && r.Status=="paid")
-                .Select(r=>r.PaymentDate?[..7]).ToHashSet();
+            var estimatedIncome = income.IncomeBook?.Rights.Where(r => r.Ticker == key && r.EstimatedTax && r.Status == "paid")
+                .Select(r => r.PaymentDate?[..7]).ToHashSet();
             for (; month <= end; month = month.AddMonths(1))
             {
                 var ym = month.ToString("yyyy-MM", CultureInfo.InvariantCulture);
@@ -230,12 +230,12 @@ public static class ObservedReturns
                     {
                         decimal? amount = Math.Abs((decimal)t.TotalBrl);
                         var native = qty * (decimal)(t.UnitPrice ?? 0);
-                        if (usd && t.Group != "Conversão" && t.ExternalId?.StartsWith("inv10:",StringComparison.Ordinal)==true)
+                        if (usd && t.Group != "Conversão" && t.ExternalId?.StartsWith("inv10:", StringComparison.Ordinal) == true)
                         {
-                            var trade = DateOnly.ParseExact(t.Date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
-                            if (amount > 0 && PtaxSale(trade, context?.DailyPtaxSales) is {} quote)
+                            var trade = DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                            if (amount > 0 && PtaxSale(trade, context?.DailyPtaxSales) is { } quote)
                             {
-                                amount = decimal.Round(amount.Value * quote.Rate,2,MidpointRounding.AwayFromZero);
+                                amount = decimal.Round(amount.Value * quote.Rate, 2, MidpointRounding.AwayFromZero);
                                 fxBasis = true;
                                 fxRows.Add(FormattableString.Invariant($"{t.Date}|{quote.Day:yyyy-MM-dd}|{quote.Rate}"));
                             }
@@ -299,8 +299,8 @@ public static class ObservedReturns
                     {
                         var accrued = FixedIncomeYieldEngine.ComputeDetailedAccrual(prefix, terms, last,
                             historicalDailyCdiPct: terms.CurveType == "prefixado" ? null : context?.HistoricalDailyCdiPct,
-                            bankMarks:context?.BankMarks);
-                        if (FixedIncomeYieldEngine.BlocksValuation(accrued.UnmatchedWithdrawalBrl,prefix))
+                            bankMarks: context?.BankMarks);
+                        if (FixedIncomeYieldEngine.BlocksValuation(accrued.UnmatchedWithdrawalBrl, prefix))
                         { invalid = true; unmatchedWithdrawal = true; }
                         balance = (decimal)accrued.GrossBalanceBrl;
                         capital = (decimal)accrued.RemainingPrincipalBrl;
@@ -317,18 +317,18 @@ public static class ObservedReturns
                         source = usd ? "close_fx" : "close";
                     }
                 }
-                if (listed && usd && quantity>0 && source=="missing" &&
-                    context?.SupplementalUsdCloses?.TryGetValue((key,ym),out var rawPrice)==true &&
-                    context.MonthlyUsdBrl?.TryGetValue(ym,out var rateUsd)==true && rateUsd>0 && double.IsFinite(rateUsd))
+                if (listed && usd && quantity > 0 && source == "missing" &&
+                    context?.SupplementalUsdCloses?.TryGetValue((key, ym), out var rawPrice) == true &&
+                    context.MonthlyUsdBrl?.TryGetValue(ym, out var rateUsd) == true && rateUsd > 0 && double.IsFinite(rateUsd))
                 {
-                    balance=quantity*(decimal)rawPrice*(decimal)rateUsd;
-                    source="supplemental_close_fx";
+                    balance = quantity * (decimal)rawPrice * (decimal)rateUsd;
+                    source = "supplemental_close_fx";
                 }
-                if ((cls is "FIIs" or "Ações BR") && !usd && quantity>0 && source=="missing" &&
-                    context?.EstimatedMonths?.GetValueOrDefault((key,ym)) is {} spot)
+                if ((cls is "FIIs" or "Ações BR") && !usd && quantity > 0 && source == "missing" &&
+                    context?.EstimatedMonths?.GetValueOrDefault((key, ym)) is { } spot)
                 {
-                    balance=quantity*spot.Close;
-                    source="b3_documented";
+                    balance = quantity * spot.Close;
+                    source = "b3_documented";
                 }
                 if (invalid) balance = null;
                 if (money && position?.Pricing?.Reason == "contract_conflict") { invalid = true; balance = null; }
@@ -336,13 +336,13 @@ public static class ObservedReturns
                 if (money && source == "manual" && position != null) capital = (decimal)position.InvestedBrl;
                 var covered = !listed || cls == "Cripto" || (context?.IncomeMonths == null ? eventsKnown :
                     context.IncomeMonths.TryGetValue(key, out var months) && months.Contains(ym) && !context.IncomeUnavailable);
-                var proof=context?.EstimatedMonths?.GetValueOrDefault((key,ym));
-                var verifiedClose = proof!=null && (source is "close" or "b3_documented" or "closed") && balance==quantity*proof.Close;
-                var priorProof=context?.EstimatedMonths?.GetValueOrDefault((key,month.AddMonths(-1).ToString("yyyy-MM",CultureInfo.InvariantCulture)));
-                var verifiedOpening=rawBasis || opening==0 || priorProof!=null && inputs.LastOrDefault()?.Balance==opening*priorProof.Close;
+                var proof = context?.EstimatedMonths?.GetValueOrDefault((key, ym));
+                var verifiedClose = proof != null && (source is "close" or "b3_documented" or "closed") && balance == quantity * proof.Close;
+                var priorProof = context?.EstimatedMonths?.GetValueOrDefault((key, month.AddMonths(-1).ToString("yyyy-MM", CultureInfo.InvariantCulture)));
+                var verifiedOpening = rawBasis || opening == 0 || priorProof != null && inputs.LastOrDefault()?.Balance == opening * priorProof.Close;
                 var corroborated = !covered && (cls is "FIIs" or "Ações BR") && verifiedClose && verifiedOpening && !unresolved && !unverifiedEvent &&
-                    last.Day==DateTime.DaysInMonth(last.Year,last.Month) &&
-                    rightsByMonth!=null && proof!.Matches(rightsByMonth[ym],paid);
+                    last.Day == DateTime.DaysInMonth(last.Year, last.Month) &&
+                    rightsByMonth != null && proof!.Matches(rightsByMonth[ym], paid);
                 var unknownIncome = (!covered && !corroborated) || unresolved || unverifiedEvent;
                 var ambiguousSplit = (firstSplit <= last || split) && !rawBasis && !verifiedClose;
                 if (ambiguousSplit && source is "close" or "close_fx") balance = null;
@@ -350,10 +350,10 @@ public static class ObservedReturns
                 var gap = unmatchedWithdrawal || money && last == end && position?.Pricing?.Reason == "unmatched_withdrawal" ? "unmatched_withdrawal" : invalid ? "unsupported_book" : rows.Any(t => t.Group == "Conversão") ? "conversion_basis" : ambiguousSplit ? "split_basis" : balance == null ? "missing_close" : capital == null ? "missing_cost" :
                     unknownIncome ? "income_coverage" : paid != 0 && listed && !rawBasis && !corroborated ? "unknown_basis" : null;
                 if (opening == 0 && quantity == 0 && !rows.Any() && paid == 0 && !money) continue;
-                var estimate = corroborated ? (cls=="FIIs" ? "distribution" : "equity_income") : fxBasis ? "ptax" : source=="supplemental_close_fx" ? "market" : estimatedIncome?.Contains(ym)==true ? "tax" :
+                var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxBasis ? "ptax" : source == "supplemental_close_fx" ? "market" : estimatedIncome?.Contains(ym) == true ? "tax" :
                     source is "contract_curve" or "curve" ? "curve" : null;
                 inputs.Add(new(ym, balance, capital, flow, weighted, unknownIncome ? null : paid, partialOpening ? null : benchmarks[ym], gap, source,
-                    estimate, fxRows.Count==0 ? null : string.Join(";",fxRows)));
+                    estimate, fxRows.Count == 0 ? null : string.Join(";", fxRows)));
                 if (quantity == 0) fxBasis = false;
             }
             series.Add(Link("instrument", key, inputs, previous?.Instruments.Find(s => s.Key == key)));
@@ -367,7 +367,7 @@ public static class ObservedReturns
                 decimal? Sum(Func<ReturnInput, decimal?> get) => g.Any(i => get(i) == null) ? null : g.Sum(i => get(i));
                 inputs.Add(new(g.Key, Sum(i => i.Balance), Sum(i => i.Capital), Sum(i => i.Flow), Sum(i => i.WeightedFlow),
                     Sum(i => i.Income), inputs.Count == 0 && g.All(i => i.CdiPct == null) ? null : benchmarks[g.Key], g.Select(i => i.Gap).FirstOrDefault(r => r != null), "aggregate",
-                    g.Any(i=>i.Estimate=="ptax") ? "ptax" : g.Select(i=>i.Estimate).FirstOrDefault(x=>x!=null)));
+                    g.Any(i => i.Estimate == "ptax") ? "ptax" : g.Select(i => i.Estimate).FirstOrDefault(x => x != null)));
             }
             return Link(scope, name, inputs, old);
         }
@@ -382,11 +382,11 @@ public static class ObservedReturns
             portfolio = Link("portfolio", "BRL", missing);
         }
         var management = ManagementScope.Build(series, portfolio, active, positions, context, income, end);
-        var daily = orphan ? null : DailyTwr.Build(active, end, context, income, closingPositions:positions);
+        var daily = orphan ? null : DailyTwr.Build(active, end, context, income, closingPositions: positions);
         var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             daily == null ? JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management })
                 : JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management, daily })));
         return new("returns.v1", revision, through, "modified_dietz_monthly", portfolio, byClass, series, QualityVersion: 1)
-            { ManagementScope = management, DailyTwr = daily };
+        { ManagementScope = management, DailyTwr = daily };
     }
 }

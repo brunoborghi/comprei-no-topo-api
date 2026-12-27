@@ -165,7 +165,7 @@ public sealed class AdminDividendReconciliationTests
         var late = new TaskCompletionSource<DividendSourceProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var probes = new FakeDividendMarketProbe { Slow = _ => late.Task, Brapi = FakeDividendMarketProbe.Ok("brapi", [Cash(1)]) };
         var service = new DividendSourceReconciliationService(repo, probes)
-            { ProbeBudget = TimeSpan.FromMilliseconds(120), TotalBudget = TimeSpan.FromMilliseconds(300) };
+        { ProbeBudget = TimeSpan.FromMilliseconds(120), TotalBudget = TimeSpan.FromMilliseconds(300) };
         var result = await service.DiagnoseAsync("PETR4", default).WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal("empty", result.CacheStatus);
         Assert.Equal("timeout", result.Sources[0].Status);
@@ -204,9 +204,11 @@ public sealed class AdminDividendReconciliationTests
     public async Task HistoricalChoiceAndRestorationRemainReadableAfterRetirement()
     {
         Assert.Equal("127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
-        var db = new Google.Cloud.Firestore.FirestoreDbBuilder {
+        var db = new Google.Cloud.Firestore.FirestoreDbBuilder
+        {
             ProjectId = "demo-div-" + Guid.NewGuid().ToString("N")[..10],
-            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
         var repo = new FirestoreSharedMarketRepository(new FirestoreDbFactory(db));
         var published = new[] { Cash(2, "2099-01-01"), Cash(4), Cash(0, "2019-01-01") };
         var before = new CorporateEventsCacheDocument("PETR4", [Cash(1)], "old", "yahoo", null, "old");
@@ -214,7 +216,10 @@ public sealed class AdminDividendReconciliationTests
         var legacy = new
         {
             Preview = new { WindowStart = "2025-01-01", WindowEnd = "2025-12-31", ProposedEvents = published },
-            Author = "author", Before = before, Key = "old-key", AppliedAt = "applied"
+            Author = "author",
+            Before = before,
+            Key = "old-key",
+            AppliedAt = "applied"
         };
         await repo.PublishOfficialEventsAsync("PETR4", published, null, new("b3", "author", "applied"), default);
         var ticker = db.Collection("market").Document("shared").Collection("corporateEvents").Document("PETR4");

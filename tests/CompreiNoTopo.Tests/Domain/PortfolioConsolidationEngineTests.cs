@@ -150,7 +150,7 @@ public sealed class PortfolioConsolidationEngineTests
         var prev = Assert.Single(withoutManual);
         Assert.Equal(3136.62, prev.InvestedBrl, precision: 2);
         Assert.Null(prev.Pricing!.ValueBrl);
-        Assert.Equal("missing_curve",prev.Pricing.Reason);
+        Assert.Equal("missing_curve", prev.Pricing.Reason);
 
         var existingWithManual = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
         {
@@ -202,7 +202,7 @@ public sealed class PortfolioConsolidationEngineTests
 
         Assert.Equal("2020-04-01", summary.FirstTransactionDate);
         Assert.Empty(summary.MonthlyHistory);
-        Assert.Equal(81,summary.Returns!.Portfolio.Points.Count);
-        Assert.All(summary.Returns.Portfolio.Points,p=>Assert.Null(p.Input.Balance));
+        Assert.Equal(81, summary.Returns!.Portfolio.Points.Count);
+        Assert.All(summary.Returns.Portfolio.Points, p => Assert.Null(p.Input.Balance));
     }
 }

@@ -6,22 +6,22 @@ using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Domain.Services;
 
-public sealed record MonthlyDistribution(string Record,string Pay,decimal Rate,string Id,string Kind="Rendimento");
-public sealed record CorroboratedMonth(string Symbol,string Isin,string Month,MonthlyDistribution[] Events,decimal Close,string CloseDay)
+public sealed record MonthlyDistribution(string Record, string Pay, decimal Rate, string Id, string Kind = "Rendimento");
+public sealed record CorroboratedMonth(string Symbol, string Isin, string Month, MonthlyDistribution[] Events, decimal Close, string CloseDay)
 {
-    public bool Matches(IEnumerable<IncomeRight> rights,decimal paid)
+    public bool Matches(IEnumerable<IncomeRight> rights, decimal paid)
     {
-        var actual=rights.ToArray();
-        if (Events.Length==0 || actual.Length!=Events.Length || paid<=0 ||
-            actual.Any(r=>r.Ticker!=Symbol || r.Currency!="BRL" ||
-                r.Status is not ("paid" or "linked") || r.NetBrl is not >0 || r.Quantity<=0)) return false;
-        if (actual.Sum(r=>(decimal)r.NetBrl!.Value)!=paid) return false;
-        return Events.Select(e=>(e.Record,e.Pay,e.Rate,e.Kind)).Order()
-            .SequenceEqual(actual.Select(r=>(r.RecordDate,r.PaymentDate!, (decimal)r.UnitNative,r.Type)).Order());
+        var actual = rights.ToArray();
+        if (Events.Length == 0 || actual.Length != Events.Length || paid <= 0 ||
+            actual.Any(r => r.Ticker != Symbol || r.Currency != "BRL" ||
+                r.Status is not ("paid" or "linked") || r.NetBrl is not > 0 || r.Quantity <= 0)) return false;
+        if (actual.Sum(r => (decimal)r.NetBrl!.Value) != paid) return false;
+        return Events.Select(e => (e.Record, e.Pay, e.Rate, e.Kind)).Order()
+            .SequenceEqual(actual.Select(r => (r.RecordDate, r.PaymentDate!, (decimal)r.UnitNative, r.Type)).Order());
     }
 }
 
-public sealed record BankMark(string Owner,string Symbol,DateOnly Day,double Gross,double Net,string Digest,
+public sealed record BankMark(string Owner, string Symbol, DateOnly Day, double Gross, double Net, string Digest,
     FixedIncomeStatement? Statement = null);
 
 /// One instant for a whole operation. Explicit market cutoffs take precedence.
@@ -48,11 +48,11 @@ public sealed record ConsolidationMarketContext(
     bool IncomeUnavailable = false, bool RawCloseBasis = false,
     IReadOnlySet<string>? RawCloseTickers = null,
     IReadOnlyDictionary<string, IReadOnlySet<string>>? IncomeMonths = null,
-    IReadOnlyDictionary<DateOnly,double>? DailyPtaxSales = null,
-    IReadOnlyDictionary<(string Symbol,string Month),double>? SupplementalUsdCloses = null,
-    IReadOnlyDictionary<(string Symbol,string Month),CorroboratedMonth>? EstimatedMonths = null,
-    IReadOnlyDictionary<(string Symbol,DateOnly Day),decimal>? DailyBrlPrices = null,
-    IReadOnlyDictionary<(string Owner,string Symbol,DateOnly Day),decimal>? InvestorRdbBalances = null,
+    IReadOnlyDictionary<DateOnly, double>? DailyPtaxSales = null,
+    IReadOnlyDictionary<(string Symbol, string Month), double>? SupplementalUsdCloses = null,
+    IReadOnlyDictionary<(string Symbol, string Month), CorroboratedMonth>? EstimatedMonths = null,
+    IReadOnlyDictionary<(string Symbol, DateOnly Day), decimal>? DailyBrlPrices = null,
+    IReadOnlyDictionary<(string Owner, string Symbol, DateOnly Day), decimal>? InvestorRdbBalances = null,
     TwrPayments? InvestorPayments = null,
     TwrConversionProjection? InvestorConversions = null,
     IReadOnlyList<BankMark>? BankMarks = null);
@@ -236,11 +236,11 @@ public static partial class PortfolioConsolidationEngine
                     {
                         var nativeCost = qty * (tx.UnitPrice ?? 0);
                         var raw = Math.Abs(tx.TotalBrl);
-                        var ambiguous = nativeCost <= 0 || raw <= 0 || Math.Abs(raw-nativeCost)<0.05* nativeCost;
+                        var ambiguous = nativeCost <= 0 || raw <= 0 || Math.Abs(raw - nativeCost) < 0.05 * nativeCost;
                         var fx = ambiguous ? 0 : raw / nativeCost;
-                        if (fx<=0 || nativeCost<=0) unknownCost.Add(ticker);
-                        acc.InvestedNative += nativeCost + (fx>0 ? Math.Abs(tx.FeesBrl)/fx:0);
-                        acc.InvestedBrl += ambiguous ? nativeCost*fx+Math.Abs(tx.FeesBrl):totalWithFees;
+                        if (fx <= 0 || nativeCost <= 0) unknownCost.Add(ticker);
+                        acc.InvestedNative += nativeCost + (fx > 0 ? Math.Abs(tx.FeesBrl) / fx : 0);
+                        acc.InvestedBrl += ambiguous ? nativeCost * fx + Math.Abs(tx.FeesBrl) : totalWithFees;
                         acc.AvgPrice = acc.Quantity > 0 ? acc.InvestedNative / acc.Quantity : 0;
                     }
                     else
@@ -412,10 +412,10 @@ public static partial class PortfolioConsolidationEngine
                     effectivePrice = balanceBrl / acc.Quantity;
                 }
                 else if (TryResolveTreasuryPu(treasuryPrices, acc.Ticker, out var pu) &&
-                    (marketContext?.HistoricalMonthlyTreasuryPu is not {Count: >0} history ||
-                     history.TryGetValue(acc.Ticker,out var months) &&
-                     months.TryGetValue(asOfDate.ToString("yyyy-MM",CultureInfo.InvariantCulture),out var observed) &&
-                     Math.Abs(observed-pu)<0.000001))
+                    (marketContext?.HistoricalMonthlyTreasuryPu is not { Count: > 0 } history ||
+                     history.TryGetValue(acc.Ticker, out var months) &&
+                     months.TryGetValue(asOfDate.ToString("yyyy-MM", CultureInfo.InvariantCulture), out var observed) &&
+                     Math.Abs(observed - pu) < 0.000001))
                 {
                     effectivePrice = pu;
                     balanceBrl = Math.Round(acc.Quantity * pu, 2);
@@ -456,10 +456,10 @@ public static partial class PortfolioConsolidationEngine
             else
             {
                 if (acc.Quantity <= 1e-8) continue;
-                effectivePrice = Math.Max(0,acc.CurrentPrice);
-                if (effectivePrice<=0 && marketContext?.MonthlyClosesByTicker?.TryGetValue(acc.Ticker,out var closes)==true &&
-                    closes.TryGetValue(asOfDate.ToString("yyyy-MM", CultureInfo.InvariantCulture),out var close) && close>0)
-                    effectivePrice=close;
+                effectivePrice = Math.Max(0, acc.CurrentPrice);
+                if (effectivePrice <= 0 && marketContext?.MonthlyClosesByTicker?.TryGetValue(acc.Ticker, out var closes) == true &&
+                    closes.TryGetValue(asOfDate.ToString("yyyy-MM", CultureInfo.InvariantCulture), out var close) && close > 0)
+                    effectivePrice = close;
                 balanceNative = Math.Round(acc.Quantity * effectivePrice, 2);
                 balanceBrl = Math.Round(balanceNative.Value * acc.FxRate, 2);
                 investedNative = isUsd ? Math.Round(acc.InvestedNative, 2) : Math.Round(effectiveInvested, 2);
@@ -558,9 +558,9 @@ public static partial class PortfolioConsolidationEngine
                 TotalDividendsBrl: profMetrics.TotalDividendsBrl,
                 ProfitabilityMethod: profMetrics.ProfitabilityMethod,
                 FixedIncome: yieldMetrics?.Ledger);
-            result.Add(AssetPricing.Evaluate(position,existingAssets?.GetValueOrDefault(acc.Ticker),assetTxs,
-                marketContext,asOfDate,unknownCost.Contains(acc.Ticker),
-                FixedIncomeYieldEngine.BlocksValuation(yieldMetrics?.UnmatchedWithdrawalBrl ?? 0,assetTxs)));
+            result.Add(AssetPricing.Evaluate(position, existingAssets?.GetValueOrDefault(acc.Ticker), assetTxs,
+                marketContext, asOfDate, unknownCost.Contains(acc.Ticker),
+                FixedIncomeYieldEngine.BlocksValuation(yieldMetrics?.UnmatchedWithdrawalBrl ?? 0, assetTxs)));
         }
 
         return result.OrderByDescending(a => a.BalanceBrl).ToList();
@@ -576,10 +576,10 @@ public static partial class PortfolioConsolidationEngine
         var now = time.Timestamp;
         var totalBalance = Math.Round(consolidatedAssets.Sum(a => a.BalanceBrl), 2);
         var totalInvested = Math.Round(consolidatedAssets.Sum(a => a.InvestedBrl), 2);
-        var comparable=consolidatedAssets.Where(a=>a.Pricing is not {Reason:not null}).ToList();
-        var partial=comparable.Count!=consolidatedAssets.Count;
-        var comparableCost=comparable.Sum(a=>a.InvestedBrl);
-        var totalProfit = Math.Round(comparable.Sum(a=>a.BalanceBrl-a.InvestedBrl), 2);
+        var comparable = consolidatedAssets.Where(a => a.Pricing is not { Reason: not null }).ToList();
+        var partial = comparable.Count != consolidatedAssets.Count;
+        var comparableCost = comparable.Sum(a => a.InvestedBrl);
+        var totalProfit = Math.Round(comparable.Sum(a => a.BalanceBrl - a.InvestedBrl), 2);
         var totalProfitPct = comparableCost > 0 ? Math.Round((totalProfit / comparableCost) * 100.0, 2) : 0.0;
         var effectiveAsOf = asOfDate ?? marketContext?.AsOfDate ?? time.BusinessDate;
         var txList = ConversionLedger.Resolve(transactions);
@@ -619,24 +619,27 @@ public static partial class PortfolioConsolidationEngine
         }
 
         var classSummaries = PortfolioProfitabilityEngine.BuildClassSummaries(consolidatedAssets, classTwrOverrides);
-        var full = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(txList,consolidatedAssets,
-            effectiveAsOf,marketContext,int.MaxValue);
-        var book=full.IncomeBook!;
-        var dividendsSummary=full with {Entries=full.Entries.Take(500).ToList(),
-            IncomeBook=book with {Rights=book.Rights.Take(500).ToList(),Complete=book.Complete && full.Entries.Count<=500 && book.Rights.Count<=500}};
-        var report=ObservedReturns.Build(txList,consolidatedAssets,effectiveAsOf,marketContext,full,previous);
+        var full = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(txList, consolidatedAssets,
+            effectiveAsOf, marketContext, int.MaxValue);
+        var book = full.IncomeBook!;
+        var dividendsSummary = full with
+        {
+            Entries = full.Entries.Take(500).ToList(),
+            IncomeBook = book with { Rights = book.Rights.Take(500).ToList(), Complete = book.Complete && full.Entries.Count <= 500 && book.Rights.Count <= 500 }
+        };
+        var report = ObservedReturns.Build(txList, consolidatedAssets, effectiveAsOf, marketContext, full, previous);
         var summary = ObservedReturns.Project(new PortfolioConsolidatedSummary(
-            totalBalance,totalInvested,totalProfit,totalProfitPct,
-            txList.Where(t=>t.Status is not ("Cancelado" or "Cancelada" or "A Receber") &&
-                string.CompareOrdinal(t.Date,report.Through)<=0).Select(t=>t.Date).Min(StringComparer.Ordinal),
-            [],now,partial?null:totalProfitPct,null,classSummaries,null,dividendsSummary),report);
+            totalBalance, totalInvested, totalProfit, totalProfitPct,
+            txList.Where(t => t.Status is not ("Cancelado" or "Cancelada" or "A Receber") &&
+                string.CompareOrdinal(t.Date, report.Through) <= 0).Select(t => t.Date).Min(StringComparer.Ordinal),
+            [], now, partial ? null : totalProfitPct, null, classSummaries, null, dividendsSummary), report);
         // The open month is a snapshot of the positions shown in the overview.
         // TWR marks remain independent inputs for performance and closed months.
-        if (consolidatedAssets.Count > 0 && report.DailyTwr?.Months.LastOrDefault() is { Provisional:true } current &&
+        if (consolidatedAssets.Count > 0 && report.DailyTwr?.Months.LastOrDefault() is { Provisional: true } current &&
             current.Month == report.Through[..7] && summary.MonthlyHistory.LastOrDefault()?.Month == current.Month &&
             double.IsFinite(totalBalance) && double.IsFinite(totalInvested) && totalBalance > 0)
             summary.MonthlyHistory[^1] = summary.MonthlyHistory[^1] with
-                { WealthBrl=totalBalance, InvestedBrl=totalInvested };
+            { WealthBrl = totalBalance, InvestedBrl = totalInvested };
         return summary;
     }
 

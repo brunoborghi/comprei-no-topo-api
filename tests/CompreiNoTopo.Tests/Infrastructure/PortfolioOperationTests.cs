@@ -86,26 +86,26 @@ public partial class PortfolioOperationTests
     [Fact]
     public async Task ReturnsRevisionIsPrivateAndReadOnly()
     {
-        var repo=new PortfolioUseCasesTests.FakePortfolioRepository();
-        var basis=await repo.ReadCompleteAsync("test",default);
-        var summary=CompreiNoTopo.Domain.Services.PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [],[]);
-        var prior=summary.Returns! with {Revision="prior"};
-        await repo.CommitAsync(basis,[],null,[],summary with {PriorReturns=prior},default);
-        var revision=repo.Revision;
-        using var host=Host(repo);
-        using var client=Client(host);
-        using var anonymous=host.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized,(await anonymous.GetAsync(Base+"?returnsRevision=prior")).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict,(await client.GetAsync(Base+"?returnsRevision=other")).StatusCode);
-        var response=await client.GetAsync(Base+"?returnsRevision=prior");
+        var repo = new PortfolioUseCasesTests.FakePortfolioRepository();
+        var basis = await repo.ReadCompleteAsync("test", default);
+        var summary = CompreiNoTopo.Domain.Services.PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [], []);
+        var prior = summary.Returns! with { Revision = "prior" };
+        await repo.CommitAsync(basis, [], null, [], summary with { PriorReturns = prior }, default);
+        var revision = repo.Revision;
+        using var host = Host(repo);
+        using var client = Client(host);
+        using var anonymous = host.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(Base + "?returnsRevision=prior")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(Base + "?returnsRevision=other")).StatusCode);
+        var response = await client.GetAsync(Base + "?returnsRevision=prior");
         response.EnsureSuccessStatusCode();
         Assert.True(response.Headers.CacheControl!.NoStore);
-        var payload=await response.Content.ReadFromJsonAsync<JsonElement>();
-        var selected=payload.GetProperty("consolidatedSummary");
-        Assert.Equal("prior",selected.GetProperty("returns").GetProperty("revision").GetString());
-        Assert.False(selected.TryGetProperty("priorReturns",out _));
-        Assert.Equal(revision,repo.Revision);
-        Assert.NotEqual("prior",repo.Summary!.Returns!.Revision);
+        var payload = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var selected = payload.GetProperty("consolidatedSummary");
+        Assert.Equal("prior", selected.GetProperty("returns").GetProperty("revision").GetString());
+        Assert.False(selected.TryGetProperty("priorReturns", out _));
+        Assert.Equal(revision, repo.Revision);
+        Assert.NotEqual("prior", repo.Summary!.Returns!.Revision);
     }
 
     [Fact]
@@ -206,7 +206,8 @@ public partial class PortfolioOperationTests
         Assert.Equal("127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {
-            ProjectId = "demo-fence-" + Guid.NewGuid().ToString("N")[..10], DatabaseId = "acceptance-p0",
+            ProjectId = "demo-fence-" + Guid.NewGuid().ToString("N")[..10],
+            DatabaseId = "acceptance-p0",
             EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
         }.Build();
         var store = new FirestorePortfolioRepository(db, () => 7);
@@ -263,7 +264,8 @@ public partial class PortfolioOperationTests
         Assert.Equal(converted ? "127.0.0.1:18591" : "127.0.0.1:18585", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {
-            DatabaseId = "acceptance-p0", ProjectId = "demo-reset-" + Guid.NewGuid().ToString("N")[..10],
+            DatabaseId = "acceptance-p0",
+            ProjectId = "demo-reset-" + Guid.NewGuid().ToString("N")[..10],
             EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
         }.Build();
         using var host = Host(new FirestorePortfolioRepository(db, () => 7));

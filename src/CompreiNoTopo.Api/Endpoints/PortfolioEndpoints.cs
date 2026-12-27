@@ -1,9 +1,9 @@
+using CompreiNoTopo.Api.Configuration;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Api.Contracts;
 using System.Security.Claims;
-using CompreiNoTopo.Api.Extensions;
 using CompreiNoTopo.Domain.Services;
 using System.Text;
-using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 
@@ -21,11 +21,11 @@ public static partial class PortfolioEndpoints
         MapPortfolioCatalog(group);
 
         group.MapGet("/fundamentals", async (HttpContext context, GetPortfolioUseCase useCase,
-            OfficialMarketCollector official, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+            IPortfolioIndicators official, CancellationToken ct) => await ExecuteSafeAsync(async () =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
-            var snapshot = await useCase.ExecuteAsync(GetUid(context.User),ct);
-            return Results.Ok(await official.Portfolio(snapshot,ct));
+            var snapshot = await useCase.ExecuteAsync(GetUid(context.User), ct);
+            return Results.Ok(await official.Portfolio(snapshot, ct));
         })).ProducesPortfolioFundamentals();
 
         group.MapGet("/income-evidence", async (HttpContext context, GetPortfolioUseCase useCase,
@@ -39,7 +39,7 @@ public static partial class PortfolioEndpoints
                 return Results.Ok(await evidence.ExecuteAsync(archive, snapshot, ct));
             })).Produces<IncomeEvidenceResponse>().Produces(StatusCodes.Status404NotFound);
 
-        group.MapGet("/benchmarks", async (BenchmarkHistory history, CancellationToken ct) =>
+        group.MapGet("/benchmarks", async (IBenchmarkHistory history, CancellationToken ct) =>
             Results.Ok(new BenchmarkResponse(await history.AllAsync(ct)))).Produces<BenchmarkResponse>();
 
         group.MapGet("/summary", async (HttpContext context, QueryPortfolioOverview query, CancellationToken ct) =>
@@ -58,7 +58,7 @@ public static partial class PortfolioEndpoints
                 return page == null ? Results.BadRequest(new { code = "invalid_position_page" }) : Results.Ok(page);
             })).Produces<PortfolioPositionPage>().Produces(400).Produces(409).Produces(503);
 
-        group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, BenchmarkHistory history,
+        group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, IBenchmarkHistory history,
             ProjectIncomeEvidence evidence, PortfolioReportOptions reports, bool? includeIncomeEvidence, string? returnsRevision, bool? useProjection, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {

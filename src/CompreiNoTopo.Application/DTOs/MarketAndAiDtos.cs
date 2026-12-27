@@ -2,10 +2,10 @@ using System.Text.Json;
 
 namespace CompreiNoTopo.Application.DTOs;
 
-public sealed record Observation(string Source,string Frequency,string? ReferenceDate,string CollectedAt,
-    string State,string? PublishedAt=null,string? Revision=null);
-public sealed record FocusWeek(string Date,double Median);
-public sealed record MarketClock(string Source,string? TradedAt,string? TimeZone,string Session,string CollectedAt,double? PreviousClose,bool Operational);
+public sealed record Observation(string Source, string Frequency, string? ReferenceDate, string CollectedAt,
+    string State, string? PublishedAt = null, string? Revision = null);
+public sealed record FocusWeek(string Date, double Median);
+public sealed record MarketClock(string Source, string? TradedAt, string? TimeZone, string Session, string CollectedAt, double? PreviousClose, bool Operational);
 public sealed record LiveQuoteEntry(
     string Ticker,
     double Price,
@@ -14,7 +14,7 @@ public sealed record LiveQuoteEntry(
     string Source,
     string UpdatedAt)
 {
-    public MarketClock? Clock {get;init;}
+    public MarketClock? Clock { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<double>? Sparkline { get; init; }
 }
@@ -44,8 +44,8 @@ public sealed record CandleResponsePayload(
     List<CandleBar> Bars,
     string FetchedAt)
 {
-    public MarketClock? Clock {get;init;}
-    public double? SeriesChangePct {get;init;}
+    public MarketClock? Clock { get; init; }
+    public double? SeriesChangePct { get; init; }
 }
 
 public sealed record SearchResultItem(
@@ -119,7 +119,7 @@ public sealed record DynamicAssetFundamentals(
     double? RoePct,
     double? DividendYieldPct)
 {
-    public double? SessionVolumeUnits {get;init;}
+    public double? SessionVolumeUnits { get; init; }
 }
 
 public sealed record DynamicAssetProfilePayload(
@@ -153,8 +153,8 @@ public sealed record NewsItemDto(
     string Source)
 {
     public string? CanonicalUrl => Link;
-    public string? Language {get;init;}
-    public DateTimeOffset CollectedAt {get;init;} = DateTimeOffset.UtcNow;
+    public string? Language { get; init; }
+    public DateTimeOffset CollectedAt { get; init; } = DateTimeOffset.UtcNow;
 }
 
 public sealed record LogoProxyResult(
@@ -246,8 +246,8 @@ public sealed record FocusExpectationRow(
     double? WeeklyDelta,
     string Trend4w)
 {
-    public Dictionary<int,List<FocusWeek>>? Weekly {get;init;}
-    public Observation? Provenance {get;init;}
+    public Dictionary<int, List<FocusWeek>>? Weekly { get; init; }
+    public Observation? Provenance { get; init; }
 }
 
 public sealed record YieldCurvePoint(
@@ -257,7 +257,7 @@ public sealed record YieldCurvePoint(
     double IpcaRealRatePct,
     double ImpliedInflationPct)
 {
-    public Observation? Provenance {get;init;}
+    public Observation? Provenance { get; init; }
 }
 
 public sealed record MacroHistoryPoint(
@@ -280,8 +280,8 @@ public sealed record MacroSnapshotPayload(
     List<YieldCurvePoint> YieldCurves,
     List<MacroHistoryPoint> History8w)
 {
-    public Dictionary<string,Observation>? RateSources {get;init;}
-    public List<int> FocusYears => Focus.SelectMany(x=>x.Weekly?.Keys.AsEnumerable()??[]).Distinct().Order().ToList();
+    public Dictionary<string, Observation>? RateSources { get; init; }
+    public List<int> FocusYears => Focus.SelectMany(x => x.Weekly?.Keys.AsEnumerable() ?? []).Distinct().Order().ToList();
 }
 
 public sealed record TreasuryBondItem(
@@ -296,8 +296,8 @@ public sealed record TreasuryBondItem(
     string Liquidity,
     string Indexer)
 {
-    public string PriceKind {get;init;}="reference";
-    public Observation? Provenance {get;init;}
+    public string PriceKind { get; init; } = "reference";
+    public Observation? Provenance { get; init; }
 }
 
 public sealed record TreasurySnapshotPayload(
@@ -325,12 +325,12 @@ public sealed record InvestorFlowPayload(
     InvestorFlowTotals TotalsMn,
     List<InvestorFlowPoint> Series)
 {
-    public string Frequency {get;init;}="unknown";
-    public InvestorFlowTotals? PreviousTotalsMn {get;init;}
+    public string Frequency { get; init; } = "unknown";
+    public InvestorFlowTotals? PreviousTotalsMn { get; init; }
     public string? ReferenceDate { get; init; }
     public int SessionCount { get; init; }
-    public bool Retained {get;init;}
-    public bool Complete {get;init;}
+    public bool Retained { get; init; }
+    public bool Complete { get; init; }
 }
 
 public sealed record CvmRatios(
@@ -387,10 +387,10 @@ public sealed record CvmFinancialsPayload(
     List<CvmCashFlowRow> CashFlows,
     List<CvmDocumentItem> Documents)
 {
-    public string? Method {get;init;}
-    public int? FiscalYear {get;init;}
-    public Dictionary<string,string>? Reasons {get;init;}
-    public Dictionary<int,double?>? Revisions {get;init;}
+    public string? Method { get; init; }
+    public int? FiscalYear { get; init; }
+    public Dictionary<string, string>? Reasons { get; init; }
+    public Dictionary<int, double?>? Revisions { get; init; }
 }
 
 

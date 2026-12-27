@@ -65,7 +65,7 @@ public partial class PortfolioOperationTests
         Assert.Equal("XYZ", Assert.Single(read.GetProperty("priceAlerts").EnumerateArray()).GetProperty("ticker").GetString());
         var export = await client.GetFromJsonAsync<JsonElement>(Base + "export?format=json");
         Assert.Single(export.GetProperty("priceAlerts").EnumerateArray());
-        Assert.Empty((await repo.ReadCompleteAsync(uid,default)).PriceAlerts);
+        Assert.Empty((await repo.ReadCompleteAsync(uid, default)).PriceAlerts);
         using var other = Client(connected, "admin@test.com");
         Assert.Empty((await other.GetFromJsonAsync<JsonElement>(Base)).GetProperty("priceAlerts").EnumerateArray());
         await doc.UpdateAsync("ownerId", "different-user");
@@ -111,8 +111,8 @@ public partial class PortfolioOperationTests
         Assert.Empty((await stranger.GetFromJsonAsync<JsonElement>(Base)).GetProperty("customProducts").EnumerateArray());
         var replay = await Receipt(await reader.GetAsync(Base + "operations/prod"));
         Assert.Equal(receipts[0].GetRawText(), replay.GetRawText());
-        Assert.Equal(HttpStatusCode.Conflict, (await CreateProduct(reader,"prod",0,Product with { Name = "Outro" })).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await CreateProduct(reader,"dup",1,Product with { Id = "different" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await CreateProduct(reader, "prod", 0, Product with { Name = "Outro" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await CreateProduct(reader, "dup", 1, Product with { Id = "different" })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(Base + "operations/dup")).StatusCode);
         var snap = await reader.GetFromJsonAsync<JsonElement>(Base);
         Assert.Equal(Product.Id, Assert.Single(snap.GetProperty("customProducts").EnumerateArray()).GetProperty("id").GetString());

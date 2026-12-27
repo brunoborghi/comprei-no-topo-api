@@ -130,8 +130,8 @@ public interface ILiveQuoteProvider
 
 public interface ISharedMarketRepository
 {
-    Task PublishOfficialEventsAsync(string ticker,IReadOnlyList<ServerCorporateEvent> events,string? revision,
-        CorporateEventsCacheWriteMeta? meta,CancellationToken ct, JobPublication? publication = null);
+    Task PublishOfficialEventsAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, string? revision,
+        CorporateEventsCacheWriteMeta? meta, CancellationToken ct, JobPublication? publication = null);
     Task<CorporateEventsCacheDocument?> ReadDividendBaseAsync(string ticker, CancellationToken ct);
     bool IsConfigured { get; }
     Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct);

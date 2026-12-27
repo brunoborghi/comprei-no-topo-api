@@ -1,3 +1,4 @@
+using CompreiNoTopo.Infrastructure.Caching;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -110,9 +111,9 @@ public sealed partial class B3OfficialMarketDataService(
                 return line;
             }
             if (!line.StartsWith("01", StringComparison.Ordinal) ||
-                !DateOnly.TryParseExact(line.AsSpan(2,8),"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day) ||
+                !DateOnly.TryParseExact(line.AsSpan(2, 8), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ||
                 day.Year != year || day > today ||
-                !long.TryParse(line.AsSpan(108,13),NumberStyles.None,CultureInfo.InvariantCulture,out _))
+                !long.TryParse(line.AsSpan(108, 13), NumberStyles.None, CultureInfo.InvariantCulture, out _))
                 throw new InvalidDataException("Observação inválida.");
             details++;
             months.Add(day.Month);
@@ -141,11 +142,11 @@ public sealed partial class B3OfficialMarketDataService(
             // Depositary receipts: require spot market, BRL, unit factor and BDR ISIN.
             if (bdi == "34")
             {
-                if (line.Length < 242 || !line.AsSpan(24,3).SequenceEqual("010") ||
-                    !line.AsSpan(52,4).Trim().SequenceEqual("R$") ||
-                    !line.AsSpan(210,7).SequenceEqual("0000001") ||
-                    !line.AsSpan(230,2).SequenceEqual("BR") ||
-                    !line.AsSpan(236,3).SequenceEqual("BDR")) continue;
+                if (line.Length < 242 || !line.AsSpan(24, 3).SequenceEqual("010") ||
+                    !line.AsSpan(52, 4).Trim().SequenceEqual("R$") ||
+                    !line.AsSpan(210, 7).SequenceEqual("0000001") ||
+                    !line.AsSpan(230, 2).SequenceEqual("BR") ||
+                    !line.AsSpan(236, 3).SequenceEqual("BDR")) continue;
             }
             else if (!AcceptedBdiCodes.Contains(bdi)) continue;
 
@@ -246,7 +247,7 @@ public sealed partial class B3OfficialMarketDataService(
 
                 var payDate = ReadDate(item, "paymentDate");
                 var label = ReadString(item, "label") ?? ReadString(item, "relatedTo") ?? "Rendimento";
-                if (!label.Contains("AMORT",StringComparison.OrdinalIgnoreCase)) events.Add(BuildEvent(clean, "dividend", exDate, payDate, amount.Value, label));
+                if (!label.Contains("AMORT", StringComparison.OrdinalIgnoreCase)) events.Add(BuildEvent(clean, "dividend", exDate, payDate, amount.Value, label));
             }
         }
         return Deduplicate(events);
@@ -299,11 +300,11 @@ public sealed partial class B3OfficialMarketDataService(
         return numericSuffix switch
         {
             "3" => t.StartsWith("ON", StringComparison.Ordinal),
-            "4" => t=="PN",
-            "5" => t=="PNA",
-            "6" => t=="PNB",
-            "7" => t=="PNC",
-            "8" => t=="PND",
+            "4" => t == "PN",
+            "5" => t == "PNA",
+            "6" => t == "PNB",
+            "7" => t == "PNC",
+            "8" => t == "PND",
             "11" => t.StartsWith("UNT", StringComparison.Ordinal) || t.Contains("UNIT", StringComparison.Ordinal),
             _ => true
         };
@@ -356,11 +357,11 @@ public sealed partial class B3OfficialMarketDataService(
             SplitRatio: null,
             Currency: "BRL",
             Source: "b3",
-            Label: label, RecordDate: DateOnly.ParseExact(exDate,"yyyy-MM-dd",CultureInfo.InvariantCulture));
+            Label: label, RecordDate: DateOnly.ParseExact(exDate, "yyyy-MM-dd", CultureInfo.InvariantCulture));
 
     private static List<ServerCorporateEvent> Deduplicate(List<ServerCorporateEvent> events) =>
         events
-            .GroupBy(e => (e.Kind,e.ExDate,e.PaymentDate,e.AmountPerShare))
+            .GroupBy(e => (e.Kind, e.ExDate, e.PaymentDate, e.AmountPerShare))
             .Select(g => g.First())
             .OrderBy(e => e.ExDate, StringComparer.Ordinal)
             .ToList();
@@ -439,7 +440,7 @@ public sealed partial class B3OfficialMarketDataService(
 
         var probe = await ProbeOfficialDividendsAsync(clean, ct, timeout);
         var events = probe.Events.ToList();
-        if (probe.Status == "ok") cache.Set(cacheKey, events, TimeSpan.FromHours(6));
+        if (probe.Status == "ok") cache.Store(cacheKey, events, TimeSpan.FromHours(6));
         return events;
     }
 

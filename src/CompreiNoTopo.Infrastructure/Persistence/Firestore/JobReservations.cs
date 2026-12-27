@@ -60,8 +60,18 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
             var token = Guid.NewGuid().ToString("N");
             var until = now.Add(ttl);
             tx.Set(slot, new { generation, token, until = until.UtcDateTime, run = run.Id }, SetOptions.MergeAll);
-            tx.Set(run, new { role, generation, token, attempt = ++attempt, status = "running", cursor = cursor.ToArray(),
-                version = JobLease.Digest(version), startedAt = FieldValue.ServerTimestamp, deadline = until.UtcDateTime });
+            tx.Set(run, new
+            {
+                role,
+                generation,
+                token,
+                attempt = ++attempt,
+                status = "running",
+                cursor = cursor.ToArray(),
+                version = JobLease.Digest(version),
+                startedAt = FieldValue.ServerTimestamp,
+                deadline = until.UtcDateTime
+            });
             return new JobLease(slot.Id, run.Id, role, generation, token, attempt, until, cursor);
         }, cancellationToken: ct);
     }
@@ -99,9 +109,12 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
         return db.RunTransactionAsync(async tx =>
         {
             var run = await CheckAsync(tx, db, lease, ct);
-            tx.Update(run.Reference, new Dictionary<string, object> {
-                ["status"] = success ? "completed" : "failed", ["receipt"] = success ? receipt : "",
-                ["finishedAt"] = FieldValue.ServerTimestamp });
+            tx.Update(run.Reference, new Dictionary<string, object>
+            {
+                ["status"] = success ? "completed" : "failed",
+                ["receipt"] = success ? receipt : "",
+                ["finishedAt"] = FieldValue.ServerTimestamp
+            });
             tx.Update(Slot(db, lease.Slot), "until", DateTime.UnixEpoch);
         }, cancellationToken: ct);
     }

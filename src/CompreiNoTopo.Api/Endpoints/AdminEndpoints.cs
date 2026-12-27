@@ -1,7 +1,6 @@
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Api.Contracts;
 using System.Security.Claims;
-using CompreiNoTopo.Api.Extensions;
-using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
 
@@ -109,8 +108,8 @@ public static class AdminEndpoints
 
     public static void MapMarketJobs(this WebApplication app)
     {
-        app.MapPost("/api/v1/admin/market/sync-investor-flow", async (MarketRoutines routines,
-            ILogger<MarketRoutines> logger, CancellationToken ct) =>
+        app.MapPost("/api/v1/admin/market/sync-investor-flow", async (IMarketRoutines routines,
+            ILogger<IMarketRoutines> logger, CancellationToken ct) =>
         {
             try
             {
@@ -124,8 +123,8 @@ public static class AdminEndpoints
             }
         }).RequireAuthorization("MarketJob").RequireRateLimiting("api").WithTags("Administração");
 
-        app.MapPost("/api/v1/admin/market/sync-fundamentals", async (MarketRoutines routines,
-            ILogger<MarketRoutines> logger, CancellationToken ct) =>
+        app.MapPost("/api/v1/admin/market/sync-fundamentals", async (IMarketRoutines routines,
+            ILogger<IMarketRoutines> logger, CancellationToken ct) =>
         {
             try
             {
@@ -139,8 +138,8 @@ public static class AdminEndpoints
         }).RequireAuthorization("MarketJob").RequireRateLimiting("api").WithTags("Administração")
             .Produces<FundamentalsSyncResponse>().Produces(StatusCodes.Status401Unauthorized).Produces(StatusCodes.Status503ServiceUnavailable);
 
-        app.MapPost("/api/v1/admin/market/sync-official", async (HttpContext httpContext, MarketRoutines routines,
-            ILogger<MarketRoutines> logger, CancellationToken ct) =>
+        app.MapPost("/api/v1/admin/market/sync-official", async (HttpContext httpContext, IMarketRoutines routines,
+            ILogger<IMarketRoutines> logger, CancellationToken ct) =>
         {
             SyncOfficialMarketDataRequest? body = null;
             if (httpContext.Request.ContentLength is > 0)
@@ -167,13 +166,3 @@ public static class AdminEndpoints
         return Results.StatusCode(StatusCodes.Status410Gone);
     }
 }
-
-public sealed record SyncOfficialMarketDataRequest(
-    List<string>? Tickers = null,
-    List<int>? Years = null,
-    bool SyncCotahist = true,
-    bool SyncDividends = true,
-    bool SyncPtax = true,
-    bool? IncludePortfolioTickers = null,
-    bool SyncCvmFii = true,
-    bool SyncUsCloses = true);

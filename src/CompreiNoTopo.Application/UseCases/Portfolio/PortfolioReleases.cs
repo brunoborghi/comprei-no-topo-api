@@ -28,10 +28,10 @@ public sealed class PortfolioReleases
     public ReleaseVersions Versions { get; } = new();
     private readonly Lazy<ILookup<string, Disclosure>?> dividends;
     private readonly Lazy<InstrumentRelease?> instruments;
-    private readonly Lazy<Dictionary<(string,string),double>?> prices;
-    private readonly Lazy<IReadOnlyDictionary<(string,string),CorroboratedMonth>?> months;
+    private readonly Lazy<Dictionary<(string, string), double>?> prices;
+    private readonly Lazy<IReadOnlyDictionary<(string, string), CorroboratedMonth>?> months;
     private readonly Lazy<EquityRelease?> equities;
-    private readonly Lazy<Dictionary<(string,DateOnly),decimal>?> daily;
+    private readonly Lazy<Dictionary<(string, DateOnly), decimal>?> daily;
     private readonly Lazy<TwrPrivateRelease?> personal;
 
     private PortfolioReleases()
@@ -90,8 +90,12 @@ public sealed class PortfolioReleases
     }
 
     public ConsolidationMarketContext Prices(ConsolidationMarketContext context) =>
-        context with { SupplementalUsdCloses = prices.Value, EstimatedMonths = months.Value,
-            DailyBrlPrices = context.DailyBrlPrices ?? daily.Value };
+        context with
+        {
+            SupplementalUsdCloses = prices.Value,
+            EstimatedMonths = months.Value,
+            DailyBrlPrices = context.DailyBrlPrices ?? daily.Value
+        };
 
     public ConsolidationMarketContext Attach(IEnumerable<PortfolioTransaction> transactions, ConsolidationMarketContext context)
     {
