@@ -13,6 +13,7 @@ public sealed partial class FirestorePortfolioRepository
     private async Task RememberPublicationAsync(Book previous, string? deleteId, int assetCount,
         PortfolioConsolidatedSummary summary, CancellationToken ct)
     {
+        var blocks = Layout(previous.State);
         var source = previous.Groups["transactions"];
         var count = previous.TransactionCount - (deleteId == null ? 0 : 1);
         if (count is <= 0 or > 20000 || ct.IsCancellationRequested) return;

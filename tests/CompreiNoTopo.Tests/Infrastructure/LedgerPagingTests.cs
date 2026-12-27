@@ -12,9 +12,15 @@ public partial class PortfolioOperationTests
 {
     [Trait("Category", "Integration"), Trait("Suite", "Operations")]
     [IntegrationFact("TEST_OPERATIONS", null)]
-    public async Task StoragePagesMatchTheWholeLedgerAndRestartOnChangedContext()
+    public Task StoragePagesMatchTheWholeLedgerAndRestartOnChangedContext() => CheckLedgerAsync(false);
+
+    [Trait("Category", "Integration"), Trait("Suite", "Layout")]
+    [IntegrationFact("TEST_OPERATIONS", null)]
+    public Task ConvertedLedgerMatchesEveryPageAndExport() => CheckLedgerAsync(true);
+
+    private static async Task CheckLedgerAsync(bool converted)
     {
-        Assert.Equal("127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        Assert.Equal(converted ? "127.0.0.1:18591" : "127.0.0.1:18587", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         var db = new FirestoreDbBuilder
         {
             ProjectId = "demo-ledger-" + Guid.NewGuid().ToString("N")[..8],
@@ -41,6 +47,13 @@ public partial class PortfolioOperationTests
         var legacy = await client.GetFromJsonAsync<LedgerPage>(route + "3");
         Assert.Equal(61, legacy!.KnownCount);
         await new ReconcilePortfolioUseCase(repo,repo,repo).ExecuteAsync(uid, default);
+        if (converted)
+        {
+            var old = (await client.GetFromJsonAsync<LedgerPage>(route + "3"))!;
+            await repo.ConvertLedgerAsync(uid, 1, true, true, default);
+            await Restart(client, "3&cursor=" + Uri.EscapeDataString(old.NextCursor!));
+            await Restart(client, "3&exportQuery=" + old.QueryId);
+        }
         var state = owner.Collection("consolidated").Document("revision");
         Assert.True((await state.GetSnapshotAsync()).ContainsField("ledgerDaysV1"));
         var whole = await repo.ReadCompleteAsync(uid, default);
@@ -115,8 +128,15 @@ public partial class PortfolioOperationTests
         var after = (await client.GetFromJsonAsync<LedgerPage>(route + "3"))!;
         Assert.Equal(60, after.KnownCount);
         Assert.StartsWith("p1.", after.QueryId);
-        var doc = owner.Collection("transactions").Document(after.Rows[0].Id);
-        await doc.UpdateAsync("totalBrl", 999);
+        var transactions = owner.Collection("transactions");
+        var edited = after.Rows[0].Id;
+        if (converted)
+        {
+            var block = (await transactions.Limit(61).GetSnapshotAsync()).Documents
+                .Single(d => d.ContainsField(new FieldPath("rows", edited)));
+            await block.Reference.UpdateAsync(new Dictionary<FieldPath, object> { [new("rows", edited, "totalBrl")] = 999 });
+        }
+        else await transactions.Document(edited).UpdateAsync("totalBrl", 999);
         Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(route + "3")).StatusCode);
 
         static async Task Restart(HttpClient client, string suffix)

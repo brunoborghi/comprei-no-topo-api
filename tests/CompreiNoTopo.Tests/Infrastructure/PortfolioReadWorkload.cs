@@ -160,7 +160,11 @@ public sealed partial class PortfolioReadWorkload
             audit.Root = $"projects/{db.ProjectId}/databases/(default)/documents";
         }
         var layout = blocks ? new DailyBlocks(optimized) : null;
-        var repo = new FirestorePortfolioRepository(db, ledgerPaging: paged, reuseCommandReads: commands, blocks: layout);
+        // Exercise the actual adapter on a converted individual book. Keep
+        // the original trace fixture for the pinned offline index audit.
+        var adopt = optimized && audit == null;
+        var runtime = adopt ? null : layout;
+        var repo = new FirestorePortfolioRepository(db, ledgerPaging: paged, reuseCommandReads: commands, blocks: runtime);
         var fiscalRows = new List<int>();
         var fiscal = new List<object>();
         var verifiedRows = new List<int>();
@@ -309,10 +313,28 @@ public sealed partial class PortfolioReadWorkload
             }
         }
 
-        if (layout == null) await Seed(user,0,initialCount);
-        else if (distribution != null) await layout.SeedAsync(user, initialCount, n => distribution.Dates[n], ct, SampleRow);
-        else await layout.SeedAsync(user, 1725, _ => "2025-01-02", ct);
+        if (runtime == null) await Seed(user,0,initialCount);
+        else if (distribution != null) await runtime.SeedAsync(user, initialCount, n => distribution.Dates[n], ct, SampleRow);
+        else await runtime.SeedAsync(user, 1725, _ => "2025-01-02", ct);
         await new ReconcilePortfolioUseCase(repo, repo, repo).ExecuteAsync(uid,ct);
+        async Task<object> ConvertAndMeasure(bool toBlocks, long revision, int logical)
+        {
+            var d = meter.Documents;
+            var w = meter.Writes;
+            var q = meter.Queries;
+            var bytes = meter.Bytes;
+            var written = meter.WriteBytes;
+            var start = Stopwatch.GetTimestamp();
+            var store = new FirestorePortfolioRepository(db);
+            var move = await store.ConvertLedgerAsync(uid, revision, toBlocks, true, ct);
+            Assert.True(move.Applied);
+            Assert.Equal(logical, move.Rows);
+            Assert.Equal(toBlocks ? distribution?.PhysicalCount(logical) ?? 108 : logical, move.DocumentsAfter);
+            return new { move, reads = meter.Documents - d, writes = meter.Writes - w,
+                pages = meter.Queries - q, bytes = meter.Bytes - bytes, writeBytes = meter.WriteBytes - written,
+                elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds };
+        }
+        var conversion = adopt ? await ConvertAndMeasure(true, 1, initialCount) : null;
         meter.Collections.Clear();
         meter.IndexBytes = 0;
         meter.WriteBytes = 0;
@@ -417,6 +439,14 @@ public sealed partial class PortfolioReadWorkload
             return;
         }
         var largestBlock = meter.LargestBlock;
+        // The auxiliary boundary fixtures start as blocks without a revision.
+        // They do not participate in either the migration or the 86 actions.
+        if (adopt)
+        {
+            repo = new FirestorePortfolioRepository(db, blocks: layout, reuseCommandReads: true);
+            get = new GetPortfolioUseCase(repo, overview: repo);
+            ledger = new QueryLedgerHandler(new LedgerReader(repo, repo), new NoMarket(), new FixtureClock());
+        }
         var density = new List<object>();
         if (layout != null && distribution == null)
         {
@@ -447,8 +477,8 @@ public sealed partial class PortfolioReadWorkload
         if (projected)
         {
             // Cold and warm reads on two replicas are isolated from the denominator.
-            var first = new FirestorePortfolioRepository(db, blocks: layout);
-            var second = new FirestorePortfolioRepository(FirestoreDb.Create(db.ProjectId,client), blocks: layout);
+            var first = new FirestorePortfolioRepository(db, blocks: runtime);
+            var second = new FirestorePortfolioRepository(FirestoreDb.Create(db.ProjectId,client), blocks: runtime);
             foreach (var adapter in new[] { first, second, first, second })
             {
                 var start = meter.Documents;
@@ -460,6 +490,16 @@ public sealed partial class PortfolioReadWorkload
             var physical = !blocks ? count :
                 distribution?.PhysicalCount(count) ?? (count + DailyBlocks.Capacity - 1) / DailyBlocks.Capacity;
             Assert.Equal(new[] { physical+4, physical+4, 4, 4 }, replicas);
+        }
+        object? rollback = null;
+        if (adopt)
+        {
+            var store = new FirestorePortfolioRepository(db);
+            var latest = (await store.ReadCompleteAsync(uid, ct)).RequireCurrent();
+            rollback = await ConvertAndMeasure(false, latest.Coverage!.Revision, count);
+            var restored = (await store.ReadCompleteAsync(uid, ct)).RequireCurrent();
+            Assert.Equal(latest.Transactions, restored.Transactions);
+            Assert.Equal(latest.Coverage.Revision, restored.Coverage!.Revision);
         }
         var grouped = samples.GroupBy(s=>s.Action).Select(g =>
         {
@@ -487,7 +527,7 @@ public sealed partial class PortfolioReadWorkload
             initialCount, distribution.RowBytes, pageResults,
             physicalCounts = Enumerable.Range(0, 5).Select(i => distribution.PhysicalCount(initialCount - i)).ToArray()
         };
-        var report = new { ledgerMetrics, verifiedRows, fiscalRows, fiscalResults, density, largestBlock, writeBytes, profile,
+        var report = new { conversion, rollback, ledgerMetrics, verifiedRows, fiscalRows, fiscalResults, density, largestBlock, writeBytes, profile,
             scenario = variant == null ? "portfolio-v1" : "portfolio-e06-" + variant, close, sizes, pure, replicas,
             documents=samples.Sum(s=>s.Reads), collections, grouped, samples };
         var path = Environment.GetEnvironmentVariable("E01_REPORT")!;

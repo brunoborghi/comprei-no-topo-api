@@ -93,6 +93,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
             history != null && (history.UpdateTime != stamp ||
                 !history.TryGetValue<long>("projectionRevision", out var rev) || rev != revision))
             return null;
+        _ = Layout(state);
         var epoch = state.TryGetValue<long>("importEpoch", out var stored) ? stored : 0;
         var fields = summary.ToDictionary();
         var release = fields.GetValueOrDefault("dividendRelease") as string;

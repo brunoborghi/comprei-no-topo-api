@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string] $EmulatorJar,
-    [ValidateSet('All','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload','Authority','Distribution','IndexAudit')]
+    [ValidateSet('All','Layout','Rules','Identity','Recovery','Operations','Fiscal','Fundamentals','Workload','Authority','Distribution','IndexAudit')]
     [string] $Suite = 'All',
     [string] $Output = 'artifacts/integration',
     [string] $DistributionFile
@@ -12,6 +12,7 @@ if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '05FC86A1B77FD2C
 }
 $dir = (New-Item -ItemType Directory -Path $Output -Force).FullName
 $groups = [ordered]@{
+    Layout = @(18591,7)
     Rules = @(18583,2)
     Identity = @(18582,1)
     Recovery = @(18585,9)
@@ -55,6 +56,7 @@ foreach ($name in $groups.Keys) {
         E01_REPORT = "$dir/workload.json"
     }
     if ($name -in 'Distribution','IndexAudit') { $settings.E06_DISTRIBUTION = $DistributionFile }
+    if ($name -in 'Workload','Distribution') { $settings.REQUIRE_LEDGER_CONVERSION = '1' }
     $old = @{}
     $params = @{
         FilePath = 'java'

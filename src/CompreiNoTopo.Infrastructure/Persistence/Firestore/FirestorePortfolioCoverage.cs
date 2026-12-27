@@ -84,6 +84,7 @@ public sealed partial class FirestorePortfolioRepository
         var (state, summary) = await ReadProjectionAsync(tx, user, ct);
         if (state.Exists && state.TryGetValue<string>("transfer", out var active) && active != transfer)
             throw new PortfolioConflictException("Recuperação em andamento. Retome a operação antes de consultar a carteira.");
+        var blocks = Layout(state);
         var history = await ReadHistoryAsync(tx, user, summary, ct);
         var header = openings == null ? null : CurrentSummary(user.Id, state, summary, history);
         var profile = await tx.GetSnapshotAsync(user, ct);
@@ -116,7 +117,11 @@ public sealed partial class FirestorePortfolioRepository
                 throw new PortfolioConflictException("Titular divergente na carteira.");
             }
         List<PortfolioTransaction>? expanded;
-        try { expanded = blocks?.Expand(groups["transactions"], user.Id); }
+        try
+        {
+            expanded = transfer == LayoutFence && state.Exists && state.ContainsField("transfer")
+                ? null : blocks?.Expand(groups["transactions"], user.Id);
+        }
         catch (PortfolioConflictException)
         {
             openingCache.Suspend(state);
@@ -276,6 +281,7 @@ public sealed partial class FirestorePortfolioRepository
             ["ownerId"] = book.Profile.Id, ["revision"] = revision, ["transactions"] = transactions,
             ["assets"] = assets, ["reset"] = reset, ["updatedAt"] = FieldValue.ServerTimestamp
         };
+        if (book.State.Exists && book.State.ContainsField("ledgerLayout")) fields["ledgerLayout"] = 1;
         var epoch = ImportEpoch(book);
         if (restoreId != null)
         {
@@ -304,8 +310,7 @@ public sealed partial class FirestorePortfolioRepository
         {
             var user = book.Profile.Reference;
             var ledger = user.Collection("transactions");
-            if (blocks != null && (additions.Count != 0 || publication != null))
-                throw new NotSupportedException("O ensaio não implementa inserções nem importações.");
+            var blocks = Layout(book.State);
             if (additions.Any(entry => entry.OwnerId != user.Id) || assets.Any(asset => asset.OwnerId != user.Id) ||
                 deleteId != null && (additions.Count > 0 || !book.ContainsTransaction(deleteId)))
                 throw new PortfolioConflictException("Lançamento ou posição incompatível com a carteira.");
@@ -325,8 +330,11 @@ public sealed partial class FirestorePortfolioRepository
                 publication.Progress.Batches[^1].Assets != assets.Count))
                 throw new PortfolioConflictException("A alteração não corresponde ao lote.");
 
-            foreach (var entry in additions)
-                tx.Create(ledger.Document(entry.Id), ToFirestoreTransaction(entry, user.Id));
+            if (blocks != null && additions.Count > 0)
+                DailyLedger.Insert(tx, ledger, book.Groups["transactions"], book.Expanded!, additions);
+            else
+                foreach (var entry in additions)
+                    tx.Create(ledger.Document(entry.Id), ToFirestoreTransaction(entry, user.Id));
             if (deleteId != null)
             {
                 if (blocks != null) blocks.Delete(tx, book.Groups["transactions"], deleteId);
@@ -377,7 +385,7 @@ public sealed partial class FirestorePortfolioRepository
 
         // RunTransactionAsync may retry the callback. Only its successful result
         // can supply immutable snapshots for the next revision.
-        if (reuseCommandReads && (deleteId == null || blocks?.ReuseAfterDelete != false) &&
+        if (reuseCommandReads && (deleteId == null || Layout(committed.State)?.ReuseAfterDelete != false) &&
             committed.Current && publication == null && additions.Count == 0 &&
             (receipt == null || receipt.Action is "reconcile" or "delete"))
             await RememberPublicationAsync(committed, deleteId, assets.Count, summary, ct);

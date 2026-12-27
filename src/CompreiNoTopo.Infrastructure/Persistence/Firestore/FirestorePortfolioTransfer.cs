@@ -61,6 +61,7 @@ public sealed partial class FirestorePortfolioRepository
                 var book = await ReadBookAsync(tx, user, ct);
                 Check(book.Revision == checked(state.Revision + 1) && book.State.GetValue<bool>("reset") &&
                     book.State.TryGetValue<string>("restoreId", out var restoreId) && restoreId == id && !Source(book).Any());
+                Check((Layout(book.State) != null) == (doc.GetValue<int>("version") == 2));
                 var verified = await Verify(tx, doc, state, uid, ct);
                 Check(state.ExpiresAt > Now());
                 StartTransfer(tx, book, doc, "restoring");
@@ -107,6 +108,7 @@ public sealed partial class FirestorePortfolioRepository
                     state.GetValue<string>("ownerId") == user.Id && state.GetValue<long>("revision") == revision &&
                     state.TryGetValue<string>("transfer", out var active) && active == saved.Id &&
                     state.GetValue<string>("phase") == phase && state.GetValue<string>("transferSeal") == seal);
+                Check((Layout(state) != null) == (doc.GetValue<int>("version") == 2));
                 var cursor = state.GetValue<int>("cursor");
                 Check(cursor >= 0 && cursor <= chunks.Length);
                 if (cursor < chunks.Length)
@@ -135,7 +137,8 @@ public sealed partial class FirestorePortfolioRepository
 
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var book = await ReadBookAsync(tx, user, ct, saved.Id,
-                    restore ? saved.Counts["transactions"] : 0);
+                    restore ? normal.Count(r => r.Group == "transactions") : 0);
+                Check(book.TransactionCount == (restore ? saved.Counts["transactions"] : 0));
                 MeasureTransfer?.Invoke("book", System.Diagnostics.Stopwatch.GetElapsedTime(started));
                 started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var observed = Source(book).ToList();

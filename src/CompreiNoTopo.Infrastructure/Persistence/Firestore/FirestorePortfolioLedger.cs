@@ -67,6 +67,7 @@ public sealed partial class FirestorePortfolioRepository : ITransactionPageReade
                 if (CurrentSummary(ownerId, state, summary, history) is not { } view ||
                     LedgerWindow.TryCreate(index, view, filter, today, cursor) is not { } window) return null;
                 ValidateHistory(summary, history);
+                var blocks = Layout(state);
                 var collection = user.Collection("transactions");
                 var result = new List<LedgerRow>(filter.Size);
                 try

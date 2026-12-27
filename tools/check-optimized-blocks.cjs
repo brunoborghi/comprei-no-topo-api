@@ -77,6 +77,28 @@ module.exports = function checkOptimized(reference, previous, next) {
   assert.ok(next.documents < previous.documents);
   const readBytes = total(next.samples, 'Bytes');
   assert.ok(next.writeBytes > 0 && readBytes < total(previous.samples, 'Bytes'));
+  // Current reports must account for both directions outside the frozen
+  // denominator. Archived reports predate this proof and remain readable.
+  if (next.rollback || process.env.REQUIRE_LEDGER_CONVERSION === '1') {
+    const initial = next.profile?.initialCount ?? 1725;
+    const reduced = initial - deletes;
+    const from = next.conversion;
+    const back = next.rollback;
+    assert.ok(from && back, 'Faltam custos de adoção ou reversão');
+    for (const phase of [from, back]) {
+      assert.ok(phase.move.Applied && !phase.move.Resuming);
+      assert.ok(phase.move.Batches > 0 && phase.move.Writes > 0);
+      assert.ok(phase.reads >= phase.move.DocumentsBefore + phase.move.DocumentsAfter);
+      assert.ok(phase.writes >= phase.move.Writes + phase.move.Batches + 1);
+      assert.ok(phase.pages > 0 && phase.bytes > 0 && phase.writeBytes > 0 && phase.elapsedMs > 0);
+    }
+    assert.deepEqual([from.move.Rows, from.move.DocumentsBefore, from.move.DocumentsAfter],
+      [initial, initial, counts[0]]);
+    assert.deepEqual([back.move.Rows, back.move.DocumentsBefore, back.move.DocumentsAfter],
+      [reduced, counts[deletes], reduced]);
+    assert.equal(back.move.Revision, from.move.Revision + 8);
+    assert.ok(next.documents <= Math.floor(reference.documents / 5), 'Meta pareada da E06 não atingida');
+  }
   console.log('E06 · blocos após exclusão e extrato', {documents: next.documents, readBytes,
     ledgerQueries: queries, targetMet: next.documents <= Math.floor(reference.documents / 5),
     reductionPct: +(100 * (1 - next.documents / reference.documents)).toFixed(2)});

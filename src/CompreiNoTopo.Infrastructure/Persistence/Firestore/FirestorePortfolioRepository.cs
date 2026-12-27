@@ -28,27 +28,23 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
         IsConfigured = factory.IsConfigured;
     }
 
-    // Only the emulator constructor accepts an alternative physical layout.
-    // The public adapter always uses one document per transaction.
-    internal interface ITransactionBlocks
+    // The marker travels with the revision, never with a process-wide flag.
+    // A stale replica cannot choose an individual writer for a packed book.
+    private readonly DailyLedger? testLayout;
+    private DailyLedger? Layout(DocumentSnapshot state)
     {
-        bool ReuseAfterDelete { get; }
-        bool Contains(DocumentSnapshot doc, string id);
-        List<PortfolioTransaction> Expand(IReadOnlyList<DocumentSnapshot> docs, string owner);
-        void Delete(Transaction tx, IReadOnlyList<DocumentSnapshot> docs, string id);
-        Task<IReadOnlyList<PortfolioTransaction>> ReadRangeAsync(Transaction tx, Query query,
-            DocumentSnapshot state, string owner, LedgerRange range, CancellationToken ct);
+        if (!state.Exists || !state.ContainsField("ledgerLayout")) return testLayout;
+        if (state.ToDictionary()["ledgerLayout"] is not 1L) throw InvalidView();
+        return DailyLedger.Current;
     }
 
-    private readonly ITransactionBlocks? blocks;
-
     internal FirestorePortfolioRepository(FirestoreDb emulator, Func<int>? retention = null, bool ledgerPaging = true,
-        bool reuseCommandReads = false, ITransactionBlocks? blocks = null, PortfolioReleases? releases = null)
+        bool reuseCommandReads = false, DailyLedger? blocks = null, PortfolioReleases? releases = null)
     {
         this.releases = releases ?? PortfolioReleases.Empty;
         if (blocks != null && !emulator.ProjectId.StartsWith("demo-", StringComparison.Ordinal))
             throw new ArgumentException("Blocos restritos ao ensaio local.", nameof(blocks));
-        this.blocks = blocks;
+        testLayout = blocks;
         resetDays = retention ?? (() => 0);
         useLedgerPaging = ledgerPaging;
         this.reuseCommandReads = reuseCommandReads;
@@ -153,7 +149,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
         return map;
     }
 
-    private static Dictionary<string, object> ToFirestoreTransaction(PortfolioTransaction t, string uid)
+    internal static Dictionary<string, object> ToFirestoreTransaction(PortfolioTransaction t, string uid)
     {
         var map = new Dictionary<string, object>
         {
