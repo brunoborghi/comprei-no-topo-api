@@ -16,10 +16,7 @@ public sealed partial class MarketProxyService
     public void InvalidateCorporateEventsMemoryCache(string ticker)
     {
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
-        foreach (var range in MarketSymbols.AllowedEventRanges)
-        {
-            _cache.Remove($"events:{clean}|{range}");
-        }
+        _cache.Remove($"events:{clean}");
     }
 
     public async Task<DividendSourceProbeResult> ProbeYahooDividendsAsync(string ticker, CancellationToken ct)
@@ -124,12 +121,15 @@ public sealed partial class MarketProxyService
 
         var cash = new List<(ServerCorporateEvent Event, HistoricalDividendEvent Historical)>();
         var passthrough = new List<ServerCorporateEvent>();
+        var quantity = new HashSet<(string, string, double?, double?)>();
         foreach (var ev in events)
         {
             var historical = TryMapCashEvent(ev);
             if (historical is null)
             {
-                passthrough.Add(ev);
+                // The same split read twice is one event. Two would never match the ledger.
+                if (IsCashKind(ev.Kind) || quantity.Add((ev.Kind.ToLowerInvariant(), ev.ExDate, ev.Numerator, ev.Denominator)))
+                    passthrough.Add(ev);
                 continue;
             }
 
@@ -138,7 +138,7 @@ public sealed partial class MarketProxyService
 
         if (cash.Count <= 1)
         {
-            return events.ToList();
+            return cash.Select(c => c.Event).Concat(passthrough).OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
         }
 
         var assetClass = CorporateDividendCanonicalizer.LooksLikeListedFiiTicker(ticker) ? "FIIs" : null;
@@ -217,6 +217,27 @@ public sealed partial class MarketProxyService
 
         kept.AddRange(incoming);
         return CanonicalizeServerEvents(ticker, kept);
+    }
+
+    /// Merges one collection into the stored history without losing what a source did not
+    /// return this time. A source replaces only its own events, and only inside the window
+    /// it answered for: the market feed from the start of its range, the others from their
+    /// oldest event. A source that failed or returned nothing keeps what was stored.
+    public static List<ServerCorporateEvent> MergeCollectedHistory(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> existing,
+        IReadOnlyList<ServerCorporateEvent> collected,
+        DateOnly? feedFrom)
+    {
+        var windows = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (feedFrom is { } start) windows["yahoo"] = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        foreach (var group in collected.Where(e => !e.Source.Equals("yahoo", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(e => e.Source, StringComparer.OrdinalIgnoreCase))
+            windows[group.Key] = group.Select(e => e.ExDate).Order(StringComparer.Ordinal).First();
+        var kept = existing.Where(e => !windows.TryGetValue(e.Source, out var from) ||
+            string.CompareOrdinal(e.ExDate, from) < 0);
+        return CanonicalizeServerEvents(ticker, kept.Concat(collected)
+            .OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
     }
 
     private static bool IsCashKind(string kind) =>
