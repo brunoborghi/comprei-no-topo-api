@@ -15,7 +15,7 @@ public sealed class AnalyzeAsset(IMarketIntelligence intelligence, IInvestorAnal
 
     public static AnalyzeAssetRequest AnalysisContext(AnalyzeAssetRequest request, CvmFinancialsPayload? report)
     {
-        bool trusted = request.AssetClass == "Ações BR" && report is { Method: "annual.v1", Source: "dump" or "dadosdemercado_api" } &&
+        bool trusted = request.AssetClass == "Ações BR" && report is { Method: "annual.v1", Source: "dump" } &&
             string.Equals(report.Ticker, request.Ticker?.Trim(), StringComparison.OrdinalIgnoreCase);
         return request with
         {
