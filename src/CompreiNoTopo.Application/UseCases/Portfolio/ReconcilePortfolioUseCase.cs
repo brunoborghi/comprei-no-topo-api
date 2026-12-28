@@ -90,7 +90,9 @@ public sealed class ReconcilePortfolioUseCase(
                                      ev.Numerator is > 0 && ev.Denominator is > 0)
                             {
                                 var factor = ev.Numerator.Value / ev.Denominator.Value;
-                                if (factor > 0 && Math.Abs(factor - 1.0) > 0.005)
+                                // The same event read twice would be applied twice.
+                                if (factor > 0 && Math.Abs(factor - 1.0) > 0.005 &&
+                                    !splits.Any(x => x.ExDate == exDate && Math.Abs(x.Factor - factor) < 1e-9))
                                 {
                                     splits.Add(new HistoricalSplitEvent(exDate, factor));
                                 }

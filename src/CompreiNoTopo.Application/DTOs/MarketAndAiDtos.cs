@@ -83,7 +83,14 @@ public sealed record CorporateEventsCacheDocument(
     string? UpdatedAt,
     string? ChosenSource,
     string? ChosenBy,
-    string? ChosenAt, string? Revision = null);
+    string? ChosenAt, string? Revision = null, string? CoveredFrom = null);
+
+/// CoveredFrom is the oldest start of a range the market feed answered for the ticker.
+/// Failed lists the tickers whose feed did not answer in this read.
+public sealed record CorporateEventsBatch(
+    IReadOnlyDictionary<string, List<ServerCorporateEvent>> Events,
+    IReadOnlyDictionary<string, DateOnly> CoveredFrom,
+    IReadOnlySet<string> Failed);
 
 public sealed record CorporateEventsCacheWriteMeta(
     string? ChosenSource,

@@ -89,11 +89,20 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
 
     public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(GetBrapiToken());
 
-    public static string? GetBrapiToken()
+    public static string? GetBrapiToken() => NormalizeBrapiToken(Environment.GetEnvironmentVariable("BRAPI_TOKEN"));
+
+    /// A secret saved with a byte order mark or a stray character cannot go in a header:
+    /// every request would fail before leaving and delay the other sources.
+    public static string? NormalizeBrapiToken(string? raw)
     {
-        var token = Environment.GetEnvironmentVariable("BRAPI_TOKEN")?.Trim();
-        return string.IsNullOrWhiteSpace(token) || token == "MY_BRAPI_TOKEN" ? null : token;
+        var token = raw?.Trim().Trim('\uFEFF').Trim();
+        return string.IsNullOrWhiteSpace(token) || token == "MY_BRAPI_TOKEN" ||
+            token.Any(c => c is < '!' or > '~') ? null : token;
     }
+
+    public static bool BrapiTokenRejected =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BRAPI_TOKEN")) &&
+        Environment.GetEnvironmentVariable("BRAPI_TOKEN")!.Trim() != "MY_BRAPI_TOKEN" && GetBrapiToken() == null;
 
     [GeneratedRegex(@"^[A-Z][A-Z0-9]{3}(3|4|5|6|7|8|11|12|13|31|32|33|34|35|39)$", RegexOptions.Compiled)]
     private static partial Regex B3TickerRegex();

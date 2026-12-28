@@ -115,42 +115,50 @@ public sealed partial class MarketProxyService
 
     public async Task<IReadOnlyDictionary<string, List<ServerCorporateEvent>>> GetCorporateEventsBatchAsync(
         IReadOnlyList<string> tickers,
+        CancellationToken ct) => (await GetCorporateEventsCoverageAsync(tickers, ct)).Events;
+
+    public async Task<CorporateEventsBatch> GetCorporateEventsCoverageAsync(
+        IReadOnlyList<string> tickers,
         CancellationToken ct)
     {
         var result = new System.Collections.Concurrent.ConcurrentDictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase);
+        var covered = new System.Collections.Concurrent.ConcurrentDictionary<string, DateOnly>(StringComparer.OrdinalIgnoreCase);
+        var failed = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var unique = tickers
             .Where(t => !string.IsNullOrWhiteSpace(t))
             .Select(t => t.Trim().ToUpperInvariant())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        if (unique.Count == 0) return result;
 
         using var sem = new SemaphoreSlim(10);
         var tasks = unique.Select(async ticker =>
         {
-            await sem.WaitAsync(ct);
             try
             {
-                using var perTickerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                perTickerCts.CancelAfter(TimeSpan.FromSeconds(4));
-                var events = await GetCorporateEventsAsync(ticker, "10y", perTickerCts.Token);
-                if (events.Count > 0)
+                await sem.WaitAsync(ct);
+                try
                 {
-                    result[ticker] = events;
+                    using var perTickerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    perTickerCts.CancelAfter(TimeSpan.FromSeconds(4));
+                    var read = await ReadCorporateEventsAsync(ticker, "10y", perTickerCts.Token);
+                    if (read.Events.Count > 0) result[ticker] = read.Events;
+                    if (read.CoveredFrom is { } from) covered[ticker] = from;
+                    if (read.Failed) failed[ticker] = true;
+                }
+                finally
+                {
+                    sem.Release();
                 }
             }
             catch
             {
-                // Graceful skip per ticker
-            }
-            finally
-            {
-                sem.Release();
+                // The ticker is reported as failed. Absence alone would read as "no events".
+                failed[ticker] = true;
             }
         });
 
         await Task.WhenAll(tasks);
-        return result;
+        return new(result, covered, failed.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase));
     }
 
     public async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(
@@ -219,7 +227,37 @@ public sealed partial class MarketProxyService
         return result;
     }
 
+    internal sealed record CorporateEventsRead(List<ServerCorporateEvent> Events, DateOnly? CoveredFrom, bool Failed);
+
+    /// The collection always asks the feed for this range, whatever the caller needs, so the
+    /// stored history is the same for every reader.
+    private const string CollectedRange = "10y";
+
+    internal static DateOnly RangeStart(string range, DateOnly today) => range switch
+    {
+        "max" => DateOnly.MinValue,
+        _ when range.EndsWith('y') && int.TryParse(range[..^1], out var years) && years > 0 => today.AddYears(-years),
+        _ when range.EndsWith("mo", StringComparison.Ordinal) && int.TryParse(range[..^2], out var months) && months > 0 => today.AddMonths(-months),
+        _ => today.AddYears(-5)
+    };
+
+    private static List<ServerCorporateEvent> Within(List<ServerCorporateEvent> events, string range)
+    {
+        var from = RangeStart(range, DateOnly.FromDateTime(DateTime.UtcNow));
+        if (from == DateOnly.MinValue) return events;
+        var cutoff = from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return events.Where(e => string.CompareOrdinal(e.ExDate, cutoff) >= 0).ToList();
+    }
+
     public async Task<List<ServerCorporateEvent>> GetCorporateEventsAsync(
+        string ticker,
+        string range,
+        CancellationToken ct,
+        bool bypassCache = false,
+        bool includeOfficialDividends = true, bool publish = true) =>
+        (await ReadCorporateEventsAsync(ticker, range, ct, bypassCache, includeOfficialDividends, publish)).Events;
+
+    internal async Task<CorporateEventsRead> ReadCorporateEventsAsync(
         string ticker,
         string range,
         CancellationToken ct,
@@ -227,34 +265,45 @@ public sealed partial class MarketProxyService
         bool includeOfficialDividends = true, bool publish = true)
     {
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
-        if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return [];
+        if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return new([], null, false);
 
-        var cacheKey = $"events:{clean}|{range}";
-        if (!bypassCache && _cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null)
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        // A day of slack: the stored start does not move while the requested one does.
+        var needed = RangeStart(range, today).AddDays(1);
+        var cacheKey = $"events:{clean}";
+        if (!bypassCache && _cache.TryGetValue(cacheKey, out CorporateEventsRead? cached) && cached is not null &&
+            (cached.Failed || cached.CoveredFrom <= needed))
         {
-            return CanonicalizeServerEvents(clean, cached);
+            return cached with { Events = Within(cached.Events, range) };
         }
 
-        if (!bypassCache && _sharedMarketRepository is not null)
+        CorporateEventsCacheDocument? stored = null;
+        if (publish && _sharedMarketRepository is not null)
         {
-            var persisted = await _sharedMarketRepository.GetCachedCorporateEventsAsync(clean, TimeSpan.FromHours(24), ct);
-            if (persisted is { Count: > 0 })
+            stored = await _sharedMarketRepository.GetCorporateEventsCacheDocumentAsync(clean, ct);
+            var storedFrom = DateOnly.TryParseExact(stored?.CoveredFrom, "yyyy-MM-dd", out var parsed) ? parsed : (DateOnly?)null;
+            // A document without the covered range may be a partial collection.
+            if (!bypassCache && stored is { Events.Count: > 0 } saved && storedFrom <= needed &&
+                !CompreiNoTopo.Application.Services.CorporateEventsCachePolicy.IsExpired(saved.UpdatedAt, TimeSpan.FromHours(24), DateTimeOffset.UtcNow))
             {
-                var canonicalPersisted = CanonicalizeServerEvents(clean, persisted);
-                if (canonicalPersisted.Count != persisted.Count)
+                var canonicalPersisted = CanonicalizeServerEvents(clean, saved.Events);
+                if (canonicalPersisted.Count != saved.Events.Count)
                 {
-                    await _sharedMarketRepository.SaveCachedCorporateEventsAsync(clean, canonicalPersisted, ct);
+                    await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, canonicalPersisted, null, CancellationToken.None);
                 }
-                _cache.Store(cacheKey, canonicalPersisted, TimeSpan.FromHours(6));
-                return canonicalPersisted;
+                var fresh = new CorporateEventsRead(canonicalPersisted, storedFrom, false);
+                _cache.Store(cacheKey, fresh, TimeSpan.FromHours(6));
+                return fresh with { Events = Within(canonicalPersisted, range) };
             }
         }
 
         using var upstreamCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        upstreamCts.CancelAfter(TimeSpan.FromSeconds(5));
+        // Shorter than the batch limit of a ticker: a slow source loses its own answer, not the others'.
+        upstreamCts.CancelAfter(TimeSpan.FromSeconds(3));
         var uct = upstreamCts.Token;
 
-        var yahooTask = SafeFetchYahooEventsAsync(clean, range, uct);
+        var feedRange = RangeStart(range, today) < RangeStart(CollectedRange, today) ? range : CollectedRange;
+        var yahooTask = SafeFetchYahooEventsAsync(clean, feedRange, uct);
         var brapiTask = SafeFetchBrapiDetailedQuoteAsync(clean, uct);
         var b3Task = includeOfficialDividends && _b3OfficialService is not null && IsBrazilianExchangeTicker(clean)
             ? SafeFetchB3OfficialDividendsAsync(clean, uct)
@@ -262,6 +311,8 @@ public sealed partial class MarketProxyService
         await Task.WhenAll(yahooTask, brapiTask, b3Task);
 
         var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.Ordinal);
+        // The feed answers with the chart metadata even when the ticker has no event.
+        var feedAnswered = (await yahooTask).Meta is not null;
         foreach (var ev in (await yahooTask).Events)
         {
             var amt = ev.AmountPerShare.HasValue ? Math.Round(ev.AmountPerShare.Value, 4).ToString("F4", CultureInfo.InvariantCulture) : "0";
@@ -314,12 +365,21 @@ public sealed partial class MarketProxyService
         var list = CanonicalizeServerEvents(
             clean,
             merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
-        if (!publish) return list;
-        _cache.Store(cacheKey, list, TimeSpan.FromHours(6));
-        if (_sharedMarketRepository is not null && list.Count > 0)
+        if (!publish) return new(list, null, !feedAnswered);
+
+        var feedFrom = feedAnswered ? RangeStart(feedRange, today) : (DateOnly?)null;
+        var previousFrom = DateOnly.TryParseExact(stored?.CoveredFrom, "yyyy-MM-dd", out var before) ? before : (DateOnly?)null;
+        var coveredFrom = feedFrom is { } now && previousFrom is { } then ? (now < then ? now : then) : feedFrom ?? previousFrom;
+        var history = MergeCollectedHistory(clean, stored?.Events ?? [], list, feedFrom);
+        var read = new CorporateEventsRead(history, coveredFrom, !feedAnswered);
+        // A failed collection is retried soon and never stands for "no events".
+        _cache.Store(cacheKey, read, feedAnswered ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(10));
+        if (_sharedMarketRepository is not null && history.Count > 0 &&
+            (stored is null || !stored.Events.SequenceEqual(history) || feedFrom != null && coveredFrom != previousFrom))
         {
-            await _sharedMarketRepository.SaveCachedCorporateEventsAsync(clean, list, ct);
+            // The caller's limit may already be over. The history collected is still worth keeping.
+            await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, history, feedFrom == null ? null : coveredFrom, CancellationToken.None);
         }
-        return list;
+        return read with { Events = Within(history, range) };
     }
 }

@@ -109,7 +109,17 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
             DateTimeOffset.UtcNow.ToString("O"),
             meta is null ? previous?.ChosenSource : meta.ChosenSource,
             meta is null ? previous?.ChosenBy : meta.ChosenBy,
-            meta is null ? previous?.ChosenAt : meta.ChosenAt);
+            meta is null ? previous?.ChosenAt : meta.ChosenAt, CoveredFrom: previous?.CoveredFrom);
+    }
+
+    public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
+        DateOnly? coveredFrom, CancellationToken ct)
+    {
+        SaveCount++;
+        Write(ticker, events, null);
+        if (coveredFrom is { } from) _docs[ticker.Trim().ToUpperInvariant()] = _docs[ticker.Trim().ToUpperInvariant()] with
+        { CoveredFrom = from.ToString("yyyy-MM-dd") };
+        return Task.CompletedTask;
     }
 }
 
