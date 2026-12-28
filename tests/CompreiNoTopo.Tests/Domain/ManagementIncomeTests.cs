@@ -25,8 +25,56 @@ public class ManagementIncomeTests
             Entry with { Date = "2026-04-21", Id = "future" }], [Right,
             Right with { Status = "missing_payment", PaymentDate = null, EventId = "other" }]);
         Assert.Equal((10m, "known_payments_only"), service.Resolve("TEST11", Input));
-        Assert.Equal((0m, "income_review"), service.Resolve("TEST11", Input with { Month = "2026-03" }));
+        // The right without a payment date is the linked one read from another source.
+        Assert.Equal((0m, "known_payments_only"), service.Resolve("TEST11", Input with { Month = "2026-03" }));
         Assert.Equal(5m, service.Resolve("TEST11", Input with { Income = 5 }).Amount);
+    }
+
+    private static readonly IncomeRight Announced = Right with
+    {
+        EventId = "feed",
+        Source = "yahoo",
+        Status = "missing_payment",
+        PaymentDate = null,
+        TransactionId = null,
+        RecordDate = "2026-02-12",
+        ExDate = "2026-02-12",
+        NetBrl = null
+    };
+
+    [Fact]
+    public void RightWithoutPaymentDateCountsOnItsExDateAsAnEstimate()
+    {
+        var march = Input with { Month = "2026-02" };
+        Assert.Equal((10m, "ex_date_income"), Service([], [Announced]).Resolve("TEST11", march));
+        Assert.Equal((0m, "known_payments_only"), Service([], [Announced]).Resolve("TEST11", Input));
+
+        // In dollars: net of the withholding the book already applied, at the official rate of the ex-date.
+        var usd = Announced with { Currency = "USD", GrossNative = 10, WithholdingNative = 3, NetNative = 7, Fx = null };
+        var market = new ConsolidationMarketContext(DailyPtaxSales: new Dictionary<DateOnly, double> { [new(2026, 2, 12)] = 5 });
+        Assert.Equal((35m, "ex_date_income"), Service([], [usd], market).Resolve("TEST11", march));
+        Assert.Equal((0m, "income_review"), Service([], [usd]).Resolve("TEST11", march));
+        Assert.Equal((0m, "income_review"), Service([], [Announced with { NetNative = double.NaN }]).Resolve("TEST11", march));
+    }
+
+    [Fact]
+    public void TheSameDistributionIsNotCountedTwice()
+    {
+        var march = Input with { Month = "2026-02" };
+        // An official right of the same date and unit value, paid in another month.
+        var official = Right with { Status = "paid", TransactionId = null, RecordDate = "2026-02-10", ExDate = "2026-02-11" };
+        Assert.Equal((0m, "known_payments_only"), Service([], [Announced, official]).Resolve("TEST11", march));
+        // A different distribution: far in time, or of another value.
+        Assert.Equal((10m, "ex_date_income"),
+            Service([], [Announced, official with { RecordDate = "2026-01-10", ExDate = "2026-01-11" }]).Resolve("TEST11", march));
+        Assert.Equal((10m, "ex_date_income"),
+            Service([], [Announced, official with { UnitNative = 1.2 }]).Resolve("TEST11", march));
+
+        // A receipt typed by hand after the ex-date, net of tax.
+        var typed = Entry with { Id = "typed", ExDate = "", Date = "2026-02-27", NetTotalBrl = 8.5 };
+        Assert.Equal((8.5m, "known_payments_only"), Service([typed], [Announced]).Resolve("TEST11", march));
+        Assert.Equal((13m, "ex_date_income"),
+            Service([typed with { NetTotalBrl = 3 }], [Announced]).Resolve("TEST11", march));
     }
 
     [Fact]
