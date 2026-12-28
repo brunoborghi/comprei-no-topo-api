@@ -14,7 +14,7 @@ public static class AssetPricing
             asset.Pricing?.AsOf ?? asset.UpdatedAt ?? "unknown", asset.Pricing?.Maturity, asset.CustomProductId);
 
     public static PortfolioAsset Evaluate(PortfolioAsset asset, PortfolioAsset? previous, List<PortfolioTransaction> txs,
-        ConsolidationMarketContext? context, DateOnly day, bool missingCost, bool unmatchedWithdrawal = false)
+        ConsolidationMarketContext? context, DateOnly day, bool missingCost, bool unmatchedWithdrawal = false, bool ptaxCost = false)
     {
         var prior = previous?.Pricing;
         var date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -69,7 +69,9 @@ public static class AssetPricing
         }
         var basis = new PricingBasis(method, date, reason == null ? asset.BalanceBrl : null, missingCost ? null : asset.InvestedBrl,
             reason ?? (missingCost ? "missing_cost_fx" : null), prior?.Version ?? 0, prior?.Maturity, prior?.History ?? [],
-            EstimatedAfter: reason == null ? estimatedAfter : null);
+            EstimatedAfter: reason == null ? estimatedAfter : null,
+            // The cost in reais was converted by the official rate of each trade date.
+            CostEstimate: ptaxCost && !missingCost ? "ptax" : null);
         if (reason != null) return asset with
         {
             Pricing = basis,

@@ -1960,6 +1960,7 @@
         "variationPct": {
           "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
           "type": [
+            "null",
             "number",
             "string"
           ],
@@ -1968,6 +1969,7 @@
         "profitabilityPct": {
           "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
           "type": [
+            "null",
             "number",
             "string"
           ],
@@ -6080,6 +6082,12 @@
           "default": "pricing.v1"
         },
         "estimatedAfter": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "costEstimate": {
           "type": [
             "null",
             "string"
