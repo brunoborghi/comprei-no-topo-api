@@ -16,7 +16,7 @@ public static class SplitReconciliation
 {
     /// Rows belong to one ticker, carry a valid date and follow the order of the return series.
     public static SplitPlan Resolve(IReadOnlyList<PortfolioTransaction> rows,
-        IReadOnlyList<HistoricalSplitEvent>? market, DateOnly end)
+        IReadOnlyList<HistoricalSplitEvent>? market, DateOnly end, DateOnly? coveredFrom = null)
     {
         decimal quantity = 0;
         var steps = new List<(DateOnly Date, decimal After)>();
@@ -60,6 +60,13 @@ public static class SplitReconciliation
             pending.Add((free[index].Date, factor));
             free.RemoveAt(index);
         }
-        return new(matched && free.Count == 0, pending, later, missing);
+        // The feed cannot confirm an event older than its range. The adjusted closes carry it
+        // all the same, so the ledger entry stands with its own factor.
+        if (coveredFrom is { } from)
+        {
+            pending.AddRange(free.Where(l => l.Date < from).Select(l => (l.Date, l.Factor)));
+            free.RemoveAll(l => l.Date < from);
+        }
+        return new(matched && free.Count == 0, pending.OrderBy(p => p.Applied).ToList(), later, missing);
     }
 }

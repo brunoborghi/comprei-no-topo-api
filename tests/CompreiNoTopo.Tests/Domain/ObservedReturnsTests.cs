@@ -472,4 +472,37 @@ public class ObservedReturnsTests
         Assert.Equal((50m, "split_adjusted", null), (points[0].Input.Balance, points[0].Input.Estimate, points[0].Input.Gap));
         Assert.Equal((10m, null, null), (points[^1].Input.Balance, points[^1].Input.Estimate, points[^1].Input.Gap));
     }
+
+    [Fact]
+    public void FeedRangeAndFeedFailureDecideAnUnpairedLedgerEvent()
+    {
+        // The dollar quote is adjusted and the feed range starts after the split of the ledger.
+        PortfolioTransaction[] rows = [Tx("1", "2025-01-02", "Compra", 10, 5), Tx("2", "2025-03-06", "Desdobramento", 0, 0) with { EventFactor = 2 }];
+        var context = Market() with
+        {
+            RawCloseBasis = false,
+            SplitAdjustedCloses = true,
+            MonthlyClosesByTicker = new Dictionary<string, IReadOnlyDictionary<string, double>>
+            {
+                ["ABC3"] = Enumerable.Range(1, 6).ToDictionary(m => $"2025-{m:D2}", _ => 2.5d)
+            }
+        };
+        var blocked = Build(rows, context).Returns!.Instruments.Single().Points;
+        Assert.Equal("split_basis", blocked[0].Input.Gap);
+
+        var covered = Build(rows, context with
+        {
+            SplitCoverageFrom = new Dictionary<string, DateOnly> { ["ABC3"] = new(2025, 4, 1) }
+        }).Returns!.Instruments.Single().Points;
+        Assert.Equal((50m, "split_adjusted", null), (covered[0].Input.Balance, covered[0].Input.Estimate, covered[0].Input.Gap));
+        Assert.Equal((50m, null, null), (covered[^1].Input.Balance, covered[^1].Input.Estimate, covered[^1].Input.Gap));
+
+        // With the feed down the range proves nothing.
+        var failed = Build(rows, context with
+        {
+            SplitCoverageFrom = new Dictionary<string, DateOnly> { ["ABC3"] = new(2025, 4, 1) },
+            SplitFeedFailed = new HashSet<string> { "ABC3" }
+        }).Returns!.Instruments.Single().Points;
+        Assert.NotEqual("split_adjusted", failed[0].Input.Estimate);
+    }
 }
