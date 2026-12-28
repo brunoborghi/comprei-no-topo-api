@@ -206,6 +206,25 @@ public class ManagementInstrumentsTests
     }
 
     [Fact]
+    public void LossOnAPositionOpenedAndClosedInTheSameMonthIsNotATotalLoss()
+    {
+        var end = new DateOnly(2025, 2, 28);
+        PortfolioTransaction[] rows =
+        [
+            Tx("b1", "2025-01-13", "Compra", 10, 10), Tx("v", "2025-01-19", "Venda", 10, 9.9),
+            Tx("b2", "2025-02-01", "Compra", 10, 10)
+        ];
+        var report = Build(rows, [Held(10, 110, 100)], end, Market(end, Prices(10, 11)));
+        var item = One(report);
+        Assert.Null(item.Blocker);
+        // A loss of 1 on 100 held for a week, then 10% in February. Never the net flow as the base.
+        Assert.InRange(item.LinkedPct!.Value, 4m, 9.5m);
+        var group = report.ManagementScope!.Classes.Single();
+        Assert.Equal((0, null), (group.BlockedMonths, group.Blocker));
+        Assert.InRange(group.LinkedPct!.Value, 4m, 9.5m);
+    }
+
+    [Fact]
     public void OrphanPositionIsListedWithItsReason()
     {
         var report = Build([Tx("b", "2025-01-01", "Compra", 10, 10)], [Held(10, 90, 100), Held(5, 50, 50, "XYZ3")],

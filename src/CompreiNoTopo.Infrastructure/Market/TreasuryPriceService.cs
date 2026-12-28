@@ -7,6 +7,7 @@ using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 
 namespace CompreiNoTopo.Infrastructure.Market;
 
@@ -14,7 +15,8 @@ public sealed partial class TreasuryPriceService(
     IHttpClientFactory httpClientFactory,
     IMemoryCache cache,
     DadosDeMercadoService dadosDeMercadoService,
-    ISharedMarketRepository? sharedMarketRepository = null) : ITreasuryPriceProvider, ITreasuryIndicatorReader
+    ISharedMarketRepository? sharedMarketRepository = null,
+    ILogger<TreasuryPriceService>? logger = null) : ITreasuryPriceProvider, ITreasuryIndicatorReader
 {
     private const string TreasuryApiUrl =
         "https://www.tesourodireto.com.br/json/br/com/b3/tesourodireto/service/api/treasurybondsinfo.json";
@@ -57,7 +59,9 @@ public sealed partial class TreasuryPriceService(
             return cached;
         }
 
-        // 1) Try shared Firestore snapshot if fresh (< 12h)
+        // 1) Try shared Firestore snapshot if fresh (< 12h). An older one is kept for when
+        // the official sources do not answer: a price of a few days ago beats no price.
+        Dictionary<string, double>? lastKnown = null;
         if (sharedMarketRepository is { IsConfigured: true })
         {
             try
@@ -65,7 +69,7 @@ public sealed partial class TreasuryPriceService(
                 var snap = await sharedMarketRepository.GetSnapshotAsync("treasury", ct);
                 if (snap is not null &&
                     DateTimeOffset.TryParse(snap.UpdatedAt, out var updatedAt) &&
-                    DateTimeOffset.UtcNow - updatedAt < TimeSpan.FromHours(12) &&
+                    DateTimeOffset.UtcNow - updatedAt < TimeSpan.FromDays(7) &&
                     snap.Summary.GetValueOrDefault("basis")?.ToString() == "redemption.v1" &&
                     snap.Summary.TryGetValue("unitPrices", out var rawPrices) &&
                     rawPrices is Dictionary<string, object> priceObjMap &&
@@ -80,11 +84,12 @@ public sealed partial class TreasuryPriceService(
                         }
                     }
 
-                    if (fromSnap.Count > 0)
+                    if (fromSnap.Count > 0 && DateTimeOffset.UtcNow - updatedAt < TimeSpan.FromHours(12))
                     {
                         cache.Store(cacheKey, fromSnap, TimeSpan.FromHours(6));
                         return fromSnap;
                     }
+                    if (fromSnap.Count > 0) lastKnown = fromSnap;
                 }
             }
             catch
@@ -160,6 +165,13 @@ public sealed partial class TreasuryPriceService(
         catch
         {
             // Graceful fallback when Tesouro Direto endpoint is unreachable
+        }
+
+        if (map.Count == 0 && lastKnown != null)
+        {
+            logger?.LogWarning("Treasury prices: official sources did not answer, using the last saved snapshot");
+            cache.Store(cacheKey, lastKnown, TimeSpan.FromMinutes(10));
+            return lastKnown;
         }
 
         cache.Store(cacheKey, map, map.Count > 0 ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(10));

@@ -127,7 +127,9 @@ internal static class ManagementInstruments
                 // Opening month: rate on the amount invested. Closing month: rate on the opening
                 // balance. Day weighting shrinks the base when the trade is near a month boundary
                 // and would amplify the rate of an instrument that was held for part of the month.
-                var basis = start == 0 && input.Flow > 0 ? input.Flow!.Value
+                // A position opened and closed inside the month has no closing balance: its net flow
+                // is the result, not the amount invested, and stays on the day-weighted base.
+                var basis = start == 0 && input.Flow > 0 && balance > 0 ? input.Flow!.Value
                     : balance == 0 && start > 0 && input.Flow < 0 ? start!.Value
                     : start!.Value + input.WeightedFlow!.Value;
                 if (basis <= 0) blocker = "nonpositive_base";

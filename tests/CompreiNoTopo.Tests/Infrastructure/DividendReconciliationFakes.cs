@@ -40,8 +40,10 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     public CorporateEventsCacheDocument? Peek(string ticker) =>
         _docs.TryGetValue(ticker, out var doc) ? doc : null;
 
+    public SharedMarketSnapshot? Snapshot { get; set; }
+
     public Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct) =>
-        Task.FromResult<SharedMarketSnapshot?>(null);
+        Task.FromResult(Snapshot?.SnapshotKey == snapshotKey ? Snapshot : null);
 
     public Task<IReadOnlyList<SharedMarketSnapshot>> ListSnapshotsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<SharedMarketSnapshot>>([]);

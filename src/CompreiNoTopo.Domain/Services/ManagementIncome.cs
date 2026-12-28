@@ -39,19 +39,27 @@ public sealed class ManagementIncome
         received = income.Entries.Where(e => e.Status == "Pago" && InScope(e.Date)).ToLookup(e => e.Ticker.ToUpperInvariant());
     }
 
-    /// The same distribution already counted from a source that knows the payment: an official
-    /// right of about the same date and unit value, or a receipt typed by hand after the ex-date.
-    private bool Counted(string ticker, IncomeRight right, DateOnly ex, decimal estimate)
+    /// What is left of the estimate after the sources that know the payment: official rights of
+    /// about the same date, or a receipt typed by hand after the ex-date.
+    private decimal Uncounted(string ticker, IncomeRight right, DateOnly ex, decimal estimate)
     {
         bool Near(string? date) => DateOnly.TryParseExact(date, "yyyy-MM-dd", out var day) &&
             Math.Abs(day.DayNumber - ex.DayNumber) <= 5;
-        if (settled[ticker].Any(o => (o.EventId, o.Installment) != (right.EventId, right.Installment) &&
-            (Near(o.RecordDate) || Near(o.ExDate)) && right.UnitNative > 0 &&
-            Math.Abs(o.UnitNative / right.UnitNative - 1) <= 0.02)) return true;
+        // The feed gives one total per distribution; the official source gives one right per
+        // installment. Their units are compared as a sum.
+        var official = settled[ticker].Where(o => (o.EventId, o.Installment) != (right.EventId, right.Installment) &&
+            (Near(o.RecordDate) || Near(o.ExDate)) && double.IsFinite(o.UnitNative) && o.UnitNative > 0)
+            .Sum(o => o.UnitNative);
+        if (official > 0 && right.UnitNative > 0)
+        {
+            var share = official / right.UnitNative;
+            if (share >= 0.98) return 0;
+            estimate = decimal.Round(estimate * (decimal)(1 - share), 2, MidpointRounding.ToEven);
+        }
         // A receipt is net of tax the estimate may not know: up to 30% below it is the same money.
         return received[ticker].Any(e => string.IsNullOrWhiteSpace(e.ExDate) &&
             DateOnly.TryParseExact(e.Date, "yyyy-MM-dd", out var paid) && paid >= ex && paid.DayNumber - ex.DayNumber <= 35 &&
-            (decimal)e.NetTotalBrl >= estimate * 0.69m && (decimal)e.NetTotalBrl <= estimate * 1.02m);
+            (decimal)e.NetTotalBrl >= estimate * 0.69m && (decimal)e.NetTotalBrl <= estimate * 1.02m) ? 0 : estimate;
     }
 
     public (decimal? Amount, string? Estimate) Resolve(string ticker, ReturnInput input)
@@ -83,7 +91,8 @@ public sealed class ManagementIncome
                 continue;
             }
             var estimate = decimal.Round((decimal)right.NetNative * rate.Value, 2, MidpointRounding.ToEven);
-            if (Counted(key.Item1, right, ex, estimate)) continue;
+            estimate = Uncounted(key.Item1, right, ex, estimate);
+            if (estimate == 0) continue;
             amount += estimate;
             announced = true;
         }

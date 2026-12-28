@@ -39,7 +39,7 @@ public static class ManagementClasses
                         rate = rows.Sum(r => r.RatePct * Math.Max(0, r.Start!.Value + r.Weighted!.Value)) / weight;
                     else
                     {
-                        var basis = start == 0 && flow > 0 ? flow : balance == 0 && start > 0 && flow < 0 ? start : start + weighted;
+                        var basis = start == 0 && flow > 0 && balance > 0 ? flow : balance == 0 && start > 0 && flow < 0 ? start : start + weighted;
                         if (basis <= 0) reason = "nonpositive_base";
                         else
                         {
