@@ -4283,6 +4283,82 @@
         }
       }
     },
+    "ManagementClass": {
+      "required": [
+        "key",
+        "linkedPct",
+        "linkedQuality",
+        "from",
+        "months",
+        "blockedMonths",
+        "estimates",
+        "blocker",
+        "blockerMonth"
+      ],
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "linkedPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "linkedQuality": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "months": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "blockedMonths": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "estimates": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
+        "blocker": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "blockerMonth": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
     "ManagementComparison": {
       "required": [
         "revision",
@@ -4570,6 +4646,12 @@
           "type": "array",
           "items": {
             "$ref": "#/components/schemas/ManagementInstrument"
+          }
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ManagementClass"
           }
         },
         "scope": {
