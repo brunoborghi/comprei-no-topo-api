@@ -22,7 +22,7 @@ API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de
 - `GET /api/market/catalog` — Catálogo completo B3 + presets globais com paginação e setores
 - `GET /api/market/profile/{ticker}` — Perfil fundamentalista completo on-demand + sparkline + eventos
 - `GET /api/market/events` — Proventos (dividendos/JCP) e desdobramentos/grupamentos em lote
-- `GET /api/market/macro`, `GET /api/market/treasury`, `GET /api/market/investor-flow`, `GET /api/market/financials/{ticker}` — Motor híbrido Dados de Mercado (CVM 10a, Focus, ETTJ, Tesouro, Fluxo B3)
+- `GET /api/market/macro`, `GET /api/market/treasury`, `GET /api/market/investor-flow`, `GET /api/market/financials/{ticker}` — Fontes oficiais (BCB, Tesouro Transparente, B3) e arquivos históricos locais (CVM 10a, ETTJ)
 - `GET /api/market/dumps/status` e `GET /api/v1/intelligence/dumps/status` — Estado dos arquivos históricos. Os [comandos encerrados na E03](docs/E03.md) retornam 410 após autorização.
 - `GET /api/market/news` — Feed de notícias (Google News BR RSS + Yahoo Finance) com classificação por carteira
 - `GET /api/market/logo/{ticker}` — Proxy seguro de logos (CoinCap/Brapi/FMP/Google S2) com sanitizador SVG e cache 24h
@@ -74,8 +74,6 @@ printf '%s' "<seu-oauth-jwt-secret>" | gcloud secrets create OAUTH_JWT_SECRET --
 printf '%s' "<seu-brapi-token>"      | gcloud secrets create BRAPI_TOKEN --data-file=-
 printf '%s' "<sua-gemini-api-key>"   | gcloud secrets create GEMINI_API_KEY --data-file=-
 ```
-
-> **Opcional**. Para usar o Dados de Mercado, indique em `vars.DADOSDEMERCADO_SECRET` o nome do segredo no Secret Manager. O deploy o vincula à variável `DADOSDEMERCADO_API_TOKEN`. O BDI funciona sem essa chave.
 
 ### Fluxo de investidores da B3
 

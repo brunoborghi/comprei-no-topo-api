@@ -15,13 +15,13 @@ namespace CompreiNoTopo.Infrastructure.Intelligence;
 
 public sealed partial class DadosDeMercadoService
 {
-    public async Task<CvmFinancialsPayload?> GetCvmFinancialsAsync(string rawTicker, CancellationToken ct)
+    public Task<CvmFinancialsPayload?> GetCvmFinancialsAsync(string rawTicker, CancellationToken ct)
     {
-        var report = await ReadFinancials(rawTicker, ct);
-        return report == null ? null : Publish(report, Environment.GetEnvironmentVariable("DISABLED_FUNDAMENTALS"));
+        var report = ReadFinancials(rawTicker);
+        return Task.FromResult(report == null ? null : Publish(report, Environment.GetEnvironmentVariable("DISABLED_FUNDAMENTALS")));
     }
 
-    private async Task<CvmFinancialsPayload?> ReadFinancials(string rawTicker, CancellationToken ct)
+    private CvmFinancialsPayload? ReadFinancials(string rawTicker)
     {
         var ticker = rawTicker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
         if (!MarketSymbols.IsValidB3Ticker(ticker)) return null;
@@ -29,86 +29,8 @@ public sealed partial class DadosDeMercadoService
         if (_dumpFinancials.TryGetValue(ticker, out var fromDump))
             return fromDump;
 
-        var cacheKey = $"ddm:cvm:{ticker}";
-        if (_cache.TryGetValue(cacheKey, out CvmFinancialsPayload? cached) && cached is not null)
-            return cached;
-
-        if (IsConfigured)
-        {
-            var companies = await FetchDadosApiAsync<List<JsonElement>>("/companies", ct);
-            if (companies is not null)
-            {
-                JsonElement? match = null;
-                foreach (var c in companies)
-                {
-                    if (c.TryGetProperty("tickers", out var tks) && tks.ValueKind == JsonValueKind.Array &&
-                        tks.EnumerateArray().Any(x => string.Equals(x.GetString(), ticker, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        match = c;
-                        break;
-                    }
-                    if (string.Equals(PickString(c, "ticker", "symbol"), ticker, StringComparison.OrdinalIgnoreCase))
-                    {
-                        match = c;
-                        break;
-                    }
-                }
-                if (match.HasValue)
-                {
-                    var cvmCode = (int?)PickDouble(match.Value, "cvm_code", "id");
-                    if (cvmCode is > 0)
-                    {
-                        var incTask = FetchDadosApiAsync<List<JsonElement>>($"/companies/{cvmCode}/incomes", ct);
-                        var balTask = FetchDadosApiAsync<List<JsonElement>>($"/companies/{cvmCode}/balances", ct);
-                        var cfTask = FetchDadosApiAsync<List<JsonElement>>($"/companies/{cvmCode}/cash_flows", ct);
-                        var docsTask = FetchDadosApiAsync<List<JsonElement>>($"/companies/{cvmCode}/docs", ct);
-                        await Task.WhenAll(incTask, balTask, cfTask, docsTask);
-
-                        if (await incTask is { Count: > 0 } income)
-                        {
-                            var built = BuildCvmFromApi(
-                                ticker,
-                                PickString(match.Value, "name", "trade_name") ?? ticker,
-                                cvmCode.Value,
-                                income,
-                                (await balTask),
-                                (await cfTask),
-                                (await docsTask));
-                            _cache.Store(cacheKey, built, TimeSpan.FromMinutes(30));
-                            return built;
-                        }
-                    }
-                }
-            }
-        }
-
         // No verified source: report the statements as missing instead of estimating them.
         return null;
-    }
-
-    private static CvmFinancialsPayload BuildCvmFromApi(
-        string ticker, string companyName, int cvmCode,
-        List<JsonElement> incRaw, List<JsonElement>? balRaw, List<JsonElement>? cfRaw, List<JsonElement>? docsRaw)
-    {
-        var cfs = (cfRaw ?? []).Select(r =>
-        {
-            var dt = PickString(r, "period_end", "reference_date", "date") ?? "";
-            var yr = (int)(PickDouble(r, "year") ?? (dt.Length >= 4 && int.TryParse(dt[..4], out var y) ? y : 0));
-            var op = ToBillions(PickDouble(r, "operating_cash_flow"));
-            var inv = ToBillions(PickDouble(r, "investing_cash_flow"));
-            var fin = ToBillions(PickDouble(r, "financing_cash_flow"));
-            return yr > 0 ? new CvmCashFlowRow(yr, op, inv, fin, Math.Round(op + inv, 3)) : null;
-        }).Where(x => x is not null).Cast<CvmCashFlowRow>().TakeLast(10).ToList();
-
-        var docs = (docsRaw ?? []).Take(10).Select((d, idx) => new CvmDocumentItem(
-            $"ddm-doc-{cvmCode}-{idx}",
-            NormalizeIsoDate(PickString(d, "date", "published_at")) ?? DateTimeOffset.UtcNow.ToString("yyyy-MM-dd"),
-            PickString(d, "category", "type") ?? "Documento CVM",
-            PickString(d, "title", "subject", "description") ?? "Documento CVM",
-            PickString(d, "url", "link"))).ToList();
-
-        return Annual(new CvmFinancialsPayload(ticker, companyName, cvmCode, "dadosdemercado_api",
-            DateTimeOffset.UtcNow.ToString("O"), MissingRatios, [], [], cfs, docs), incRaw, balRaw ?? []);
     }
 
     private static List<InvestorFlowPoint> AggregateFlow(List<InvestorFlowPoint> pts, int prefixLen) =>
@@ -128,14 +50,6 @@ public sealed partial class DadosDeMercadoService
         Math.Round(pts.Sum(p => p.InstitutionalMn), 3),
         Math.Round(pts.Sum(p => p.IndividualMn), 3),
         Math.Round(pts.Sum(p => p.OthersMn), 3));
-
-    private static double ToBillions(double? v)
-    {
-        if (!v.HasValue || double.IsNaN(v.Value) || double.IsInfinity(v.Value)) return 0;
-        if (Math.Abs(v.Value) > 1e6) return Math.Round(v.Value / 1e9, 3);
-        if (Math.Abs(v.Value) > 1e3) return Math.Round(v.Value / 1e6, 3);
-        return Math.Round(v.Value, 3);
-    }
 
     private static double? PickDouble(JsonElement el, params string[] keys)
     {

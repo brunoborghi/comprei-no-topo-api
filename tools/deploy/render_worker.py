@@ -24,7 +24,7 @@ def manifest(spec, runtime, role="rehearsal", *, known_proxies=""):
         raise ValueError("Pin the reviewed image by digest")
     config = [v for v in source["env"] if v["name"] in PUBLIC_SETTINGS or
               v["name"].startswith(("Fundamentals__ManagerReports__", "Fundamentals__Cnpj__")) or
-              (v["name"] in {"BRAPI_TOKEN", "DADOSDEMERCADO_API_TOKEN"} and "valueFrom" in v)]
+              (v["name"] == "BRAPI_TOKEN" and "valueFrom" in v)]
     if any(not any(v["name"] == key and v.get("value") for v in config)
            for key in ("FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID")):
         raise ValueError("The API database must be explicit")

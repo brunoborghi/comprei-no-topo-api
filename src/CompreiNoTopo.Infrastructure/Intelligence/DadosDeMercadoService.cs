@@ -15,7 +15,6 @@ namespace CompreiNoTopo.Infrastructure.Intelligence;
 
 public sealed partial class DadosDeMercadoService : IMarketIntelligence
 {
-    private const string DadosApiBase = "https://api.dadosdemercado.com.br/v1";
     private static readonly (string Key, string Label, string Description, string Prefix)[] DatasetCatalog =
     [
         ("financial-statements-10y", "Demonstrativos CVM (10 anos)", "DRE, Balanço Patrimonial, DFC e indicadores fundamentalistas oficiais de empresas B3.", "financial-statements-10y"),
@@ -67,8 +66,6 @@ public sealed partial class DadosDeMercadoService : IMarketIntelligence
         if (dataDir != null) HydrateFromDisk(Path.GetFullPath(dataDir));
     }
 
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(GetApiToken());
-
     public int LoadedDumpsCount
     {
         get
@@ -80,19 +77,13 @@ public sealed partial class DadosDeMercadoService : IMarketIntelligence
         }
     }
 
-    public static string? GetApiToken()
-    {
-        var token = Environment.GetEnvironmentVariable("DADOSDEMERCADO_API_TOKEN")?.Trim();
-        return string.IsNullOrWhiteSpace(token) || token == "MY_DADOSDEMERCADO_API_TOKEN" ? null : token;
-    }
-
     public DumpStatusSummary GetDumpStatus()
     {
         lock (_storeLock)
         {
             var list = DatasetCatalog.Select(c => _datasets[c.Key]).ToList();
             return new DumpStatusSummary(
-                IsConfigured,
+                false, // retired provider; field kept for the response contract
                 list.Count(d => d.Loaded),
                 list.Count,
                 list.Sum(d => d.RecordCount),

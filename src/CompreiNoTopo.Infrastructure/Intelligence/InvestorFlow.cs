@@ -73,12 +73,6 @@ public sealed partial class DadosDeMercadoService
                 };
             if (history.Sessions.Count == 0 && _dumpFlowSeries.Count > 0)
                 history = history.Merge("dump", _dumpFlowSeries, _flowCollectedAt);
-            if (history.Sessions.Count == 0 && IsConfigured && !Disabled("flow"))
-            {
-                var rows = await FetchDadosApiAsync<List<JsonElement>>("/investors", ct);
-                ct.ThrowIfCancellationRequested();
-                history = history.Merge("dadosdemercado_api", ParseFlow(rows ?? []), DateTimeOffset.UtcNow.ToString("O"));
-            }
             CacheHistory(history);
             return history;
         }
@@ -119,11 +113,6 @@ public sealed partial class DadosDeMercadoService
             {
                 _logger?.LogWarning(ex, "Falha ao consultar a participação de investidores no boletim da B3.");
             }
-        }
-        if (points.Count == 0 && IsConfigured)
-        {
-            source = "dadosdemercado_api";
-            points = ParseFlow(await FetchDadosApiAsync<List<JsonElement>>("/investors", ct) ?? []);
         }
         return await PublishAsync(source, points, started, ct, publication);
     }
