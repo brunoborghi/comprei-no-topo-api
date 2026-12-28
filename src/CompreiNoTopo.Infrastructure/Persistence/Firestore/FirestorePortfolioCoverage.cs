@@ -11,7 +11,7 @@ namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 public sealed partial class FirestorePortfolioRepository
 {
     internal const int PageSize = 250;
-    private static readonly string[] Collections = ["transactions", "assets", "customProducts", "priceAlerts", "corporateEventOverrides"];
+    private static readonly string[] Collections = ["transactions", "assets", "customProducts", "priceAlerts", "corporateEventOverrides", "planQuotes"];
 
     private sealed record Book(DocumentSnapshot Profile, DocumentSnapshot State, DocumentSnapshot Summary, DocumentSnapshot? History,
         Dictionary<string, List<DocumentSnapshot>> Groups, List<PortfolioTransaction>? Expanded)
@@ -92,7 +92,10 @@ public sealed partial class FirestorePortfolioRepository
         foreach (var name in Collections)
         {
             var collection = user.Collection(name);
-            if (name == "transactions" && header != null && openings!.Find(state, header) is { } rows &&
+            // Most books have no plan. The revision document says when there are
+            // quotes to read, so every other opening keeps its number of queries.
+            if (name == "planQuotes" && !HasPlanQuotes(state)) groups[name] = [];
+            else if (name == "transactions" && header != null && openings!.Find(state, header) is { } rows &&
                 (requiredTransaction == null || rows.Any(row =>
                     blocks?.Contains(row, requiredTransaction) ?? row.Id == requiredTransaction)))
             {
@@ -199,7 +202,8 @@ public sealed partial class FirestorePortfolioRepository
             DateTimeOffset.UtcNow.ToString("O"), current ? MapConsolidatedSummary(book.Summary, book.History) : null, coverage)
         {
             Fire = book.Profile.Exists && book.Profile.TryGetValue<Dictionary<string, object>>("fireTarget", out var goal)
-                ? new(CompreiNoTopo.Domain.Services.FireReference.ReadGoal(goal), null) : null
+                ? new(CompreiNoTopo.Domain.Services.FireReference.ReadGoal(goal), null) : null,
+            PlanQuotes = book.Groups["planQuotes"].SelectMany(doc => MapPlanQuotes(doc, uid)).ToList()
         };
         if (openings != null && current &&
             CurrentSummary(uid, book.State, book.Summary, book.History) is { } header)
@@ -209,6 +213,57 @@ public sealed partial class FirestorePortfolioRepository
         }
         return result;
     }
+
+    // One document per plan ticker. The quote is decimal text, to keep the published places.
+    internal static IEnumerable<PlanQuote> MapPlanQuotes(DocumentSnapshot doc, string uid) =>
+        MapPlanQuotes(doc.Id, doc.ToDictionary(), uid);
+
+    internal static List<PlanQuote> MapPlanQuotes(string id, IReadOnlyDictionary<string, object> data, string uid)
+    {
+        var result = new List<PlanQuote>();
+        var valid = data.GetValueOrDefault("ownerId") is string owner && owner == uid &&
+            data.GetValueOrDefault("ticker") is string ticker && ticker.Length > 0 &&
+            ticker == ticker.Trim().ToUpperInvariant() && id == PlanQuoteId(ticker) &&
+            data.GetValueOrDefault("quotes") is IDictionary<string, object> { Count: > 0 } quotes &&
+            quotes.All(entry => DateOnly.TryParseExact(entry.Key, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var day) && entry.Value is string text &&
+                decimal.TryParse(text, System.Globalization.NumberStyles.AllowDecimalPoint,
+                    System.Globalization.CultureInfo.InvariantCulture, out var quote) && quote > 0 &&
+                Add(result, new(uid, ticker, day, quote)));
+        return valid ? result : throw new PortfolioConflictException("planQuotes: documento inválido.");
+        static bool Add(List<PlanQuote> list, PlanQuote quote) { list.Add(quote); return true; }
+    }
+
+    private const string PlanAction = ImportStatementUseCase.Action;
+
+    // Each ticker document is rewritten whole. A published quote never changes:
+    // a different value for a stored month is a conflict, not a correction.
+    private static void WritePlanQuotes(Transaction tx, Book book, IReadOnlyList<PlanQuote> quotes)
+    {
+        var owner = book.Profile.Id;
+        var stored = book.Groups["planQuotes"].SelectMany(doc => MapPlanQuotes(doc, owner)).ToLookup(q => q.Ticker);
+        foreach (var ticker in quotes.GroupBy(q => q.Ticker, StringComparer.Ordinal))
+        {
+            var merged = stored[ticker.Key].ToDictionary(q => q.Day, q => q.Quote);
+            foreach (var quote in ticker)
+                if (!merged.TryAdd(quote.Day, quote.Quote) && merged[quote.Day] != quote.Quote)
+                    throw new PortfolioConflictException("Cota já registrada com outro valor.");
+            tx.Set(book.Profile.Reference.Collection("planQuotes").Document(PlanQuoteId(ticker.Key)), new Dictionary<string, object>
+            {
+                ["ownerId"] = owner,
+                ["ticker"] = ticker.Key,
+                ["quotes"] = merged.ToDictionary(q => q.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                    q => (object)q.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                ["updatedAt"] = FieldValue.ServerTimestamp
+            });
+        }
+    }
+
+    internal const string PlanQuotesFlag = "planQuotes";
+    private static bool HasPlanQuotes(DocumentSnapshot state) =>
+        state.Exists && state.TryGetValue<bool>(PlanQuotesFlag, out var present) && present;
+
+    internal static string PlanQuoteId(string ticker) => PortfolioConsolidationEngine.SanitizeDocId(ticker);
 
     private static ImportProgress? DecodeImport(DocumentSnapshot doc, string uid)
     {
@@ -275,7 +330,8 @@ public sealed partial class FirestorePortfolioRepository
         book.State.TryGetValue<long>("importEpoch", out var epoch) ? epoch : 0;
 
     private void SetRevision(Transaction tx, Book book, long revision, int transactions, int assets, bool reset, string? restoreId = null, bool restoring = false,
-        IReadOnlyList<PortfolioTransaction>? additions = null, string? deleteId = null)
+        IReadOnlyList<PortfolioTransaction>? additions = null, string? deleteId = null,
+        IReadOnlyCollection<string>? removals = null, bool planQuotes = false)
     {
         var fields = new Dictionary<string, object>
         {
@@ -287,6 +343,7 @@ public sealed partial class FirestorePortfolioRepository
             ["updatedAt"] = FieldValue.ServerTimestamp
         };
         if (book.State.Exists && book.State.ContainsField("ledgerLayout")) fields["ledgerLayout"] = 1;
+        if (planQuotes || HasPlanQuotes(book.State)) fields[PlanQuotesFlag] = true;
         var epoch = ImportEpoch(book);
         if (restoreId != null)
         {
@@ -299,7 +356,7 @@ public sealed partial class FirestorePortfolioRepository
             epoch = previous;
         fields["importEpoch"] = epoch;
         if (useLedgerPaging && !reset && transactions <= LedgerIndex.MaxRows &&
-            EncodeLedgerDays(book, revision, transactions, additions, deleteId) is { } ledger)
+            EncodeLedgerDays(book, revision, transactions, additions, deleteId, removals) is { } ledger)
             fields["ledgerDaysV1"] = ledger;
         tx.Set(book.State.Reference, fields);
     }
@@ -308,9 +365,18 @@ public sealed partial class FirestorePortfolioRepository
         PortfolioConsolidatedSummary summary, OperationReceipt? receipt, CancellationToken ct) =>
         CommitAsync(basis, [], null, assets, summary, ct, receipt);
 
-    public async Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions,
-        string? deleteId, IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt = null, ImportPublication? publication = null)
+    public Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions,
+        string? deleteId, IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt = null, ImportPublication? publication = null) =>
+        CommitAsync(basis, additions, deleteId, null, assets, summary, ct, receipt, publication);
+
+    public Task ReplaceAsync(PortfolioSnapshot basis, PlanLedgerChange change, IReadOnlyList<PortfolioAsset> assets,
+        PortfolioConsolidatedSummary summary, OperationReceipt receipt, CancellationToken ct) =>
+        CommitAsync(basis, change.Additions, null, change, assets, summary, ct, receipt, null);
+
+    private async Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions,
+        string? deleteId, PlanLedgerChange? plan, IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt, ImportPublication? publication)
     {
+        var removals = plan?.Removals ?? [];
         var committed = await PublishAsync(basis, (tx, book, revision) =>
         {
             var user = book.Profile.Reference;
@@ -319,6 +385,12 @@ public sealed partial class FirestorePortfolioRepository
             if (additions.Any(entry => entry.OwnerId != user.Id) || assets.Any(asset => asset.OwnerId != user.Id) ||
                 deleteId != null && (additions.Count > 0 || !book.ContainsTransaction(deleteId)))
                 throw new PortfolioConflictException("Lançamento ou posição incompatível com a carteira.");
+            if ((plan != null) != (receipt?.Action == PlanAction) || plan != null && (
+                removals.Distinct(StringComparer.Ordinal).Count() != removals.Count ||
+                removals.Any(id => !book.ContainsTransaction(id)) || additions.Any(row => book.ContainsTransaction(row.Id)) ||
+                additions.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != additions.Count || additions.Count + plan.Quotes.Count == 0 ||
+                plan.Quotes.Any(q => q.OwnerId != user.Id || q.Quote <= 0 || q.Ticker != q.Ticker.Trim().ToUpperInvariant() || q.Ticker.Length == 0)))
+                throw new PortfolioConflictException("Troca de lançamentos do plano incompatível com a carteira.");
             if (receipt != null && (receipt.AssetCount != assets.Count || receipt.Action switch
             {
                 "add" => additions.Count != 1 || receipt.TransactionId != additions[0].Id,
@@ -328,6 +400,7 @@ public sealed partial class FirestorePortfolioRepository
                         basis.Assets.Any(old => old.Id == a.Id && (old.Pricing?.Version ?? 0) + 1 == a.Pricing?.Version)),
                 "reconcile" => deleteId != null || additions.Count != 0 || receipt.TransactionId != "reconcile",
                 "import" => deleteId != null || receipt.TransactionId != "import",
+                PlanAction => string.IsNullOrWhiteSpace(receipt.TransactionId),
                 _ => true
             }))
                 throw new PortfolioConflictException("A alteração não corresponde ao recibo.");
@@ -335,7 +408,17 @@ public sealed partial class FirestorePortfolioRepository
                 publication.Progress.Batches[^1].Assets != assets.Count))
                 throw new PortfolioConflictException("A alteração não corresponde ao lote.");
 
-            if (blocks != null && additions.Count > 0)
+            if (removals.Count > 0)
+            {
+                if (blocks != null)
+                    DailyLedger.Replace(tx, ledger, book.Groups["transactions"], book.Expanded!, removals, additions);
+                else
+                {
+                    foreach (var id in removals) tx.Delete(ledger.Document(id));
+                    foreach (var entry in additions) tx.Create(ledger.Document(entry.Id), ToFirestoreTransaction(entry, user.Id));
+                }
+            }
+            else if (blocks != null && additions.Count > 0)
                 DailyLedger.Insert(tx, ledger, book.Groups["transactions"], book.Expanded!, additions);
             else
                 foreach (var entry in additions)
@@ -345,6 +428,8 @@ public sealed partial class FirestorePortfolioRepository
                 if (blocks != null) blocks.Delete(tx, book.Groups["transactions"], deleteId);
                 else tx.Delete(book.Groups["transactions"].Single(d => d.Id == deleteId).Reference);
             }
+
+            if (plan != null) WritePlanQuotes(tx, book, plan.Quotes);
 
             var keep = new HashSet<string>(StringComparer.Ordinal);
             foreach (var asset in assets)
@@ -385,8 +470,9 @@ public sealed partial class FirestorePortfolioRepository
             else if (book.History != null) tx.Delete(book.History.Reference);
             projection["projectionRevision"] = revision;
             tx.Set(book.Summary.Reference, projection);
-            SetRevision(tx, book, revision, book.TransactionCount + additions.Count -
-                (deleteId == null ? 0 : 1), assets.Count, false, additions: additions, deleteId: deleteId);
+            SetRevision(tx, book, revision, book.TransactionCount + additions.Count - removals.Count -
+                (deleteId == null ? 0 : 1), assets.Count, false, additions: additions, deleteId: deleteId,
+                removals: removals, planQuotes: plan is { Quotes.Count: > 0 });
             return book;
         }, ct, receipt, publication);
 

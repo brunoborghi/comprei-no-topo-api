@@ -20,6 +20,8 @@ public sealed record FixedIncomeAccrualResult(
     // Value of one unit invested at the first deposit. It only moves on days with a balance.
     FixedIncomeLedger? Ledger = null, double TwrQuota = 1.0);
 
+public sealed record FixedIncomeTax(bool Exempt, bool Iof);
+
 public static partial class FixedIncomeYieldEngine
 {
     // Keep the actual FIFO residual for diagnostics. Only a statement-only
@@ -46,6 +48,25 @@ public static partial class FixedIncomeYieldEngine
 
     [GeneratedRegex(@"\b(LCI|LCA|CRI|CRA|LIG)\b|DEB[EÊ]NTURE\s+INCENTIVADA", RegexOptions.IgnoreCase)]
     private static partial Regex TaxExemptRegex();
+
+    // What the contract says about tax. Null wherever the contract is silent, so
+    // the rule inferred from the ticker and name keeps applying.
+    public static FixedIncomeTax? ContractTax(CustomProduct? product, string? ticker, string? name = null)
+    {
+        bool? exempt = product?.TaxRegime?.Trim().ToLowerInvariant() switch
+        {
+            "isento" or "isenta" => true,
+            "regressivo" or "regressiva" => false,
+            _ => null
+        };
+        if (product == null || exempt == null && product.Iof == null) return null;
+        var free = exempt ?? IsTaxExemptFixedIncome(ticker, name);
+        return new(free, product.Iof ?? !free && InfersIof(ticker));
+    }
+
+    private static bool InfersIof(string? instrument) =>
+        instrument?.StartsWith("RDB", StringComparison.OrdinalIgnoreCase) == true ||
+        instrument?.StartsWith("CDB", StringComparison.OrdinalIgnoreCase) == true;
 
     public static bool IsTaxExemptFixedIncome(string? ticker, string? name = null) =>
         (!string.IsNullOrWhiteSpace(ticker) && TaxExemptRegex().IsMatch(ticker)) ||
@@ -156,7 +177,7 @@ public static partial class FixedIncomeYieldEngine
         IReadOnlyDictionary<(int Year, int Month), double>? historicalMonthlyIpcaPct = null,
         string? ticker = null,
         string? name = null, Action<WithdrawalCheck>? onWithdrawal = null,
-        IReadOnlyList<BankMark>? bankMarks = null)
+        IReadOnlyList<BankMark>? bankMarks = null, FixedIncomeTax? tax = null)
     {
         if (orderedAssetTxs.Count == 0)
         {
@@ -166,7 +187,7 @@ public static partial class FixedIncomeYieldEngine
         var fallbackAnnualRate = ResolveAnnualRate(curve, cdiAnnualPct, ipcaAnnualPct);
         var curveType = curve.CurveType.Trim().ToLowerInvariant();
         var rateValue = Math.Max(0, curve.RateValue);
-        var isTaxExempt = IsTaxExemptFixedIncome(ticker, name);
+        var isTaxExempt = tax?.Exempt ?? IsTaxExemptFixedIncome(ticker, name);
 
         List<DateOnly>? sortedBcbDates = null;
         if (historicalDailyCdiPct is { Count: > 0 })
@@ -310,8 +331,7 @@ public static partial class FixedIncomeYieldEngine
         var twrProfitabilityPct = Math.Round((twrQuota - 1.0) * 100.0, 2);
 
         var instrument = ticker ?? orderedAssetTxs[0].Ticker ?? "";
-        bool applyIof = !isTaxExempt && (instrument.StartsWith("RDB", StringComparison.OrdinalIgnoreCase) ||
-            instrument.StartsWith("CDB", StringComparison.OrdinalIgnoreCase));
+        bool applyIof = tax?.Iof ?? !isTaxExempt && InfersIof(instrument);
         var details = new List<FixedIncomeLot>();
         // Round cumulative balances so fractional cents cannot accumulate across many lots.
         double accrued = 0, invested = 0;
@@ -357,14 +377,14 @@ public static partial class FixedIncomeYieldEngine
         DateOnly? earliestDepositDate,
         DateOnly asOfDate,
         string? ticker = null,
-        string? name = null)
+        string? name = null, FixedIncomeTax? tax = null)
     {
         var grossBalance = Math.Max(0, grossBalanceBrl);
         var principal = Math.Max(0, principalBrl);
         var grossProfit = grossBalance - principal;
         var grossProfitPct = principal > 0 ? (grossProfit / principal) * 100.0 : 0.0;
 
-        var isTaxExempt = IsTaxExemptFixedIncome(ticker, name);
+        var isTaxExempt = tax?.Exempt ?? IsTaxExemptFixedIncome(ticker, name);
         var holdingDays = earliestDepositDate.HasValue
             ? Math.Max(0, asOfDate.DayNumber - earliestDepositDate.Value.DayNumber)
             : 365;

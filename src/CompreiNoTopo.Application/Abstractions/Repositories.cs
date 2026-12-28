@@ -17,7 +17,7 @@ public static class PortfolioIntegrity
             c.TransactionCount != snapshot.Transactions.Count || c.AssetCount != snapshot.Assets.Count ||
             snapshot.Transactions.Any(row => row.OwnerId != uid) || snapshot.Assets.Any(row => row.OwnerId != uid) ||
             snapshot.CustomProducts.Any(row => row.OwnerId != uid) || snapshot.CorporateEventOverrides.Any(row => row.OwnerId != uid) ||
-            snapshot.PriceAlerts.Any(row => row.OwnerId != uid))
+            snapshot.PriceAlerts.Any(row => row.OwnerId != uid) || snapshot.PlanQuotes.Any(row => row.OwnerId != uid))
             throw new PortfolioConflictException("Cobertura incompleta. Nenhuma alteração foi aplicada.");
         return snapshot;
     }
@@ -78,6 +78,17 @@ public interface IPortfolioCommitter
 {
     Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions, string? deleteId,
         IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt = null, ImportPublication? publication = null);
+}
+
+/// <summary>Rows to remove and to add, and the plan quotes that value them.</summary>
+public sealed record PlanLedgerChange(IReadOnlyList<string> Removals, IReadOnlyList<PortfolioTransaction> Additions,
+    IReadOnlyList<PlanQuote> Quotes);
+
+/// <summary>Swaps plan rows and stores their quotes with the projection, revision and receipt, atomically.</summary>
+public interface IPlanLedger
+{
+    Task ReplaceAsync(PortfolioSnapshot basis, PlanLedgerChange change, IReadOnlyList<PortfolioAsset> assets,
+        PortfolioConsolidatedSummary summary, OperationReceipt receipt, CancellationToken ct);
 }
 
 /// <summary>Can publish a new projection against a verified book, without adding or deleting transactions.</summary>

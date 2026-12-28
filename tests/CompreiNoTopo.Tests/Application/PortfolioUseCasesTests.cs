@@ -225,11 +225,20 @@ public sealed class PortfolioUseCasesTests
     }
 
     internal sealed class FakePortfolioRepository : IPortfolioReader, IPortfolioCommitter, IPortfolioProjection,
-        IOperationReceipts, IImportProgress, IClassTargets, IPortfolioRecovery
+        IOperationReceipts, IImportProgress, IClassTargets, IPortfolioRecovery, IPlanLedger
     {
+        public async Task ReplaceAsync(PortfolioSnapshot basis, PlanLedgerChange change, IReadOnlyList<PortfolioAsset> assets,
+            PortfolioConsolidatedSummary summary, OperationReceipt receipt, CancellationToken ct)
+        {
+            await CommitAsync(basis, change.Additions, null, assets, summary, ct, receipt);
+            Transactions.RemoveAll(t => change.Removals.Contains(t.Id));
+            PlanQuotes.AddRange(change.Quotes);
+        }
+
         public bool IsConfigured => true;
         public List<PortfolioAsset> Assets { get; } = [];
         public List<PortfolioTransaction> Transactions { get; } = [];
+        public List<PlanQuote> PlanQuotes { get; } = [];
         public Dictionary<string, double> Targets { get; } = new();
         public PortfolioConsolidatedSummary? Summary { get; private set; }
         public bool ResetCalled { get; private set; }
@@ -251,7 +260,8 @@ public sealed class PortfolioUseCasesTests
                 [],
                 new Dictionary<string, double>(Targets),
                 DateTimeOffset.UtcNow.ToString("O"),
-                Summary, CoverageOverride ?? new PortfolioCoverage(Revision, Revision, Transactions.Count, Assets.Count, 0, true, "current") { ReadToken = "fake" }));
+                Summary, CoverageOverride ?? new PortfolioCoverage(Revision, Revision, Transactions.Count, Assets.Count, 0, true, "current") { ReadToken = "fake" })
+            { PlanQuotes = [.. PlanQuotes] });
         }
 
         public long Revision { get; set; } = 17;

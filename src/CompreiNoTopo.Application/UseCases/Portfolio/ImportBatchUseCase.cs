@@ -85,7 +85,8 @@ public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommit
         }
 
         var all = basis.Transactions.Concat(additions).ToList();
-        var context = _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, ct));
+        var context = PlanQuoteBook.Attach(basis, all,
+            _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, ct)))!;
         context = await TwrMarketRefresh.ExtendAtAsync(context, all, liveQuoteProvider, ct, time.Instant);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, all,
             basis.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);

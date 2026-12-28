@@ -28,6 +28,7 @@ public sealed class DeleteTransactionUseCase(IPortfolioReader reader, IPortfolio
         var context = _releases.HasDailyPrices
             ? _releases.ForMutation(remaining, await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct))
             : _releases.Versions.Dividends == null ? null : _releases.ForMutation(remaining, new());
+        context = PlanQuoteBook.Attach(snapshot, remaining, context);
         if (context != null) context = await TwrMarketRefresh.ExtendAtAsync(context, remaining, liveQuoteProvider, ct, time.Instant);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, remaining,
             snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);

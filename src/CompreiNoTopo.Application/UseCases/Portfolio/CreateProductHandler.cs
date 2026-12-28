@@ -6,7 +6,9 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateCustomProduct(string Id, string Code, string Name, string Category,
-    string Institution, string CurveType, double RateValue, string? TaxRegime = null, string? Notes = null)
+    string Institution, string CurveType, double RateValue, string? TaxRegime = null, string? Notes = null,
+    // Absent stays absent in the signed intent, so a retry sent before this field existed still matches.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Iof = null)
 {
     private static bool Text(string? s, int min, int max) =>
         s != null && s.Length <= max && s.Trim().Length >= min;
@@ -37,7 +39,7 @@ public sealed class CreateProductHandler(IPortfolioReader reader, IOperationRece
         var basis = await PortfolioWrite.ReadBasisAsync(reader, receipts, owner, attempt, Action, input, ct);
 
         var product = new CustomProduct(input.Id, owner, input.Code.Trim(), input.Name.Trim(), input.Category.Trim(),
-            input.Institution.Trim(), input.CurveType, input.RateValue, input.TaxRegime?.Trim(), input.Notes?.Trim());
+            input.Institution.Trim(), input.CurveType, input.RateValue, input.TaxRegime?.Trim(), input.Notes?.Trim(), input.Iof);
         if (basis.CustomProducts.Any(x => x.OwnerId != owner || x.Id == product.Id ||
                 string.Equals(x.Code.Trim(), product.Code, StringComparison.OrdinalIgnoreCase)) ||
             basis.Transactions.Any(x => x.CustomProductId == product.Id) ||

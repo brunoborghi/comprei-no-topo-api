@@ -140,7 +140,7 @@ public sealed class ReconcilePortfolioUseCase(
             }
         }
 
-        marketCtx = _releases.Attach(snapshot.Transactions, marketCtx);
+        marketCtx = PlanQuoteBook.Attach(snapshot, snapshot.Transactions, _releases.Attach(snapshot.Transactions, marketCtx))!;
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, snapshot.Transactions, existingByTicker, marketCtx);
 
         if (liveQuoteProvider is not null && consolidated.Count > 0)

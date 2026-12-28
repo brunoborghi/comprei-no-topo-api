@@ -56,6 +56,10 @@ public sealed record ConsolidationMarketContext(
     TwrPayments? InvestorPayments = null,
     TwrConversionProjection? InvestorConversions = null,
     IReadOnlyList<BankMark>? BankMarks = null,
+    // Owner-scoped. Keyed by upper-case ticker and the last day of the quoted month.
+    IReadOnlyDictionary<(string Symbol, DateOnly Day), decimal>? PlanQuotes = null,
+    // Owner-scoped contracts. A position without a curve of its own takes the contract's.
+    IReadOnlyList<CustomProduct>? Products = null,
     // Monthly closes restated for every later split. Ledger quantities are as of each month.
     bool SplitAdjustedCloses = false,
     // Start of the range the market feed answered for each ticker, and the tickers it did not answer for.
@@ -178,6 +182,12 @@ public static partial class PortfolioConsolidationEngine
         var unknownCost = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ptaxCost = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // A contract only speaks for the ticker it was registered under, and only when it is the single one with that id.
+        var contracts = (marketContext?.Products ?? []).Where(p => p.OwnerId == ownerId).ToLookup(p => p.Id);
+        CustomProduct? Contract(string? id, string ticker) =>
+            id != null && contracts[id].Take(2).ToArray() is [var one] &&
+            string.Equals(one.Code.Trim(), ticker, StringComparison.OrdinalIgnoreCase) ? one : null;
+
         foreach (var tx in ordered)
         {
             var ticker = tx.Ticker!.Trim().ToUpperInvariant();
@@ -221,6 +231,11 @@ public static partial class PortfolioConsolidationEngine
             {
                 acc.YieldCurve = tx.YieldCurve;
             }
+
+            // Below the row's own curve, above a curve guessed from free text.
+            if (acc.YieldCurve is null && Contract(tx.CustomProductId ?? acc.CustomProductId, ticker) is { } contract &&
+                new YieldCurveConfig(contract.CurveType, contract.RateValue) is var agreed && AssetPricing.Valid(agreed))
+                acc.YieldCurve = agreed;
 
             if (acc.YieldCurve is null && !string.IsNullOrWhiteSpace(tx.Notes))
             {
@@ -378,10 +393,26 @@ public static partial class PortfolioConsolidationEngine
                 }
             }
 
-            if (isFixedIncome || (isPrevidencia && resolvedCurve is not null) || (!isTreasury && resolvedCurve is not null))
+            var unitized = PlanQuotes.Unitized(marketContext, acc.Ticker);
+            var planQuote = unitized ? PlanQuotes.Latest(marketContext, acc.Ticker, asOfDate) : null;
+            if (unitized)
+            {
+                var pending = assetTxs.Where(PlanQuotes.Pending).Sum(t => Math.Abs(t.TotalBrl) + Math.Abs(t.FeesBrl));
+                if (acc.Quantity <= 1e-8 && pending <= 0.01) continue;
+                effectiveInvested += pending;
+                effectivePrice = planQuote is { } q ? (double)q.Quote : 0;
+                // Without a quote AssetPricing withholds the balance as missing_quote.
+                balanceBrl = planQuote == null ? 0 : Math.Round(acc.Quantity * effectivePrice + pending, 2);
+                yieldMetrics = FixedIncomeYieldEngine.ComputeYieldMetricsFromBalances(
+                    balanceBrl, effectiveInvested, earliestTxDate, asOfDate, acc.Ticker, acc.Name);
+                investedNative = Math.Round(effectiveInvested, 2);
+                balanceNative = balanceBrl;
+            }
+            else if (isFixedIncome || (isPrevidencia && resolvedCurve is not null) || (!isTreasury && resolvedCurve is not null))
             {
                 var curve = resolvedCurve ?? new YieldCurveConfig("pct_cdi", 100.0, "CDI");
                 acc.YieldCurve = resolvedCurve;
+                var tax = FixedIncomeYieldEngine.ContractTax(Contract(acc.CustomProductId, acc.Ticker), acc.Ticker, acc.Name);
                 var detailed = FixedIncomeYieldEngine.ComputeDetailedAccrual(
                     assetTxs,
                     curve,
@@ -391,7 +422,7 @@ public static partial class PortfolioConsolidationEngine
                     historicalCdi,
                     historicalIpca,
                     acc.Ticker,
-                    acc.Name, bankMarks: marketContext?.BankMarks);
+                    acc.Name, bankMarks: marketContext?.BankMarks, tax: tax);
 
                 if (acc.ManualBalanceBrl is >= 0)
                 {
@@ -403,7 +434,7 @@ public static partial class PortfolioConsolidationEngine
                         earliestTxDate,
                         asOfDate,
                         acc.Ticker,
-                        acc.Name);
+                        acc.Name, tax);
                 }
                 else
                 {
@@ -489,7 +520,18 @@ public static partial class PortfolioConsolidationEngine
             var dailyChangePct = profile.HasDailyChange ? acc.DailyChangePct : null;
 
             AssetProfitabilityMetrics profMetrics;
-            if (isFixedIncome || (isPrevidencia && resolvedCurve is not null) || (!isTreasury && resolvedCurve is not null))
+            if (unitized)
+            {
+                // Contributions enter at the closing quote, so the quote ratio is the
+                // time-weighted return of this profile since the first contribution.
+                var variationPct = PortfolioProfitabilityEngine.ComputeVariationPct(balanceBrl, effectiveInvested);
+                var entry = earliestTxDate is { } start ? PlanQuotes.Latest(marketContext, acc.Ticker, start) : null;
+                var twrPct = planQuote is { } last && entry is { } initial
+                    ? Math.Round((double)(last.Quote / initial.Quote - 1) * 100.0, 2) : variationPct;
+                profMetrics = new AssetProfitabilityMetrics(variationPct, twrPct, 0.0,
+                    planQuote != null && entry != null ? "plan_quote" : "unavailable");
+            }
+            else if (isFixedIncome || (isPrevidencia && resolvedCurve is not null) || (!isTreasury && resolvedCurve is not null))
             {
                 var variationPct = PortfolioProfitabilityEngine.ComputeVariationPct(balanceBrl, effectiveInvested);
                 var twrPct = yieldMetrics?.TwrProfitabilityPct ?? variationPct;

@@ -6,7 +6,7 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPortfolioCommitter, IPortfolioProjection,
+public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPortfolioCommitter, IPortfolioProjection, IPlanLedger,
     IOperationReceipts, IImportProgress, IPortfolioRecovery, IClassTargets, ITaxInputsStore, IPortfolioMaintenance
 {
     private readonly Func<FirestoreDb> database;
@@ -573,7 +573,8 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
             CurveType: GetString(data, "curveType", "pct_cdi"),
             RateValue: GetDouble(data, "rateValue"),
             TaxRegime: GetNullableString(data, "taxRegime"),
-            Notes: GetNullableString(data, "notes"));
+            Notes: GetNullableString(data, "notes"),
+            Iof: data.GetValueOrDefault("iof") as bool?);
     }
 
     internal static PriceAlert? MapPriceAlert(DocumentSnapshot doc, string uid)

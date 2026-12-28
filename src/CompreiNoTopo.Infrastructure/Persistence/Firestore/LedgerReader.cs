@@ -58,7 +58,7 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
             });
         var fx = events.Values.SelectMany(v => v).Any(v => v.Currency == "USD")
             ? await treasury.GetHistoricalMonthlyPtaxUsdBrlAsync(ct) : null;
-        return new(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx, IncomeOverrides: data.CorporateEventOverrides,
-            IncomeUnavailable: missing > 0);
+        return PlanQuoteBook.Attach(data, data.Transactions, new(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx,
+            IncomeOverrides: data.CorporateEventOverrides, IncomeUnavailable: missing > 0))!;
     }
 }

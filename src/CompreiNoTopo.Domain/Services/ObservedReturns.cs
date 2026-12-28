@@ -184,8 +184,11 @@ public static class ObservedReturns
             var first = group.First();
             var cls = PortfolioConstants.NormalizeAssetClass(first.AssetClass);
             classes[key] = cls;
-            var money = cls is "Previdência / Outros" or "Renda Fixa";
-            var listed = !money && cls != "Tesouro";
+            // Quantity is plan units, not currency, when the plan quotes are known.
+            var unitized = PlanQuotes.Unitized(context, key);
+            var money = !unitized && cls is "Previdência / Outros" or "Renda Fixa";
+            var listed = !money && !unitized && cls != "Tesouro";
+            decimal pendingQuote = 0;
             var usd = PortfolioConstants.NormalizeCurrency(first.Currency, cls) == "USD";
             var invalid = key == "" || group.Select(t => t.CustomProductId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(2).Count() > 1 ||
                 group.Any(t => !DateOnly.TryParseExact(t.Date, "yyyy-MM-dd", out _) ||
@@ -228,6 +231,8 @@ public static class ObservedReturns
             var prefix = new List<PortfolioTransaction>();
             var trades = new List<TradeAnchor>();
             var ratesComplete = true;
+            // The month's IPCA is published during the next one. Until then the contract accrues at the reference rate.
+            var indexEstimated = false;
             var unmatchedWithdrawal = false;
             positions.TryGetValue(key, out var position);
             var eventsKnown = !listed || cls == "Cripto" || context is { IncomeUnavailable: false } &&
@@ -277,12 +282,17 @@ public static class ObservedReturns
                         }
                         else if (usd && (native <= 0 || amount <= 0 || Math.Abs(amount.Value - native) < native * 0.05m))
                             amount = null; // No verified acquisition FX. A monthly close is not a trade rate.
-                        if (!money && qty == 0) invalid = true;
+                        var awaitingQuote = unitized && PlanQuotes.Pending(t);
+                        if (awaitingQuote) pendingQuote += amount ?? 0;
+                        else if (!money && qty == 0) invalid = true;
                         if (money && qty == 0) qty = Math.Abs((decimal)t.TotalBrl);
                         var net = t.Group == "Conversão" ? 0m : (buy ? amount : -amount) + fees;
                         flow += net;
-                        var day = DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).Day;
-                        weighted += net * (buy ? last.Day - day + 1 : last.Day - day) / last.Day;
+                        var when = DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                        var day = when.Day;
+                        // A plan contribution buys at the closing quote and earns nothing that day.
+                        var closing = unitized && (awaitingQuote || PlanQuotes.On(context, key, when) != null);
+                        weighted += net * (buy && !closing ? last.Day - day + 1 : last.Day - day) / last.Day;
                         // The trade's own price values the position on that day. A conversion leg
                         // carries cost, not a price.
                         if (!money) trades.Add(new(t.Date, quantity, buy ? quantity + qty : quantity - qty,
@@ -310,7 +320,7 @@ public static class ObservedReturns
                 var restated = false;
                 var closingDate = last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 var datedManual = money ? manualHistory.Where(r => r.AsOf == closingDate).MaxBy(r => r.Version) : null;
-                if (!money && quantity == 0) { balance = 0; source = "closed"; }
+                if (!money && quantity == 0 && pendingQuote == 0) { balance = 0; source = "closed"; }
                 else if (datedManual?.ManualBrl is double manual && position?.Pricing?.AsOf != closingDate)
                 {
                     balance = (decimal)manual;
@@ -325,7 +335,7 @@ public static class ObservedReturns
                 }
                 else if (money && curve.Length == 1 && curve[0] is { } terms && AssetPricing.Valid(terms) &&
                     position?.Pricing?.Version is not > 0 && position?.ManualBalanceBrl == null &&
-                    position?.Pricing?.Reason != "matured" && terms.CurveType != "ipca_plus")
+                    position?.Pricing?.Reason != "matured")
                 {
                     if (!invalid && terms.CurveType != "prefixado")
                     {
@@ -333,17 +343,39 @@ public static class ObservedReturns
                         for (var day = month; day <= last; day = day.AddDays(1))
                             if (day > initial && FixedIncomeYieldEngine.IsBusinessDay(day) &&
                                context?.HistoricalDailyCdiPct?.ContainsKey(day) != true) ratesComplete = false;
+                        if (terms.CurveType == "ipca_plus")
+                        {
+                            // A hole before the last published month is missing data. Only the unpublished tail is estimated.
+                            var index = context?.HistoricalMonthlyIpcaPct;
+                            var known = index?.Keys.Where(m => double.IsFinite(index[m])).DefaultIfEmpty().Max() ?? default;
+                            indexEstimated = false;
+                            for (var m = new DateOnly(initial.Year, initial.Month, 1); m <= last; m = m.AddMonths(1))
+                                if (index?.TryGetValue((m.Year, m.Month), out var pct) == true && double.IsFinite(pct)) continue;
+                                else if ((m.Year, m.Month).CompareTo(known) < 0 || index is not { Count: > 0 }) ratesComplete = false;
+                                else indexEstimated = true;
+                        }
                     }
                     if (ratesComplete)
                     {
                         var accrued = FixedIncomeYieldEngine.ComputeDetailedAccrual(prefix, terms, last,
+                            ipcaAnnualPct: context?.IpcaAnnualPct ?? FixedIncomeYieldEngine.DefaultIpcaAnnualPct,
                             historicalDailyCdiPct: terms.CurveType == "prefixado" ? null : context?.HistoricalDailyCdiPct,
+                            historicalMonthlyIpcaPct: terms.CurveType == "ipca_plus" ? context?.HistoricalMonthlyIpcaPct : null,
                             bankMarks: context?.BankMarks);
                         if (FixedIncomeYieldEngine.BlocksValuation(accrued.UnmatchedWithdrawalBrl, prefix))
                         { invalid = true; unmatchedWithdrawal = true; }
                         balance = (decimal)accrued.GrossBalanceBrl;
                         capital = (decimal)accrued.RemainingPrincipalBrl;
                         source = "contract_curve";
+                    }
+                }
+                else if (unitized)
+                {
+                    // No quote in the month means no observed close. Do not interpolate.
+                    if (PlanQuotes.Latest(context, key, last, month) is { } quote)
+                    {
+                        balance = quantity * quote.Quote + pendingQuote;
+                        source = "plan_quote";
                     }
                 }
                 else if (!money)
@@ -404,6 +436,7 @@ public static class ObservedReturns
                     balance == 0 && capital == 0 && paid == 0 && inputs.LastOrDefault() is { Balance: 0, Capital: 0 })
                     source = "closed";
                 var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxBasis ? "ptax" : restated ? "split_adjusted" : source == "supplemental_close_fx" ? "market" : estimatedIncome?.Contains(ym) == true ? "tax" :
+                    source == "contract_curve" && indexEstimated ? "estimated_ipca" :
                     source == "contract_curve" && assetCurve ? "asset_curve" : source is "contract_curve" or "curve" ? "curve" : null;
                 inputs.Add(new(ym, balance, capital, flow, weighted, unknownIncome ? null : paid, partialOpening ? null : benchmarks[ym], gap, source,
                     estimate, fxRows.Count == 0 ? null : string.Join(";", fxRows)));

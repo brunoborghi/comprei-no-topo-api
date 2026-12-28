@@ -79,6 +79,8 @@
     "POST /api/v1/portfolio/reconcile": "AllowlistedInvestor",
     "POST /api/v1/portfolio/reset": "AllowlistedInvestor",
     "POST /api/v1/portfolio/reset/{id}/restore": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/statements/import": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/statements/preview": "AllowlistedInvestor",
     "POST /api/v1/portfolio/tax-report/reconcile": "AllowlistedInvestor",
     "POST /api/v1/portfolio/tax-report/scenario": "AllowlistedInvestor",
     "POST /api/v1/portfolio/transactions": "AllowlistedInvestor",
@@ -1269,6 +1271,63 @@
         }
       }
     },
+    "/api/v1/portfolio/statements/preview": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/statements/import": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementImportResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "428": {
+            "description": "Precondition Required"
+          }
+        }
+      }
+    },
     "/api/v1/portfolio/import": {
       "post": {
         "tags": [
@@ -2454,6 +2513,12 @@
             "null",
             "string"
           ]
+        },
+        "iof": {
+          "type": [
+            "null",
+            "boolean"
+          ]
         }
       },
       "additionalProperties": false
@@ -2521,6 +2586,12 @@
           "type": [
             "null",
             "string"
+          ]
+        },
+        "iof": {
+          "type": [
+            "null",
+            "boolean"
           ]
         }
       }
@@ -6821,6 +6892,249 @@
             "string"
           ],
           "format": "double"
+        }
+      }
+    },
+    "StatementImportResult": {
+      "required": [
+        "ok",
+        "preview",
+        "imported",
+        "quotes"
+      ],
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "preview": {
+          "$ref": "#/components/schemas/StatementPreview"
+        },
+        "imported": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "quotes": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "receipt": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OperationReceipt"
+            }
+          ]
+        }
+      }
+    },
+    "StatementIssue": {
+      "required": [
+        "month",
+        "code",
+        "detail"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "StatementMonth": {
+      "required": [
+        "month",
+        "profile",
+        "ticker",
+        "quote",
+        "balanceBrl",
+        "units",
+        "status"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "ticker": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "quote": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "balanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "units": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    },
+    "StatementPreview": {
+      "required": [
+        "source",
+        "planId",
+        "planCnpj",
+        "through",
+        "ticker",
+        "units",
+        "balanceBrl",
+        "writable",
+        "months",
+        "rows",
+        "quotes",
+        "issues"
+      ],
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "planId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "planCnpj": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "through": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "ticker": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "units": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "balanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "months": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/StatementMonth"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/StatementRow"
+          }
+        },
+        "quotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/StatementQuote"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/StatementIssue"
+          }
+        }
+      }
+    },
+    "StatementQuote": {
+      "required": [
+        "ticker",
+        "day",
+        "quote"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "day": {
+          "type": "string"
+        },
+        "quote": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "StatementRow": {
+      "required": [
+        "transaction",
+        "status"
+      ],
+      "type": "object",
+      "properties": {
+        "transaction": {
+          "$ref": "#/components/schemas/AddTransactionRequest"
+        },
+        "status": {
+          "type": "string"
         }
       }
     },

@@ -164,6 +164,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IPortfolioReader>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddSingleton<IPortfolioCommitter>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddSingleton<IPortfolioProjection>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
+        services.AddSingleton<IPlanLedger>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddSingleton<IOperationReceipts>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddSingleton<IImportProgress>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddSingleton<IPortfolioRecovery>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
@@ -192,6 +193,12 @@ public static class ServiceCollectionExtensions
         services.AddScoped<UpdateClassTargetsUseCase>();
         services.AddScoped<ImportPortfolioUseCase>();
         services.AddScoped<ImportBatchUseCase>();
+        services.AddSingleton<IStatementReader, CompreiNoTopo.Infrastructure.Statements.PdfStatementReader>();
+        // One line per issuer layout. Routes, contract and storage do not change with a new one.
+        services.AddSingleton<IStatementSource, IfmStatementSource>();
+        services.AddSingleton<StatementSources>();
+        services.AddScoped<PreviewStatementHandler>();
+        services.AddScoped<ImportStatementUseCase>();
         services.AddScoped<ExportPortfolioUseCase>();
         services.AddScoped<ResetPortfolioUseCase>();
         services.AddScoped<ReconcilePortfolioUseCase>();

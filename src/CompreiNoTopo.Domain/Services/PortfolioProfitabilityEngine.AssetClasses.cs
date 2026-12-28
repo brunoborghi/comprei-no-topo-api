@@ -76,6 +76,10 @@ public static partial class PortfolioProfitabilityEngine
             .ToList();
         if (fiTxs.Count == 0) return null;
 
+        // One blended CDI rate only describes a class where every position follows the CDI by a percentage.
+        if (fixedIncomeAssets.Any(a => a.YieldCurve is { CurveType: not "pct_cdi" }))
+            return ComputeMixedCurveClassTwrPct(fixedIncomeAssets, fiTxs, asOfDate, marketContext);
+
         // Weighted average CDI % across the class's active positions
         var totalBal = fixedIncomeAssets.Sum(a => Math.Max(0, a.BalanceBrl));
         var weightedRate = totalBal > 0
@@ -93,6 +97,43 @@ public static partial class PortfolioProfitabilityEngine
             marketContext?.HistoricalMonthlyIpcaPct);
 
         return accrual.TwrProfitabilityPct;
+    }
+
+    // Each position accrues on its own curve. The class quota is linked at every
+    // day with a movement, so a deposit or redemption is never read as return.
+    private static double? ComputeMixedCurveClassTwrPct(IReadOnlyList<PortfolioAsset> assets,
+        List<PortfolioTransaction> rows, DateOnly asOfDate, ConsolidationMarketContext? context)
+    {
+        var books = assets.Select(a => (
+            Curve: a.YieldCurve is { } own && AssetPricing.Valid(own) ? own : new YieldCurveConfig("pct_cdi", 100.0, "CDI"),
+            Rows: rows.Where(t => string.Equals(t.Ticker?.Trim(), a.Ticker, StringComparison.OrdinalIgnoreCase)).ToList()))
+            .Where(b => b.Rows.Count > 0).ToList();
+        var days = new SortedSet<DateOnly>();
+        foreach (var row in rows)
+            if (DateOnly.TryParseExact(row.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) &&
+                d <= asOfDate) days.Add(d);
+        if (days.Count == 0) return null;
+
+        double Value(DateOnly day, bool including) => books.Sum(b =>
+        {
+            var until = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var known = b.Rows.Where(t => string.CompareOrdinal(t.Date.Trim(), until) is var order &&
+                (including ? order <= 0 : order < 0)).ToList();
+            return known.Count == 0 ? 0 : FixedIncomeYieldEngine.ComputeDetailedAccrual(known, b.Curve, day,
+                context?.CdiAnnualPct ?? FixedIncomeYieldEngine.DefaultCdiAnnualPct,
+                context?.IpcaAnnualPct ?? FixedIncomeYieldEngine.DefaultIpcaAnnualPct,
+                context?.HistoricalDailyCdiPct, context?.HistoricalMonthlyIpcaPct).GrossBalanceBrl;
+        });
+
+        var quota = 1.0;
+        double opening = 0;
+        foreach (var day in days)
+        {
+            if (opening > 0) quota *= Value(day, false) / opening;
+            opening = Value(day, true);
+        }
+        if (opening > 0 && asOfDate > days.Max) quota *= Value(asOfDate, true) / opening;
+        return double.IsFinite(quota) ? Math.Round((quota - 1.0) * 100.0, 2) : null;
     }
 
     /// <summary>

@@ -112,6 +112,41 @@ internal class DailyLedger(bool optimized = true)
         }
     }
 
+    // Removes and adds in one pass. Each affected day is rebuilt from what was
+    // read, so a row removed from a block is never written back with a new one.
+    internal static void Replace(Transaction tx, CollectionReference ledger, List<DocumentSnapshot> docs,
+        List<PortfolioTransaction> previous, IReadOnlyCollection<string> removals,
+        IReadOnlyList<PortfolioTransaction> additions)
+    {
+        var owner = ledger.Parent.Id;
+        var gone = removals.ToHashSet(StringComparer.Ordinal);
+        var used = previous.Select(r => r.Id).Where(id => !gone.Contains(id)).ToHashSet(StringComparer.Ordinal);
+        if (used.Count != previous.Count - gone.Count || additions.Any(row => !used.Add(row.Id))) throw Invalid();
+        var byDate = docs.ToLookup(d => d.GetValue<string>("date"), StringComparer.Ordinal);
+        var added = additions.ToLookup(row => row.Date, StringComparer.Ordinal);
+        var days = previous.Where(r => gone.Contains(r.Id)).Select(r => r.Date).Concat(additions.Select(r => r.Date))
+            .ToHashSet(StringComparer.Ordinal);
+        var taken = docs.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var day in days)
+        {
+            var old = byDate[day].ToArray();
+            var rows = old.SelectMany(Unpack).Where(item => !gone.Contains(item.Id))
+                .Concat(added[day].Select(row => new Item(row.Id, FirestorePortfolioRepository.ToFirestoreTransaction(row, owner))))
+                .ToList();
+            var parts = Pack(owner, rows).ToArray();
+            var current = old.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var doc in old)
+                if (!parts.Any(p => p.Id == doc.Id)) { tx.Delete(doc.Reference); taken.Remove(doc.Id); }
+            foreach (var part in parts)
+            {
+                if (current.Contains(part.Id)) tx.Set(ledger.Document(part.Id), part.Data);
+                // A block is named after its last row. Another day must not hold that name.
+                else if (!taken.Add(part.Id)) throw Invalid();
+                else tx.Create(ledger.Document(part.Id), part.Data);
+            }
+        }
+    }
+
     private static PortfolioConflictException Invalid() => new("Bloco de lançamentos inválido.");
 
     private static Dictionary<string, object> Members(DocumentSnapshot doc) =>
