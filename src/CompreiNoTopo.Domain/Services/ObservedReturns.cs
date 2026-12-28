@@ -196,7 +196,21 @@ public static class ObservedReturns
             decimal quantity = 0;
             decimal? capital = 0;
             var split = false;
-            var rawBasis = context?.RawCloseBasis == true || context?.RawCloseTickers?.Contains(key) == true;
+            var usdQuote = usd || cls == "Cripto" && !key.EndsWith("-BRL", StringComparison.Ordinal);
+            // The declaration covers the market feed. Exchange files publish traded prices, so the
+            // series decides: around a quantity event a traded price moves by the factor.
+            var basis = listed && context?.SplitAdjustedCloses == true && context.RawCloseBasis != true &&
+                context.RawCloseTickers?.Contains(key) != true
+                ? CloseBasis.Resolve(context.MonthlyClosesByTicker?.GetValueOrDefault(key),
+                    (context.CorporateSplitsByTicker?.GetValueOrDefault(key) ?? []).Select(e => (e.ExDate, e.Factor))
+                    .Concat(group.Where(t => t.Type is "Desdobramento" or "Grupamento" && t.EventFactor is > 0 &&
+                        DateOnly.TryParseExact(t.Date, "yyyy-MM-dd", out _)).Select(t => (
+                        DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                        t.Type == "Grupamento" && t.EventFactor > 1 ? 1 / t.EventFactor!.Value : t.EventFactor!.Value))),
+                    !usdQuote)
+                : null;
+            var rawBasis = context?.RawCloseBasis == true || context?.RawCloseTickers?.Contains(key) == true ||
+                basis == CloseBasis.Raw;
             var manualHistory = positionHistory(positions.GetValueOrDefault(key));
             static IEnumerable<PricingRevision> positionHistory(PortfolioAsset? asset) =>
                 asset?.Pricing?.History.Where(r => r.Method == "manual" && r.ManualBrl >= 0 && r.ProductId == asset.CustomProductId) ?? [];
@@ -217,12 +231,12 @@ public static class ObservedReturns
             var estimatedIncome = income.IncomeBook?.Rights.Where(r => r.Ticker == key && r.EstimatedTax && r.Status == "paid")
                 .Select(r => r.PaymentDate?[..7]).ToHashSet();
             // Without the declaration the basis of the closes is unknown and the legacy rule applies.
-            var plan = listed && context?.SplitAdjustedCloses == true && !rawBasis
+            var plan = basis != null
                 ? SplitReconciliation.Resolve(dated.SelectMany(g => g).ToList(),
-                    context.CorporateSplitsByTicker?.GetValueOrDefault(key), end)
+                    context!.CorporateSplitsByTicker?.GetValueOrDefault(key), end)
                 : null;
             // The quote is in dollars even when the ledger is kept in reais.
-            var quoteUsd = usd || cls == "Cripto" && !key.EndsWith("-BRL", StringComparison.Ordinal);
+            var quoteUsd = usdQuote;
             for (; month <= end; month = month.AddMonths(1))
             {
                 var ym = month.ToString("yyyy-MM", CultureInfo.InvariantCulture);
@@ -330,8 +344,8 @@ public static class ObservedReturns
                         // An adjusted close equals the raw price divided by every later factor.
                         // The ledger changes the quantity only when the event is posted.
                         var factor = 1m;
-                        if (listed && plan is { Reconciled: true })
-                            foreach (var item in plan.Pending.Where(p => p.Applied > last)) factor *= item.Factor;
+                        if (listed && basis == CloseBasis.Adjusted && plan is { Reconciled: true })
+                            foreach (var item in plan.Pending.Concat(plan.Later ?? []).Where(p => p.Applied > last)) factor *= item.Factor;
                         restated = factor != 1m;
                         balance = quantity * factor * (decimal)price * currency;
                         source = foreign ? "close_fx" : "close";
@@ -365,7 +379,8 @@ public static class ObservedReturns
                     rightsByMonth != null && proof!.Matches(rightsByMonth[ym], paid);
                 var unknownIncome = (!covered && !corroborated) || unresolved || unverifiedEvent;
                 var ambiguousSplit = plan == null ? (firstSplit <= last || split) && !rawBasis && !verifiedClose
-                    : !plan.Reconciled && !verifiedClose;
+                    // A traded price needs no factor, only the ledger entry that changes the quantity.
+                    : (basis == CloseBasis.Raw ? plan.Missing?.Any(d => d <= last) == true : !plan.Reconciled || basis == CloseBasis.Unknown) && !verifiedClose;
                 if (ambiguousSplit && source is "close" or "close_fx") balance = null;
                 var partialOpening = ym == start && first.Date != start + "-01";
                 var gap = unmatchedWithdrawal || money && last == end && position?.Pricing?.Reason == "unmatched_withdrawal" ? "unmatched_withdrawal" : invalid ? "unsupported_book" : rows.Any(t => t.Group == "Conversão") ? "conversion_basis" : ambiguousSplit ? "split_basis" : balance == null ? "missing_close" : capital == null ? "missing_cost" :

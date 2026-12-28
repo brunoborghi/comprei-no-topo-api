@@ -26,6 +26,21 @@ public class SplitReconciliationTests
         Assert.True(idle.Reconciled);
         Assert.Empty(idle.Pending);
         Assert.True(SplitReconciliation.Resolve(reopened, null, End).Reconciled);
+        // The adjusted closes of the first holding period already carry the idle event.
+        Assert.Equal((new DateOnly(2025, 4, 1), 2m), Assert.Single(idle.Later!));
+        Assert.Empty(before.Later!);
+    }
+
+    [Fact]
+    public void RepeatedMarketEventCountsOnceAndUnpostedEventsAreListed()
+    {
+        var plan = SplitReconciliation.Resolve(
+            [Tx("2025-01-02", "Compra", 10), Tx("2025-03-06", "Desdobramento", 0, 20)],
+            [Market("2025-03-03", 20), Market("2025-03-03", 20)], End);
+        Assert.True(plan.Reconciled);
+        Assert.Empty(plan.Missing!);
+        var unposted = SplitReconciliation.Resolve([Tx("2025-01-02", "Compra", 10)], [Market("2025-03-03", 2)], End);
+        Assert.Equal(new DateOnly(2025, 3, 3), Assert.Single(unposted.Missing!));
     }
 
     [Fact]
