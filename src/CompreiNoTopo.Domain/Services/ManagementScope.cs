@@ -11,11 +11,17 @@ public sealed record ManagementMonth(string Month, decimal? ReturnPct, decimal? 
 public sealed record ManagementInstrument(string Key, decimal? LinkedPct, string LinkedQuality,
     string? From, int Months, Dictionary<string, int> Estimates, string? Blocker, string? BlockerMonth);
 
+/// Cumulative management return of an asset class. A blocked month is skipped, counted and
+/// leaves the class partial: the chain resumes once both ends of a month are known again.
+public sealed record ManagementClass(string Key, decimal? LinkedPct, string LinkedQuality, string? From,
+    int Months, int BlockedMonths, Dictionary<string, int> Estimates, string? Blocker, string? BlockerMonth);
+
 /// Separate analytical series. Neither fiscal projections nor observed portfolio returns consume it.
 public sealed record ManagementScope(List<ManagementMonth> Months)
 {
     // Scope describes Months only. Instruments covers every held position, RDB included.
     public List<ManagementInstrument> Instruments { get; init; } = [];
+    public List<ManagementClass> Classes { get; init; } = [];
     public string Scope => "portfolio_ex_rdb";
     public bool ManagementOnly => true;
 

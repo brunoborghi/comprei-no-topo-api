@@ -429,7 +429,8 @@ public static class ObservedReturns
             portfolio = Link("portfolio", "BRL", missing);
         }
         var management = ManagementScope.Build(series, portfolio, active, positions, context, income, end);
-        management = management with { Instruments = ManagementInstruments.Build(series, active, positions, context, income, end) };
+        var (held, resolved) = ManagementInstruments.Build(series, active, positions, context, income, end);
+        management = management with { Instruments = held, Classes = ManagementClasses.Build(resolved, classes) };
         var daily = orphan ? null : DailyTwr.Build(active, end, context, income, closingPositions: positions);
         var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             daily == null ? JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management })
