@@ -67,8 +67,17 @@ public class ManagementIncomeTests
         // A different distribution: far in time, or of another value.
         Assert.Equal((10m, "ex_date_income"),
             Service([], [Announced, official with { RecordDate = "2026-01-10", ExDate = "2026-01-11" }]).Resolve("TEST11", march));
-        Assert.Equal((10m, "ex_date_income"),
+        // The feed adjusts its unit for later quantity events, so a larger official unit is the same money.
+        Assert.Equal((0m, "known_payments_only"),
             Service([], [Announced, official with { UnitNative = 1.2 }]).Resolve("TEST11", march));
+        // The feed publishes one total for a distribution the official source splits in installments.
+        var first = official with { Installment = "1", UnitNative = 0.45, Type = "JCP", PaymentDate = "2026-05-20" };
+        var second = official with { Installment = "2", UnitNative = 0.4, PaymentDate = "2026-06-20" };
+        var third = official with { Installment = "3", UnitNative = 0.15, Type = "JCP", PaymentDate = "2026-06-20" };
+        Assert.Equal((0m, "known_payments_only"),
+            Service([], [Announced, first, second, third]).Resolve("TEST11", march));
+        // An installment the official source does not have yet: only what is missing is estimated.
+        Assert.Equal((4m, "ex_date_income"), Service([], [Announced, first, third]).Resolve("TEST11", march));
 
         // A receipt typed by hand after the ex-date, net of tax.
         var typed = Entry with { Id = "typed", ExDate = "", Date = "2026-02-27", NetTotalBrl = 8.5 };
