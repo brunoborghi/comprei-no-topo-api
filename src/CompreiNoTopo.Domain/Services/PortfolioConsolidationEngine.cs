@@ -173,6 +173,7 @@ public static partial class PortfolioConsolidationEngine
 
         var usdBrlFallback = marketContext?.UsdBrlRate ?? 0;
         var unknownCost = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ptaxCost = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var tx in ordered)
         {
@@ -240,9 +241,18 @@ public static partial class PortfolioConsolidationEngine
                         var raw = Math.Abs(tx.TotalBrl);
                         var ambiguous = nativeCost <= 0 || raw <= 0 || Math.Abs(raw - nativeCost) < 0.05 * nativeCost;
                         var fx = ambiguous ? 0 : raw / nativeCost;
+                        // An imported row repeats the dollar total. The official selling rate of
+                        // the trade date is the only acquisition rate the ledger can prove.
+                        if (ambiguous && nativeCost > 0 && tx.Group != "Conversão" &&
+                            DateOnly.TryParseExact(tx.Date, "yyyy-MM-dd", out var trade) &&
+                            ObservedReturns.PtaxSale(trade, marketContext?.DailyPtaxSales) is { } quote)
+                        {
+                            fx = (double)quote.Rate;
+                            ptaxCost.Add(ticker);
+                        }
                         if (fx <= 0 || nativeCost <= 0) unknownCost.Add(ticker);
                         acc.InvestedNative += nativeCost + (fx > 0 ? Math.Abs(tx.FeesBrl) / fx : 0);
-                        acc.InvestedBrl += ambiguous ? nativeCost * fx + Math.Abs(tx.FeesBrl) : totalWithFees;
+                        acc.InvestedBrl += ambiguous ? Math.Round(nativeCost * fx, 2, MidpointRounding.AwayFromZero) + Math.Abs(tx.FeesBrl) : totalWithFees;
                         acc.AvgPrice = acc.Quantity > 0 ? acc.InvestedNative / acc.Quantity : 0;
                     }
                     else
@@ -413,11 +423,13 @@ public static partial class PortfolioConsolidationEngine
                     balanceBrl = Math.Round(acc.ManualBalanceBrl.Value, 2);
                     effectivePrice = balanceBrl / acc.Quantity;
                 }
+                // The history is published a day behind the current price and has no row for a
+                // month that has just begun. Only a price far from the month's observation is refused.
                 else if (TryResolveTreasuryPu(treasuryPrices, acc.Ticker, out var pu) &&
                     (marketContext?.HistoricalMonthlyTreasuryPu is not { Count: > 0 } history ||
-                     history.TryGetValue(acc.Ticker, out var months) &&
-                     months.TryGetValue(asOfDate.ToString("yyyy-MM", CultureInfo.InvariantCulture), out var observed) &&
-                     Math.Abs(observed - pu) < 0.000001))
+                     !history.TryGetValue(acc.Ticker, out var months) ||
+                     !months.TryGetValue(asOfDate.ToString("yyyy-MM", CultureInfo.InvariantCulture), out var observed) ||
+                     observed > 0 && Math.Abs(observed - pu) <= 0.02 * observed))
                 {
                     effectivePrice = pu;
                     balanceBrl = Math.Round(acc.Quantity * pu, 2);
@@ -562,7 +574,8 @@ public static partial class PortfolioConsolidationEngine
                 FixedIncome: yieldMetrics?.Ledger);
             result.Add(AssetPricing.Evaluate(position, existingAssets?.GetValueOrDefault(acc.Ticker), assetTxs,
                 marketContext, asOfDate, unknownCost.Contains(acc.Ticker),
-                FixedIncomeYieldEngine.BlocksValuation(yieldMetrics?.UnmatchedWithdrawalBrl ?? 0, assetTxs)));
+                FixedIncomeYieldEngine.BlocksValuation(yieldMetrics?.UnmatchedWithdrawalBrl ?? 0, assetTxs),
+                ptaxCost.Contains(acc.Ticker)));
         }
 
         return result.OrderByDescending(a => a.BalanceBrl).ToList();
