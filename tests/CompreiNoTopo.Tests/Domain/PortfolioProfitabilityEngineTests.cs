@@ -274,6 +274,43 @@ public sealed class PortfolioProfitabilityEngineTests
         Assert.InRange(metrics.ProfitabilityPct, -1.0, 1.0);
     }
 
+    // The dividend is the amount paid on the day. Closes restated by a later split are in another unit.
+    [Theory]
+    [InlineData(10.0, 10.0)]
+    [InlineData(20.0, 10.0)]
+    public void PaidDividendYieldsTheSameOnTradedAndRestatedCloses(double before, double after)
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2024-01-10", "Negociação", "Compra", "ABCD3", "Ações BR", 50, 0, 1000.0, 0, "Confirmado", ""),
+            new("tx2", "uid-1", "2024-04-16", "Evento corporativo", "Desdobramento", "ABCD3", "Ações BR", 50, 0, 0, 0, "Confirmado", "", EventFactor: 2.0)
+        };
+        var closes = new Dictionary<string, double>(StringComparer.Ordinal)
+        {
+            ["2024-01"] = before,
+            ["2024-02"] = before,
+            ["2024-03"] = before,
+            ["2024-04"] = after,
+            ["2024-05"] = after
+        };
+
+        var metrics = PortfolioProfitabilityEngine.ComputeListedAssetProfitability(
+            txs,
+            currentBalanceBrl: 1000.0,
+            currentInvestedBrl: 1000.0,
+            fxRate: 1.0,
+            isUsd: false,
+            asOfDate: new DateOnly(2024, 5, 30),
+            currentPriceNative: after,
+            corporateDividends: [new HistoricalDividendEvent(new DateOnly(2024, 2, 15), 2.0, "BRL")],
+            monthlyClosesNative: closes,
+            corporateSplits: [new HistoricalSplitEvent(new DateOnly(2024, 4, 16), 2.0)]);
+
+        // R$ 2.00 on a share traded at R$ 20.00: ten percent, whichever unit the closes are in.
+        Assert.InRange(metrics.ProfitabilityPct, 9.9, 10.1);
+        Assert.Equal(100.0, metrics.TotalDividendsBrl, 2);
+    }
+
     [Fact]
     public void ListedClassTwr_PreservesHistoricalCompoundingAcrossNewInflowsAndClosedPositions()
     {

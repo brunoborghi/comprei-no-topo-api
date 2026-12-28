@@ -105,6 +105,7 @@ public sealed partial class MarketProxyService
                     .ToList();
             }
 
+            events = RestateFeedDividends(events);
             events.Sort((a, b) => string.CompareOrdinal(a.ExDate, b.ExDate));
             JsonElement? metaClone = res0.TryGetProperty("meta", out var m) ? m.Clone() : null;
             return (events, metaClone, sparkline);
@@ -321,39 +322,10 @@ public sealed partial class MarketProxyService
         }
 
         using var brapiDoc = (await brapiTask);
-        if (brapiDoc is not null &&
-            brapiDoc.RootElement.TryGetProperty("dividendsData", out var divData) &&
-            divData.TryGetProperty("cashDividends", out var cashDivs) &&
-            cashDivs.ValueKind == JsonValueKind.Array)
+        foreach (var ev in brapiDoc is null ? [] : ParseBrapiCashDividends(clean, brapiDoc))
         {
-            foreach (var cd in cashDivs.EnumerateArray())
-            {
-                var rate = GetNullableDouble(cd, "rate");
-                var exRaw = GetString(cd, "lastDatePrior") ?? GetString(cd, "paymentDate");
-                if (rate is not > 0 || string.IsNullOrWhiteSpace(exRaw) || exRaw.Length < 10) continue;
-
-                var exDate = exRaw[..10];
-                var payRaw = GetString(cd, "paymentDate");
-                var payDate = !string.IsNullOrWhiteSpace(payRaw) && payRaw.Length >= 10 ? payRaw[..10] : null;
-                var labelRaw = GetString(cd, "label") ?? "";
-                var upperLabel = labelRaw.ToUpperInvariant();
-                var kind = upperLabel.Contains("JCP") || upperLabel.Contains("JRS") ? "jcp" : "dividend";
-                var amtKey = Math.Round(rate.Value, 4).ToString("F4", CultureInfo.InvariantCulture);
-
-                merged[$"{kind}_{exDate}_{payDate}_{amtKey}"] = new ServerCorporateEvent(
-                    $"{clean}_{kind}_{exDate}_{amtKey}",
-                    clean,
-                    kind,
-                    exDate,
-                    payDate,
-                    Math.Round(rate.Value, 6),
-                    null,
-                    null,
-                    null,
-                    "BRL",
-                    "brapi",
-                    string.IsNullOrWhiteSpace(labelRaw) ? (kind == "jcp" ? "JCP" : "Dividendo") : labelRaw);
-            }
+            var amtKey = Math.Round(ev.AmountPerShare!.Value, 4).ToString("F4", CultureInfo.InvariantCulture);
+            merged[$"{ev.Kind}_{ev.ExDate}_{ev.PaymentDate}_{amtKey}"] = ev;
         }
 
         foreach (var b3Ev in (await b3Task))

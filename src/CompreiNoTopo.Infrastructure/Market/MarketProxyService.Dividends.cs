@@ -69,6 +69,48 @@ public sealed partial class MarketProxyService
         }
     }
 
+    /// Quantity events of the provider, by their last day with the old quantity.
+    private static List<(string Day, double Factor)> BrapiQuantityFactors(JsonElement dividendsData)
+    {
+        var factors = new List<(string, double)>();
+        var seen = new HashSet<(string, string, double)>();
+        if (!dividendsData.TryGetProperty("stockDividends", out var stock) || stock.ValueKind != JsonValueKind.Array) return factors;
+        foreach (var item in stock.EnumerateArray())
+        {
+            var day = GetString(item, "lastDatePrior");
+            var label = GetString(item, "label")?.Trim().ToUpperInvariant();
+            // Only the kinds checked against the unadjusted amounts. Any other label is left alone.
+            if (label is not ("BONIFICACAO" or "DESDOBRAMENTO" or "GRUPAMENTO") || day is not { Length: >= 10 } ||
+                GetNullableDouble(item, "factor") is not { } factor || factor <= 0) continue;
+            // The same event listed once per share class is one event.
+            if (seen.Add((day[..10], label, factor))) factors.Add((day[..10], factor));
+        }
+        return factors;
+    }
+
+    /// The market feed divides each past dividend by the splits and bonuses that came after it.
+    /// Its own quantity events undo that: the income of a day is the quantity held then times
+    /// the amount paid then.
+    public static List<ServerCorporateEvent> RestateFeedDividends(IReadOnlyList<ServerCorporateEvent> events)
+    {
+        var later = events.Where(e => !IsCashKind(e.Kind) && e.Numerator is > 0 && e.Denominator is > 0)
+            .Select(e => (e.ExDate, Factor: e.Numerator!.Value / e.Denominator!.Value)).ToList();
+        if (later.Count == 0) return events.ToList();
+        return events.Select(e =>
+        {
+            if (!IsCashKind(e.Kind) || e.AmountPerShare is not > 0) return e;
+            // A dividend dated on the split day is already in the new quantity.
+            var factor = later.Where(q => string.CompareOrdinal(q.ExDate, e.ExDate) > 0).Aggregate(1d, (f, q) => f * q.Factor);
+            if (Math.Abs(factor - 1) < 1e-9) return e;
+            var amount = Math.Round(e.AmountPerShare.Value * factor, 6);
+            return e with
+            {
+                Id = $"{e.Ticker}_div_{e.ExDate}_{amount.ToString("F4", CultureInfo.InvariantCulture)}",
+                AmountPerShare = amount
+            };
+        }).ToList();
+    }
+
     private static List<ServerCorporateEvent> ParseBrapiCashDividends(string clean, JsonDocument brapiDoc)
     {
         var events = new List<ServerCorporateEvent>();
@@ -79,6 +121,7 @@ public sealed partial class MarketProxyService
             return events;
         }
 
+        var later = BrapiQuantityFactors(divData);
         foreach (var cd in cashDivs.EnumerateArray())
         {
             var rate = GetNullableDouble(cd, "rate");
@@ -86,6 +129,8 @@ public sealed partial class MarketProxyService
             if (rate is not > 0 || string.IsNullOrWhiteSpace(exRaw) || exRaw.Length < 10) continue;
 
             var exDate = exRaw[..10];
+            // The provider divides the amount by every later quantity event; the holder got the amount of the day.
+            rate *= later.Where(q => string.CompareOrdinal(q.Day, exDate) >= 0).Aggregate(1d, (f, q) => f * q.Factor);
             var payRaw = GetString(cd, "paymentDate");
             var payDate = !string.IsNullOrWhiteSpace(payRaw) && payRaw.Length >= 10 ? payRaw[..10] : null;
             var labelRaw = GetString(cd, "label") ?? "";
