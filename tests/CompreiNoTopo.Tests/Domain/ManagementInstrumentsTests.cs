@@ -48,6 +48,31 @@ public class ManagementInstrumentsTests
     }
 
     [Fact]
+    public void AnnouncedIncomeWithoutPaymentDateEntersOnlyTheManagementView()
+    {
+        PortfolioTransaction[] rows = [Tx("b", "2025-01-01", "Compra", 10, 10)];
+        var market = Market(March, Prices(11, 12, 9)) with
+        {
+            CorporateDividendsByTicker = new Dictionary<string, List<HistoricalDividendEvent>>
+            {
+                ["ABC3"] = [new(new(2025, 2, 10), 0.4, "BRL", false, null, "yahoo", "Dividendo")]
+            }
+        };
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, rows, [Held(10, 90, 100)], March, market);
+        var item = One(summary.Returns!);
+        // 1.10 * (124 / 110) * 0.75 - 1
+        Assert.Equal(-7m, decimal.Round(item.LinkedPct!.Value, 10));
+        Assert.Equal("estimated", item.LinkedQuality);
+        Assert.Equal(1, item.Estimates["ex_date_income"]);
+
+        // The official book still has no payment, and the strict series counts no income.
+        Assert.Equal(0, summary.DividendsSummary!.TotalAllTimeBrl);
+        Assert.Empty(summary.DividendsSummary!.Entries);
+        Assert.Equal("missing_payment", summary.DividendsSummary!.IncomeBook!.Rights.Single().Status);
+        Assert.All(summary.Returns!.Instruments.Single().Points, p => Assert.True(p.Input.Income is null or 0m));
+    }
+
+    [Fact]
     public void UncoveredIncomeUsesKnownPaymentsWithoutChangingTheObservedSeries()
     {
         PortfolioTransaction[] rows = [Tx("b", "2025-01-01", "Compra", 10, 10), Tx("d", "2025-02-10", "Dividendo", 1, 4)];

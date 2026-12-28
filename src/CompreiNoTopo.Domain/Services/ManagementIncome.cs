@@ -11,6 +11,14 @@ public sealed class ManagementIncome
     private readonly bool hasBook;
     private readonly ILookup<(string, string), ConsolidatedDividendEntry> payments;
     private readonly ILookup<(string, string), IncomeRight> rights;
+    private readonly ILookup<string, IncomeRight> settled;
+    private readonly ILookup<string, ConsolidatedDividendEntry> received;
+
+    private static DateOnly Day(string date) => DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    // A right without a payment date is placed on its ex-date: the feed that announced it never tells when it pays.
+    private static string? Placed(IncomeRight right) =>
+        right.Status == "missing_payment" ? right.ExDate : right.PaymentDate ?? right.RecordDate;
 
     private bool InScope(string? date) =>
         DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
@@ -24,8 +32,26 @@ public sealed class ManagementIncome
         payments = income.Entries.Where(e => e.Status == "Pago" && InScope(e.Date))
             .ToLookup(e => (e.Ticker.ToUpperInvariant(), e.Date[..7]));
         rights = (income.IncomeBook?.Rights ?? []).Where(r => r.Status is not ("ignored" or "upcoming")
-                && InScope(r.PaymentDate ?? r.RecordDate))
-            .ToLookup(r => (r.Ticker.ToUpperInvariant(), (r.PaymentDate ?? r.RecordDate)[..7]));
+                && InScope(Placed(r)))
+            .ToLookup(r => (r.Ticker.ToUpperInvariant(), Placed(r)![..7]));
+        settled = (income.IncomeBook?.Rights ?? []).Where(r => r.Status is "paid" or "linked" or "upcoming" or "missing_fx")
+            .ToLookup(r => r.Ticker.ToUpperInvariant());
+        received = income.Entries.Where(e => e.Status == "Pago" && InScope(e.Date)).ToLookup(e => e.Ticker.ToUpperInvariant());
+    }
+
+    /// The same distribution already counted from a source that knows the payment: an official
+    /// right of about the same date and unit value, or a receipt typed by hand after the ex-date.
+    private bool Counted(string ticker, IncomeRight right, DateOnly ex, decimal estimate)
+    {
+        bool Near(string? date) => DateOnly.TryParseExact(date, "yyyy-MM-dd", out var day) &&
+            Math.Abs(day.DayNumber - ex.DayNumber) <= 5;
+        if (settled[ticker].Any(o => (o.EventId, o.Installment) != (right.EventId, right.Installment) &&
+            (Near(o.RecordDate) || Near(o.ExDate)) && right.UnitNative > 0 &&
+            Math.Abs(o.UnitNative / right.UnitNative - 1) <= 0.02)) return true;
+        // A receipt is net of tax the estimate may not know: up to 30% below it is the same money.
+        return received[ticker].Any(e => string.IsNullOrWhiteSpace(e.ExDate) &&
+            DateOnly.TryParseExact(e.Date, "yyyy-MM-dd", out var paid) && paid >= ex && paid.DayNumber - ex.DayNumber <= 35 &&
+            (decimal)e.NetTotalBrl >= estimate * 0.69m && (decimal)e.NetTotalBrl <= estimate * 1.02m);
     }
 
     public (decimal? Amount, string? Estimate) Resolve(string ticker, ReturnInput input)
@@ -43,7 +69,24 @@ public sealed class ManagementIncome
         // Linked rights already have a manual entry. Never add the archive to the ledger.
         var amount = cash.Sum(e => (decimal)e.NetTotalBrl);
         var reason = "known_payments_only";
-        var review = month.Any(r => r.Status is "review" or "missing_payment");
+        var review = month.Any(r => r.Status == "review");
+        var announced = false;
+        foreach (var right in month.Where(r => r.Status == "missing_payment"))
+        {
+            var ex = Day(right.ExDate);
+            decimal? rate = right.Currency == "BRL" ? 1
+                : right.Currency == "USD" ? ObservedReturns.PtaxSale(ex, market?.DailyPtaxSales)?.Rate : null;
+            if (rate == null || !double.IsFinite(right.NetNative) || right.NetNative <= 0 ||
+                right.NetNative >= (double)decimal.MaxValue / 1e6)
+            {
+                review = true;
+                continue;
+            }
+            var estimate = decimal.Round((decimal)right.NetNative * rate.Value, 2, MidpointRounding.ToEven);
+            if (Counted(key.Item1, right, ex, estimate)) continue;
+            amount += estimate;
+            announced = true;
+        }
         foreach (var group in month.Where(r => r.Status == "missing_fx").GroupBy(r => (r.EventId, r.Installment)))
         {
             var right = group.First();
@@ -60,6 +103,7 @@ public sealed class ManagementIncome
             reason = "income_ptax";
         }
         if (review) return (amount, "income_review");
+        if (announced) return (amount, "ex_date_income");
         if (market?.EstimatedMonths?.GetValueOrDefault(key) is { } proof && proof.Matches(month, amount))
             return (amount, "income_proof");
         return (amount, reason);
