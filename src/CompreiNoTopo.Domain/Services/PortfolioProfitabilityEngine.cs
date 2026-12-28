@@ -121,7 +121,8 @@ public static partial class PortfolioProfitabilityEngine
 
         var effectiveFx = isUsd && fxRate > 1.0 ? fxRate : 1.0;
         var canonicalDividends = corporateDividends is { Count: > 0 }
-            ? CorporateDividendCanonicalizer.Canonicalize(corporateDividends, assetClass, ticker)
+            ? CorporateDividendCanonicalizer.WithoutSettled(
+                CorporateDividendCanonicalizer.Canonicalize(corporateDividends, assetClass, ticker))
             : corporateDividends;
 
         // 1) Replay exact historical quantity at each date and sum dividends received on `exDate`

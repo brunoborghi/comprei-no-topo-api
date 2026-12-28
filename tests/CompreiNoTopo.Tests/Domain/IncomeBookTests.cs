@@ -32,6 +32,21 @@ public class IncomeBookTests
         Assert.Equal(3, linked.WithholdingNative);
     }
     [Fact]
+    public void FeedTotalOfASettledDistributionIsNotAMissingPayment()
+    {
+        var feed = new HistoricalDividendEvent(Ex.AddDays(1), 2, "BRL", Source: "yahoo", EventId: "feed");
+        var result = Build([Ev() with { Source = "b3" }, feed]);
+        var right = Assert.Single(result.IncomeBook!.Rights);
+        Assert.Equal(("paid", "b3"), (right.Status, right.Source));
+        Assert.Equal(17, result.TotalAllTimeBrl);
+
+        // The asset total reads the same events.
+        PortfolioTransaction[] ledger = [Tx("buy", "2024-01-01", "Compra")];
+        var metrics = PortfolioProfitabilityEngine.ComputeListedAssetProfitability(ledger, 30, 20, 1, false, new(2024, 4, 30),
+            corporateDividends: [Ev() with { Source = "b3", WithholdingNative = null }, feed], assetClass: "Ações BR", ticker: "TEST3");
+        Assert.Equal(20, metrics.TotalDividendsBrl);
+    }
+    [Fact]
     public void MissingFxAndDateAreNotCash()
     {
         var result = Build([Ev() with { Currency = "USD" }, Ev("2") with { PaymentDate = null }]);

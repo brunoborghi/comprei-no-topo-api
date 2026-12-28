@@ -47,7 +47,8 @@ public static partial class PortfolioProfitabilityEngine
             }
             var used = new HashSet<string>();
             var ordered = txs.Where(t => t.Status is not ("Cancelado" or "Cancelada" or "A Receber")).ToList();
-            foreach (var ev in CorporateDividendCanonicalizer.Canonicalize(events!, assetClass, ticker))
+            foreach (var ev in CorporateDividendCanonicalizer.WithoutSettled(
+                         CorporateDividendCanonicalizer.Canonicalize(events!, assetClass, ticker)))
             {
                 var record = ev.RecordDate ?? ev.ExDate;
                 if (ev.RecordDate == null) complete = false;
