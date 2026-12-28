@@ -200,7 +200,9 @@ public static class ObservedReturns
             // The declaration covers the market feed. Exchange files publish traded prices, so the
             // series decides: around a quantity event a traded price moves by the factor.
             var basis = listed && context?.SplitAdjustedCloses == true && context.RawCloseBasis != true &&
-                context.RawCloseTickers?.Contains(key) != true
+                context.RawCloseTickers?.Contains(key) != true &&
+                // Without the feed the events of the ticker are unknown: the legacy rule applies.
+                context.SplitFeedFailed?.Contains(key) != true
                 ? CloseBasis.Resolve(context.MonthlyClosesByTicker?.GetValueOrDefault(key),
                     (context.CorporateSplitsByTicker?.GetValueOrDefault(key) ?? []).Select(e => (e.ExDate, e.Factor))
                     .Concat(group.Where(t => t.Type is "Desdobramento" or "Grupamento" && t.EventFactor is > 0 &&
@@ -233,7 +235,8 @@ public static class ObservedReturns
             // Without the declaration the basis of the closes is unknown and the legacy rule applies.
             var plan = basis != null
                 ? SplitReconciliation.Resolve(dated.SelectMany(g => g).ToList(),
-                    context!.CorporateSplitsByTicker?.GetValueOrDefault(key), end)
+                    context!.CorporateSplitsByTicker?.GetValueOrDefault(key), end,
+                    context.SplitCoverageFrom?.TryGetValue(key, out var feedFrom) == true ? feedFrom : null)
                 : null;
             // The quote is in dollars even when the ledger is kept in reais.
             var quoteUsd = usdQuote;

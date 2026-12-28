@@ -48,7 +48,7 @@ public sealed class ReconcilePortfolioUseCase(
                     enrichCts.CancelAfter(TimeSpan.FromSeconds(15));
 
                     var hasPtax = marketCtx.MonthlyUsdBrl is { Count: > 0 };
-                    var eventsTask = liveQuoteProvider.GetCorporateEventsBatchAsync(listedTickers, enrichCts.Token);
+                    var eventsTask = liveQuoteProvider.GetCorporateEventsCoverageAsync(listedTickers, enrichCts.Token);
                     var closesRequest = hasPtax
                         ? listedTickers
                         : listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -57,7 +57,7 @@ public sealed class ReconcilePortfolioUseCase(
 
                     var divByTicker = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
                     var splitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var (ticker, evList) in (await eventsTask))
+                    foreach (var (ticker, evList) in (await eventsTask).Events)
                     {
                         var divs = new List<HistoricalDividendEvent>();
                         var splits = new List<HistoricalSplitEvent>();
@@ -106,7 +106,8 @@ public sealed class ReconcilePortfolioUseCase(
                         if (splits.Count > 0) splitsByTicker[ticker] = splits;
                     }
 
-                    var completedEvents = await eventsTask;
+                    var collected = await eventsTask;
+                    var completedEvents = collected.Events;
                     foreach (var ticker in listedTickers.Where(t => !completedEvents.ContainsKey(t)))
                     {
                         var partial = new List<HistoricalDividendEvent>();
@@ -124,6 +125,8 @@ public sealed class ReconcilePortfolioUseCase(
                         CorporateSplitsByTicker = splitsByTicker,
                         MonthlyClosesByTicker = (await closesTask),
                         SplitAdjustedCloses = true,
+                        SplitCoverageFrom = collected.CoveredFrom,
+                        SplitFeedFailed = collected.Failed,
                         MonthlyUsdBrl = resolvedUsdBrl,
                         IncomeOverrides = snapshot.CorporateEventOverrides,
                         FxSource = hasPtax ? "sgs1.monthly" : "yahoo.monthly"

@@ -44,6 +44,24 @@ public class SplitReconciliationTests
     }
 
     [Fact]
+    public void LedgerEventOlderThanTheFeedRangeStandsWithItsOwnFactor()
+    {
+        PortfolioTransaction[] rows = [Tx("2014-01-02", "Compra", 10), Tx("2014-03-06", "Desdobramento", 0, 2),
+            Tx("2025-03-06", "Desdobramento", 0, 3)];
+        HistoricalSplitEvent[] market = [Market("2025-03-03", 3)];
+
+        // Without the range, the old entry has no pair and nothing is certain.
+        Assert.False(SplitReconciliation.Resolve(rows, market, End).Reconciled);
+
+        var plan = SplitReconciliation.Resolve(rows, market, End, new DateOnly(2016, 1, 1));
+        Assert.True(plan.Reconciled);
+        Assert.Equal(new[] { (new DateOnly(2014, 3, 6), 2m), (new DateOnly(2025, 3, 6), 3m) }, plan.Pending);
+
+        // An entry inside the range that the feed does not know is still a divergence.
+        Assert.False(SplitReconciliation.Resolve(rows, [], End, new DateOnly(2016, 1, 1)).Reconciled);
+    }
+
+    [Fact]
     public void SplitIsMatchedByFactorAndKeepsTheLedgerDate()
     {
         var plan = SplitReconciliation.Resolve(

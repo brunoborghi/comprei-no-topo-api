@@ -57,7 +57,10 @@ public sealed record ConsolidationMarketContext(
     TwrConversionProjection? InvestorConversions = null,
     IReadOnlyList<BankMark>? BankMarks = null,
     // Monthly closes restated for every later split. Ledger quantities are as of each month.
-    bool SplitAdjustedCloses = false);
+    bool SplitAdjustedCloses = false,
+    // Start of the range the market feed answered for each ticker, and the tickers it did not answer for.
+    IReadOnlyDictionary<string, DateOnly>? SplitCoverageFrom = null,
+    IReadOnlySet<string>? SplitFeedFailed = null);
 
 public static partial class PortfolioConsolidationEngine
 {
