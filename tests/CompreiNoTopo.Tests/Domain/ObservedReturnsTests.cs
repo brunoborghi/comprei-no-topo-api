@@ -416,4 +416,60 @@ public class ObservedReturnsTests
         Assert.Equal(new decimal?[] { 50, 50, 100, 100, 100, 100 }, raw.Select(p => p.Input.Balance));
         Assert.All(raw, p => Assert.Equal((null, null), (p.Input.Gap, p.Input.Estimate)));
     }
+
+    [Fact]
+    public void TradedPricesAreRecognisedAroundTheEventAndNeedNoFactor()
+    {
+        var buy = Tx("1", "2025-01-02", "Compra", 10, 15);
+        var split = Tx("2", "2025-03-06", "Desdobramento", 0, 0) with { EventFactor = 3 };
+        ConsolidationMarketContext Context(double before, double after, params HistoricalSplitEvent[] feed) => Market() with
+        {
+            RawCloseBasis = false,
+            SplitAdjustedCloses = true,
+            MonthlyClosesByTicker = new Dictionary<string, IReadOnlyDictionary<string, double>>
+            {
+                ["ABC3"] = Enumerable.Range(1, 6).ToDictionary(m => $"2025-{m:D2}", m => m < 3 ? before : after)
+            },
+            CorporateSplitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>> { ["ABC3"] = [.. feed] }
+        };
+        List<ReturnPoint> Points(PortfolioTransaction[] rows, ConsolidationMarketContext context) =>
+            Build(rows, context).Returns!.Instruments.Single().Points;
+
+        // The feed lost the old event. The ledger entry and the traded prices are enough.
+        var ledgerOnly = Points([buy, split], Context(15, 5));
+        Assert.All(ledgerOnly, p => Assert.Equal((150m, null, null, 0m), (p.Input.Balance, p.Input.Gap, p.Input.Estimate, p.ReturnPct)));
+
+        var both = Points([buy, split], Context(15, 5, new HistoricalSplitEvent(new(2025, 3, 3), 3)));
+        Assert.All(both, p => Assert.Equal((150m, null, null), (p.Input.Balance, p.Input.Gap, p.Input.Estimate)));
+
+        // A market event the ledger never posted leaves the quantity wrong from then on.
+        var unposted = Points([buy], Context(15, 5, new HistoricalSplitEvent(new(2025, 3, 3), 3)));
+        Assert.Equal(new decimal?[] { 150, 150, null, null, null, null }, unposted.Select(p => p.Input.Balance));
+        Assert.All(unposted.Skip(2), p => Assert.Equal("split_basis", p.Input.Gap));
+
+        // The ledger says three and the prices did not move: the feed restated them.
+        var adjusted = Points([buy, split], Context(5, 5, new HistoricalSplitEvent(new(2025, 3, 3), 3)));
+        Assert.All(adjusted, p => Assert.Equal((150m, null), (p.Input.Balance, p.Input.Gap)));
+        Assert.Equal("split_adjusted", adjusted[0].Input.Estimate);
+    }
+
+    [Fact]
+    public void EventAfterAFullExitRestatesTheEarlierHoldingPeriod()
+    {
+        PortfolioTransaction[] rows = [Tx("1", "2025-01-02", "Compra", 10, 5), Tx("2", "2025-02-27", "Venda", 10, 5),
+            Tx("3", "2025-05-02", "Compra", 4, 5)];
+        var context = Market() with
+        {
+            RawCloseBasis = false,
+            SplitAdjustedCloses = true,
+            MonthlyClosesByTicker = new Dictionary<string, IReadOnlyDictionary<string, double>>
+            {
+                ["ABC3"] = Enumerable.Range(1, 6).ToDictionary(m => $"2025-{m:D2}", _ => 2.5d)
+            },
+            CorporateSplitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>> { ["ABC3"] = [new(new(2025, 4, 1), 2)] }
+        };
+        var points = Build(rows, context).Returns!.Instruments.Single().Points;
+        Assert.Equal((50m, "split_adjusted", null), (points[0].Input.Balance, points[0].Input.Estimate, points[0].Input.Gap));
+        Assert.Equal((10m, null, null), (points[^1].Input.Balance, points[^1].Input.Estimate, points[^1].Input.Gap));
+    }
 }
