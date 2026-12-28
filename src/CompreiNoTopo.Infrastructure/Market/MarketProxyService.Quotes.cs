@@ -34,29 +34,6 @@ public sealed partial class MarketProxyService
             }
 
             var isIfix = clean is "IFIX" or "^IFIX" or "IFIX.SA";
-            if (isIfix)
-            {
-                using var brapiIfix = await FetchBrapiIndexQuoteAsync("IFIX", token);
-                var ifixPrice = brapiIfix is null
-                    ? null
-                    : GetNullableDouble(brapiIfix.RootElement, "regularMarketPrice");
-                if (ifixPrice is >= 500)
-                {
-                    var chg = GetNullableDouble(brapiIfix!.RootElement, "regularMarketChangePercent");
-                    var entry = new LiveQuoteEntry(
-                        clean,
-                        Math.Round(ifixPrice.Value, 4),
-                        chg is not null ? Math.Round(chg.Value, 2) : null,
-                        "BRL",
-                        "brapi",
-                        DateTimeOffset.UtcNow.ToString("O"));
-                    entry = Stamp(entry, brapiIfix!.RootElement) with { Sparkline = QuoteSparkline(brapiIfix.RootElement) };
-                    _cache.Store(cacheKey, entry, TimeSpan.FromSeconds(12));
-                    lock (result) result[clean] = entry;
-                    return;
-                }
-            }
-
             foreach (var yahooSym in ToYahooCandidates(clean))
             {
                 using var doc = await FetchYahooChartAsync(yahooSym, "5d", "1d", includeEvents: false, token);
@@ -91,7 +68,15 @@ public sealed partial class MarketProxyService
                 return;
             }
 
-            if (isIfix) return;
+            if (isIfix)
+            {
+                if (await BrapiIndexQuoteAsync(clean, token) is { } index)
+                {
+                    _cache.Store(cacheKey, index, TimeSpan.FromSeconds(12));
+                    lock (result) result[clean] = index;
+                }
+                return;
+            }
 
             // Brapi fallback for B3 tickers
             using var brapi = await FetchBrapiDetailedQuoteAsync(clean, token);
@@ -272,11 +257,13 @@ public sealed partial class MarketProxyService
 
         if (isIfix)
         {
-            var brapiCandles = await FetchBrapiIndexCandlesAsync(clean, range, interval, ct);
+            // The feed is retried on its usual cadence; the provider answers, or fails, once per interval.
+            var fallbackKey = cacheKey + ":brapi";
+            if (!_cache.TryGetValue(fallbackKey, out CandleResponsePayload? brapiCandles))
+                brapiCandles = _cache.Store(fallbackKey, await FetchBrapiIndexCandlesAsync(clean, range, interval, ct), BrapiIndexTtl);
             if (brapiCandles is not null)
             {
-                var ttl = IntradayIntervals.Contains(interval) ? TimeSpan.FromSeconds(12) : TimeSpan.FromSeconds(60);
-                _cache.Store(cacheKey, brapiCandles, ttl);
+                _cache.Store(cacheKey, brapiCandles, TimeSpan.FromSeconds(60));
                 return brapiCandles;
             }
         }
