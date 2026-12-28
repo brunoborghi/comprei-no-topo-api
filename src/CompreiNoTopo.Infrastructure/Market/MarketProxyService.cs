@@ -73,21 +73,24 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly IMemoryCache _cache;
     private readonly ISharedMarketRepository? _sharedMarketRepository;
     private readonly B3OfficialMarketDataService? _b3OfficialService;
+    private readonly Func<string?> _brapiToken;
 
     public MarketProxyService(
         IHttpClientFactory httpClientFactory,
         IMemoryCache cache,
         ISharedMarketRepository? sharedMarketRepository = null,
-        B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null)
+        B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null,
+        Func<string?>? brapiToken = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _sharedMarketRepository = sharedMarketRepository;
         _b3OfficialService = b3OfficialService;
         _catalogMode = catalogMode ?? (() => Environment.GetEnvironmentVariable("MARKET_CATALOG_MODE"));
+        _brapiToken = brapiToken ?? GetBrapiToken;
     }
 
-    public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(GetBrapiToken());
+    public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(_brapiToken());
 
     public static string? GetBrapiToken() => NormalizeBrapiToken(Environment.GetEnvironmentVariable("BRAPI_TOKEN"));
 

@@ -48,9 +48,7 @@ public sealed partial class MarketProxyService
         if (type != "") url += "&type=" + type;
         if (search != null) url += "&search=" + Uri.EscapeDataString(search);
         if (sector != null) url += "&sector=" + Uri.EscapeDataString(sector);
-        var token = GetBrapiToken();
-        if (!string.IsNullOrWhiteSpace(token)) url += "&token=" + Uri.EscapeDataString(token);
-        using var response = await _httpClientFactory.CreateClient("MarketUpstream").GetAsync(url, ct);
+        using var response = await SendBrapiAsync(url, false, ct) ?? throw new HttpRequestException("Catalog source paused.");
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
