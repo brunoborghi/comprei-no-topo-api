@@ -350,4 +350,70 @@ public class ObservedReturnsTests
         var zero = ObservedReturns.Link("portfolio", "BRL", [new("2025-01", 100, 0, 0, 0, 0, 0, null, "test")]);
         Assert.Equal("nonpositive_base", zero.Points.Single().Gap);
     }
+
+    [Fact]
+    public void CryptoCloseIsConvertedEvenWhenTheLedgerIsInReais()
+    {
+        static ReturnInput First(string ticker, ConsolidationMarketContext context, string currency = "BRL")
+        {
+            var buy = Book[0] with { Ticker = ticker, AssetClass = "Cripto", Quantity = 2, UnitPrice = currency == "USD" ? 100 : 500, TotalBrl = 1000, Currency = currency };
+            var closes = new Dictionary<string, IReadOnlyDictionary<string, double>> { [ticker] = new Dictionary<string, double> { { "2025-01", 100 } } };
+            return Build([buy], context with { MonthlyClosesByTicker = closes, RawCloseBasis = false }).Returns!
+                .Instruments.Single().Points[0].Input;
+        }
+        var fx = Market() with { MonthlyUsdBrl = new Dictionary<string, double> { { "2025-01", 5 } } };
+        var buyDay = Book[0] with { Ticker = "BTC", AssetClass = "Cripto", Quantity = 2, UnitPrice = 500, TotalBrl = 1000 };
+        var point = Build([buyDay], fx with
+        {
+            MonthlyClosesByTicker = new Dictionary<string, IReadOnlyDictionary<string, double>> { ["BTC"] = new Dictionary<string, double> { { "2025-01", 100 } } }
+        }).Returns!.Instruments.Single().Points[0];
+        Assert.Equal((1000m, "close_fx", null, 0m), (point.Input.Balance, point.Input.Source, point.Input.Gap, point.ReturnPct));
+        Assert.Equal(point.Input with { FxEvidence = null }, First("BTC", fx) with { FxEvidence = null });
+
+        var missing = First("BTC", Market());
+        Assert.Equal((null, "missing_close"), (missing.Balance, missing.Gap));
+        var local = First("BTC-BRL", fx);
+        Assert.Equal((200m, "close"), (local.Balance, local.Source));
+        var dollars = First("BTC", fx, "USD");
+        Assert.Equal((1000m, "close_fx", null), (dollars.Balance, dollars.Source, dollars.Estimate));
+    }
+
+    [Fact]
+    public void AdjustedClosesFollowReconciledQuantityEvents()
+    {
+        var buy = Tx("1", "2025-01-01", "Compra", 10, 10);
+        var split = Tx("s", "2025-03-03", "Desdobramento", 0, 0) with { EventFactor = 2 };
+        ConsolidationMarketContext Context(string ex, bool declared = true) => Market() with
+        {
+            RawCloseBasis = false,
+            SplitAdjustedCloses = declared,
+            MonthlyClosesByTicker = new Dictionary<string, IReadOnlyDictionary<string, double>>
+            {
+                ["ABC3"] = Enumerable.Range(1, 6).ToDictionary(m => $"2025-{m:D2}", _ => 5d)
+            },
+            CorporateSplitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>> { ["ABC3"] = [new(DateOnly.Parse(ex), 2)] }
+        };
+        List<ReturnPoint> Points(PortfolioTransaction[] rows, ConsolidationMarketContext context) =>
+            Build(rows, context).Returns!.Instruments.Single().Points;
+
+        var matched = Points([buy, split], Context("2025-03-03"));
+        Assert.Equal(6, matched.Count);
+        Assert.All(matched, p => Assert.Equal((100m, null, 0m), (p.Input.Balance, p.Input.Gap, p.ReturnPct)));
+        Assert.Equal(new[] { "split_adjusted", "split_adjusted", null, null, null, null }, matched.Select(p => p.Input.Estimate));
+        Assert.Equal("estimated", matched[^1].LinkedQuality);
+
+        var unposted = Points([buy], Context("2025-03-03"));
+        Assert.All(unposted, p => Assert.Equal((null, "split_basis"), (p.Input.Balance, p.Input.Gap)));
+
+        var earlier = Points([buy], Context("2024-06-03"));
+        Assert.All(earlier, p => Assert.Equal((50m, null, null), (p.Input.Balance, p.Input.Gap, p.Input.Estimate)));
+
+        var legacy = Points([buy, split], Context("2025-03-03", declared: false));
+        Assert.Equal((50m, null, null), (legacy[0].Input.Balance, legacy[0].Input.Gap, legacy[0].Input.Estimate));
+        Assert.All(legacy.Skip(2), p => Assert.Equal((null, "split_basis"), (p.Input.Balance, p.Input.Gap)));
+
+        var raw = Points([buy, split], Context("2025-03-03") with { RawCloseTickers = new HashSet<string> { "ABC3" } });
+        Assert.Equal(new decimal?[] { 50, 50, 100, 100, 100, 100 }, raw.Select(p => p.Input.Balance));
+        Assert.All(raw, p => Assert.Equal((null, null), (p.Input.Gap, p.Input.Estimate)));
+    }
 }

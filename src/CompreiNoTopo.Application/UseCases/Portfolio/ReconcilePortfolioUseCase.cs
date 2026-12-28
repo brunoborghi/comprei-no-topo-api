@@ -121,6 +121,7 @@ public sealed class ReconcilePortfolioUseCase(
                         CorporateDividendsByTicker = divByTicker,
                         CorporateSplitsByTicker = splitsByTicker,
                         MonthlyClosesByTicker = (await closesTask),
+                        SplitAdjustedCloses = true,
                         MonthlyUsdBrl = resolvedUsdBrl,
                         IncomeOverrides = snapshot.CorporateEventOverrides,
                         FxSource = hasPtax ? "sgs1.monthly" : "yahoo.monthly"

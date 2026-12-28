@@ -55,7 +55,9 @@ public sealed record ConsolidationMarketContext(
     IReadOnlyDictionary<(string Owner, string Symbol, DateOnly Day), decimal>? InvestorRdbBalances = null,
     TwrPayments? InvestorPayments = null,
     TwrConversionProjection? InvestorConversions = null,
-    IReadOnlyList<BankMark>? BankMarks = null);
+    IReadOnlyList<BankMark>? BankMarks = null,
+    // Monthly closes restated for every later split. Ledger quantities are as of each month.
+    bool SplitAdjustedCloses = false);
 
 public static partial class PortfolioConsolidationEngine
 {
