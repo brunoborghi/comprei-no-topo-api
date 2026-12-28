@@ -4,7 +4,11 @@ using CompreiNoTopo.Domain.Entities;
 namespace CompreiNoTopo.Domain.Services;
 
 /// Pending holds, for each matched event, the date the ledger applied it and the market factor.
-public sealed record SplitPlan(bool Reconciled, IReadOnlyList<(DateOnly Applied, decimal Factor)> Pending);
+/// Later holds events that happened with no position after an earlier holding period: the
+/// adjusted closes of that period already carry their factors and the ledger never posts them.
+/// Missing holds the dates of market events of the holding period that the ledger did not post.
+public sealed record SplitPlan(bool Reconciled, IReadOnlyList<(DateOnly Applied, decimal Factor)> Pending,
+    IReadOnlyList<(DateOnly Applied, decimal Factor)>? Later = null, IReadOnlyList<DateOnly>? Missing = null);
 
 /// Matches market quantity events with the ledger. Split-adjusted closes are only comparable
 /// with ledger quantities when every event of the holding period is known on both sides.
@@ -37,22 +41,25 @@ public static class SplitReconciliation
         }
 
         // An event outside the holding period does not change a quantity the ledger knows.
-        var relevant = (market ?? []).Where(e => e.ExDate <= end && e.Factor > 0 && double.IsFinite(e.Factor))
-            .Where(e => steps.LastOrDefault(s => s.Date < e.ExDate).After > 0)
-            .OrderBy(e => e.ExDate).ToList();
+        var known = (market ?? []).Where(e => e.ExDate <= end && e.Factor > 0 && double.IsFinite(e.Factor))
+            .DistinctBy(e => (e.ExDate, e.Factor)).OrderBy(e => e.ExDate).ToList();
+        var relevant = known.Where(e => steps.LastOrDefault(s => s.Date < e.ExDate).After > 0).ToList();
+        var later = known.Where(e => steps.LastOrDefault(s => s.Date < e.ExDate).After <= 0 &&
+            steps.Any(s => s.Date < e.ExDate && s.After > 0)).Select(e => (e.ExDate, (decimal)e.Factor)).ToList();
         var free = ledger.OrderBy(e => e.Date).ToList();
         var pending = new List<(DateOnly Applied, decimal Factor)>();
         var matched = true;
+        var missing = new List<DateOnly>();
         foreach (var e in relevant)
         {
             var factor = (decimal)e.Factor;
             // A bonus share is credited weeks after the ex-date and rounds fractions down.
             var index = free.FindIndex(l => l.Date >= e.ExDate.AddDays(-7) && l.Date <= e.ExDate.AddDays(60) &&
                 Math.Abs(l.Factor / factor - 1) <= 0.02m);
-            if (index < 0) { matched = false; continue; }
+            if (index < 0) { matched = false; missing.Add(e.ExDate); continue; }
             pending.Add((free[index].Date, factor));
             free.RemoveAt(index);
         }
-        return new(matched && free.Count == 0, pending);
+        return new(matched && free.Count == 0, pending, later, missing);
     }
 }
