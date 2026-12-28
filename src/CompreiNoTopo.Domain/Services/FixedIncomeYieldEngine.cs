@@ -17,7 +17,8 @@ public sealed record FixedIncomeAccrualResult(
     double NetProfitBrl,
     double NetProfitPct,
     double TwrProfitabilityPct = 0.0, double UnmatchedWithdrawalBrl = 0.0,
-    FixedIncomeLedger? Ledger = null);
+    // Value of one unit invested at the first deposit. It only moves on days with a balance.
+    FixedIncomeLedger? Ledger = null, double TwrQuota = 1.0);
 
 public static partial class FixedIncomeYieldEngine
 {
@@ -346,7 +347,8 @@ public static partial class FixedIncomeYieldEngine
             NetBalanceBrl: Math.Round(netBalance, 2),
             NetProfitBrl: Math.Round(netProfit, 2),
             NetProfitPct: Math.Round(netProfitPct, 2),
-            TwrProfitabilityPct: twrProfitabilityPct, UnmatchedWithdrawalBrl: Math.Round(unmatched, 2), Ledger: ledger);
+            TwrProfitabilityPct: twrProfitabilityPct, UnmatchedWithdrawalBrl: Math.Round(unmatched, 2), Ledger: ledger,
+            TwrQuota: twrQuota);
     }
 
     public static FixedIncomeAccrualResult ComputeYieldMetricsFromBalances(
