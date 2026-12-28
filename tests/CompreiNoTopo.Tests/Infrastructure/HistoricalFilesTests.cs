@@ -40,6 +40,8 @@ public sealed class HistoricalFilesTests
             Assert.Empty(service.GetDumpEventTickers());
             Assert.Empty(service.GetCorporateEventsForTicker("DEMO3"));
             Assert.Null(await service.GetCvmFinancialsAsync("DEMO3", default));
+            // Large issuers once received estimated statements when no source answered.
+            Assert.Null(await service.GetCvmFinancialsAsync("PETR4", default));
             var macro = await service.GetMacroAsync(default);
             Assert.Empty(macro.YieldCurves);
             Assert.Null(macro.CurrentRates.SelicPct);

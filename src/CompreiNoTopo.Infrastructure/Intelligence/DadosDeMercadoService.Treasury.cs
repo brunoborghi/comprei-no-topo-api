@@ -20,59 +20,12 @@ public sealed partial class DadosDeMercadoService
         if (_cache.TryGetValue("ddm:treasury", out TreasurySnapshotPayload? cached) && cached is not null)
             return cached;
 
-        // Tier 2: Free Official Public Tesouro Transparente CKAN CSV (zero token required)
+        // Official Tesouro Transparente CKAN CSV (no token required)
         var govPublic = Disabled("treasury") ? null : await FetchTesouroTransparentePublicAsync(ct);
         if (govPublic is not null)
         {
             _cache.Store("ddm:treasury:last", govPublic, TimeSpan.FromDays(2)); _cache.Store("ddm:treasury", govPublic, TimeSpan.FromMinutes(20));
             return govPublic;
-        }
-
-        // Tier 3: Optional Dados de Mercado API (when token is configured)
-        if (IsConfigured && !Disabled("treasury"))
-        {
-            var remote = await FetchDadosApiAsync<List<JsonElement>>("/treasury", ct);
-            if (remote is { Count: > 0 })
-            {
-                var bonds = new List<TreasuryBondItem>();
-                for (var i = 0; i < remote.Count; i++)
-                {
-                    var row = remote[i];
-                    var name = PickString(row, "name", "title", "bond_name");
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    var maturity = NormalizeIsoDate(PickString(row, "maturity_date", "maturity"));
-                    if (maturity == null || PickDouble(row, "buy_rate", "annual_rate", "rate") is not double rate) continue;
-                    if (PickDouble(row, "buy_price", "price", "unit_price") is not double pu || pu <= 0) continue;
-                    var lower = name.ToLowerInvariant();
-                    var cat = lower.Contains("selic") ? "Selic"
-                        : lower.Contains("renda") ? "Renda+"
-                        : lower.Contains("educa") ? "Educa+"
-                        : lower.Contains("ipca") ? "IPCA+"
-                        : "Prefixado";
-                    var rateStr = rate.ToString("F2", new CultureInfo("pt-BR"));
-                    var rateLabel = cat == "Selic" ? $"SELIC + {rateStr}%"
-                        : cat == "Prefixado" ? $"{rateStr}% a.a."
-                        : $"IPCA + {rateStr}%";
-                    bonds.Add(new TreasuryBondItem(
-                        $"ddm-td-{i}",
-                        name,
-                        cat,
-                        maturity,
-                        rateLabel,
-                        Math.Round(rate, 2),
-                        Math.Round(pu, 2),
-                        Math.Round(Math.Max(30, pu * 0.01), 2),
-                        cat == "Selic" ? "D+0" : "D+1",
-                        cat == "Selic" ? "SELIC" : cat == "Prefixado" ? "PRE" : "IPCA")
-                    { PriceKind = PickDouble(row, "buy_price") != null ? "buy" : "unspecified", Provenance = RateStamp("dadosdemercado_api", "daily", PickString(row, "date", "reference_date"), DateTimeOffset.UtcNow.ToString("O")) });
-                }
-                if (bonds.Count > 0)
-                {
-                    var apiPayload = new TreasurySnapshotPayload("dadosdemercado_api", DateTimeOffset.UtcNow.ToString("O"), bonds);
-                    _cache.Store("ddm:treasury:last", apiPayload, TimeSpan.FromDays(2)); _cache.Store("ddm:treasury", apiPayload, TimeSpan.FromMinutes(20));
-                    return apiPayload;
-                }
-            }
         }
 
         if (_cache.TryGetValue("ddm:treasury:last", out TreasurySnapshotPayload? last) && last != null)
