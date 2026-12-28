@@ -25,8 +25,9 @@ public class ManagementIncomeTests
             Entry with { Date = "2026-04-21", Id = "future" }], [Right,
             Right with { Status = "missing_payment", PaymentDate = null, EventId = "other" }]);
         Assert.Equal((10m, "known_payments_only"), service.Resolve("TEST11", Input));
-        // The right without a payment date is the linked one read from another source.
-        Assert.Equal((0m, "known_payments_only"), service.Resolve("TEST11", Input with { Month = "2026-03" }));
+        // A right without a payment date is an estimate on its ex-date. The income book removes
+        // the ones another source settled before they get here.
+        Assert.Equal((10m, "ex_date_income"), service.Resolve("TEST11", Input with { Month = "2026-03" }));
         Assert.Equal(5m, service.Resolve("TEST11", Input with { Income = 5 }).Amount);
     }
 
@@ -58,27 +59,9 @@ public class ManagementIncomeTests
     }
 
     [Fact]
-    public void TheSameDistributionIsNotCountedTwice()
+    public void ReceiptTypedByHandIsNotCountedWithItsEstimate()
     {
         var march = Input with { Month = "2026-02" };
-        // An official right of the same date and unit value, paid in another month.
-        var official = Right with { Status = "paid", TransactionId = null, RecordDate = "2026-02-10", ExDate = "2026-02-11" };
-        Assert.Equal((0m, "known_payments_only"), Service([], [Announced, official]).Resolve("TEST11", march));
-        // A different distribution: far in time, or of another value.
-        Assert.Equal((10m, "ex_date_income"),
-            Service([], [Announced, official with { RecordDate = "2026-01-10", ExDate = "2026-01-11" }]).Resolve("TEST11", march));
-        // The feed adjusts its unit for later quantity events, so a larger official unit is the same money.
-        Assert.Equal((0m, "known_payments_only"),
-            Service([], [Announced, official with { UnitNative = 1.2 }]).Resolve("TEST11", march));
-        // The feed publishes one total for a distribution the official source splits in installments.
-        var first = official with { Installment = "1", UnitNative = 0.45, Type = "JCP", PaymentDate = "2026-05-20" };
-        var second = official with { Installment = "2", UnitNative = 0.4, PaymentDate = "2026-06-20" };
-        var third = official with { Installment = "3", UnitNative = 0.15, Type = "JCP", PaymentDate = "2026-06-20" };
-        Assert.Equal((0m, "known_payments_only"),
-            Service([], [Announced, first, second, third]).Resolve("TEST11", march));
-        // An installment the official source does not have yet: only what is missing is estimated.
-        Assert.Equal((4m, "ex_date_income"), Service([], [Announced, first, third]).Resolve("TEST11", march));
-
         // A receipt typed by hand after the ex-date, net of tax.
         var typed = Entry with { Id = "typed", ExDate = "", Date = "2026-02-27", NetTotalBrl = 8.5 };
         Assert.Equal((8.5m, "known_payments_only"), Service([typed], [Announced]).Resolve("TEST11", march));

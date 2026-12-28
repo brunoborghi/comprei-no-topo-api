@@ -183,7 +183,8 @@ public static partial class PortfolioProfitabilityEngine
             var matchedCorp = false;
             if (corpDivs is { Count: > 0 })
             {
-                var effectiveCorpDivs = CorporateDividendCanonicalizer.Canonicalize(corpDivs, assetClass, ticker);
+                var effectiveCorpDivs = CorporateDividendCanonicalizer.WithoutSettled(
+                    CorporateDividendCanonicalizer.Canonicalize(corpDivs, assetClass, ticker));
                 foreach (var ev in effectiveCorpDivs)
                 {
                     if (ev.ExDate > asOfDate || ev.AmountPerShare <= 0) continue;
