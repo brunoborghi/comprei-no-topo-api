@@ -28,7 +28,8 @@ public static partial class PortfolioProfitabilityEngine
         IReadOnlyDictionary<string, double>? monthlyUsdBrl,
         double currentFxRate,
         bool isUsd,
-        DateOnly asOfDate)
+        DateOnly asOfDate,
+        IReadOnlyList<HistoricalSplitEvent>? restatedBy = null)
     {
         DateOnly? firstTxDate = null;
         double? firstBuyPriceNative = null;
@@ -84,7 +85,8 @@ public static partial class PortfolioProfitabilityEngine
                 totalDividendsBrl += qtyOnExDate * perShareBrl;
 
                 var ym = $"{ev.ExDate.Year:D4}-{ev.ExDate.Month:D2}";
-                divPerShareBrlByMonth[ym] = divPerShareBrlByMonth.GetValueOrDefault(ym) + perShareBrl;
+                var later = (restatedBy ?? []).Where(e => e.ExDate > ev.ExDate && e.Factor > 0).Aggregate(1d, (f, e) => f * e.Factor);
+                divPerShareBrlByMonth[ym] = divPerShareBrlByMonth.GetValueOrDefault(ym) + perShareBrl / later;
             }
         }
 

@@ -5,18 +5,23 @@ namespace CompreiNoTopo.Domain.Services;
 
 /// Management-only cumulative return per held instrument. It reuses the balance and income
 /// resolvers of the portfolio scope and never feeds the observed series or fiscal figures.
+/// A purchase or sale as a valuation of the position: units held before and after, and the
+/// trade's value per unit in reais. Unit is null when the trade carries no price.
+public sealed record TradeAnchor(string Date, decimal Before, decimal After, decimal? Unit);
+
 internal static class ManagementInstruments
 {
     internal static (List<ManagementInstrument> Held, Dictionary<string, List<ManagementRow>> Months) Build(List<ReturnSeries> series,
         IReadOnlyList<PortfolioTransaction> rows, Dictionary<string, PortfolioAsset> positions,
-        ConsolidationMarketContext? context, DividendsConsolidatedSummary income, DateOnly end)
+        ConsolidationMarketContext? context, DividendsConsolidatedSummary income, DateOnly end,
+        IReadOnlyDictionary<string, List<TradeAnchor>>? anchors = null)
     {
         var through = end.ToString("yyyy-MM", CultureInfo.InvariantCulture);
         var payments = new ManagementIncome(income, context, end);
         // Closed positions are resolved too: the class they belonged to needs their months.
         var months = series.ToDictionary(s => s.Key, s => Resolve(s, rows,
             positions.Values.FirstOrDefault(p => p.Ticker.Trim().Equals(s.Key, StringComparison.OrdinalIgnoreCase)),
-            context, payments, through, end), StringComparer.OrdinalIgnoreCase);
+            context, payments, through, end, anchors?.GetValueOrDefault(s.Key)), StringComparer.OrdinalIgnoreCase);
         var result = new List<ManagementInstrument>();
         foreach (var position in positions.Values.Where(p => p.Quantity > 0 || p.BalanceBrl > 0)
                      .OrderBy(p => p.Ticker.Trim().ToUpperInvariant(), StringComparer.Ordinal))
@@ -24,13 +29,27 @@ internal static class ManagementInstruments
             var key = position.Ticker.Trim().ToUpperInvariant();
             // An orphan position must stay visible with its reason.
             result.Add(months.TryGetValue(key, out var resolved)
-                ? Link(key, resolved)
+                ? Inherited(key, months, anchors) is { } before ? Link(key, [.. before, .. resolved], true) : Link(key, resolved)
                 : new(key, null, "unavailable", null, 0, new(), "unsupported_book", null));
         }
         return (result, months);
     }
 
-    private static ManagementInstrument Link(string key, List<ManagementRow> rows)
+    /// The months of the codes this one replaced, oldest first. A code change is a cataloged pair
+    /// whose two legs are in the ledger on the same day: the sale that empties the old code and
+    /// the first purchase of the new one.
+    private static List<ManagementRow>? Inherited(string key, Dictionary<string, List<ManagementRow>> months,
+        IReadOnlyDictionary<string, List<TradeAnchor>>? anchors, int depth = 0)
+    {
+        if (anchors == null || depth > 4 || TickerSuccessions.Before(key) is not { } old ||
+            !anchors.TryGetValue(key, out var entry) || !anchors.TryGetValue(old, out var exit) ||
+            entry[0] is not { Before: 0, After: > 0 } first || exit[^1] is not { After: <= 0.0000001m } last ||
+            first.Date != last.Date || !months.TryGetValue(old, out var rows) ||
+            rows.Any(r => !r.Idle && r.Blocker != null)) return null;
+        return Inherited(old, months, anchors, depth + 1) is { } earlier ? [.. earlier, .. rows] : rows;
+    }
+
+    private static ManagementInstrument Link(string key, List<ManagementRow> rows, bool inherited = false)
     {
         var estimates = new Dictionary<string, int>();
         void Count(string? reason)
@@ -41,6 +60,7 @@ internal static class ManagementInstruments
         decimal? linked = null;
         string? from = null;
         var months = 0;
+        string? counted = null;
         foreach (var row in rows)
         {
             if (row.Idle)
@@ -51,10 +71,13 @@ internal static class ManagementInstruments
             if (row.Blocker != null)
                 return new(key, null, "unavailable", from, months, estimates, row.Blocker, row.Month);
             linked = ((1 + (linked ?? 0) / 100m) * (1 + row.RatePct / 100m) - 1) * 100m;
-            months++;
+            // The month of a code change has one row under each code.
+            if (row.Month != counted) months++;
+            counted = row.Month;
             from ??= row.Month;
             foreach (var label in row.Labels) Count(label);
         }
+        if (linked != null && inherited) Count("predecessor");
         return linked == null
             ? new(key, null, "unavailable", null, 0, estimates, "no_exposure", null)
             : new(key, linked, estimates.Count == 0 ? "verified" : "estimated", from, months, estimates, null, null);
@@ -62,7 +85,7 @@ internal static class ManagementInstruments
 
     private static List<ManagementRow> Resolve(ReturnSeries instrument, IReadOnlyList<PortfolioTransaction> rows,
         PortfolioAsset? position, ConsolidationMarketContext? context, ManagementIncome payments, string through,
-        DateOnly end)
+        DateOnly end, List<TradeAnchor>? anchors = null)
     {
         var key = instrument.Key;
         var quota = DailyCurve(instrument, rows, position, context, end);
@@ -75,6 +98,9 @@ internal static class ManagementInstruments
         var result = new List<ManagementRow>();
         decimal? previousBalance = 0;
         string? previousMonth = null;
+        // The last known value of the position: after a trade, or at a month end with a market balance.
+        decimal? held = null;
+        var trades = (anchors ?? []).ToLookup(a => a.Date[..7]);
         for (var i = 0; i < instrument.Points.Count; i++)
         {
             var input = instrument.Points[i].Input;
@@ -102,6 +128,24 @@ internal static class ManagementInstruments
             previousQuota = closingQuota ?? previousQuota;
             previousBalance = balance;
             previousMonth = month;
+
+            // Each trade values the position at its own price, so a contribution never dilutes the
+            // change that came before it. A month end marked at cost is not a valuation.
+            decimal factor = 1, peak = start ?? 0;
+            var chained = quota == null && anchors != null && trades[month].All(a => a.Unit != null);
+            if (start > 0) held ??= start;
+            foreach (var trade in trades[month])
+            {
+                if (trade.Unit is not { } price) { held = null; continue; }
+                if (trade.Before > 0 && held > 0) factor *= trade.Before * price / held.Value;
+                held = trade.After > 0 ? trade.After * price : 0;
+                peak = Math.Max(peak, Math.Max(trade.Before, trade.After) * price);
+            }
+            if (balance != null && mark is not ("split_cost" or "ledger_cost" or "conversion_cost"))
+            {
+                if (balance > 0 && held > 0) factor *= balance.Value / held.Value;
+                held = balance;
+            }
 
             // No exposure. A reopened position keeps its chain instead of restarting it.
             if (start == 0 && balance == 0 && input.Flow == 0)
@@ -132,10 +176,12 @@ internal static class ManagementInstruments
                 var basis = start == 0 && input.Flow > 0 && balance > 0 ? input.Flow!.Value
                     : balance == 0 && start > 0 && input.Flow < 0 ? start!.Value
                     : start!.Value + input.WeightedFlow!.Value;
+                if (chained && basis <= 0) basis = peak;
                 if (basis <= 0) blocker = "nonpositive_base";
                 else
                 {
-                    rate = (balance!.Value - start.Value - input.Flow!.Value + amount!.Value) * 100m / basis;
+                    rate = chained ? (factor - 1) * 100m + amount!.Value * 100m / basis
+                        : (balance!.Value - start.Value - input.Flow!.Value + amount!.Value) * 100m / basis;
                     if (rate <= -100m) blocker = "invalid_rate";
                 }
             }
