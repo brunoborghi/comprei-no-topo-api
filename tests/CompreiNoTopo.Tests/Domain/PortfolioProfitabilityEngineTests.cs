@@ -287,7 +287,11 @@ public sealed class PortfolioProfitabilityEngineTests
         };
         var closes = new Dictionary<string, double>(StringComparer.Ordinal)
         {
-            ["2024-01"] = before, ["2024-02"] = before, ["2024-03"] = before, ["2024-04"] = after, ["2024-05"] = after
+            ["2024-01"] = before,
+            ["2024-02"] = before,
+            ["2024-03"] = before,
+            ["2024-04"] = after,
+            ["2024-05"] = after
         };
 
         var metrics = PortfolioProfitabilityEngine.ComputeListedAssetProfitability(
