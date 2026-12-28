@@ -121,7 +121,8 @@ public static partial class PortfolioProfitabilityEngine
 
         var effectiveFx = isUsd && fxRate > 1.0 ? fxRate : 1.0;
         var canonicalDividends = corporateDividends is { Count: > 0 }
-            ? CorporateDividendCanonicalizer.Canonicalize(corporateDividends, assetClass, ticker)
+            ? CorporateDividendCanonicalizer.WithoutSettled(
+                CorporateDividendCanonicalizer.Canonicalize(corporateDividends, assetClass, ticker))
             : corporateDividends;
 
         // 1) Replay exact historical quantity at each date and sum dividends received on `exDate`
@@ -132,7 +133,10 @@ public static partial class PortfolioProfitabilityEngine
                 monthlyUsdBrl,
                 effectiveFx,
                 isUsd,
-                asOfDate);
+                asOfDate,
+                // Amounts are the ones paid on the day. Closes restated by quantity events need them in the same unit.
+                CloseBasis.Resolve(monthlyClosesNative, (corporateSplits ?? []).Select(e => (e.ExDate, e.Factor)), !isUsd) == CloseBasis.Adjusted
+                    ? corporateSplits : null);
 
         // 2) Monthly Total Return TWR (Método da Cota com proventos reinvestidos + câmbio BRL + ajuste de splits)
         if (firstTxDate.HasValue &&

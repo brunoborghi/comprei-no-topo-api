@@ -78,6 +78,31 @@ public static class CorporateDividendCanonicalizer
             .ToList();
     }
 
+    /// <summary>
+    /// A feed that never tells when it pays publishes one total per distribution, dated around the
+    /// official ex-date. What another source already settled is taken out of that total. Apply it
+    /// once, on the list that is about to be read: a second pass would take the remainder too.
+    /// </summary>
+    public static List<HistoricalDividendEvent> WithoutSettled(IReadOnlyList<HistoricalDividendEvent> events)
+    {
+        var taken = new HashSet<HistoricalDividendEvent>(ReferenceEqualityComparer.Instance);
+        var result = new List<HistoricalDividendEvent>(events.Count);
+        foreach (var ev in events.OrderBy(e => e.PaymentDate == null).ThenBy(e => e.ExDate))
+        {
+            if (ev.PaymentDate != null || ev.AmountPerShare <= 0) { result.Add(ev); continue; }
+            bool Near(DateOnly? day) => day is { } d && Math.Abs(d.DayNumber - ev.ExDate.DayNumber) <= 5;
+            var settled = events.Where(o => o.PaymentDate != null && o.AmountPerShare > 0 && !taken.Contains(o) &&
+                !string.Equals(o.Source, ev.Source, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(o.Currency, ev.Currency, StringComparison.OrdinalIgnoreCase) &&
+                (Near(o.ExDate) || Near(o.RecordDate))).ToArray();
+            if (settled.Length == 0) { result.Add(ev); continue; }
+            foreach (var o in settled) taken.Add(o);
+            var paid = settled.Sum(o => o.AmountPerShare);
+            if (paid < ev.AmountPerShare * 0.98) result.Add(ev with { AmountPerShare = ev.AmountPerShare - paid });
+        }
+        return result.OrderBy(e => e.ExDate).ThenBy(e => e.PaymentDate ?? e.ExDate).ToList();
+    }
+
     public static List<int> SelectCanonicalIndices(
         IReadOnlyList<HistoricalDividendEvent> events,
         string? assetClass = null,

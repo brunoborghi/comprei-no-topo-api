@@ -5,6 +5,46 @@ namespace CompreiNoTopo.Tests.Domain;
 
 public sealed class CorporateDividendCanonicalizerTests
 {
+    private static HistoricalDividendEvent Feed(double unit, int day = 13) =>
+        new(new DateOnly(2026, 2, day), unit, "BRL", Source: "yahoo", EventId: $"feed-{day}");
+
+    private static HistoricalDividendEvent Paid(double unit, string part, int pay, bool jcp = false) =>
+        new(new DateOnly(2026, 2, 12), unit, "BRL", jcp, new DateOnly(2026, 3, pay), "b3", EventId: "official",
+            Installment: part, RecordDate: new DateOnly(2026, 2, 12));
+
+    [Fact]
+    public void FeedTotalSettledByAnotherSourceIsNotASecondDistribution()
+    {
+        // One total on the next trading day against three installments of the official source.
+        var kept = CorporateDividendCanonicalizer.WithoutSettled(
+            [Paid(0.45, "1", 2, jcp: true), Paid(0.4, "2", 20), Paid(0.15, "3", 20, jcp: true), Feed(1)]);
+        Assert.Equal(3, kept.Count);
+        Assert.DoesNotContain(kept, e => e.Source == "yahoo");
+
+        // The feed adjusts its unit for later quantity events: a larger official unit is the same money.
+        Assert.Single(CorporateDividendCanonicalizer.WithoutSettled([Paid(1.2, "1", 2), Feed(1)]));
+
+        // An installment the official source does not have yet stays, for what is missing.
+        var partial = CorporateDividendCanonicalizer.WithoutSettled([Paid(0.6, "1", 2), Feed(1)]);
+        Assert.Equal(0.4, Assert.Single(partial, e => e.Source == "yahoo").AmountPerShare, 10);
+    }
+
+    [Fact]
+    public void FeedTotalStaysWhenNoOtherSourceSettledIt()
+    {
+        // Nothing official.
+        Assert.Single(CorporateDividendCanonicalizer.WithoutSettled([Feed(1)]));
+        // Far in time.
+        Assert.Equal(2, CorporateDividendCanonicalizer.WithoutSettled([Paid(1, "1", 2), Feed(1, 20)]).Count);
+        // Another currency.
+        Assert.Equal(2, CorporateDividendCanonicalizer.WithoutSettled([Paid(1, "1", 2) with { Currency = "USD" }, Feed(1)]).Count);
+        // The same source: an official installment that has no payment date yet.
+        Assert.Equal(2, CorporateDividendCanonicalizer.WithoutSettled([Paid(1, "1", 2), Paid(1, "2", 2) with { PaymentDate = null }]).Count);
+        // Each installment settles one total.
+        var two = CorporateDividendCanonicalizer.WithoutSettled([Paid(1, "1", 2), Feed(1, 11), Feed(1)]);
+        Assert.Single(two, e => e.Source == "yahoo");
+    }
+
     [Fact]
     public void Hgru11_B3AndCvmShiftedExDate_KeepsSingleJuneCompetenceFromB3()
     {
