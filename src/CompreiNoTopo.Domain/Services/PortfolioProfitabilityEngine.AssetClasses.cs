@@ -38,14 +38,17 @@ public static partial class PortfolioProfitabilityEngine
                     : variationPct;
             }
 
+            // A class with no priced position has no balance to compare with its cost.
+            // Zero would read as a total loss.
+            var unpriced = list.All(a => a.Pricing is { Reason: not null, ValueBrl: null });
             summaries.Add(new AssetClassPerformanceSummary(
                 AssetClass: group.Key,
                 AssetCount: list.Count,
                 BalanceBrl: classBalance,
                 InvestedBrl: classInvested,
                 WeightPct: weightPct,
-                VariationPct: variationPct,
-                ProfitabilityPct: classProfitability));
+                VariationPct: unpriced ? null : variationPct,
+                ProfitabilityPct: unpriced && classTwrOverrides?.ContainsKey(group.Key) != true ? null : classProfitability));
         }
 
         return summaries.OrderByDescending(s => s.BalanceBrl).ToList();

@@ -62,7 +62,8 @@ public sealed record PricingRevision(long Version, string Name, YieldCurveConfig
 
 public sealed record PricingBasis(string Method, string AsOf, double? ValueBrl, double? CostBrl,
     string? Reason, long Version, string? Maturity, List<PricingRevision> History,
-    string Currency = "BRL", string Model = "pricing.v1", string? EstimatedAfter = null);
+    string Currency = "BRL", string Model = "pricing.v1", string? EstimatedAfter = null,
+    string? CostEstimate = null);
 
 public sealed record PortfolioTransaction(
     string Id,
@@ -135,8 +136,8 @@ public sealed record AssetClassPerformanceSummary(
     double BalanceBrl,
     double InvestedBrl,
     double WeightPct,
-    double VariationPct,
-    double ProfitabilityPct);
+    double? VariationPct,
+    double? ProfitabilityPct);
 
 public sealed record MonthlyProfitabilityPoint(
     string Month,

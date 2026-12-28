@@ -186,6 +186,64 @@ public sealed class FixedIncomeAndValuationEnginesTests
         Assert.Null(irs.ProfitabilityPct);
     }
 
+    [Fact]
+    public void DollarCostUsesTheOfficialRateOfTheTradeDate()
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2024-05-10", "Negociação", "Compra", "XYZ", "Stocks EUA",
+                10, 20, 200, 0, "Confirmado", "", Currency: "USD", ExternalId: "inv10:1"),
+            // Saturday: the rate of the previous business day applies.
+            new("tx2", "uid-1", "2024-06-15", "Negociação", "Compra", "XYZ", "Stocks EUA",
+                10, 30, 300, 0, "Confirmado", "", Currency: "USD", ExternalId: "inv10:2")
+        };
+        var existing = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["XYZ"] = new PortfolioAsset("XYZ", "uid-1", "XYZ", "XYZ", "Stocks EUA", "Outros", "USD", 20, 25, 40, 6, 4800, 0)
+        };
+        ConsolidationMarketContext Context(params (DateOnly Day, double Rate)[] rates) => new(UsdBrlRate: 6,
+            MonthlyUsdBrl: new Dictionary<string, double> { ["2024-05"] = 5.1, ["2024-06"] = 5.4 },
+            DailyPtaxSales: rates.ToDictionary(r => r.Day, r => r.Rate));
+
+        var priced = Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, existing,
+            Context((new(2024, 5, 10), 5), (new(2024, 6, 14), 5.5))));
+        Assert.Equal(200 * 5 + 300 * 5.5, priced.InvestedBrl, precision: 2);
+        Assert.Equal(500, priced.InvestedNative!.Value, precision: 2);
+        Assert.Equal((priced.InvestedBrl, null, "ptax"), (priced.Pricing!.CostBrl, priced.Pricing.Reason, priced.Pricing.CostEstimate));
+        Assert.NotNull(priced.VariationPct);
+
+        // One purchase without a rate leaves the whole cost unknown.
+        var partial = Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, existing,
+            Context((new(2024, 5, 10), 5))));
+        Assert.Equal((null, "missing_cost_fx", null), (partial.Pricing!.CostBrl, partial.Pricing.Reason, partial.Pricing.CostEstimate));
+        Assert.Null(partial.VariationPct);
+    }
+
+    [Theory]
+    [InlineData(null, 13420.0)]
+    [InlineData(1330.0, 13420.0)]
+    [InlineData(1200.0, 0.0)]
+    public void TreasuryPriceToleratesTheHistoryLag(double? observed, double balance)
+    {
+        var txs = new List<PortfolioTransaction>
+        {
+            new("tx1", "uid-1", "2024-06-01", "Negociação", "Compra", "TESOURO-IPCA45", "Tesouro", 10, 1100, 11000, 0, "Confirmado", "")
+        };
+        var months = new Dictionary<string, double> { ["2026-11"] = 1300 };
+        if (observed is { } value) months["2026-12"] = value;
+        var asset = Assert.Single(PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs,
+            marketContext: new ConsolidationMarketContext(
+                TreasuryUnitPrices: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["TESOURO-IPCA45"] = 1342 },
+                HistoricalMonthlyTreasuryPu: new Dictionary<string, IReadOnlyDictionary<string, double>> { ["TESOURO-IPCA45"] = months },
+                AsOfDate: new DateOnly(2026, 12, 18))));
+        Assert.Equal(balance, asset.BalanceBrl, precision: 2);
+        Assert.Equal(balance > 0 ? null : "missing_pu", asset.Pricing!.Reason);
+        // An unpriced class has no return. Minus one hundred percent would read as a total loss.
+        var cls = Assert.Single(PortfolioProfitabilityEngine.BuildClassSummaries([asset]));
+        Assert.Equal(balance > 0, cls.ProfitabilityPct.HasValue);
+        Assert.Equal(balance > 0, cls.VariationPct.HasValue);
+    }
+
     private static PortfolioTransaction Lot(string id, string day, double amount, string type = "Compra") =>
         new(id, "u", day, "Negocia\u00e7\u00e3o", type, "RDB-NU-X", "Renda Fixa", amount, 1, amount, 0,
             "Confirmado", "", YieldCurve: new("pct_cdi", 100), ExternalId: id);
