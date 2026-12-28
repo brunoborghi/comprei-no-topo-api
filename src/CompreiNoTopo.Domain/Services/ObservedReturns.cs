@@ -221,6 +221,9 @@ public static class ObservedReturns
             var unverifiedEvent = context?.CorporateDividendsByTicker?.TryGetValue(key, out var corporate) == true &&
                 corporate.Any(e => e.RecordDate == null && e.ExDate <= end);
             var curve = group.Select(t => t.YieldCurve).Where(c => c != null).Distinct().ToArray();
+            // Some products carry the contract only on the asset record.
+            var assetCurve = curve.Length == 0 && money && positions.GetValueOrDefault(key)?.YieldCurve != null;
+            if (assetCurve) curve = [positions[key].YieldCurve];
             var prefix = new List<PortfolioTransaction>();
             var ratesComplete = true;
             var unmatchedWithdrawal = false;
@@ -395,7 +398,7 @@ public static class ObservedReturns
                     balance == 0 && capital == 0 && paid == 0 && inputs.LastOrDefault() is { Balance: 0, Capital: 0 })
                     source = "closed";
                 var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxBasis ? "ptax" : restated ? "split_adjusted" : source == "supplemental_close_fx" ? "market" : estimatedIncome?.Contains(ym) == true ? "tax" :
-                    source is "contract_curve" or "curve" ? "curve" : null;
+                    source == "contract_curve" && assetCurve ? "asset_curve" : source is "contract_curve" or "curve" ? "curve" : null;
                 inputs.Add(new(ym, balance, capital, flow, weighted, unknownIncome ? null : paid, partialOpening ? null : benchmarks[ym], gap, source,
                     estimate, fxRows.Count == 0 ? null : string.Join(";", fxRows)));
                 if (quantity == 0) fxBasis = false;

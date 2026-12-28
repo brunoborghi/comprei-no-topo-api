@@ -21,16 +21,19 @@ internal static class ManagementInstruments
             var key = position.Ticker.Trim().ToUpperInvariant();
             // An orphan position must stay visible with its reason.
             result.Add(byKey.TryGetValue(key, out var instrument)
-                ? Link(instrument, rows, position, context, payments, through)
+                ? Link(instrument, rows, position, context, payments, through, end)
                 : new(key, null, "unavailable", null, 0, new(), "unsupported_book", null));
         }
         return result;
     }
 
     private static ManagementInstrument Link(ReturnSeries instrument, IReadOnlyList<PortfolioTransaction> rows,
-        PortfolioAsset position, ConsolidationMarketContext? context, ManagementIncome payments, string through)
+        PortfolioAsset position, ConsolidationMarketContext? context, ManagementIncome payments, string through,
+        DateOnly end)
     {
         var key = instrument.Key;
+        var quota = DailyCurve(instrument, rows, position, context, end);
+        var previousQuota = 1.0;
         var closes = ManagementBalances.Resolve(instrument, rows, context, position);
         // Market closes of a ticker with a quantity event have an opaque basis in every month,
         // including those before the event.
@@ -68,6 +71,9 @@ internal static class ManagementInstruments
             }
             var (amount, reason) = payments.Resolve(key, input);
             var start = previousMonth != null && Next(previousMonth) == month ? previousBalance : 0;
+            var openingQuota = previousQuota;
+            var closingQuota = quota?.Invoke(month);
+            previousQuota = closingQuota ?? previousQuota;
 
             // No exposure. A reopened position keeps its chain instead of restarting it.
             if (start == 0 && balance == 0 && input.Flow == 0)
@@ -82,7 +88,14 @@ internal static class ManagementInstruments
                 : amount == null ? reason ?? "income_coverage"
                 : input.Flow == null || input.WeightedFlow == null ? "missing_flow" : null;
             decimal rate = 0;
-            if (blocker == null)
+            if (blocker == null && closingQuota is { } unit)
+            {
+                // The contract accrues by the day. A monthly rate on balances would count the
+                // days the money was out as if it had earned nothing on a full base.
+                rate = (decimal)(unit / openingQuota - 1) * 100m;
+                mark = "daily_curve";
+            }
+            else if (blocker == null)
             {
                 // Opening month: rate on the amount invested. Closing month: rate on the opening
                 // balance. Day weighting shrinks the base when the trade is near a month boundary
@@ -111,6 +124,36 @@ internal static class ManagementInstruments
         return linked == null
             ? new(key, null, "unavailable", null, 0, estimates, "no_exposure", null)
             : new(key, linked, estimates.Count == 0 ? "verified" : "estimated", from, months, estimates, null, null);
+    }
+
+    /// The unit value at each month end, for an instrument valued by one valid contract curve
+    /// in every month. Null leaves the monthly balance method in place.
+    private static Func<string, double?>? DailyCurve(ReturnSeries instrument, IReadOnlyList<PortfolioTransaction> rows,
+        PortfolioAsset position, ConsolidationMarketContext? context, DateOnly end)
+    {
+        if (instrument.Points.Count == 0 || !instrument.Points.Any(p => p.Input.Source == "contract_curve") ||
+            instrument.Points.Any(p => p.Input.Source is not ("contract_curve" or "curve" or "closed") || p.Input.Gap != null))
+            return null;
+        var through = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var trades = rows.Where(t => string.Equals(t.Ticker?.Trim(), instrument.Key, StringComparison.OrdinalIgnoreCase) &&
+                t.Status is not ("Cancelado" or "Cancelada" or "A Receber") && string.CompareOrdinal(t.Date, through) <= 0)
+            .DistinctBy(t => t.Id).OrderBy(t => t.Date, StringComparer.Ordinal)
+            .ThenBy(t => t.Type is "Compra" or "Aporte" ? 0 : t.Type is "Venda" or "Retirada" ? 2 : 1)
+            .ThenBy(t => t.Id, StringComparer.Ordinal).ToList();
+        var curves = trades.Select(t => t.YieldCurve).Where(c => c != null).Distinct().ToArray();
+        if (curves.Length == 0 && position.YieldCurve != null) curves = [position.YieldCurve];
+        if (curves.Length != 1 || curves[0] is not { } terms || !AssetPricing.Valid(terms) || terms.CurveType == "ipca_plus")
+            return null;
+        return month =>
+        {
+            var first = DateOnly.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var last = first.AddMonths(1).AddDays(-1);
+            if (last > end) last = end;
+            var value = FixedIncomeYieldEngine.ComputeDetailedAccrual(trades, terms, last,
+                historicalDailyCdiPct: terms.CurveType == "prefixado" ? null : context?.HistoricalDailyCdiPct,
+                bankMarks: context?.BankMarks).TwrQuota;
+            return double.IsFinite(value) && value > 0 ? value : null;
+        };
     }
 
     private static string Next(string month) =>

@@ -72,6 +72,59 @@ public class ManagementInstrumentsTests
         Assert.All(summary.Returns!.Instruments.Single().Points, p => Assert.True(p.Input.Income is null or 0m));
     }
 
+    private static readonly YieldCurveConfig Fixed = new("prefixado", 12);
+
+    private static PortfolioTransaction Money(string id, string date, string type, double amount, string cls = "Renda Fixa",
+        YieldCurveConfig? curve = null) =>
+        new(id, "u", date, "Negociação", type, "RDB-TEST", cls, amount, 1, amount, 0, "Confirmado", "", YieldCurve: curve);
+
+    private static double Grown(string from, DateOnly to) =>
+        FixedIncomeYieldEngine.ComputeDetailedAccrual([Money("x", from, "Aporte", 1000, curve: Fixed)], Fixed, to).TwrQuota;
+
+    private static PortfolioAsset Contract(double balance, double invested, string cls = "Renda Fixa", YieldCurveConfig? curve = null) =>
+        Held(1, balance, invested, "RDB-TEST") with { AssetClass = cls, YieldCurve = curve };
+
+    [Fact]
+    public void CurveKeptOnlyOnTheAssetRecordValuesEveryMonth()
+    {
+        const string cls = "Previdência / Outros";
+        PortfolioTransaction[] rows = [Money("1", "2025-01-02", "Aporte", 1000, cls), Money("2", "2025-02-03", "Aporte", 1000, cls),
+            Money("3", "2025-03-03", "Aporte", 1000, cls)];
+        var report = Build(rows, [Contract(3050, 3000, cls, Fixed)], March, new ConsolidationMarketContext(AsOfDate: March));
+        var item = One(report);
+        // The return of the contract over the whole period, whatever was added along the way.
+        Assert.Equal((Grown("2025-01-02", March) - 1) * 100, (double)item.LinkedPct!.Value, 6);
+        Assert.Equal(("2025-01", 3), (item.From, item.Months));
+        Assert.Equal(3, item.Estimates["daily_curve"]);
+        Assert.All(report.Instruments.Single().Points, p => Assert.Equal(("contract_curve", "asset_curve", null),
+            (p.Input.Source, p.Input.Estimate, p.Input.Gap)));
+    }
+
+    [Fact]
+    public void ContractAccruesOnlyOnTheDaysTheMoneyWasApplied()
+    {
+        var out5 = new DateOnly(2025, 2, 5);
+        var redeemed = Math.Round(1000 * Grown("2025-01-02", out5), 2);
+        PortfolioTransaction[] rows = [Money("1", "2025-01-02", "Aporte", 1000, curve: Fixed),
+            Money("2", "2025-02-05", "Retirada", redeemed, curve: Fixed), Money("3", "2025-02-25", "Aporte", 1000, curve: Fixed)];
+        var report = Build(rows, [Contract(1010, 1000)], March, new ConsolidationMarketContext(AsOfDate: March));
+        var item = One(report);
+        var applied = Grown("2025-01-02", out5) * Grown("2025-02-25", March);
+        Assert.Equal((applied - 1) * 100, (double)item.LinkedPct!.Value, 4);
+        Assert.True((double)item.LinkedPct.Value < (Grown("2025-01-02", March) - 1) * 100 - 0.3);
+        Assert.Null(item.Blocker);
+    }
+
+    [Fact]
+    public void ContractHeldWithoutMovementKeepsTheMonthlyResult()
+    {
+        var report = Build([Money("1", "2025-01-02", "Aporte", 1000, curve: Fixed)], [Contract(1010, 1000)], March,
+            new ConsolidationMarketContext(AsOfDate: March));
+        var item = One(report);
+        var strict = report.Instruments.Single().Points[^1].LinkedPct!.Value;
+        Assert.InRange(item.LinkedPct!.Value - strict, -0.05m, 0.05m);
+    }
+
     [Fact]
     public void UncoveredIncomeUsesKnownPaymentsWithoutChangingTheObservedSeries()
     {
