@@ -195,14 +195,100 @@ public class ManagementInstrumentsTests
     }
 
     [Fact]
-    public void RateAtOrBelowMinusOneHundredBlocksTheInstrument()
+    public void CollapseAfterALatePurchaseIsALossAndNotAnInvalidRate()
     {
         PortfolioTransaction[] rows = [Tx("b1", "2025-01-01", "Compra", 10, 10), Tx("b2", "2025-02-27", "Compra", 20, 10)];
         var item = One(Build(rows, [Held(30, 30, 300)], March, Market(March, Prices(11, 1, 1))));
-        Assert.Null(item.LinkedPct);
-        Assert.Equal("unavailable", item.LinkedQuality);
-        Assert.Equal(("invalid_rate", "2025-02"), (item.Blocker, item.BlockerMonth));
-        Assert.Equal(("2025-01", 1), (item.From, item.Months));
+        Assert.Null(item.Blocker);
+        // 11 to 10 at the purchase, then 10 to 1.
+        Assert.Equal(-90m, decimal.Round(item.LinkedPct!.Value, 10));
+    }
+
+    [Fact]
+    public void LargePurchaseAfterARiseDoesNotDiluteTheMonth()
+    {
+        var end = new DateOnly(2025, 2, 28);
+        PortfolioTransaction[] rows = [Tx("b1", "2025-01-01", "Compra", 10, 10), Tx("b2", "2025-02-26", "Compra", 40, 20)];
+        var report = Build(rows, [Held(50, 1000, 900)], end, Market(end, Prices(10, 20)));
+        // The position doubled before the purchase. Day weighting would report 53.8%.
+        Assert.Equal(100m, decimal.Round(One(report).LinkedPct!.Value, 10));
+        // A month without trades is unchanged, and the class still sums its members.
+        Assert.InRange(report.ManagementScope!.Classes.Single().LinkedPct!.Value, 53m, 54m);
+    }
+
+    [Fact]
+    public void ProfitOnAPositionOpenedAndClosedInTheSameMonthIsMeasuredOnTheAmountInvested()
+    {
+        var end = new DateOnly(2025, 2, 28);
+        PortfolioTransaction[] rows =
+        [
+            Tx("b1", "2025-01-13", "Compra", 10, 10), Tx("v", "2025-01-19", "Venda", 10, 11),
+            Tx("b2", "2025-02-01", "Compra", 10, 10)
+        ];
+        var item = One(Build(rows, [Held(10, 110, 100)], end, Market(end, Prices(10, 11))));
+        Assert.Equal(21m, decimal.Round(item.LinkedPct!.Value, 10));
+    }
+
+    [Fact]
+    public void MonthsMarkedAtCostTakeTheChangeBetweenTrades()
+    {
+        PortfolioTransaction[] rows =
+        [
+            Tx("b", "2025-01-01", "Compra", 10, 10),
+            Tx("s", "2025-01-15", "Desdobramento", 0, 0) with { EventFactor = 2 },
+            Tx("b2", "2025-02-10", "Compra", 20, 15)
+        ];
+        var market = Market(March, Prices(5, 5, 5), raw: false) with
+        {
+            CorporateSplitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>>
+            {
+                ["ABC3"] = [new(new DateOnly(2025, 1, 15), 2)]
+            }
+        };
+        var item = One(Build(rows, [Held(40, 720, 400)], March, market));
+        // 20 units worth 100 are worth 300 at the second purchase; 600 then end at 720.
+        Assert.Equal(260m, decimal.Round(item.LinkedPct!.Value, 10));
+        Assert.True(item.Estimates.ContainsKey("split_cost"));
+    }
+
+    private static PortfolioTransaction Us(string id, string ticker, string date, string type, double qty, double price) =>
+        new(id, "u", date, "Negociação", type, ticker, "Ações BR", qty, price, qty * price, 0, "Confirmado", "");
+
+    [Fact]
+    public void SuccessorCarriesTheHistoryOfTheCatalogedPredecessor()
+    {
+        var end = new DateOnly(2025, 3, 31);
+        PortfolioTransaction[] rows =
+        [
+            Us("a", "IRCP", "2025-01-02", "Compra", 10, 10), Us("b", "IRCP", "2025-02-10", "Venda", 10, 12),
+            Us("c", "IRS", "2025-02-10", "Compra", 6, 20)
+        ];
+        var market = new ConsolidationMarketContext(AsOfDate: end,
+            MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>>
+            {
+                ["IRCP"] = new Dictionary<string, double> { ["2025-01"] = 11 },
+                ["IRS"] = new Dictionary<string, double> { ["2025-02"] = 20, ["2025-03"] = 25 }
+            },
+            CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>> { ["IRCP"] = [], ["IRS"] = [] },
+            RawCloseBasis: true);
+        var item = One(Build(rows, [Held(6, 150, 120, "IRS")], end, market));
+        // 10 to 12 under the old code, then 20 to 25 under the new one.
+        Assert.Equal(50m, decimal.Round(item.LinkedPct!.Value, 10));
+        Assert.Equal(("2025-01", 3, 1), (item.From, item.Months, item.Estimates["predecessor"]));
+
+        // The same two trades under codes outside the catalog stay apart.
+        var apart = One(Build(rows.Select(t => t with { Ticker = t.Ticker == "IRCP" ? "OLD3" : "NEW3" }).ToArray(),
+            [Held(6, 150, 120, "NEW3")], end, market with
+            {
+                MonthlyClosesByTicker = new Dictionary<string, IReadOnlyDictionary<string, double>>
+                {
+                    ["OLD3"] = new Dictionary<string, double> { ["2025-01"] = 11 },
+                    ["NEW3"] = new Dictionary<string, double> { ["2025-02"] = 20, ["2025-03"] = 25 }
+                },
+                CorporateDividendsByTicker = new Dictionary<string, List<HistoricalDividendEvent>> { ["OLD3"] = [], ["NEW3"] = [] }
+            }));
+        Assert.Equal(25m, decimal.Round(apart.LinkedPct!.Value, 10));
+        Assert.False(apart.Estimates.ContainsKey("predecessor"));
     }
 
     [Fact]

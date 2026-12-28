@@ -177,6 +177,7 @@ public static class ObservedReturns
         var benchmarks = new Dictionary<string, decimal?>();
         var series = new List<ReturnSeries>();
         var classes = new Dictionary<string, string>();
+        var anchors = new Dictionary<string, List<TradeAnchor>>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in active.GroupBy(Symbol).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var key = group.Key;
@@ -225,6 +226,7 @@ public static class ObservedReturns
             var assetCurve = curve.Length == 0 && money && positions.GetValueOrDefault(key)?.YieldCurve != null;
             if (assetCurve) curve = [positions[key].YieldCurve];
             var prefix = new List<PortfolioTransaction>();
+            var trades = new List<TradeAnchor>();
             var ratesComplete = true;
             var unmatchedWithdrawal = false;
             positions.TryGetValue(key, out var position);
@@ -281,6 +283,10 @@ public static class ObservedReturns
                         flow += net;
                         var day = DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).Day;
                         weighted += net * (buy ? last.Day - day + 1 : last.Day - day) / last.Day;
+                        // The trade's own price values the position on that day. A conversion leg
+                        // carries cost, not a price.
+                        if (!money) trades.Add(new(t.Date, quantity, buy ? quantity + qty : quantity - qty,
+                            t.Group == "Conversão" || amount is not > 0 || qty == 0 ? null : amount / qty));
                         if (buy) { capital += amount + fees; quantity += qty; }
                         else
                         {
@@ -404,6 +410,7 @@ public static class ObservedReturns
                 if (quantity == 0) fxBasis = false;
             }
             series.Add(Link("instrument", key, inputs, previous?.Instruments.Find(s => s.Key == key)));
+            if (trades.Count > 0) anchors[key] = trades;
         }
 
         ReturnSeries Aggregate(string scope, string name, IEnumerable<ReturnSeries> members, ReturnSeries? old)
@@ -429,7 +436,7 @@ public static class ObservedReturns
             portfolio = Link("portfolio", "BRL", missing);
         }
         var management = ManagementScope.Build(series, portfolio, active, positions, context, income, end);
-        var (held, resolved) = ManagementInstruments.Build(series, active, positions, context, income, end);
+        var (held, resolved) = ManagementInstruments.Build(series, active, positions, context, income, end, anchors);
         management = management with { Instruments = held, Classes = ManagementClasses.Build(resolved, classes) };
         var daily = orphan ? null : DailyTwr.Build(active, end, context, income, closingPositions: positions);
         var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
