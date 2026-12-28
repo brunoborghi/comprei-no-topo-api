@@ -210,15 +210,20 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
         if (s.TotalProfitabilityPct.HasValue) map["totalProfitabilityPct"] = s.TotalProfitabilityPct.Value;
         if (s.ClassSummaries is { Count: > 0 })
         {
-            map["classSummaries"] = s.ClassSummaries.Select(c => new Dictionary<string, object>
+            map["classSummaries"] = s.ClassSummaries.Select(c =>
             {
-                ["assetClass"] = c.AssetClass,
-                ["assetCount"] = c.AssetCount,
-                ["balanceBrl"] = c.BalanceBrl,
-                ["investedBrl"] = c.InvestedBrl,
-                ["weightPct"] = c.WeightPct,
-                ["variationPct"] = c.VariationPct,
-                ["profitabilityPct"] = c.ProfitabilityPct
+                var item = new Dictionary<string, object>
+                {
+                    ["assetClass"] = c.AssetClass,
+                    ["assetCount"] = c.AssetCount,
+                    ["balanceBrl"] = c.BalanceBrl,
+                    ["investedBrl"] = c.InvestedBrl,
+                    ["weightPct"] = c.WeightPct
+                };
+                // Absent means unknown. Zero is a result.
+                if (c.VariationPct is { } variation) item["variationPct"] = variation;
+                if (c.ProfitabilityPct is { } profitability) item["profitabilityPct"] = profitability;
+                return item;
             }).ToList();
         }
         if (s.MonthlyProfitability is { Count: > 0 })
@@ -424,8 +429,8 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
                         BalanceBrl: GetDouble(c, "balanceBrl"),
                         InvestedBrl: GetDouble(c, "investedBrl"),
                         WeightPct: GetDouble(c, "weightPct"),
-                        VariationPct: GetDouble(c, "variationPct"),
-                        ProfitabilityPct: GetDouble(c, "profitabilityPct")));
+                        VariationPct: GetNullableDouble(c, "variationPct"),
+                        ProfitabilityPct: GetNullableDouble(c, "profitabilityPct")));
                 }
             }
         }
