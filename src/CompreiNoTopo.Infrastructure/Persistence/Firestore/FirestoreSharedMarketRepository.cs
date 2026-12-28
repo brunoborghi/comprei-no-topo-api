@@ -201,7 +201,8 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 UpdatedAt: updatedAt,
                 ChosenSource: data.TryGetValue("chosenSource", out var cs) ? cs?.ToString() : null,
                 ChosenBy: data.TryGetValue("chosenBy", out var cb) ? cb?.ToString() : null,
-                ChosenAt: data.TryGetValue("chosenAt", out var ca) ? ca?.ToString() : null);
+                ChosenAt: data.TryGetValue("chosenAt", out var ca) ? ca?.ToString() : null,
+                CoveredFrom: data.TryGetValue("coveredFrom", out var cf) ? cf?.ToString() : null);
         }
         catch
         {
@@ -215,11 +216,20 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         CancellationToken ct) =>
         SaveCachedCorporateEventsAsync(ticker, events, ct, meta: null);
 
-    public async Task SaveCachedCorporateEventsAsync(
+    public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
+        DateOnly? coveredFrom, CancellationToken ct) => SaveCorporateEventsAsync(ticker, events, ct, null, coveredFrom);
+
+    public Task SaveCachedCorporateEventsAsync(
         string ticker,
         IReadOnlyList<ServerCorporateEvent> events,
         CancellationToken ct,
-        CorporateEventsCacheWriteMeta? meta)
+        CorporateEventsCacheWriteMeta? meta) => SaveCorporateEventsAsync(ticker, events, ct, meta, null);
+
+    private async Task SaveCorporateEventsAsync(
+        string ticker,
+        IReadOnlyList<ServerCorporateEvent> events,
+        CancellationToken ct,
+        CorporateEventsCacheWriteMeta? meta, DateOnly? coveredFrom)
     {
         if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return;
         try
@@ -259,6 +269,8 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 ["events"] = serialized,
                 ["updatedAt"] = FieldValue.ServerTimestamp
             };
+            // The merge keeps the stored range when this write did not hear from the market feed.
+            if (coveredFrom is { } covered) payload["coveredFrom"] = covered.ToString("yyyy-MM-dd");
             if (meta is not null)
             {
                 payload["chosenSource"] = meta.ChosenSource ?? string.Empty;

@@ -14,6 +14,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Configuration["FORWARDEDHEADERS_ENABLED"] = "false";
 builder.Services.AddCompreiNoTopoCore(builder.Configuration);
 var app = builder.Build();
+// Said once, without the value: the source stays off until the secret is saved again.
+if (CompreiNoTopo.Infrastructure.Market.MarketProxyService.BrapiTokenRejected)
+    app.Logger.LogWarning("BRAPI_TOKEN tem caractere que não pode ir em cabeçalho. A fonte brapi está desligada.");
 if (args is ["jobs-switch", var from, var to])
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
