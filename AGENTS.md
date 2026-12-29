@@ -5,8 +5,9 @@ Estas regras valem para alterações humanas e automatizadas. O produto ativo é
 ## Antes de editar
 
 1. Localize o módulo, quem lê e quem grava os dados e qual revisão protege a operação. Consulte [contratos](docs/E01.md), [segurança](docs/E02.md) e a [matriz de acesso](src/CompreiNoTopo.Api/Security/access.csv).
-2. Para um novo comportamento, escreva primeiro o teste de aceitação. Para uma correção, reproduza a falha. Liste os cenários que devem continuar funcionando.
-3. Se o contrato mudar, revise método, alias, status, escopo, campos, unidade, moeda, nulabilidade e tratamento de indisponibilidade junto ao OpenSpec do Flutter. Nunca altere a captura para silenciar um teste.
+2. Consulte a [especificação da API](openspec/project.md). Um comportamento novo ou alterado abre uma mudança em `openspec/changes/<nome>/` deste repositório. Se o app também muda, ele tem a própria mudança, com o mesmo nome.
+3. Para um novo comportamento, escreva primeiro o teste de aceitação. Para uma correção, reproduza a falha. Liste os cenários que devem continuar funcionando.
+4. Se o contrato mudar, revise método, alias, status, escopo, campos, unidade, moeda, nulabilidade e tratamento de indisponibilidade junto a `openspec/contracts/` do app, onde os contratos ficam. Nunca altere a captura para silenciar um teste.
 
 ## Como distribuir o código
 
