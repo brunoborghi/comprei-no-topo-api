@@ -7,7 +7,7 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
 {
-    private readonly Dictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IReadOnlyDictionary<string, double>> _monthly = new(StringComparer.OrdinalIgnoreCase);
 
     public Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct) =>
@@ -111,7 +111,25 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
             DateTimeOffset.UtcNow.ToString("O"),
             meta is null ? previous?.ChosenSource : meta.ChosenSource,
             meta is null ? previous?.ChosenBy : meta.ChosenBy,
-            meta is null ? previous?.ChosenAt : meta.ChosenAt, CoveredFrom: previous?.CoveredFrom);
+            meta is null ? previous?.ChosenAt : meta.ChosenAt, CoveredFrom: previous?.CoveredFrom)
+        { Sources = previous?.Sources, BrapiDividends = previous?.BrapiDividends };
+    }
+
+    public Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
+        string? brapiDividends, CancellationToken ct)
+    {
+        lock (_docs)
+        {
+            var previous = Peek(ticker) ?? new CorporateEventsCacheDocument(ticker, [], null, null, null, null);
+            var merged = new Dictionary<string, SourceCollection>(previous.Sources ?? new Dictionary<string, SourceCollection>());
+            foreach (var (source, state) in sources)
+            {
+                var before = merged.GetValueOrDefault(source) ?? new();
+                merged[source] = new(state.AnsweredAt ?? before.AnsweredAt, state.FailedAt ?? before.FailedAt);
+            }
+            _docs[ticker] = previous with { Sources = merged, BrapiDividends = brapiDividends ?? previous.BrapiDividends };
+        }
+        return Task.CompletedTask;
     }
 
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,

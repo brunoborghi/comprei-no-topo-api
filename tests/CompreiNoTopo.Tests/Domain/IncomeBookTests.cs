@@ -46,6 +46,19 @@ public class IncomeBookTests
             corporateDividends: [Ev() with { Source = "b3", WithholdingNative = null }, feed], assetClass: "Ações BR", ticker: "TEST3");
         Assert.Equal(20, metrics.TotalDividendsBrl);
     }
+    [Fact]
+    public void TheRecordDateOfTheProviderOnlySaysThatTheIncomeIsCovered()
+    {
+        // The feed is five days away: still inside the window that settles its total.
+        var feed = new HistoricalDividendEvent(Ex.AddDays(5), 2, "BRL", Source: "yahoo", EventId: "feed", RecordDate: Ex.AddDays(5));
+        var before = Build([Ev() with { Source = "brapi", RecordDate = null }, feed]);
+        var after = Build([Ev() with { Source = "brapi" }, feed]);
+        Assert.Equal(before.IncomeBook!.Rights, after.IncomeBook!.Rights);
+        Assert.Equal("brapi", Assert.Single(after.IncomeBook.Rights).Source);
+        Assert.Equal(before.TotalAllTimeBrl, after.TotalAllTimeBrl);
+        Assert.False(before.IncomeBook.Complete);
+        Assert.True(after.IncomeBook.Complete);
+    }
     static HistoricalDividendEvent Twin(int days) => new(Ex, 0.5, "BRL", PaymentDate: Ex.AddDays(days), Source: "brapi",
         EventId: "abc", RecordDate: Ex);
     [Fact]

@@ -126,7 +126,9 @@ public interface ILiveQuoteProvider
     Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(
         IReadOnlyList<string> tickers,
         CancellationToken ct);
-    Task<CorporateEventsBatch> GetCorporateEventsCoverageAsync(IReadOnlyList<string> tickers, CancellationToken ct);
+    /// The tickers still held go first where a source is rationed.
+    Task<CorporateEventsBatch> GetCorporateEventsCoverageAsync(IReadOnlyList<string> tickers, CancellationToken ct,
+        IReadOnlySet<string>? held = null);
 }
 
 public interface ISharedMarketRepository
@@ -151,6 +153,10 @@ public interface ISharedMarketRepository
     /// Stores the history and, when the market feed answered, the start of the covered range.
     Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, DateOnly? coveredFrom,
         CancellationToken ct);
+    /// Records when each source answered or failed, without touching the events or their date.
+    /// Only the instants given are written.
+    Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
+        string? brapiDividends, CancellationToken ct);
     Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
     Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct);
 }

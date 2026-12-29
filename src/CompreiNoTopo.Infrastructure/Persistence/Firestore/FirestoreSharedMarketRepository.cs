@@ -202,7 +202,11 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 ChosenSource: data.TryGetValue("chosenSource", out var cs) ? cs?.ToString() : null,
                 ChosenBy: data.TryGetValue("chosenBy", out var cb) ? cb?.ToString() : null,
                 ChosenAt: data.TryGetValue("chosenAt", out var ca) ? ca?.ToString() : null,
-                CoveredFrom: data.TryGetValue("coveredFrom", out var cf) ? cf?.ToString() : null);
+                CoveredFrom: data.TryGetValue("coveredFrom", out var cf) ? cf?.ToString() : null)
+            {
+                Sources = ParseSources(data),
+                BrapiDividends = data.GetValueOrDefault("brapiDividends") as string
+            };
         }
         catch
         {
@@ -218,6 +222,63 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
 
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
         DateOnly? coveredFrom, CancellationToken ct) => SaveCorporateEventsAsync(ticker, events, ct, null, coveredFrom);
+
+    public async Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
+        string? brapiDividends, CancellationToken ct)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(ticker) || sources.Count == 0) return;
+        try
+        {
+            var db = factory.GetRequiredDb();
+            var clean = ticker.Trim().ToUpperInvariant();
+            var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
+            await db.RunTransactionAsync(async tx =>
+            {
+                var current = await tx.GetSnapshotAsync(docRef, ct);
+                tx.Set(docRef, SourcesPayload(clean, sources, brapiDividends, current.Exists), SetOptions.MergeAll);
+            }, cancellationToken: ct);
+        }
+        catch
+        {
+            // Non-blocking cache write
+        }
+    }
+
+    internal static Dictionary<string, object> SourcesPayload(string clean,
+        IReadOnlyDictionary<string, SourceCollection> sources, string? brapiDividends, bool exists)
+    {
+        // The merge keeps the instants, the events and the date this write does not name.
+        var payload = new Dictionary<string, object>
+        {
+            ["ticker"] = clean,
+            ["sources"] = sources.ToDictionary(s => s.Key, object (s) =>
+            {
+                var instants = new Dictionary<string, object>();
+                if (s.Value.AnsweredAt != null) instants["answeredAt"] = s.Value.AnsweredAt;
+                if (s.Value.FailedAt != null) instants["failedAt"] = s.Value.FailedAt;
+                return instants;
+            })
+        };
+        if (brapiDividends != null) payload["brapiDividends"] = brapiDividends;
+        if (!exists)
+        {
+            // Readers treat a document without the list as damaged.
+            payload["events"] = new List<object>();
+            payload["eventsCount"] = 0;
+        }
+        return payload;
+    }
+
+    internal static IReadOnlyDictionary<string, SourceCollection>? ParseSources(IReadOnlyDictionary<string, object> data) =>
+        data.GetValueOrDefault("sources") is IDictionary<string, object> raw
+            ? raw.Where(s => s.Value is IDictionary<string, object>).ToDictionary(s => s.Key, s =>
+            {
+                var instants = (IDictionary<string, object>)s.Value;
+                return new SourceCollection(
+                    instants.TryGetValue("answeredAt", out var answered) ? answered as string : null,
+                    instants.TryGetValue("failedAt", out var failed) ? failed as string : null);
+            })
+            : null;
 
     public Task SaveCachedCorporateEventsAsync(
         string ticker,

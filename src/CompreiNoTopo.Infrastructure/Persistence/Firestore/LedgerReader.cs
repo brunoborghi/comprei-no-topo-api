@@ -34,7 +34,8 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                 CorporateEventsCacheDocument? cached;
                 try { cached = await market.ReadDividendBaseAsync(ticker, token); }
                 catch (DividendReconciliationException) { Interlocked.Increment(ref missing); return; }
-                if (cached == null)
+                // A document with no event may hold only the state of a collection that failed.
+                if (cached is null or { Events.Count: 0 })
                 {
                     Interlocked.Increment(ref missing);
                     var partial = new List<HistoricalDividendEvent>();

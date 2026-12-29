@@ -83,7 +83,20 @@ public sealed record CorporateEventsCacheDocument(
     string? UpdatedAt,
     string? ChosenSource,
     string? ChosenBy,
-    string? ChosenAt, string? Revision = null, string? CoveredFrom = null);
+    string? ChosenAt, string? Revision = null, string? CoveredFrom = null)
+{
+    /// Collection state, kept out of the HTTP contract. Documents from before it have neither.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, SourceCollection>? Sources { get; init; }
+
+    /// The last answer of brapi about dividends, dated by Sources["brapi"].AnsweredAt. An object
+    /// without lists means it answered without that data, which is not the same as an empty list.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? BrapiDividends { get; init; }
+}
+
+/// When a source last answered and last failed for one ticker. Not asking changes neither.
+public sealed record SourceCollection(string? AnsweredAt = null, string? FailedAt = null);
 
 /// CoveredFrom is the oldest start of a range the market feed answered for the ticker.
 /// Failed lists the tickers whose feed did not answer in this read.

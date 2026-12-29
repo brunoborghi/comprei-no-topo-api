@@ -48,7 +48,9 @@ public sealed class ReconcilePortfolioUseCase(
                     enrichCts.CancelAfter(TimeSpan.FromSeconds(15));
 
                     var hasPtax = marketCtx.MonthlyUsdBrl is { Count: > 0 };
-                    var eventsTask = liveQuoteProvider.GetCorporateEventsCoverageAsync(listedTickers, enrichCts.Token);
+                    var held = snapshot.Assets.Where(a => a.Quantity > 0).Select(a => a.Ticker.Trim())
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var eventsTask = liveQuoteProvider.GetCorporateEventsCoverageAsync(listedTickers, enrichCts.Token, held);
                     var closesRequest = hasPtax
                         ? listedTickers
                         : listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();

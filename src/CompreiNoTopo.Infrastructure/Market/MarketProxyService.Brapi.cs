@@ -164,14 +164,15 @@ public sealed partial class MarketProxyService
         if (string.IsNullOrWhiteSpace(token) && !FreeBrapiTickers.Contains(clean)) return null;
         if (!IsBrazilianExchangeTicker(clean)) return null;
 
-        (bool Fundamental, bool Dividends, string? Modules)[] shapes = !string.IsNullOrWhiteSpace(token)
+        // Dividends are never asked here: they have one request a day of their own, below.
+        (bool Fundamental, string? Modules)[] shapes = !string.IsNullOrWhiteSpace(token)
             ?
             [
-                (true, true, "summaryProfile,defaultKeyStatistics,financialData"),
-                (true, true, null),
-                (false, false, null)
+                (true, "summaryProfile,defaultKeyStatistics,financialData"),
+                (true, null),
+                (false, null)
             ]
-            : [(true, true, null)];
+            : [(true, null)];
 
         // The plan decides which shape is accepted, not the ticker: learn it once and reuse it.
         var first = _cache.TryGetValue(BrapiTierKey, out int known) ? Math.Min(known, shapes.Length - 1) : 0;
@@ -180,7 +181,6 @@ public sealed partial class MarketProxyService
             var cfg = shapes[tier];
             var qs = new List<string>();
             if (cfg.Fundamental) qs.Add("fundamental=true");
-            if (cfg.Dividends) qs.Add("dividends=true");
             if (!string.IsNullOrWhiteSpace(cfg.Modules)) qs.Add($"modules={Uri.EscapeDataString(cfg.Modules)}");
 
             var url = $"https://brapi.dev/api/quote/{Uri.EscapeDataString(clean)}" + (qs.Count > 0 ? "?" + string.Join('&', qs) : "");
@@ -211,5 +211,167 @@ public sealed partial class MarketProxyService
             }
         }
         return null;
+    }
+
+    private const string BrapiSource = "brapi";
+
+    /// The free plan gives 1,000 requests in 30 days, about 33 a day. Ten per reconcile leave room for
+    /// three full reconciles a day and a tenth of the quota for quotes, profiles and probes.
+    private const int DefaultBrapiBudget = 10;
+
+    private int BrapiBudget => int.TryParse(_brapiBudget(), NumberStyles.None, CultureInfo.InvariantCulture, out var limit)
+        ? limit : DefaultBrapiBudget;
+
+    /// What is known about the dividends of one ticker. Asked tells that this read made the request.
+    private sealed record BrapiCollection(SourceCollection State, string? Data, bool Asked = false);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource> _brapiTurns = new(StringComparer.Ordinal);
+
+    private bool BrapiCovers(string clean) =>
+        IsBrazilianExchangeTicker(clean) && (IsBrapiTokenConfigured || FreeBrapiTickers.Contains(clean));
+
+    private static bool IsToday(string? instant) =>
+        DateTimeOffset.TryParse(instant, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) &&
+        at.UtcDateTime.Date == DateTime.UtcNow.Date;
+
+    /// One request a day, whatever came of it.
+    private static bool BrapiAskedToday(SourceCollection state) => IsToday(state.AnsweredAt) || IsToday(state.FailedAt);
+
+    private BrapiCollection KnownBrapi(string clean, CorporateEventsCacheDocument? stored) =>
+        _cache.TryGetValue("brapi:dividends:" + clean, out BrapiCollection? day) && day is not null && BrapiAskedToday(day.State)
+            ? day
+            : new(stored?.Sources?.GetValueOrDefault(BrapiSource) ?? new(), stored?.BrapiDividends);
+
+    /// The only place that asks the provider for dividends. The answer or the failure of the day is
+    /// reused by every reader; the caller persists it when Asked. Never throws.
+    private async Task<BrapiCollection> ReadBrapiDividendsAsync(string clean, CorporateEventsCacheDocument? stored, bool mayAsk,
+        CancellationToken ct)
+    {
+        if (!BrapiCovers(clean)) return new(new(), null);
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            while (!_brapiTurns.TryAdd(clean, turn))
+                if (_brapiTurns.TryGetValue(clean, out var other)) await other.Task.WaitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return KnownBrapi(clean, stored);
+        }
+        try
+        {
+            var known = KnownBrapi(clean, stored);
+            if (!mayAsk || BrapiAskedToday(known.State)) return known;
+            var (sent, data) = await RequestBrapiDividendsAsync(clean, ct);
+            if (!sent) return known;
+            var now = DateTimeOffset.UtcNow.ToString("O");
+            var day = data is null
+                ? known with { State = known.State with { FailedAt = now } }
+                : new BrapiCollection(known.State with { AnsweredAt = now }, data);
+            _cache.Store("brapi:dividends:" + clean, day, TimeSpan.FromHours(24));
+            return day with { Asked = true };
+        }
+        finally
+        {
+            _brapiTurns.TryRemove(clean, out _);
+            turn.SetResult();
+        }
+    }
+
+    /// A single shape, never replaced by another: a refusal says nothing about the next ticker.
+    private async Task<(bool Sent, string? Data)> RequestBrapiDividendsAsync(string clean, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return (false, null);
+        try
+        {
+            using var resp = await SendBrapiAsync(
+                $"https://brapi.dev/api/quote/{Uri.EscapeDataString(clean)}?fundamental=true&dividends=true", true, ct);
+            if (resp is null) return (false, null);
+            if (!resp.IsSuccessStatusCode) return (true, null);
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            return doc.RootElement.TryGetProperty("results", out var results) &&
+                results.ValueKind == JsonValueKind.Array && results.GetArrayLength() > 0
+                ? (true, KeptDividends(results[0])) : (true, null);
+        }
+        catch
+        {
+            return (true, null);
+        }
+    }
+
+    /// The raw values of the fields the parser reads, so that a new rule can be applied without a new request.
+    private static string KeptDividends(JsonElement result)
+    {
+        var kept = new Dictionary<string, List<Dictionary<string, JsonElement>>>();
+        if (result.TryGetProperty("dividendsData", out var data) && data.ValueKind == JsonValueKind.Object)
+            foreach (var list in new[] { "cashDividends", "stockDividends" })
+                if (data.TryGetProperty(list, out var rows) && rows.ValueKind == JsonValueKind.Array)
+                    kept[list] = rows.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.Object)
+                        .Select(r => r.EnumerateObject()
+                            .Where(p => p.Name is "rate" or "factor" or "label" or "lastDatePrior" or "paymentDate")
+                            .ToDictionary(p => p.Name, p => p.Value)).ToList();
+        return JsonSerializer.Serialize(kept);
+    }
+
+    /// The events of today's answer. An older one is already in the stored history.
+    private static List<ServerCorporateEvent> BrapiEvents(string clean, BrapiCollection collection)
+    {
+        if (!IsToday(collection.State.AnsweredAt) || collection.Data is null) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(collection.Data);
+            return ParseBrapiCashDividends(clean, doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private Task SaveBrapiAsync(string clean, BrapiCollection collection, Dictionary<string, SourceCollection> sources)
+    {
+        if (collection.Asked) sources[BrapiSource] = collection.State;
+        // The caller's limit may already be over. The request was spent either way.
+        return _sharedMarketRepository is null || sources.Count == 0 ? Task.CompletedTask
+            : _sharedMarketRepository.SaveCorporateEventSourcesAsync(clean, sources,
+                collection.Asked && IsToday(collection.State.AnsweredAt) ? collection.Data : null, CancellationToken.None);
+    }
+
+    /// The tickers that may ask the provider in this reconcile: held first, then the longest without an answer.
+    /// The stored documents come along, to be read once.
+    private async Task<(HashSet<string> Due, IReadOnlyDictionary<string, CorporateEventsCacheDocument> Stored)> RationBrapiAsync(
+        IReadOnlyList<string> tickers, IReadOnlySet<string>? held, CancellationToken ct)
+    {
+        var stored = new System.Collections.Concurrent.ConcurrentDictionary<string, CorporateEventsCacheDocument>(StringComparer.Ordinal);
+        var budget = BrapiBudget;
+        if (budget == 0 || BrapiPaused(true)) return ([], stored);
+        var open = tickers.Where(t => BrapiCovers(t) && !BrapiAskedToday(KnownBrapi(t, null).State)).ToList();
+        if (_sharedMarketRepository is not null)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(4));
+            try
+            {
+                await Parallel.ForEachAsync(open, new ParallelOptions { MaxDegreeOfParallelism = 10, CancellationToken = limit.Token },
+                    async (ticker, token) =>
+                    {
+                        if (await _sharedMarketRepository.GetCorporateEventsCacheDocumentAsync(ticker, token) is { } document)
+                            stored[ticker] = document;
+                    });
+            }
+            catch (Exception)
+            {
+                // Without the dates there is no order, and a ticker already asked today could be asked again.
+                return ([], stored);
+            }
+        }
+        var due = open.Select(t => (Ticker: t, KnownBrapi(t, stored.GetValueOrDefault(t)).State))
+            .Where(t => !BrapiAskedToday(t.State))
+            .OrderByDescending(t => held?.Contains(t.Ticker) == true)
+            .ThenBy(t => t.State.AnsweredAt, StringComparer.Ordinal)
+            .ThenByDescending(t => t.State.FailedAt != null)
+            .Take(budget).Select(t => t.Ticker).ToHashSet(StringComparer.Ordinal);
+        return (due, stored);
     }
 }
