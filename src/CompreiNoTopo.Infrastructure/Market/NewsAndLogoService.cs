@@ -35,6 +35,10 @@ public sealed partial class NewsAndLogoService : IMarketMedia
     ];
 
     private static readonly TimeSpan NewsCacheTtl = TimeSpan.FromMinutes(5);
+
+    // Prazo de todas as fontes juntas. No navegador, o app desiste se a resposta não começar em 8 s,
+    // e uma fonte presa tiraria também as notícias das outras.
+    internal TimeSpan FeedBudget { get; init; } = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LogoHitTtl = TimeSpan.FromHours(24);
     private static readonly TimeSpan LogoMissTtl = TimeSpan.FromHours(1);
 
@@ -173,6 +177,8 @@ public sealed partial class NewsAndLogoService : IMarketMedia
         var requests = queries.Distinct().ToArray();
         var results = new List<NewsItemDto>[requests.Length];
         int misses = 0;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(FeedBudget);
         await Parallel.ForEachAsync(Enumerable.Range(0, requests.Length), new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct }, async (i, token) =>
         {
             var (provider, query) = requests[i];
@@ -181,7 +187,7 @@ public sealed partial class NewsAndLogoService : IMarketMedia
             {
                 if (_cache.TryGetValue<List<NewsItemDto>>(key, out var hit) && hit != null) return hit;
                 Interlocked.Increment(ref misses);
-                var raw = provider == "rss" ? await FetchGoogleNewsBrRssAsync(query, [], token) : await FetchYahooNewsForQueryAsync(query, [], token);
+                var raw = provider == "rss" ? await FetchGoogleNewsBrRssAsync(query, [], budget.Token) : await FetchYahooNewsForQueryAsync(query, [], budget.Token);
                 var rows = raw.Select(Identify).ToList();
                 _cache.Store(key, rows, NewsCacheTtl);
                 return rows;
