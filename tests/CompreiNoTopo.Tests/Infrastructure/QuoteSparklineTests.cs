@@ -80,6 +80,7 @@ public class QuoteSparklineTests
         var market = new MarketProxyService(upstream, cache);
         var quote = (await market.GetQuotesAsync(["IFIX"], default))["IFIX"];
         Assert.Equal(new double[] { 2900, 2950 }, quote.Sparkline);
-        Assert.Equal(1, upstream.Calls);
+        // The feed is asked first (two symbols, neither answers with a chart), then the provider once.
+        Assert.Equal(3, upstream.Calls);
     }
 }

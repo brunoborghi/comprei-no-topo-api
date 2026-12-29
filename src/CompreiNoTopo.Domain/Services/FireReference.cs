@@ -26,25 +26,29 @@ public sealed record FireReference(FireGoal? Goal, FireIncome? Income)
     {
         if (book is not { Version: "income.v1" } || !Day(book.FromExclusive, out var start) ||
             !Day(book.Through, out var end) || end.Year < 2 || start != end.AddMonths(-12)) return null;
-        var paid = 0; var announced = 0; var missing = 0; var estimated = 0;
+        var paid = 0; var announced = 0; var estimated = 0;
         decimal received = 0, upcoming = 0;
         var sources = new SortedSet<string>(StringComparer.Ordinal);
         var fx = new SortedSet<string>(StringComparer.Ordinal);
+        var open = new HashSet<(string, string, string)>();
         foreach (var group in book.Rights.GroupBy(r => (r.Ticker, r.EventId, r.Installment)))
         {
             var r = group.First();
-            if (group.Count() != 1 || !Day(r.PaymentDate, out var payment)) { missing++; continue; }
+            if (group.Count() != 1 || !Day(r.PaymentDate, out var payment)) { open.Add(group.Key); continue; }
             if (payment <= start) continue;
             if (r.NetBrl is not double value || !double.IsFinite(value) || Math.Abs(value) > 1e16 ||
                 string.IsNullOrWhiteSpace(r.Source) ||
                 (r.Currency != "BRL" && (r.Fx is not > 0 || !double.IsFinite(r.Fx.Value) || string.IsNullOrWhiteSpace(r.FxSource))) ||
-                (payment <= end ? r.Status != "paid" : r.Status != "upcoming")) { missing++; continue; }
+                (payment <= end ? r.Status != "paid" : r.Status != "upcoming")) { open.Add(group.Key); continue; }
             if (payment <= end) { paid++; received += (decimal)value; }
             else { announced++; upcoming += (decimal)value; }
             if (r.EstimatedTax) estimated++;
             sources.Add(r.Source);
             if (r.Currency != "BRL") fx.Add($"{r.Currency} · {r.FxSource} · {r.FxMonth ?? "data indisponível"}");
         }
+        // The rights are cut to the latest ones. The open ones come from the whole history.
+        open.UnionWith((book.Unresolved ?? []).Select(r => (r.Ticker, r.EventId, r.Installment)));
+        var missing = open.Count;
         var complete = book.Complete && missing == 0;
         return new(book.Version, book.FromExclusive, book.Through, complete,
             paid > 0 || complete ? (double)received : null, paid, announced > 0 || complete ? (double)upcoming : null, announced,

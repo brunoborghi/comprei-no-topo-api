@@ -26,7 +26,7 @@ public sealed class DeleteTransactionUseCase(IPortfolioReader reader, IPortfolio
         if (remaining.Count == snapshot.Transactions.Count) return (false, null);
         var time = ConsolidationContextHelper.Capture(clock);
         var context = _releases.HasDailyPrices
-            ? _releases.ForMutation(remaining, await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct))
+            ? _releases.ForMutation(remaining, await ConsolidationContextHelper.BuildAsync(treasuryProvider, remaining, ct))
             : _releases.Versions.Dividends == null ? null : _releases.ForMutation(remaining, new());
         context = PlanQuoteBook.Attach(snapshot, remaining, context);
         if (context != null) context = await TwrMarketRefresh.ExtendAtAsync(context, remaining, liveQuoteProvider, ct, time.Instant);

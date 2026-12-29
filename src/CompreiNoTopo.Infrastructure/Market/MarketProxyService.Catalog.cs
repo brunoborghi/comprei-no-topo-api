@@ -41,16 +41,12 @@ public sealed partial class MarketProxyService
         if (!string.IsNullOrWhiteSpace(type)) qs.Add($"type={Uri.EscapeDataString(type)}");
         if (!string.IsNullOrWhiteSpace(sector)) qs.Add($"sector={Uri.EscapeDataString(sector)}");
 
-        var token = GetBrapiToken();
-        if (!string.IsNullOrWhiteSpace(token)) qs.Add($"token={Uri.EscapeDataString(token)}");
-
         var url = $"https://brapi.dev/api/quote/list?{string.Join('&', qs)}";
-        var client = _httpClientFactory.CreateClient("MarketUpstream");
-
         try
         {
-            using var resp = await client.GetAsync(url, ct);
-            if (!resp.IsSuccessStatusCode) return ([], 0, []);
+            // The listing is public: sending the key would only spend the account quota.
+            using var resp = await SendBrapiAsync(url, false, ct);
+            if (resp is not { IsSuccessStatusCode: true }) return ([], 0, []);
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
             var root = doc.RootElement;

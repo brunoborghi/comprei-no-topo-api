@@ -40,6 +40,6 @@ public sealed class QueryCorporateEvents(IMarketDiscovery market, IMarketIntelli
             totalEvents += item.Events.Count;
         }
         return new(eventsByTicker, list.Length, totalEvents, cleanRange, market.IsBrapiTokenConfigured,
-            intelligence.IsConfigured, intelligence.LoadedDumpsCount, clock.GetUtcNow().ToString("O"));
+            false, intelligence.LoadedDumpsCount, clock.GetUtcNow().ToString("O"));
     }
 }

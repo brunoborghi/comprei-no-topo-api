@@ -1,4 +1,5 @@
 using CompreiNoTopo.Application;
+using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Market;
 using Xunit;
 
@@ -91,6 +92,23 @@ public sealed class MarketFeedPagingAndCalendarTests
         Assert.Contains(filtered, e => e.Category == "Fed");
         Assert.Contains(filtered, e => e.Category == "Balanços" && e.Ticker == "WEGE3");
         Assert.Contains(filtered, e => e.Category == "Datas-Com" && e.Ticker == "WEGE3");
+    }
+
+    [Fact]
+    public void CalendarShowsEachPaymentDateOfEqualInstallments()
+    {
+        var march = new ServerCorporateEvent("TEST3_dividend_2026-02-12_0.5000", "TEST3", "dividend", "2026-02-12", "2026-03-10",
+            0.5, null, null, null, "BRL", "brapi", "Dividendo");
+        var events = new[] { march with { PaymentDate = null }, march, march with { PaymentDate = "2026-04-10" }, march };
+
+        var calendar = MarketCalendarService.SelectEvents(events.Select(MarketCalendarService.Corporate),
+            new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31), null, true);
+
+        Assert.Equal(["2026-03-10", "2026-04-10"], calendar.Select(e => e.Date));
+        Assert.Equal(2, calendar.Select(e => e.Id).Distinct().Count());
+
+        // Without any payment date the identity is the one of the event.
+        Assert.Equal(march.Id, MarketCalendarService.Corporate(march with { PaymentDate = null }).Id);
     }
 
     [Fact]

@@ -71,7 +71,7 @@ public sealed class UpdateAssetValuationUseCase(
             Name = string.IsNullOrWhiteSpace(req.Name) ? current.Name : req.Name.Trim()
         };
 
-        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, snapshot.Transactions, ct);
         marketCtx = PlanQuoteBook.Attach(snapshot, snapshot.Transactions, _releases.ForMutation(snapshot.Transactions, marketCtx))!;
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, snapshot.Transactions, existingByTicker, marketCtx);
         var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));

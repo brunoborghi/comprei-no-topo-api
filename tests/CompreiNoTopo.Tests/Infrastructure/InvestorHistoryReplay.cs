@@ -668,6 +668,8 @@ public partial class InvestorHistoryReplay
         public Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct) => Empty<(int, int), double>();
         public Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct) =>
             Empty<string, IReadOnlyDictionary<string, double>>();
+        public Task<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>> GetDailyTreasuryPuAsync(IReadOnlyCollection<string> tickers, CancellationToken ct) =>
+            Empty<string, IReadOnlyDictionary<DateOnly, double>>();
         public Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct) => Empty<string, double>();
         public Task<IReadOnlyDictionary<DateOnly, double>> GetDailyPtaxSalesAsync(CancellationToken ct) => Task.FromResult(rates ?? new Dictionary<DateOnly, double>());
         public Task<IReadOnlyDictionary<string, double>> GetSecondaryMarketUnitPricesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyDictionary<string, double>>(new Dictionary<string, double>());

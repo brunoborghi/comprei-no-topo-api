@@ -83,7 +83,41 @@ public sealed record CorporateEventsCacheDocument(
     string? UpdatedAt,
     string? ChosenSource,
     string? ChosenBy,
-    string? ChosenAt, string? Revision = null, string? CoveredFrom = null);
+    string? ChosenAt, string? Revision = null, string? CoveredFrom = null)
+{
+    /// Collection state, kept out of the HTTP contract. Documents from before it have neither.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, SourceCollection>? Sources { get; init; }
+
+    /// The last answer of brapi about dividends, dated by Sources["brapi"].AnsweredAt. An object
+    /// without lists means it answered without that data, which is not the same as an empty list.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? BrapiDividends { get; init; }
+
+    /// Version of the rule that restated the amounts of the whole history. None means it is not known.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? Restatement { get; init; }
+}
+
+/// When a source last answered and last failed for one ticker. Not asking changes neither.
+/// Answer is what the source said at AnsweredAt, for the sources that keep it here.
+public sealed record SourceCollection(string? AnsweredAt = null, string? FailedAt = null, string? Answer = null);
+
+/// Requests sent to brapi with the key in one UTC day. Quotes is the part spent on prices, profiles and the index.
+public sealed record BrapiSpend(DateOnly Day, int Sent, int Quotes)
+{
+    /// The count with one more request, or null when the day has no room for it.
+    /// A stored day ahead of today comes from an instance with a faster clock: it does not go back.
+    public static BrapiSpend? Next(BrapiSpend? stored, DateOnly today, bool quote, int daily, int quoteDaily)
+    {
+        var day = stored is not null && stored.Day >= today ? stored : new(today, 0, 0);
+        return day.Sent >= daily || quote && day.Quotes >= quoteDaily ? null
+            : day with { Sent = day.Sent + 1, Quotes = day.Quotes + (quote ? 1 : 0) };
+    }
+}
+
+/// Closes of one instrument by day, in the currency of the source. Without any close, the symbol is not priced.
+public sealed record DailyCloses(string Symbol, string Currency, string Source, IReadOnlyDictionary<DateOnly, double> Closes);
 
 /// CoveredFrom is the oldest start of a range the market feed answered for the ticker.
 /// Failed lists the tickers whose feed did not answer in this read.

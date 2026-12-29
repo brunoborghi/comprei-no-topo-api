@@ -7,7 +7,7 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
 {
-    private readonly Dictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IReadOnlyDictionary<string, double>> _monthly = new(StringComparer.OrdinalIgnoreCase);
 
     public Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct) =>
@@ -16,6 +16,24 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     public Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthly, CancellationToken ct)
     {
         _monthly[ticker] = monthly;
+        return Task.CompletedTask;
+    }
+
+    public Dictionary<string, DailyCloses> Daily { get; } = [];
+    public List<string[]> DailyReads { get; } = [];
+    public List<string[]> DailyWrites { get; } = [];
+
+    public Task<IReadOnlyDictionary<string, DailyCloses>> GetDailyClosesAsync(IReadOnlyCollection<string> symbols, CancellationToken ct)
+    {
+        DailyReads.Add([.. symbols]);
+        return Task.FromResult<IReadOnlyDictionary<string, DailyCloses>>(
+            symbols.Where(Daily.ContainsKey).ToDictionary(s => s, s => Daily[s]));
+    }
+
+    public Task SaveDailyClosesAsync(IReadOnlyCollection<DailyCloses> documents, CancellationToken ct)
+    {
+        if (documents.Count > 0) DailyWrites.Add([.. documents.Select(d => d.Symbol).Order()]);
+        foreach (var document in documents) Daily[document.Symbol] = document;
         return Task.CompletedTask;
     }
 
@@ -41,6 +59,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         _docs.TryGetValue(ticker, out var doc) ? doc : null;
 
     public SharedMarketSnapshot? Snapshot { get; set; }
+    public SharedMarketSnapshot? LastWrite { get; private set; }
 
     public Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct) =>
         Task.FromResult(Snapshot?.SnapshotKey == snapshotKey ? Snapshot : null);
@@ -51,6 +70,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     public Task SaveSnapshotAsync(SharedMarketSnapshot snapshot, CancellationToken ct)
     {
         SnapshotWrites++;
+        LastWrite = snapshot;
         return Task.CompletedTask;
     }
 
@@ -84,8 +104,14 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         CancellationToken ct) =>
         SaveCachedCorporateEventsAsync(ticker, events, ct, meta: null);
 
-    public Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(string ticker, CancellationToken ct) =>
-        Task.FromResult(_docs.TryGetValue(ticker, out var document) ? document : null);
+    private int _documentReads;
+    public int DocumentReads => _documentReads;
+
+    public Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(string ticker, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _documentReads);
+        return Task.FromResult(_docs.TryGetValue(ticker, out var document) ? document : null);
+    }
 
     public Task SaveCachedCorporateEventsAsync(
         string ticker,
@@ -111,14 +137,50 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
             DateTimeOffset.UtcNow.ToString("O"),
             meta is null ? previous?.ChosenSource : meta.ChosenSource,
             meta is null ? previous?.ChosenBy : meta.ChosenBy,
-            meta is null ? previous?.ChosenAt : meta.ChosenAt, CoveredFrom: previous?.CoveredFrom);
+            meta is null ? previous?.ChosenAt : meta.ChosenAt, CoveredFrom: previous?.CoveredFrom)
+        { Sources = previous?.Sources, BrapiDividends = previous?.BrapiDividends, Restatement = previous?.Restatement };
+    }
+
+    public Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
+        string? brapiDividends, CancellationToken ct)
+    {
+        lock (_docs)
+        {
+            var previous = Peek(ticker) ?? new CorporateEventsCacheDocument(ticker, [], null, null, null, null);
+            var merged = new Dictionary<string, SourceCollection>(previous.Sources ?? new Dictionary<string, SourceCollection>());
+            foreach (var (source, state) in sources)
+            {
+                var before = merged.GetValueOrDefault(source) ?? new();
+                merged[source] = new(state.AnsweredAt ?? before.AnsweredAt, state.FailedAt ?? before.FailedAt, state.Answer ?? before.Answer);
+            }
+            _docs[ticker] = previous with { Sources = merged, BrapiDividends = brapiDividends ?? previous.BrapiDividends };
+        }
+        return Task.CompletedTask;
+    }
+
+    public BrapiSpend? Spend { get; set; }
+    public int SpendCalls { get; private set; }
+    public bool SpendFails { get; set; }
+
+    public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct)
+    {
+        lock (_docs)
+        {
+            SpendCalls++;
+            if (SpendFails) throw new InvalidOperationException("Contador indisponível.");
+            var next = BrapiSpend.Next(Spend, today, quote, daily, quoteDaily);
+            Spend = next ?? Spend;
+            return Task.FromResult(next is not null);
+        }
     }
 
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
-        DateOnly? coveredFrom, CancellationToken ct)
+        DateOnly? coveredFrom, CancellationToken ct, int? restatement = null)
     {
         SaveCount++;
         Write(ticker, events, null);
+        if (restatement is { } version) _docs[ticker.Trim().ToUpperInvariant()] = _docs[ticker.Trim().ToUpperInvariant()] with
+        { Restatement = version };
         if (coveredFrom is { } from) _docs[ticker.Trim().ToUpperInvariant()] = _docs[ticker.Trim().ToUpperInvariant()] with
         { CoveredFrom = from.ToString("yyyy-MM-dd") };
         return Task.CompletedTask;

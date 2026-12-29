@@ -102,7 +102,7 @@ public sealed class ImportStatementUseCase(IPortfolioReader reader, IPlanLedger 
         PortfolioSnapshot book, List<PortfolioTransaction> all, ConsolidationTime time, CancellationToken ct)
     {
         var context = PlanQuoteBook.Attach(book, all,
-            _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, ct)))!;
+            _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, all, ct)))!;
         context = await TwrMarketRefresh.ExtendAtAsync(context, all, liveQuoteProvider, ct, time.Instant);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, book.OwnerId, all,
             book.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);

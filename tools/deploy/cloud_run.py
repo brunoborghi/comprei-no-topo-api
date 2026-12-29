@@ -2,7 +2,6 @@
 import ipaddress
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -77,13 +76,7 @@ def settings(container, env):
 
 
 def secrets(env):
-    refs = {key: key for key in ("OAUTH_JWT_SECRET", "GEMINI_API_KEY", "BRAPI_TOKEN")}
-    optional = env.get("DADOSDEMERCADO_SECRET")
-    if optional:
-        require(re.fullmatch(r"[a-zA-Z0-9_-]+", optional) and optional != "MARKET_SYNC_SECRET",
-                "Unexpected optional secret reference")
-        refs["DADOSDEMERCADO_API_TOKEN"] = optional
-    return refs
+    return {key: key for key in ("OAUTH_JWT_SECRET", "GEMINI_API_KEY", "BRAPI_TOKEN")}
 
 
 def verify_revision(spec, expected, refs, runtime):

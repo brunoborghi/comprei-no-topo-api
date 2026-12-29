@@ -187,10 +187,15 @@ public sealed record IncomeRight(
     string? Announcement, string RecordDate, string ExDate, string? PaymentDate,
     double Quantity, double UnitNative, double GrossNative, double WithholdingNative, double FeesNative,
     double NetNative, string Currency, double? Fx, string? FxSource, string? FxMonth, double? NetBrl,
-    string Status, string? TransactionId, string? OverrideId, bool EstimatedTax);
+    string Status, string? TransactionId, string? OverrideId, bool EstimatedTax,
+    // Where the date came from when the source of the event has none.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? PaymentDateSource = null);
 
 public sealed record IncomeBook(string Version, string FromExclusive, string Through, bool Complete,
-    string ProjectionMethod, List<IncomeRight> Rights);
+    string ProjectionMethod, List<IncomeRight> Rights,
+    // Rights before the cut, and the ones of the whole history that still wait for a date, FX or review.
+    int? RightsTotal = null, List<IncomeRight>? Unresolved = null);
 
 public sealed record DividendsConsolidatedSummary(
     double TotalAllTimeBrl,

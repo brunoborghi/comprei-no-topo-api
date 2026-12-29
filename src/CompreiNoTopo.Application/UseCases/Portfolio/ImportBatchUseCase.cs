@@ -88,7 +88,7 @@ public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommit
             throw new PortfolioConflictException($"{unitized} é mantido em cotas. Use o extrato do plano. Lote sem gravação.");
         var all = basis.Transactions.Concat(additions).ToList();
         var context = PlanQuoteBook.Attach(basis, all,
-            _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, ct)))!;
+            _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, all, ct)))!;
         context = await TwrMarketRefresh.ExtendAtAsync(context, all, liveQuoteProvider, ct, time.Instant);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, all,
             basis.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);

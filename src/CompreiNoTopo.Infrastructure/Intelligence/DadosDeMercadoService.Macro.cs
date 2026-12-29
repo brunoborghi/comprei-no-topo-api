@@ -42,46 +42,6 @@ public sealed partial class DadosDeMercadoService
             payload = payload with { Source = "bcb_public", Focus = bcbFocus };
         }
 
-        if (IsConfigured && !Disabled("curve"))
-        {
-            var preCurve = await FetchDadosApiAsync<List<JsonElement>>("/macro/yield_curves/ettj_pre", ct);
-            var ipcaCurve = await FetchDadosApiAsync<List<JsonElement>>("/macro/yield_curves/ettj_ipca", ct);
-            if (preCurve is { Count: > 0 } && !Disabled("curve"))
-            {
-                var ipcaByMonth = new Dictionary<(int, string?), double>();
-                if (ipcaCurve is not null)
-                {
-                    foreach (var row in ipcaCurve)
-                    {
-                        var m = PickDouble(row, "months", "maturity_months", "du");
-                        var r = PickDouble(row, "rate", "value", "taxa");
-                        if (m.HasValue && r.HasValue) ipcaByMonth[((int)Math.Round(m.Value), PickString(row, "date", "reference_date"))] = r.Value;
-                    }
-                }
-                var pts = new List<YieldCurvePoint>();
-                foreach (var row in preCurve)
-                {
-                    var m = PickDouble(row, "months", "maturity_months", "du");
-                    var pre = PickDouble(row, "rate", "value", "taxa");
-                    if (!m.HasValue || !pre.HasValue) continue;
-                    var months = m.Value > 600 ? (int)Math.Round(m.Value / 21d) : (int)Math.Round(m.Value);
-                    var day = PickString(row, "date", "reference_date");
-                    if (day == null || !ipcaByMonth.TryGetValue(((int)Math.Round(m.Value), day), out var real) || real <= -100) continue;
-                    var implied = Math.Round((((1 + pre.Value / 100d) / (1 + real / 100d)) - 1) * 100d, 2);
-                    var label = months >= 12 ? $"{(months / 12d).ToString(months % 12 == 0 ? "0" : "0.0", CultureInfo.InvariantCulture)}a" : $"{months}m";
-                    pts.Add(new YieldCurvePoint(months, label, Math.Round(pre.Value, 2), Math.Round(real, 2), implied) { Provenance = RateStamp("dadosdemercado_api", "daily", day, DateTimeOffset.UtcNow.ToString("O"), PickString(row, "revision")) });
-                }
-                if (pts.Count > 0)
-                {
-                    payload = payload with
-                    {
-                        Source = "dadosdemercado_api",
-                        YieldCurves = pts
-                    };
-                }
-            }
-        }
-
         payload = MergeMacro(payload, dump);
         payload = payload with { UpdatedAt = DateTimeOffset.UtcNow.ToString("O") };
         _cache.Store(macroKey, payload, TimeSpan.FromMinutes(15));

@@ -432,16 +432,22 @@ public sealed partial class B3OfficialMarketDataService(
     public async Task<List<ServerCorporateEvent>> FetchOfficialDividendsAsync(
         string ticker,
         CancellationToken ct,
+        TimeSpan? timeout = null) => (await ReadOfficialDividendsAsync(ticker, ct, timeout)).Events;
+
+    /// Answered is null when the events come from an answer already kept: nothing was asked now.
+    internal async Task<(List<ServerCorporateEvent> Events, bool? Answered)> ReadOfficialDividendsAsync(
+        string ticker,
+        CancellationToken ct,
         TimeSpan? timeout = null)
     {
         var clean = ticker.Trim().ToUpperInvariant();
         var cacheKey = $"b3div:{clean}";
-        if (cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null) return cached;
+        if (cache.TryGetValue(cacheKey, out List<ServerCorporateEvent>? cached) && cached is not null) return (cached, null);
 
         var probe = await ProbeOfficialDividendsAsync(clean, ct, timeout);
         var events = probe.Events.ToList();
         if (probe.Status == "ok") cache.Store(cacheKey, events, TimeSpan.FromHours(6));
-        return events;
+        return (events, probe.Status switch { "ok" or "empty" => true, "not_applicable" => null, _ => false });
     }
 
     // Only the requested issuer's explicit empty array means no cash in this window.

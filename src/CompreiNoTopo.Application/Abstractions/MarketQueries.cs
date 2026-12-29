@@ -15,7 +15,6 @@ public interface IMarketDiscovery
 
 public interface IMarketIntelligence
 {
-    bool IsConfigured { get; }
     int LoadedDumpsCount { get; }
     DumpStatusSummary GetDumpStatus();
     Task<MacroSnapshotPayload> GetMacroAsync(CancellationToken ct);

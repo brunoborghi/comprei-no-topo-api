@@ -45,6 +45,45 @@ public sealed class CorporateDividendCanonicalizerTests
         Assert.Single(two, e => e.Source == "yahoo");
     }
 
+    private static HistoricalDividendEvent Twin(int? payMonth, string part = "1") =>
+        new(new DateOnly(2026, 2, 12), 0.5, "BRL", false, payMonth is { } m ? new DateOnly(2026, m, 10) : null, "brapi",
+            EventId: "twin", Installment: part);
+
+    [Fact]
+    public void SameIdentityWithTwoPaymentDatesIsTwoInstallmentsAndStaysSo()
+    {
+        var once = CorporateDividendCanonicalizer.Canonicalize([Twin(5), Twin(3), Twin(4), Twin(3)], ticker: "TEST3");
+        Assert.Equal([Twin(3), Twin(4, "2"), Twin(5, "3")], once);
+
+        Assert.Equal(once, CorporateDividendCanonicalizer.Canonicalize(once, ticker: "TEST3"));
+        Assert.Equal(once, CorporateDividendCanonicalizer.Canonicalize(once.AsEnumerable().Reverse().ToList(), ticker: "TEST3"));
+    }
+
+    [Fact]
+    public void NewInstallmentNumbersSkipTheOnesTheSourceAlreadyUses()
+    {
+        var once = CorporateDividendCanonicalizer.Canonicalize(
+            [Twin(3), Twin(4), Twin(5, "2"), Twin(6, "4") with { IsJcp = true }, Twin(7)], ticker: "TEST3");
+        Assert.Equal(["1", "3", "2", "4", "5"], once.Select(e => e.Installment));
+        Assert.Equal(once, CorporateDividendCanonicalizer.Canonicalize(once, ticker: "TEST3"));
+    }
+
+    [Fact]
+    public void UndatedCopyGivesWayToTheDatedOne()
+    {
+        Assert.Equal([Twin(3)], CorporateDividendCanonicalizer.Canonicalize([Twin(null), Twin(3)], ticker: "TEST3"));
+        Assert.Equal([Twin(3), Twin(4, "2")],
+            CorporateDividendCanonicalizer.Canonicalize([Twin(null), Twin(3), Twin(4)], ticker: "TEST3"));
+        Assert.Equal([Twin(null)], CorporateDividendCanonicalizer.Canonicalize([Twin(null), Twin(null)], ticker: "TEST3"));
+    }
+
+    [Fact]
+    public void ARevisedPaymentDateIsNotAnotherInstallment()
+    {
+        var revised = Twin(4) with { Revision = 2 };
+        Assert.Equal([revised], CorporateDividendCanonicalizer.Canonicalize([Twin(3), revised], ticker: "TEST3"));
+    }
+
     [Fact]
     public void Hgru11_B3AndCvmShiftedExDate_KeepsSingleJuneCompetenceFromB3()
     {
