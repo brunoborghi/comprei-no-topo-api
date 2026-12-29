@@ -18,6 +18,13 @@ public sealed class OperationReplayException(OperationReceipt receipt) : Excepti
     public OperationReceipt Receipt { get; } = receipt;
 }
 
+/// <summary>A change the ledger does not take, whatever its revision. Reading the book again does not help.</summary>
+public sealed class TransactionRefusedException(string code, string message, string? reason = null) : Exception(message)
+{
+    public string Code { get; } = code;
+    public string? Reason { get; } = reason;
+}
+
 public sealed record PortfolioAttempt(string Id, string Action, string Signature, long? ExpectedRevision)
 {
     public static bool Valid(string id) => Regex.IsMatch(id, @"\A[A-Za-z0-9_-]{1,96}\z");

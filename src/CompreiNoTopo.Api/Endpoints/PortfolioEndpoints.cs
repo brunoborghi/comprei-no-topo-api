@@ -185,12 +185,26 @@ public static partial class PortfolioEndpoints
                 return ok ? Results.Created($"/api/v1/portfolio/transactions/{data!.Transaction.Id}", data) : Results.BadRequest(new { error = err });
             }));
 
+        // Corrects one row in place, in one revision. The row, its new content and the revision make the key.
+        group.MapPut("/transactions/{id}", async (HttpContext context, string id, ClaimsPrincipal user, EditTransactionRequest body, EditTransactionUseCase useCase, CancellationToken ct) =>
+            await ExecuteSafeAsync(async () =>
+            {
+                if (Attempt(context, EditTransactionUseCase.Action, EditTransactionUseCase.Intent(id, body)) is not { ExpectedRevision: not null } attempt)
+                    throw new MissingPreconditionException();
+                var (found, err, data) = await useCase.ExecuteAsync(GetUid(user), id, body, attempt, ct);
+                return !found ? Results.NotFound(new { error = $"Transação '{id}' não encontrada." }) :
+                    err != null ? Results.BadRequest(new { error = err }) : Results.Ok(data);
+            })).Produces<EditTransactionResponse>().Produces(StatusCodes.Status400BadRequest).Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict).Produces(StatusCodes.Status422UnprocessableEntity)
+            .Produces(StatusCodes.Status428PreconditionRequired).Produces(StatusCodes.Status503ServiceUnavailable);
+
         group.MapDelete("/transactions/{id}", async (HttpContext context, string id, ClaimsPrincipal user, DeleteTransactionUseCase useCase, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 var (found, data) = await useCase.ExecuteAsync(GetUid(user), id, ct, Attempt(context, "delete", id));
                 return found ? Results.Ok(data) : Results.NotFound(new { error = $"Transação '{id}' não encontrada." });
-            }));
+            })).Produces<DeleteTransactionResponse>().Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict).Produces(StatusCodes.Status422UnprocessableEntity);
 
         group.MapPut("/targets", async (HttpContext context, ClaimsPrincipal user, UpdateTargetsRequest body, UpdateClassTargetsUseCase useCase, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
@@ -428,6 +442,11 @@ public static partial class PortfolioEndpoints
         catch (PortfolioConflictException ex)
         {
             return Results.Conflict(new { code = "portfolio_conflict", error = ex.Message });
+        }
+        catch (TransactionRefusedException ex)
+        {
+            return Results.Json(new { code = ex.Code, reason = ex.Reason, error = ex.Message },
+                statusCode: StatusCodes.Status422UnprocessableEntity);
         }
         catch (FirestoreUnavailableException ex)
         {

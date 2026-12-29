@@ -12,7 +12,8 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 public sealed class DeleteTransactionUseCase(IPortfolioReader reader, IPortfolioCommitter committer,
     IOperationReceipts receipts, ITreasuryPriceProvider? treasuryProvider = null,
     ILiveQuoteProvider? liveQuoteProvider = null,
-    TimeProvider? clock = null, PortfolioReleases? releases = null)
+    TimeProvider? clock = null, PortfolioReleases? releases = null,
+    StatementSources? sources = null)
 {
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
 
@@ -24,6 +25,7 @@ public sealed class DeleteTransactionUseCase(IPortfolioReader reader, IPortfolio
         var snapshot = (await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "delete", transactionId, ct)).RequireCurrent(_releases);
         var remaining = snapshot.Transactions.Where(t => t.Id != transactionId).ToList();
         if (remaining.Count == snapshot.Transactions.Count) return (false, null);
+        TransactionChange.Require(snapshot, snapshot.Transactions.First(t => t.Id == transactionId), null, sources);
         var time = ConsolidationContextHelper.Capture(clock);
         var context = _releases.HasDailyPrices
             ? _releases.ForMutation(remaining, await ConsolidationContextHelper.BuildAsync(treasuryProvider, remaining, ct))

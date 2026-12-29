@@ -61,9 +61,7 @@ public sealed class AddTransactionUseCase(
             EventFactor: req.EventFactor);
 
         var snapshot = (await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "add", req, ct)).RequireCurrent(_releases);
-        if (transaction.Type == "Compra" && !string.IsNullOrWhiteSpace(transaction.CustomProductId) &&
-            !snapshot.CustomProducts.Any(product => product.Id == transaction.CustomProductId &&
-                product.OwnerId == uid && string.Equals(product.Code.Trim(), cleanTicker, StringComparison.OrdinalIgnoreCase)))
+        if (MissingProduct(snapshot, transaction))
             throw new PortfolioConflictException("Produto personalizado ausente ou divergente. Atualize a carteira.");
         if (AmortizationRule.Refused(snapshot, [transaction]) != null)
             throw new PortfolioConflictException(AmortizationRule.Message);
@@ -78,19 +76,33 @@ public sealed class AddTransactionUseCase(
                 throw new PortfolioConflictException("Quantidade disponível insuficiente para a venda.");
         }
         var allTransactions = snapshot.Transactions.Concat([transaction]).ToList();
-        var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, allTransactions, ct);
-        marketCtx = PlanQuoteBook.Attach(snapshot, allTransactions, _releases.ForMutation(allTransactions, marketCtx))!;
-        marketCtx = await TwrMarketRefresh.ExtendAtAsync(marketCtx, allTransactions, liveQuoteProvider, ct, time.Instant);
-        var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, allTransactions, existingByTicker, marketCtx);
-        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(time,
-            allTransactions, consolidated, marketContext: marketCtx, previous: ConsolidationContextHelper.EligiblePrefix(snapshot, _releases))
-            with
-        { DividendRelease = _releases.Versions.Dividends };
+        var (consolidated, summary) = await RecalculateAsync(snapshot, allTransactions, time, treasuryProvider, liveQuoteProvider, _releases, ct);
 
         var receipt = attempt?.Confirm(transaction.Id, checked(snapshot.Coverage!.Revision + 1), consolidated.Count);
         await committer.CommitAsync(snapshot, [transaction], null, consolidated, summary, ct, receipt);
         return (true, null, new AddTransactionResponse(transaction, consolidated.Count, now, receipt));
+    }
+
+    internal static bool MissingProduct(PortfolioSnapshot book, PortfolioTransaction t) =>
+        t.Type == "Compra" && !string.IsNullOrWhiteSpace(t.CustomProductId) &&
+        !book.CustomProducts.Any(product => product.Id == t.CustomProductId && product.OwnerId == book.OwnerId &&
+            string.Equals(product.Code.Trim(), t.Ticker?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    // The projection of a book that is about to hold these rows. Shared with the edit, so both publish the same numbers.
+    internal static async Task<(List<PortfolioAsset> Assets, PortfolioConsolidatedSummary Summary)> RecalculateAsync(
+        PortfolioSnapshot book, List<PortfolioTransaction> rows, ConsolidationTime time, ITreasuryPriceProvider? treasury,
+        ILiveQuoteProvider? quotes, PortfolioReleases releases, CancellationToken ct)
+    {
+        var context = await ConsolidationContextHelper.BuildAsync(treasury, rows, ct);
+        context = PlanQuoteBook.Attach(book, rows, releases.ForMutation(rows, context))!;
+        context = await TwrMarketRefresh.ExtendAtAsync(context, rows, quotes, ct, time.Instant);
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, book.OwnerId, rows,
+            book.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);
+        var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(time,
+            rows, assets, marketContext: context, previous: ConsolidationContextHelper.EligiblePrefix(book, releases))
+            with
+        { DividendRelease = releases.Versions.Dividends };
+        return (assets, summary);
     }
 
     internal static string InferGroup(string type) => type switch

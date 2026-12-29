@@ -78,6 +78,10 @@ public interface IPortfolioCommitter
 {
     Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions, string? deleteId,
         IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt = null, ImportPublication? publication = null);
+
+    /// <summary>Puts the row in place of the one with the same id. The count and the creation date stay.</summary>
+    Task AmendAsync(PortfolioSnapshot basis, PortfolioTransaction amended, IReadOnlyList<PortfolioAsset> assets,
+        PortfolioConsolidatedSummary summary, OperationReceipt receipt, CancellationToken ct);
 }
 
 /// <summary>Rows to remove and to add, and the plan quotes that value them.</summary>

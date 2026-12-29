@@ -89,7 +89,8 @@
     "PUT /api/v1/admin/market/catalog/{ticker}": "AdminInvestor",
     "PUT /api/v1/portfolio/assets/{ticker}/valuation": "AllowlistedInvestor",
     "PUT /api/v1/portfolio/targets": "AllowlistedInvestor",
-    "PUT /api/v1/portfolio/tax-report/inputs": "AllowlistedInvestor"
+    "PUT /api/v1/portfolio/tax-report/inputs": "AllowlistedInvestor",
+    "PUT /api/v1/portfolio/transactions/{id}": "AllowlistedInvestor"
   },
   "paths": {
     "/.well-known/oauth-authorization-server": {
@@ -1222,6 +1223,61 @@
       }
     },
     "/api/v1/portfolio/transactions/{id}": {
+      "put": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditTransactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditTransactionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Entity"
+          },
+          "428": {
+            "description": "Precondition Required"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      },
       "delete": {
         "tags": [
           "Carteira"
@@ -1238,7 +1294,23 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteTransactionResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Entity"
           }
         }
       }
@@ -2928,6 +3000,40 @@
         }
       }
     },
+    "DeleteTransactionResponse": {
+      "required": [
+        "deletedTransactionId",
+        "remainingAssetsCount",
+        "updatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "deletedTransactionId": {
+          "type": "string"
+        },
+        "remainingAssetsCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "receipt": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OperationReceipt"
+            }
+          ]
+        }
+      }
+    },
     "DividendsConsolidatedSummary": {
       "required": [
         "totalAllTimeBrl",
@@ -3015,6 +3121,98 @@
             },
             {
               "$ref": "#/components/schemas/IncomeBook"
+            }
+          ]
+        }
+      }
+    },
+    "EditTransactionRequest": {
+      "required": [
+        "date",
+        "type",
+        "quantity",
+        "unitPrice",
+        "totalBrl",
+        "feesBrl",
+        "notes"
+      ],
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "unitPrice": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "totalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "feesBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "notes": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EditTransactionResponse": {
+      "required": [
+        "transaction",
+        "consolidatedAssetsCount",
+        "updatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "transaction": {
+          "$ref": "#/components/schemas/PortfolioTransaction"
+        },
+        "consolidatedAssetsCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "receipt": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OperationReceipt"
             }
           ]
         }
