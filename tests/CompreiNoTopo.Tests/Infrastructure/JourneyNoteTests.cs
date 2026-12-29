@@ -23,8 +23,8 @@ public sealed class JourneyNoteTests
     private const string Note = "Você atravessou a queda e seguiu aportando. O tempo trabalhou junto.";
     private const string Route = "/api/ai/market-briefing";
     private const string AliasRoute = "/api/v1/ai/market-briefing";
-    // Pedido enviado ao modelo antes desta mudança, para Request() sem journey.
-    private const string PayloadBeforeJourney = "14687c9610e91dc3f77899ef36885f41f642e0e59ad0ea8c06ff8b8cacafad53";
+    // Pedido enviado ao modelo para Request() sem journey. Muda só com o modelo ou a configuração de geração.
+    private const string PayloadBeforeJourney = "a6717754ba13736af7957a239ae43fa10e672a61a9ed43c964ac172374d809d5";
 
     private static readonly string[] Kinds =
     [

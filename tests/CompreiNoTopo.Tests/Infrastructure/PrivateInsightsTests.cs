@@ -222,4 +222,77 @@ public sealed class PrivateInsightsTests
         Assert.DoesNotContain("PRIVATE_ERROR", error.Message);
         Assert.DoesNotContain("ACCOUNT_A", error.Message);
     }
+
+    private sealed class Upstream(params (HttpStatusCode Status, string Body)[] replies) : HttpMessageHandler, IHttpClientFactory
+    {
+        public List<(string Url, JsonElement Body)> Calls { get; } = [];
+        public HttpClient CreateClient(string name) => new(this, false);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Calls.Add((request.RequestUri!.AbsoluteUri, body.RootElement.Clone()));
+            var (status, text) = replies[Math.Min(Calls.Count, replies.Length) - 1];
+            return new(status) { Content = new StringContent(text) };
+        }
+    }
+
+    private sealed class Logs : Microsoft.Extensions.Logging.ILogger<GeminiAiService>
+    {
+        public List<string> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel level) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel level, Microsoft.Extensions.Logging.EventId id, TState state,
+            Exception? error, Func<TState, Exception?, string> format) => Lines.Add($"{level} {format(state, error)} {error}");
+    }
+
+    [Theory]
+    [InlineData(400, """{"error":{"message":"PRIVATE_ERROR","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}""", 503, "API_KEY_INVALID")]
+    [InlineData(403, """{"error":{"message":"PRIVATE_ERROR","status":"PERMISSION_DENIED","details":[{"reason":"FREE_TIER_VERIFICATION_REQUIRED"}]}}""", 503, "FREE_TIER_VERIFICATION_REQUIRED")]
+    [InlineData(403, """{"error":{"message":"Your API key was reported as leaked. PRIVATE_ERROR","status":"PERMISSION_DENIED"}}""", 503, "API_KEY_LEAKED")]
+    [InlineData(400, """{"error":{"message":"PRIVATE_ERROR","status":"INVALID_ARGUMENT","details":[{"reason":"PRIVATE_ERROR com texto"}]}}""", 502, "INVALID_ARGUMENT")]
+    [InlineData(403, "PRIVATE_ERROR", 503, "403")]
+    [InlineData(400, "[]", 502, "400")]
+    public async Task ProviderRefusalIsLoggedByCodeAndNeverBlamesTheInvestor(int upstream, string body, int expected, string logged)
+    {
+        using var provider = new Upstream(((HttpStatusCode)upstream, body));
+        var logs = new Logs();
+        var service = new GeminiAiService(provider, () => "SECRET_KEY", logs);
+        var error = await Assert.ThrowsAsync<GeminiApiException>(() => service.GenerateMarketBriefingAsync(Brief("ACCOUNT_A", 90), default));
+        Assert.Equal(expected, error.StatusCode);
+        Assert.Single(provider.Calls);
+        var line = Assert.Single(logs.Lines);
+        Assert.Contains(logged, line);
+        Assert.All(new[] { "PRIVATE_ERROR", "SECRET_KEY", "ACCOUNT_A" }, secret =>
+        {
+            Assert.DoesNotContain(secret, line);
+            Assert.DoesNotContain(secret, error.Message);
+        });
+    }
+
+    [Fact]
+    public async Task BusyPrimaryFallsBackWithSupportedThinkingLevelsAndNoSampling()
+    {
+        var answer = JsonSerializer.Serialize(new
+        {
+            candidates = new[] { new { content = new { parts = new[] { new { text = Provider.Valid("ok") } } } } }
+        });
+        using var provider = new Upstream((HttpStatusCode.ServiceUnavailable, "{}"), (HttpStatusCode.OK, answer));
+        var service = new GeminiAiService(provider, () => "stub");
+        var briefing = Json(await service.GenerateMarketBriefingAsync(Brief("ACCOUNT_A", 90), default)).GetProperty("briefing");
+        Assert.True(briefing.GetProperty("usedFallback").GetBoolean());
+        Assert.Equal("gemini-3.5-flash-lite", briefing.GetProperty("model").GetString());
+        Assert.Collection(provider.Calls,
+            call => AssertCall(call, "gemini-4-hydrogen", "low"),
+            call => AssertCall(call, "gemini-3.5-flash-lite", "minimal"));
+
+        static void AssertCall((string Url, JsonElement Body) call, string model, string level)
+        {
+            Assert.EndsWith($"/{model}:generateContent", call.Url);
+            var config = call.Body.GetProperty("generationConfig");
+            Assert.Equal(level, config.GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
+            Assert.True(config.TryGetProperty("responseSchema", out _));
+            Assert.False(config.TryGetProperty("temperature", out _));
+        }
+    }
 }

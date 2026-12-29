@@ -42,10 +42,10 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         _httpClientFactory = httpClientFactory;
         PrimaryModel = Environment.GetEnvironmentVariable("GEMINI_PRIMARY_MODEL")?.Trim() is { Length: > 0 } p
             ? p
-            : "gemini-2.5-flash";
+            : "gemini-4-hydrogen";
         FallbackModel = Environment.GetEnvironmentVariable("GEMINI_FALLBACK_MODEL")?.Trim() is { Length: > 0 } f
             ? f
-            : "gemini-2.5-flash-lite";
+            : "gemini-3.5-flash-lite";
     }
 
     public static string? GetApiKey()
@@ -404,6 +404,73 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         return root;
     }
 
+    /// <summary>Recusa do provedor. Guarda só códigos: a mensagem e o corpo podem repetir dados do pedido.</summary>
+    private sealed class ProviderRejection(HttpStatusCode code, string? status, string? reason)
+        : HttpRequestException($"HTTP {(int)code}", null, code)
+    {
+        public string? Status { get; } = status;
+        public string? Reason { get; } = reason;
+
+        // Uma chave inválida chega como 400, não como 401 ou 403.
+        public bool RefusesCredentials =>
+            StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.PaymentRequired or HttpStatusCode.Forbidden ||
+            Reason?.StartsWith("API_KEY_", StringComparison.Ordinal) == true;
+    }
+
+    [GeneratedRegex(@"\A[A-Z][A-Z0-9_]{0,63}\z")]
+    private static partial Regex ProviderCodeRegex();
+
+    private static ProviderRejection ReadRejection(HttpStatusCode code, string body)
+    {
+        static string? Code(JsonElement source, string name) =>
+            source.ValueKind == JsonValueKind.Object && source.TryGetProperty(name, out var value) &&
+            value.ValueKind == JsonValueKind.String && value.GetString() is { } text && ProviderCodeRegex().IsMatch(text) ? text : null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("error", out var error) ||
+                error.ValueKind != JsonValueKind.Object)
+                return new(code, null, null);
+            var reason = error.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Array
+                ? details.EnumerateArray().Select(detail => Code(detail, "reason")).FirstOrDefault(value => value is not null)
+                : null;
+            // O provedor informa a chave vazada só no texto.
+            if (reason is null && error.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String &&
+                message.GetString()!.Contains("reported as leaked", StringComparison.OrdinalIgnoreCase))
+                reason = "API_KEY_LEAKED";
+            return new(code, Code(error, "status"), reason);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return new(code, null, null);
+        }
+    }
+
+    private void LogFailure(string model, Exception error)
+    {
+        if (error is ProviderRejection rejection)
+            _logger.Log(rejection.RefusesCredentials ? LogLevel.Error : LogLevel.Warning,
+                "Gemini recusou o pedido ao modelo {Model}: HTTP {StatusCode}, {Status}, motivo {Reason}.",
+                model, (int)rejection.StatusCode!, rejection.Status ?? "sem código", rejection.Reason ?? "não informado");
+        else
+            _logger.LogWarning("Falha na chamada ao modelo {Model}: {ErrorType}.", model, error.GetType().Name);
+    }
+
+    // O nível aceito varia por modelo. Um modelo trocado por configuração usa o padrão do provedor.
+    private static object GenerationConfig(string model, object responseSchema)
+    {
+        var level = model switch
+        {
+            "gemini-4-hydrogen" => "low",
+            "gemini-3.5-flash-lite" => "minimal",
+            _ => null
+        };
+        return level is null
+            ? new { responseMimeType = "application/json", responseSchema }
+            : new { responseMimeType = "application/json", responseSchema, thinkingConfig = new { thinkingLevel = level } };
+    }
+
     private async Task<GeminiJsonResult> RunResilientGeminiJsonAsync(
         string prompt,
         string systemInstruction,
@@ -423,9 +490,9 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         var steps = new List<(string Model, int Retries, TimeSpan Timeout, bool IsPrimary)>();
         if (!skipPrimary)
         {
-            steps.Add((PrimaryModel, 1, TimeSpan.FromSeconds(14), true));
+            steps.Add((PrimaryModel, 1, TimeSpan.FromSeconds(7), true));
         }
-        steps.Add((FallbackModel, 2, TimeSpan.FromSeconds(18), false));
+        steps.Add((FallbackModel, 2, TimeSpan.FromSeconds(14), false));
 
         Exception? lastError = null;
         var client = _httpClientFactory.CreateClient("GeminiUpstream");
@@ -454,12 +521,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
                                 parts = new[] { new { text = prompt } }
                             }
                         },
-                        generationConfig = new
-                        {
-                            responseMimeType = "application/json",
-                            responseSchema,
-                            temperature = 0.2
-                        }
+                        generationConfig = GenerationConfig(step.Model, responseSchema)
                     };
 
                     using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -474,7 +536,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
 
                     if (!res.IsSuccessStatusCode)
                     {
-                        throw new HttpRequestException($"HTTP {(int)res.StatusCode}", null, res.StatusCode);
+                        throw ReadRejection(res.StatusCode, rawBody);
                     }
 
                     using var doc = JsonDocument.Parse(rawBody);
@@ -499,6 +561,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     lastError = ex;
+                    LogFailure(step.Model, ex);
                     var msg = ex.Message;
                     var isTransient = ex is TaskCanceledException or OperationCanceledException || TransientErrorRegex().IsMatch(msg);
 
@@ -579,14 +642,10 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
             return new GeminiApiException(503, "IA indisponível no momento.");
         }
 
-        if (raw.Contains("PERMISSION_DENIED", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("HTTP 403", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("HTTP 401", StringComparison.OrdinalIgnoreCase))
+        // Falha do servidor com o provedor. Um 403 aqui diria ao investidor que a conta dele não tem acesso.
+        if (ex is ProviderRejection { RefusesCredentials: true })
         {
-            return new GeminiApiException(
-                403,
-                "Chave da API Gemini inválida ou sem permissão. Verifique a chave configurada em GEMINI_API_KEY.");
+            return new GeminiApiException(503, "IA indisponível: o provedor recusou a chave ou o projeto do servidor.");
         }
 
         if (raw.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase) ||

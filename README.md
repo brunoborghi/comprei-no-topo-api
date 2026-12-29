@@ -28,6 +28,8 @@ API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de
 - `GET /api/market/logo/{ticker}` — Proxy seguro de logos (CoinCap/Brapi/FMP/Google S2) com sanitizador SVG e cache 24h
 
 ### Inteligência Artificial — Gemini (Protegidos por `AllowlistedInvestor`)
+Usa só modelos com camada gratuita: `gemini-4-hydrogen` e, se ele falhar, `gemini-3.5-flash-lite`. `GEMINI_PRIMARY_MODEL` e `GEMINI_FALLBACK_MODEL` trocam os modelos. Quando o Google recusa um pedido, o log registra modelo, status e motivo (como `API_KEY_INVALID`), sem a chave nem dados da carteira. Uma recusa da chave ou do projeto responde 503.
+
 - `GET /api/ai/status` — Status dos modelos, circuit breaker e contagem de cache
 - `POST /api/ai/analyze-asset` — Análise fundamentalista estruturada (JSON Schema)
 - `POST /api/ai/market-briefing` — Resumo diário inteligente de mercado conectado à carteira. Aceita `journey`, um resumo opcional da Travessia sem valores em dinheiro, e pode devolver `journeyNote`, uma nota de até 280 caracteres. Uma nota com valor monetário ou recomendação é omitida
