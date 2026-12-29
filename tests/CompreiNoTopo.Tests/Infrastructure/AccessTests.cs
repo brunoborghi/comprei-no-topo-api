@@ -112,6 +112,20 @@ public sealed class AccessTests
         Assert.False((await auth.AuthorizeAsync(Actor("portfolio:read"), unknown, "AllowlistedInvestor")).Succeeded);
     }
 
+    // The whole book leaving, or rows of it being replaced or brought back from a copy. The rest follows the token.
+    [Fact]
+    public void OnlyBulkPortfolioOperationsAskForTheAccountOnEveryCall() =>
+        Assert.Equal(new[]
+        {
+            "GET /api/v1/portfolio/export",
+            "GET /api/v1/portfolio/reset/{id}",
+            "POST /api/v1/portfolio/reset",
+            "POST /api/v1/portfolio/reset/{id}/restore",
+            "POST /api/v1/portfolio/statements/import",
+            "POST /api/v1/portfolio/statements/migrations/{id}/revert"
+        }, AccessMatrix.Routes.Where(r => r.Key.Contains(" /api/v1/portfolio") && r.Value.Revalidate)
+            .Select(r => r.Key).Order(StringComparer.Ordinal));
+
     private static ClaimsPrincipal Actor(string grant, bool firebase = false, bool expired = false, bool verified = true, string uid = Email) =>
         new(new ClaimsIdentity(new Dictionary<string, string>
         {
