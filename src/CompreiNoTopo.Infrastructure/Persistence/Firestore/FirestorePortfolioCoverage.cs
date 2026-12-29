@@ -163,7 +163,7 @@ public sealed partial class FirestorePortfolioRepository
     {
         var db = database();
         var user = UserDoc(db, uid);
-        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct, openings: openings,
+        var book = await db.RunContendedAsync(tx => ReadBookAsync(tx, user, ct, openings: openings,
             requiredTransaction: requiredTransaction), cancellationToken: ct);
         try
         {
@@ -307,7 +307,7 @@ public sealed partial class FirestorePortfolioRepository
         var db = database();
         var user = UserDoc(db, basis.OwnerId);
         basis.RequireComplete(user.Id);
-        return await ContendedAsync(() => db.RunTransactionAsync(async tx =>
+        return await db.RunContendedAsync(async tx =>
         {
             DocumentReference? operation = null;
             if (receipt != null)
@@ -345,28 +345,7 @@ public sealed partial class FirestorePortfolioRepository
                 tx.Create(operation!, Encode(user.Id, receipt));
             }
             return write(tx, book, next);
-        }, cancellationToken: ct), ct);
-    }
-
-    internal const int ContentionAttempts = 3;
-
-    // The SDK reruns a transaction only when the commit is aborted. A read inside the callback that
-    // loses a lock is aborted too, and that error left as a 500. Nothing was written at that point
-    // (the transaction is rolled back), so running it again is not a repeated write: the revision and
-    // the receipt are checked again inside the new transaction.
-    internal static async Task<T> ContendedAsync<T>(Func<Task<T>> run, CancellationToken ct)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                return await run();
-            }
-            catch (Grpc.Core.RpcException e) when (e.StatusCode == Grpc.Core.StatusCode.Aborted &&
-                attempt < ContentionAttempts && !ct.IsCancellationRequested)
-            {
-            }
-        }
+        }, cancellationToken: ct);
     }
 
     private static long ImportEpoch(Book book) => book.State.Exists &&
@@ -541,7 +520,7 @@ public sealed partial class FirestorePortfolioRepository
             return book;
         }, ct, receipt, publication);
 
-        // RunTransactionAsync may retry the callback. Only its successful result
+        // The callback may run more than once. Only its successful result
         // can supply immutable snapshots for the next revision.
         if (reuseCommandReads && (deleteId == null || Layout(committed.State)?.ReuseAfterDelete != false) &&
             committed.Current && publication == null && additions.Count == 0 &&

@@ -66,7 +66,7 @@ public sealed class PortfolioMaintenanceTests
         async Task Admit()
         {
             try { await restore.RestoreAsync(uid, id, default); }
-            catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.Aborted)
+            catch (FirestoreUnavailableException)
             {
                 // Wait for the concurrent transaction before checking the winning state.
                 Console.WriteLine("Restore transaction aborted under contention");
@@ -183,7 +183,7 @@ public sealed class PortfolioMaintenanceTests
         async Task Replay()
         {
             try { await worker2.ResumeResetAsync(uid, id, basis.Coverage.Revision, default); }
-            catch (Grpc.Core.RpcException error) when (error.StatusCode == Grpc.Core.StatusCode.Aborted)
+            catch (FirestoreUnavailableException)
             {
                 // The emulator can abort a transaction when all three contenders hold read locks.
                 retryAfterContention = true;

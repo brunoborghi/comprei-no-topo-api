@@ -20,7 +20,7 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 // In the Identity group, with an emulator of its own. In the Operations group the tests that race two
 // writes on one book answered 500 (emulator lock timeout) in about 6% of the runs with this test there,
 // in whatever class and size, and in none of 31 runs without it. The cause was a read aborted inside the
-// write transaction, which the SDK does not rerun (see ContendedAsync); the test stays here.
+// write transaction, which the SDK does not rerun (see ContendedTransactions); the test stays here.
 public class StatementOwnerTests
 {
     // Two investors on the real adapter: one cannot see, undo or disturb the other's migration.

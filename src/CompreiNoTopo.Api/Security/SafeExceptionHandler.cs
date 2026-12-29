@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CompreiNoTopo.Application.Abstractions;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
@@ -10,6 +11,7 @@ internal sealed class SafeExceptionHandler(IProblemDetailsService problems, ILog
     {
         if (context.Response.HasStarted || ct.IsCancellationRequested) return false;
         var status = exception is BadHttpRequestException bad ? bad.StatusCode
+            : exception is FirestoreUnavailableException ? StatusCodes.Status503ServiceUnavailable
             : context.Response.StatusCode >= 400 ? context.Response.StatusCode : 500;
         var trace = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
         logger.LogError("HTTP failure {Type} {Status} {TraceId}", exception.GetType().Name, status, trace);

@@ -136,7 +136,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
     public Task<PortfolioSummaryView> ReadSummaryAsync(string owner, CancellationToken ct)
     {
         var db = database();
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
             (await ViewAsync(tx, UserDoc(db, owner), ct)).View, cancellationToken: ct);
     }
 
@@ -146,7 +146,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioOverview
         if (size is < 1 or > PageSize) throw new ArgumentOutOfRangeException(nameof(size));
         var db = database();
         var user = UserDoc(db, owner);
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var (view, stamp) = await ViewAsync(tx, user, ct);
             if (revision != view.Revision) throw InvalidView();

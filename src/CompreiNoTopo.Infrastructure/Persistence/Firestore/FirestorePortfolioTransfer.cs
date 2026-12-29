@@ -39,7 +39,7 @@ public sealed partial class FirestorePortfolioRepository
             return saved;
         }
         Check(saved.Status == "clearing");
-        var rows = await db.RunTransactionAsync(async tx =>
+        var rows = await db.RunContendedAsync(async tx =>
         {
             var latest = await tx.GetSnapshotAsync(doc.Reference, ct);
             var active = ParseStatus(latest, uid);
@@ -53,7 +53,7 @@ public sealed partial class FirestorePortfolioRepository
     {
         var db = database();
         var user = UserDoc(db, uid);
-        var (saved, rows) = await db.RunTransactionAsync(async tx =>
+        var (saved, rows) = await db.RunContendedAsync(async tx =>
         {
             var doc = await tx.GetSnapshotAsync(Manifest(user, id), ct);
             var state = ParseStatus(doc, uid);
@@ -96,7 +96,7 @@ public sealed partial class FirestorePortfolioRepository
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var advanced = await user.Database.RunTransactionAsync(async tx =>
+            var advanced = await user.Database.RunContendedAsync(async tx =>
             {
                 var doc = await tx.GetSnapshotAsync(manifest, ct);
                 var status = ParseStatus(doc, user.Id);

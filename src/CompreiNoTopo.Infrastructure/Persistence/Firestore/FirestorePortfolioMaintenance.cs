@@ -19,7 +19,7 @@ public sealed partial class FirestorePortfolioRepository
             ["wealthBrl"] = p.WealthBrl,
             ["investedBrl"] = p.InvestedBrl
         }).ToList();
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var book = await ReadBookAsync(tx, user, ct);
             if (!book.Current || basis.Coverage!.Revision != book.Revision || basis.Coverage.ReadToken != book.Token)
@@ -59,7 +59,7 @@ public sealed partial class FirestorePortfolioRepository
                 {
                     report($"detected {saved.Status} ageMs={(doc.ReadTime.ToDateTime() - doc.UpdateTime!.Value.ToDateTime()).TotalMilliseconds:F0}");
                     if (!recover) continue;
-                    var rows = await db.RunTransactionAsync(async tx =>
+                    var rows = await db.RunContendedAsync(async tx =>
                     {
                         var current = await tx.GetSnapshotAsync(doc.Reference, ct);
                         Check(current.UpdateTime == doc.UpdateTime);
@@ -89,7 +89,7 @@ public sealed partial class FirestorePortfolioRepository
                 report("orphan");
         }
         if (slot != null)
-            await db.RunTransactionAsync(async tx =>
+            await db.RunContendedAsync(async tx =>
             {
                 if (!await JobReservations.StageAsync(tx, db, lease!.Step("page"), ct)) return;
                 tx.Update(slot.Reference, new Dictionary<string, object>
@@ -101,7 +101,7 @@ public sealed partial class FirestorePortfolioRepository
     }
 
     private Task<string> PurgeBatch(DocumentReference manifest, DocumentReference user, JobLease? lease, CancellationToken ct) =>
-        user.Database.RunTransactionAsync(async tx =>
+        user.Database.RunContendedAsync(async tx =>
         {
             var doc = await tx.GetSnapshotAsync(manifest, ct);
             if (!doc.Exists) return "already removed";

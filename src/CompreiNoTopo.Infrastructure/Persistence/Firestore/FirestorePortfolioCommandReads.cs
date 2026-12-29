@@ -7,7 +7,7 @@ namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
 public sealed partial class FirestorePortfolioRepository
 {
-    // The SDK does not return the commit stamp from RunTransactionAsync. Read
+    // The SDK does not return the commit stamp of a transaction. Read
     // the revision once, after success. A racing writer, a transfer or a failed
     // read leaves the new revision cold. No financial write is retried here.
     private async Task RememberPublicationAsync(Book previous, string? deleteId, int assetCount,

@@ -75,7 +75,7 @@ public sealed class FirestoreInvestorFlowStore(FirestoreDbFactory factory)
         DateTimeOffset collected, CancellationToken ct, JobPublication? publication = null)
     {
         var doc = History;
-        return doc.Database.RunTransactionAsync(async tx =>
+        return doc.Database.RunContendedAsync(async tx =>
         {
             var saved = Decode(await tx.GetSnapshotAsync(doc, ct));
             if (saved.Sessions.Count == 0 && points.Count == 0) return saved;
