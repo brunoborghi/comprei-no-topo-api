@@ -28,6 +28,10 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
     public DateOnly? LastCdiDate { get; init; }
     public DateOnly? ReferencePaymentsThrough { get; init; }
     public Dictionary<string, decimal>? ClosingAdjustmentsBrl { get; init; }
+    // Published in its own document. It never enters the report or its revision.
+    // Null when the report was read back from storage.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<WealthDay>? Days { get; init; }
 
     private sealed class Holding
     {
@@ -81,6 +85,17 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             new YieldCurveConfig(one.CurveType, one.RateValue) is var terms && AssetPricing.Valid(terms) ? terms : null;
         // A security with a market price is marked to it, whatever its contract says.
         var priced = prices.Keys.Select(k => k.Symbol).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // The market of an asset decides which days have a session: every day for a coin,
+        // weekdays in dollars, Brazilian business days for the rest.
+        HashSet<string> Symbols(Func<PortfolioTransaction, bool> match) =>
+            rows.Where(match).Select(t => t.Ticker?.Trim().ToUpperInvariant() ?? "").ToHashSet();
+        var coins = Symbols(t => PortfolioConstants.NormalizeAssetClass(t.AssetClass) == "Cripto");
+        var foreign = Symbols(t => t.Currency == "USD");
+        bool Session(string key, DateOnly day) => coins.Contains(key) ||
+            (foreign.Contains(key) ? day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
+                : FixedIncomeYieldEngine.IsBusinessDay(day));
+        var wealth = new List<WealthDay>();
+        decimal index = 1;
         var months = new List<DailyTwrMonth>();
         var first = trades.Min(g => g.Key);
         DateOnly? quoteDate = null, fxDate = null;
@@ -109,6 +124,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             var opening = previous;
             var exposed = false;
             decimal factor = 1, flow = 0, weighted = 0, receipts = 0;
+            var days = new List<WealthDay>();
             for (var day = start < first ? first : start; day <= through; day = day.AddDays(1))
             {
                 var iso = day.ToString("yyyy-MM-dd", inv);
@@ -236,6 +252,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 // The first price of a position held at cost restates its opening. What it gained or lost
                 // before that has no day: it goes to the balance as an entry, never to the return of this one.
                 decimal restated = 0;
+                bool rough = false, adjusted = false;
                 if (market.UnreleasedPrices is { } unreleased)
                     foreach (var (key, h) in positions)
                         if (h.CostUnits > 0 && unreleased.Contains(key) &&
@@ -243,6 +260,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         {
                             restated += h.CostUnits * opened - h.Cost;
                             h.CostUnits = 0;
+                            adjusted = true;
                             Flag("price_basis");
                         }
                 decimal close = 0;
@@ -285,6 +303,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         if (marks?.TryGetValue((key, day), out var mark) == true)
                         {
                             h.Value = (decimal)mark.Gross;
+                            adjusted = true;
                             Flag("bank_statement");
                         }
                         h.Buy = h.Sell = 0;
@@ -331,6 +350,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         if (marks?.TryGetValue((key, day), out var stated) == true)
                         {
                             h.Value = (decimal)stated.Gross;
+                            adjusted = true;
                             Flag("bank_statement");
                         }
                     }
@@ -358,8 +378,12 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     {
                         Flag(h.LastPrice == null ? "ledger_cost" : "carried_price");
                         if (h.LastPrice == null) (h.CostUnits, h.Cost) = (h.Units, h.Value);
+                        rough |= h.LastPrice == null || Session(key, day);
                         if (h.LastPrice is { } lastPrice && day.DayNumber - lastPrice.DayNumber > 7)
+                        {
+                            rough = true;
                             Flag("price_older_than_week");
+                        }
                     }
                     // Reconcile the end snapshot separately. A change of price
                     // basis is neither a cash flow nor a one-day investment gain.
@@ -387,6 +411,14 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 // Units are rounded to four places, so allow the resulting cent.
                 else if (closingBuys > 0 && Math.Abs(nav) <= 0.01m) exposed = true;
                 else if (nav != 0) Block("missing_basis");
+                var balance = day == end && adjustments.Count > 0 ? decimal.Round(close + adjustments.Values.Sum(), 2) : close;
+                adjusted |= day == end && adjustments.Count > 0;
+                var moved = buys != 0 || sales != 0 || closingBuys != 0 || closingSales != 0;
+                // A day without a session enters only with a flow, an adjustment, or as the close of
+                // its month when the balance is not the one of the last day already in the series.
+                if ((basis > 0 || balance != 0 || moved) && (FixedIncomeYieldEngine.IsBusinessDay(day) || moved || adjusted ||
+                    day == through && (days.Count == 0 || days[^1].BalanceBrl != balance)))
+                    days.Add(new(day, balance, buys - sales + closingBuys - closingSales, rough, adjusted) { ReturnIndex = factor });
                 previous = close;
                 receipts += cash;
                 flow += entries - sales + closingBuys - closingSales;
@@ -396,6 +428,13 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             if (!exposed) blockers["no_exposure"] = 1;
             if (invalid || !exposed) linked = null;
             linked *= factor;
+            // The index restarts after a blocked month, whose days have no balance to publish.
+            if (blockers.Count > 0) index = 1;
+            else
+            {
+                wealth.AddRange(days.Select(d => d with { ReturnIndex = index * d.ReturnIndex }));
+                index *= factor;
+            }
             decimal? dietz = invalid || opening + weighted <= 0 ? null : (previous - opening - flow + receipts) * 100 / (opening + weighted);
             dietzLinked *= 1 + dietz / 100;
             months.Add(new(start.ToString("yyyy-MM", inv), invalid || !exposed ? null : (factor - 1) * 100, (linked - 1) * 100,
@@ -414,6 +453,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
         }
         return new(source, months)
         {
+            Days = wealth,
             LastQuoteDate = quoteDate,
             LastPtaxDate = fxDate,
             ClosingAdjustmentsBrl = adjustments.Count > 0 ? adjustments : null,

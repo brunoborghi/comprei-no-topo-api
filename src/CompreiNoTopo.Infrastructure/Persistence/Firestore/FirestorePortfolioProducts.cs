@@ -44,6 +44,11 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioProducts
             {
                 tx.Update(book.Summary.Reference, "projectionRevision", next);
                 if (book.History != null) tx.Update(book.History.Reference, "projectionRevision", next);
+                // A merge also accepts a series that a restore left out, where an update would
+                // fail the whole operation.
+                if (HasWealthDaily(book.Summary))
+                    tx.Set(WealthDaily(user), new Dictionary<string, object> { ["ownerId"] = user.Id, ["projectionRevision"] = next },
+                        SetOptions.MergeAll);
             }
             SetRevision(tx, book, next, transactions, assets, !book.Summary.Exists && transactions == 0 && assets == 0);
             return next;

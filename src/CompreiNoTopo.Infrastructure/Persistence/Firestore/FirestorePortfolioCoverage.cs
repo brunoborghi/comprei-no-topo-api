@@ -512,6 +512,14 @@ public sealed partial class FirestorePortfolioRepository
                 tx.Set(user.Collection("consolidated").Document("returns"), history);
             }
             else if (book.History != null) tx.Delete(book.History.Reference);
+            // A publication replaces the daily series or removes it. An older one is never left behind.
+            var days = summary.Returns?.DailyTwr?.Days ?? [];
+            if (EncodeWealthDaily(user.Id, revision, days) is { } series) tx.Set(WealthDaily(user), series);
+            else
+            {
+                if (HasWealthDaily(book.Summary)) tx.Delete(WealthDaily(user));
+                if (days.Count > 0) projection["wealthDailyUnavailable"] = true;
+            }
             projection["projectionRevision"] = revision;
             tx.Set(book.Summary.Reference, projection);
             SetRevision(tx, book, revision, book.TransactionCount + additions.Count - removals.Count -
