@@ -44,11 +44,15 @@ function operatingRules(file,source){
   if(/\/(?:MarketProxyService|DadosDeMercadoService|PortfolioUseCases|.*UseCase|ConsolidationContextHelper)(?:\.\w+)?\.cs$/.test(file))
     assert.doesNotMatch(source,/\b\w+\s*\.\s*Result\b/,file);
   if(!file.endsWith('/Caching/BoundedCache.cs'))assert.doesNotMatch(source,/\b_?cache\s*\.\s*Set\s*\(/i,file);
+  // Leitura abortada dentro da transação não é repetida pelo SDK. O ponto único repete e traduz o erro.
+  if(!file.endsWith('/Persistence/Firestore/ContendedTransactions.cs'))
+    assert.doesNotMatch(source,/\.\s*RunTransactionAsync\b/,file+' deve usar RunContendedAsync');
   for(const factory of source.matchAll(/\.GetOrCreate(?:Async)?\s*\([\s\S]*?=>\s*\{([^}]*)/g))
     assert.match(factory[1],/\.SetSize\s*\(/,file);
 }
 for(const example of ['using Db=global::Google.Cloud.Firestore.FirestoreDb;', 'cache.Set(k,v);','cache.GetOrCreateAsync(k, e=>{return 0;});'])
   assert.throws(()=>operatingRules('src/CompreiNoTopo.Api/Test.cs',example));
+assert.throws(()=>operatingRules('src/CompreiNoTopo.Infrastructure/Jobs/A.cs','await db.RunTransactionAsync(tx=>x);'));
 assert.throws(()=>operatingRules('src/CompreiNoTopo.Infrastructure/Market/MarketProxyService.Catalog.cs','catalog.Result'));
 function hostRules(di,host){
   assert.match(di,/AddMemoryCache\([^;]*\bSizeLimit\s*=\s*[1-9]/);

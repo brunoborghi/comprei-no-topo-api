@@ -219,7 +219,7 @@ public sealed partial class FirestorePortfolioRepository
         var user = UserDoc(db, uid);
         var id = basis.Coverage!.ResetPreview ?? throw InvalidCopy();
         var manifest = Manifest(user, id);
-        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct, copies: true), cancellationToken: ct);
+        var book = await db.RunContendedAsync(tx => ReadBookAsync(tx, user, ct, copies: true), cancellationToken: ct);
         Check(book.Token == basis.Coverage.ReadToken && book.Revision == basis.Coverage.Revision);
         var rows = Source(book).ToList();
         if (!book.Current || rows.Count == 0)
@@ -240,7 +240,7 @@ public sealed partial class FirestorePortfolioRepository
         Check(counts["transactions"] == book.TransactionCount);
         var state = new ResetStatus(id, book.Revision, "preparing",
             DateTimeOffset.FromUnixTimeMilliseconds(Now().AddDays(days).ToUnixTimeMilliseconds()), counts, Counts([]));
-        await db.RunTransactionAsync(async tx =>
+        await db.RunContendedAsync(async tx =>
         {
             var existing = await tx.GetSnapshotAsync(manifest, ct);
             if (!existing.Exists)
@@ -265,7 +265,7 @@ public sealed partial class FirestorePortfolioRepository
         {
             var index = i;
             var next = offset + parts[i].Count;
-            await db.RunTransactionAsync(async tx =>
+            await db.RunContendedAsync(async tx =>
             {
                 var doc = await tx.GetSnapshotAsync(manifest, ct);
                 var saved = ParseStatus(doc, uid);
@@ -297,7 +297,7 @@ public sealed partial class FirestorePortfolioRepository
             AfterBackupPart?.Invoke(offset);
         }
 
-        var ready = await db.RunTransactionAsync(async tx =>
+        var ready = await db.RunContendedAsync(async tx =>
         {
             var current = await ReadBookAsync(tx, user, ct, copies: true);
             Check(current.Token == book.Token && current.Revision == book.Revision);

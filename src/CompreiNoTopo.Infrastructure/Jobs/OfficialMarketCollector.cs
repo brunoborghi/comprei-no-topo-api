@@ -151,7 +151,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
                 cache.Store("retry:" + key, true, TimeSpan.FromMinutes(20));
                 return previous;
             }
-            await factory.GetRequiredDb().RunTransactionAsync(async tx =>
+            await factory.GetRequiredDb().RunContendedAsync(async tx =>
             {
                 var saved = await tx.GetSnapshotAsync(doc, ct);
                 if (saved.Exists && saved.GetValue<Timestamp>("collectedAt").ToDateTimeOffset() >= now) return;

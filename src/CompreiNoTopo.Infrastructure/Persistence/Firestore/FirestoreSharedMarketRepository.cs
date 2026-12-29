@@ -131,7 +131,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var clean = ticker.Trim().ToUpperInvariant();
             var docRef = MonthlyClosesCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
             // Interactive fallback never overwrites a verified partition.
-            await db.RunTransactionAsync(async tx =>
+            await db.RunContendedAsync(async tx =>
             {
                 var current = await tx.GetSnapshotAsync(docRef, ct);
                 if (current.Exists && (current.ContainsField("revision") || current.GetValue<string>("ticker") != clean)) return;
@@ -297,7 +297,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var db = factory.GetRequiredDb();
             var clean = ticker.Trim().ToUpperInvariant();
             var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
-            await db.RunTransactionAsync(async tx =>
+            await db.RunContendedAsync(async tx =>
             {
                 var current = await tx.GetSnapshotAsync(docRef, ct);
                 tx.Set(docRef, SourcesPayload(clean, sources, brapiDividends, current.Exists), SetOptions.MergeAll);
@@ -314,7 +314,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         var db = factory.GetRequiredDb();
         // One document, restarted each day.
         var docRef = db.Collection("market").Document("shared").Collection("usage").Document("brapi");
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var current = await tx.GetSnapshotAsync(docRef, ct);
             var stored = current.Exists && current.TryGetValue<string>("day", out var raw) &&
@@ -465,7 +465,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         var db = factory.GetRequiredDb();
         var cache = CorporateEventsCollection(db).Document(ticker);
         var reference = ReviewRef(ticker, version);
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var stored = await tx.GetSnapshotAsync(reference, ct);
             var current = await tx.GetSnapshotAsync(cache, ct);
@@ -494,7 +494,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
     public static Task PublishEventsAsync(FirestoreDb db, string ticker, IReadOnlyList<ServerCorporateEvent> events, string? revision, CancellationToken ct, CorporateEventsCacheWriteMeta? meta = null, JobPublication? publication = null)
     {
         var reference = db.Collection("market").Document("shared").Collection("corporateEvents").Document(ticker);
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var current = await tx.GetSnapshotAsync(reference, ct);
             if ((current.Exists ? current.UpdateTime.ToString() : null) != revision)

@@ -47,7 +47,7 @@ public static class OfficialSeries
             throw new InvalidDataException("Partição inválida.");
         var reference = db.Collection("market").Document("shared").Collection("monthlyCloses")
             .Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
-        return await db.RunTransactionAsync(async tx =>
+        return await db.RunContendedAsync(async tx =>
         {
             var doc = await tx.GetSnapshotAsync(reference, ct);
             if (doc.Exists && (doc.GetValue<string>("ticker") != clean ||
