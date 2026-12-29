@@ -201,6 +201,7 @@ public static partial class FixedIncomeYieldEngine
         var curveType = curve.CurveType.Trim().ToLowerInvariant();
         var rateValue = Math.Max(0, curve.RateValue);
         var isTaxExempt = tax?.Exempt ?? IsTaxExemptFixedIncome(ticker, name);
+        var applyIof = tax?.Iof ?? !isTaxExempt && InfersIof(ticker ?? orderedAssetTxs[0].Ticker ?? "");
 
         List<DateOnly>? sortedBcbDates = null;
         if (historicalDailyCdiPct is { Count: > 0 })
@@ -222,6 +223,7 @@ public static partial class FixedIncomeYieldEngine
         closes.Sort((a, b) => a.Day.CompareTo(b.Day));
         var withheld = statement?.Withheld.ToDictionary(x => x.ExternalId);
         var redemptions = new List<FixedIncomeWithdrawal>();
+        var payments = new List<FixedIncomePayment>();
         var nextMark = 0;
 
         void MarkBefore(DateOnly until)
@@ -238,6 +240,30 @@ public static partial class FixedIncomeYieldEngine
                 twrQuota *= ratio;
                 lastDate = mark.Day;
             }
+        }
+        // Every lot gives up its share of the income, taxed at its own age. Returns what the balance does not cover.
+        double Pay(PortfolioTransaction tx, DateOnly day, double principal, double income)
+        {
+            var held = lots.Sum(l => l.AccruedBrl);
+            var paid = Math.Min(income, held);
+            double ir = 0, iof = 0;
+            if (paid > 0) foreach (var lot in lots)
+            {
+                var part = paid * lot.AccruedBrl / held;
+                var (iofPct, irPct) = TaxPct(lot, day, isTaxExempt, applyIof);
+                var charged = part * iofPct / 100;
+                iof += charged;
+                ir += (part - charged) * irPct / 100;
+                lot.AccruedBrl -= part;
+            }
+            if (principal + paid > 0)
+            {
+                var (kept, irBrl, iofBrl) = (Math.Round(paid, 2), Math.Round(ir, 2), Math.Round(iof, 2));
+                payments.Add(new(tx.Id, day, tx.Type, Math.Round(principal + paid, 2), Math.Round(principal, 2), kept,
+                    paid > iof ? Math.Round(ir * 100 / (paid - iof), 2) : 0, irBrl, iofBrl,
+                    Math.Round(principal + paid - irBrl - iofBrl, 2)));
+            }
+            return income - paid;
         }
         foreach (var tx in orderedAssetTxs)
         {
@@ -309,25 +335,23 @@ public static partial class FixedIncomeYieldEngine
 
             else if (paysInterest && amount > 0 && tx.Type.Equals("Rendimento", StringComparison.OrdinalIgnoreCase))
             {
-                // Every lot gives up its share of the interest. Principal and acquisition dates stay.
-                var held = lots.Sum(l => l.AccruedBrl);
-                var paid = Math.Min(amount, held);
-                if (held > 0) foreach (var lot in lots) lot.AccruedBrl *= 1 - paid / held;
-                unmatched += amount - paid;
+                // Principal and acquisition dates stay.
+                unmatched += Pay(tx, txDate, 0, amount);
             }
             else if (amortizes && amount > 0 && tx.Type == Amortization)
             {
-                // Every lot returns its share of the principal. The gain it carries stays.
+                // Every lot returns its share of the principal, and the gain it carries stays.
+                // Only what exceeds the principal still owed is income paid with it.
                 var owed = lots.Sum(l => l.PrincipalBrl);
-                var paid = Math.Min(amount, owed);
+                var returned = Math.Min(amount, owed);
                 foreach (var lot in lots)
                 {
-                    var part = owed > 0 ? paid * lot.PrincipalBrl / owed : 0;
+                    var part = owed > 0 ? returned * lot.PrincipalBrl / owed : 0;
                     lot.PrincipalBrl -= part;
                     lot.AccruedBrl = Math.Max(0, lot.AccruedBrl - part);
                 }
+                unmatched += Pay(tx, txDate, returned, amount - returned);
                 lots.RemoveAll(l => l.PrincipalBrl < 0.005 && l.AccruedBrl < 0.005);
-                unmatched += amount - paid;
             }
 
             lastDate = txDate;
@@ -366,8 +390,6 @@ public static partial class FixedIncomeYieldEngine
         var grossProfitPct = principal > 0 ? (grossProfit / principal) * 100.0 : 0.0;
         var twrProfitabilityPct = Math.Round((twrQuota - 1.0) * 100.0, 2);
 
-        var instrument = ticker ?? orderedAssetTxs[0].Ticker ?? "";
-        bool applyIof = tax?.Iof ?? !isTaxExempt && InfersIof(instrument);
         var details = new List<FixedIncomeLot>();
         // Round cumulative balances so fractional cents cannot accumulate across many lots.
         double accrued = 0, invested = 0;
@@ -389,7 +411,8 @@ public static partial class FixedIncomeYieldEngine
         var netBalance = close?.NetBrl ?? Math.Max(0, Math.Round(grossBalance, 2) - totalIr - totalIof);
         var ledger = new FixedIncomeLedger(asOfDate, details, redemptions, closes, totalIr, totalIof,
             close?.GrossBrl is double g ? Math.Round(g - close.NetBrl, 2) : null,
-            details.Any(l => l.Acquired == null || l.OriginalPrincipalBrl == null));
+            details.Any(l => l.Acquired == null || l.OriginalPrincipalBrl == null),
+            payments.Count > 0 ? payments : null);
         var netProfit = netBalance - Math.Round(principal, 2);
         var netProfitPct = principal > 0 ? (netProfit / principal) * 100.0 : 0.0;
 
@@ -615,15 +638,20 @@ public static partial class FixedIncomeYieldEngine
         public double AccruedBrl { get; set; } = opening?.GrossBrl ?? amount;
     }
 
-    private static FixedIncomeLot Describe(DepositLot lot, DateOnly day, bool exempt, bool applyIof, double gross, double basis)
+    private static (int IofPct, double IrPct) TaxPct(DepositLot lot, DateOnly day, bool exempt, bool applyIof)
     {
         var days = day.DayNumber - (lot.Acquired ?? lot.Recorded).DayNumber;
-        var gain = Math.Round(gross - basis, 2);
         // IOF table, days 1..29. An unknown pre-existing lot is not a new short-term deposit.
         ReadOnlySpan<int> rates = [0, 96, 93, 90, 86, 83, 80, 76, 73, 70, 66, 63, 60, 56, 53, 50, 46, 43, 40, 36, 33, 30, 26, 23, 20, 16, 13, 10, 6, 3];
-        var rate = applyIof && lot.Acquired.HasValue && days is > 0 and < 30 ? rates[days] : 0;
+        return (applyIof && lot.Acquired.HasValue && days is > 0 and < 30 ? rates[days] : 0, ResolveRegressiveIrRatePct(days, exempt));
+    }
+
+    private static FixedIncomeLot Describe(DepositLot lot, DateOnly day, bool exempt, bool applyIof, double gross, double basis)
+    {
+        var gain = Math.Round(gross - basis, 2);
+        var (rate, irPct) = TaxPct(lot, day, exempt, applyIof);
         var iof = Math.Round(Math.Max(0, gain) * rate / 100, 2);
-        var ir = Math.Round(Math.Max(0, gain - iof) * ResolveRegressiveIrRatePct(days, exempt) / 100, 2);
+        var ir = Math.Round(Math.Max(0, gain - iof) * irPct / 100, 2);
         return new(lot.Id, lot.Recorded, lot.Acquired, lot.Original, basis, gross, gain,
             ir, iof, Math.Round(gross - ir - iof, 2));
     }

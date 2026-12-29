@@ -321,7 +321,8 @@ public static class ObservedReturns
                         var settles = DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).Day;
                         flow -= repaid;
                         weighted -= repaid * (last.Day - settles) / last.Day;
-                        capital -= repaid;
+                        // Beyond the principal it is income, and costs nothing more.
+                        if (capital is { } cost) capital = Math.Max(0, cost - repaid);
                     }
                     else if (t.Type is not ("Dividendo" or "JCP" or "Rendimento")) invalid = true;
                 }
