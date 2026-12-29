@@ -159,7 +159,7 @@ public static partial class PortfolioConsolidationEngine
         return (newItems, skipped);
     }
 
-    private static int GetSameDaySortRank(string type) => type.Trim().ToLowerInvariant() switch
+    public static int GetSameDaySortRank(string type) => type.Trim().ToLowerInvariant() switch
     {
         "compra" or "aporte" => 0,
         "bonificação" or "bonificacao" or "desdobramento" or "grupamento" => 1,
