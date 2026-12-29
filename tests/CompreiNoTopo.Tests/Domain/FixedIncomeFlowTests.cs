@@ -156,6 +156,89 @@ public class FixedIncomeFlowTests
         Assert.Equal("unmatched_withdrawal", Position(Amortized(1500), Product("DEB-X", "amortizacao")).Pricing!.Reason);
     }
 
+    static CustomProduct Taxed(string payments, string? regime = null, bool? iof = null) =>
+        Product("DEB-X", payments) with { TaxRegime = regime, Iof = iof };
+
+    static FixedIncomePayment Paid(CustomProduct product, params PortfolioTransaction[] rows) =>
+        Position(rows, product).FixedIncome!.Payments!.Single();
+
+    [Fact]
+    public void InterestPaidIsTaxedOnTheDayItIsPaidByTheTermsOfTheContract()
+    {
+        // 161 days: 22.5% of the 50.
+        var interest = Paid(Taxed("juros_periodicos"), Paper());
+        Assert.Equal((Mid, "Rendimento", 50d, 0d, 50d), (interest.Day, interest.Type, interest.PaidBrl, interest.PrincipalBrl, interest.IncomeBrl));
+        Assert.Equal((22.5, 11.25, 0d, 38.75),
+            (interest.EstimatedIrRatePct, interest.EstimatedIrBrl, interest.EstimatedIofBrl, interest.EstimatedNetBrl));
+
+        Assert.Equal((0d, 0d, 50d), Paid(Taxed("juros_periodicos", "isento"), Paper()) is var free
+            ? (free.EstimatedIrRatePct, free.EstimatedIrBrl, free.EstimatedNetBrl) : default);
+
+        // Ten days after the purchase IOF takes 66% first, and IR falls on what is left.
+        var early = new[] { Row("DEB-X", Start, 1000), Row("DEB-X", Start.AddDays(10), 3, "Rendimento") };
+        var charged = Paid(Taxed("juros_periodicos", iof: true), early);
+        Assert.Equal((1.98, 0.23, 0.79), (charged.EstimatedIofBrl, charged.EstimatedIrBrl, charged.EstimatedNetBrl));
+        Assert.Equal((0d, 0.68), Paid(Taxed("juros_periodicos", iof: false), early) is var none
+            ? (none.EstimatedIofBrl, none.EstimatedIrBrl) : default);
+
+        // Each deposit is taxed by its own age. The tax already paid is no part of the tax on what remains.
+        var old = new DateOnly(2024, 1, 5);
+        var mixed = Paid(Taxed("juros_periodicos"), Row("DEB-X", old, 1000), Row("DEB-X", Start, 1000), Row("DEB-X", Mid, 100, "Rendimento"));
+        Assert.InRange(mixed.EstimatedIrRatePct, 15.01, 22.49);
+        Assert.Equal(Math.Round(mixed.EstimatedIrBrl, 1), Math.Round(mixed.EstimatedIrRatePct, 1));
+
+        // A contract that pays nothing on the way has no payment to report, and its ledger reads as before.
+        foreach (var silent in new[] { Position(Paper(), Product("DEB-X")), Position([Row("DEB-X", Start, 1000)], Taxed("amortizacao")) })
+        {
+            Assert.Null(silent.FixedIncome!.Payments);
+            Assert.DoesNotContain("payments", System.Text.Json.JsonSerializer.Serialize(silent.FixedIncome, System.Text.Json.JsonSerializerOptions.Web));
+        }
+    }
+
+    [Fact]
+    public void AnAmortizationIsPrincipalFirstAndTheRestIsTaxedIncome()
+    {
+        var part = Paid(Taxed("amortizacao"), Amortized());
+        Assert.Equal((200d, 200d, 0d, 0d, 200d),
+            (part.PaidBrl, part.PrincipalBrl, part.IncomeBrl, part.EstimatedIrBrl, part.EstimatedNetBrl));
+
+        // 1000 of principal and 30 of the gain that came with it.
+        var contract = Taxed("amortizacao");
+        var whole = Position(Amortized(1030), contract);
+        var payment = whole.FixedIncome!.Payments!.Single();
+        Assert.Equal((1030d, 1000d, 30d), (payment.PaidBrl, payment.PrincipalBrl, payment.IncomeBrl));
+        Assert.Equal((22.5, 6.75, 1023.25), (payment.EstimatedIrRatePct, payment.EstimatedIrBrl, payment.EstimatedNetBrl));
+        Assert.Null(whole.Pricing!.Reason);
+        Assert.Equal(0, whole.InvestedBrl);
+        Assert.InRange(whole.BalanceBrl, 10, 30);
+        Assert.Equal(whole.BalanceBrl, whole.GrossProfitBrl);
+        // The same position held in units keeps no cost either.
+        var units = Amortized(1030);
+        units[0] = units[0] with { Quantity = 1, UnitPrice = 1000 };
+        Assert.Equal((0d, whole.BalanceBrl), Position(units, contract) is var held ? (held.InvestedBrl, held.BalanceBrl) : default);
+
+        Assert.Equal(0, Paid(Taxed("amortizacao", "isento"), Amortized(1030)).EstimatedIrBrl);
+        // The series still read the whole amount as money that left.
+        var daily = Daily(Amortized(1030), contract);
+        Assert.Empty(daily.Months.SelectMany(m => m.Blockers.Keys));
+        Assert.Equal((double)Daily([Row("DEB-X", Start, 1000)], Product("DEB-X")).Months[^1].LinkedPct!.Value,
+            (double)daily.Months[^1].LinkedPct!.Value, 6);
+        var june = Monthly(Amortized(1030), contract).Points.Single(p => p.Input.Month == "2026-06");
+        Assert.Equal((-1030m, 0m), (june.Input.Flow, june.Input.Capital));
+        Assert.NotNull(june.ReturnPct);
+    }
+
+    [Fact]
+    public void APaperThatPaidEverythingBackLeavesTheBook()
+    {
+        var day = new DateOnly(2026, 1, 6);
+        PortfolioTransaction[] rows = [Row("DEB-X", Start, 1000) with { Quantity = 1, UnitPrice = 1000 }, Row("DEB-X", day, 0, "Amortização")];
+        var held = PortfolioConsolidationEngine.ConsolidatePositions(new(Time.Instant, day), Owner, rows, null,
+            Market(Product("DEB-X", "amortizacao")) with { AsOfDate = day }).Single().BalanceBrl;
+        rows[1] = rows[1] with { TotalBrl = held };
+        Assert.Empty(PortfolioConsolidationEngine.ConsolidatePositions(Time, Owner, rows, null, Market(Product("DEB-X", "amortizacao"))));
+    }
+
     [Fact]
     public void TheSeriesReadPrincipalPaidBackAsMoneyLeavingNotAsReturn()
     {

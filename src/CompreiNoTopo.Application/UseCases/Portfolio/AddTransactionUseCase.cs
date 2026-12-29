@@ -24,8 +24,7 @@ public sealed class AddTransactionUseCase(
         if (string.IsNullOrWhiteSpace(req.Date) || req.Date.Trim().Length != 10)
             return (false, "Data da transação deve estar no formato YYYY-MM-DD.", null);
 
-        var amortization = req.Type?.Trim() == FixedIncomeYieldEngine.Amortization;
-        if (string.IsNullOrWhiteSpace(req.Type) || !amortization && !PortfolioConstants.ValidTransactionTypes.Contains(req.Type.Trim()))
+        if (string.IsNullOrWhiteSpace(req.Type) || !AmortizationRule.Accepts(req.Type.Trim()))
             return (false, $"Tipo de transação inválido: {req.Type}.", null);
 
         if (string.IsNullOrWhiteSpace(req.AssetClass))
@@ -66,16 +65,8 @@ public sealed class AddTransactionUseCase(
             !snapshot.CustomProducts.Any(product => product.Id == transaction.CustomProductId &&
                 product.OwnerId == uid && string.Equals(product.Code.Trim(), cleanTicker, StringComparison.OrdinalIgnoreCase)))
             throw new PortfolioConflictException("Produto personalizado ausente ou divergente. Atualize a carteira.");
-        // Principal comes back only on a fixed income position whose contract says it amortizes.
-        if (amortization)
-        {
-            var held = snapshot.Transactions.Where(t => t.OwnerId == uid && PortfolioConstants.NormalizeAssetClass(t.AssetClass) == "Renda Fixa" &&
-                string.Equals(t.Ticker?.Trim(), cleanTicker, StringComparison.OrdinalIgnoreCase)).ToList();
-            var contract = transaction.CustomProductId ?? held.Select(t => t.CustomProductId).FirstOrDefault(id => id != null);
-            if (normalizedAssetClass != "Renda Fixa" || transaction.TotalBrl <= 0 || held.Count == 0 ||
-                !FixedIncomeYieldEngine.Amortizes(FixedIncomeYieldEngine.Contract(snapshot.CustomProducts, uid, contract, cleanTicker)))
-                throw new PortfolioConflictException("Amortização exige uma posição de renda fixa com contrato que amortiza.");
-        }
+        if (AmortizationRule.Refused(snapshot, [transaction]) != null)
+            throw new PortfolioConflictException(AmortizationRule.Message);
         if (PlanQuoteBook.Refused(snapshot, [transaction]) is { } unitized)
             throw new PortfolioConflictException($"{unitized} é mantido em cotas. Use o extrato do plano.");
         if (transaction.Type == "Venda" && transaction.Quantity is > 0)

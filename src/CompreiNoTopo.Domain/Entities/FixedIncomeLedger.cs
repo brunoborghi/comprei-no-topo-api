@@ -16,6 +16,13 @@ public sealed record LotRedemption(string LotId, DateOnly? Acquired, double? Ori
     double? AllocatedIrBrl, double? AllocatedIofBrl);
 public sealed record FixedIncomeWithdrawal(string Id, DateOnly Day, Withholding? Statement,
     List<LotRedemption> Allocations);
+// Money the contract paid along the way. Only the income is taxed, on the day it was paid, at the age of each lot.
+// Estimate over the amount recorded, which the balance also takes as gross.
+public sealed record FixedIncomePayment(string Id, DateOnly Day, string Type, double PaidBrl, double PrincipalBrl,
+    double IncomeBrl, double EstimatedIrRatePct, double EstimatedIrBrl, double EstimatedIofBrl, double EstimatedNetBrl);
 public sealed record FixedIncomeLedger(DateOnly AsOf, List<FixedIncomeLot> Lots,
     List<FixedIncomeWithdrawal> Withdrawals, List<StatementClose> Statements,
-    double EstimatedIrBrl, double EstimatedIofBrl, double? OfficialDeductionBrl, bool IncompleteBasis);
+    double EstimatedIrBrl, double EstimatedIofBrl, double? OfficialDeductionBrl, bool IncompleteBasis,
+    // Absent when the contract paid nothing, so a ledger written before this field reads the same.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    List<FixedIncomePayment>? Payments = null);

@@ -6,7 +6,10 @@ namespace CompreiNoTopo.Domain.Services;
 public sealed record ManagementMonth(string Month, decimal? ReturnPct, decimal? LinkedPct,
     string Quality, bool Provisional, int Instruments, int DeferredRdb,
     Dictionary<string, int> Estimates, Dictionary<string, int> Blockers,
-    decimal? CommonPortfolioPct, decimal? CommonCdiPct, string LinkedQuality);
+    decimal? CommonPortfolioPct, decimal? CommonCdiPct, string LinkedQuality)
+{
+    [NeutralName] public int DeferredFixedIncome => DeferredRdb;
+}
 
 /// Cumulative management return of one held instrument. A blocker leaves the rate empty.
 public sealed record ManagementInstrument(string Key, decimal? LinkedPct, string LinkedQuality,
@@ -24,6 +27,7 @@ public sealed record ManagementScope(List<ManagementMonth> Months)
     public List<ManagementInstrument> Instruments { get; init; } = [];
     public List<ManagementClass> Classes { get; init; } = [];
     public string Scope => "portfolio_ex_rdb";
+    [NeutralName] public string NeutralScope => NeutralNames.Of(Scope);
     public bool ManagementOnly => true;
 
     internal static bool Deferred(string? key) =>

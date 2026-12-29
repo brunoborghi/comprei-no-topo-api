@@ -1,6 +1,6 @@
 # Renda fixa por contrato, não por produto
 
-Desenho, com as fases 0, 1 e 2, a série mensal, a fase 3 e metade da fase 4 implementadas no worktree (seções 11 a 15). O restante não está implementado. Baseado na leitura estática da API em 28/12/2026 (worktree `previdencia-por-cotas`, sobre a main `2f02be3`). O cliente Flutter não foi lido.
+Desenho, com as fases 0, 1 e 2, a série mensal, a fase 3 e metade da fase 4 implementadas (seções 11 a 15). A seção 16 registra o que completou as fases 3 e 4: importações, imposto dos pagamentos, relatório fiscal, aviso de liquidez e nomes neutros. O restante não está implementado. Baseado na leitura estática da API em 28/12/2026 (worktree `previdencia-por-cotas`, sobre a main `2f02be3`). O cliente Flutter não foi lido.
 
 ## 1. Problema
 
@@ -156,7 +156,7 @@ Cada fase segue o molde usado na previdência: teste de aceitação primeiro, pa
 
 **A. Meses gerenciais.** Decidido e implementado (seção 13): renda fixa é avaliada pela curva ou fica fora, nunca a custo. Resta decidir se o RDB, hoje adiado pelo nome, deve entrar pela curva como os demais.
 
-**B. Nomes publicados.** Três caminhos: (1) manter os nomes com `rdb` e só mudar o comportamento; (2) publicar nomes neutros ao lado dos atuais por um período; (3) trocar de uma vez, junto com o Flutter. Recomendo (2) na fase 4: não quebra o aplicativo publicado e tira o nome do produto do contrato.
+**B. Nomes publicados.** Três caminhos: (1) manter os nomes com `rdb` e só mudar o comportamento; (2) publicar nomes neutros ao lado dos atuais por um período; (3) trocar de uma vez, junto com o Flutter. Decidido e implementado o caminho (2), sem mudar a revisão dos retornos (seção 16). Falta decidir quando os nomes antigos saem, o que depende do Flutter.
 
 **C. Padrão fiscal.** Quando `taxRegime` está ausente e o nome não diz nada, o padrão hoje é tributar pela tabela regressiva. Manter, ou exigir o campo em produto novo?
 
@@ -277,7 +277,7 @@ Entraram os três campos do contrato, o vencimento, os juros periódicos e a amo
 | Campo | Valores aceitos | Efeito |
 |---|---|---|
 | `maturity` | data `yyyy-MM-dd` | A partir dessa data o saldo fica retido como `matured`, e a data é publicada em `pricing.maturity`. Uma data definida pelo titular na avaliação prevalece |
-| `liquidity` | `diaria`, `vencimento` (exige `maturity`) ou uma data até o vencimento | Nenhum. É gravado e devolvido |
+| `liquidity` | `diaria`, `vencimento` (exige `maturity`) ou uma data até o vencimento | Aviso na leitura da carteira enquanto o resgate não é possível (seção 16). Nada é bloqueado |
 | `payments` | `bullet`, `juros_periodicos`, `amortizacao` | Com `juros_periodicos`, um lançamento `Rendimento` do papel sai do saldo rendido. Com `amortizacao`, também, e um lançamento `Amortização` devolve principal |
 
 Como os juros são tratados, quando o contrato diz `juros_periodicos` ou `amortizacao`:
@@ -289,11 +289,11 @@ Como os juros são tratados, quando o contrato diz `juros_periodicos` ou `amorti
 
 Como a amortização é tratada, quando o contrato diz `amortizacao`:
 
-- **Lançamento.** Tipo novo `Amortização`, grupo "Evento corporativo", valor em `totalBrl`. Só é aceito por `POST /transactions`, para classe "Renda Fixa", em ticker que já tem posição e cujo contrato amortiza. Fora disso a resposta é conflito. As importações em lote e por arquivo continuam recusando o tipo.
+- **Lançamento.** Tipo novo `Amortização`, grupo "Evento corporativo", valor em `totalBrl`. É aceito por `POST /transactions` e pelas importações (seção 16), para classe "Renda Fixa", em ticker que já tem posição e cujo contrato amortiza. Fora disso o lançamento é recusado.
 - **Saldo e custo.** Cada lote devolve a sua parte do principal: saldo e custo caem pelo mesmo valor, e o ganho acumulado fica. Um resgate do mesmo valor deixa o mesmo saldo, mas entrega parte do ganho.
 - **TWR diário e série mensal.** É dinheiro que sai, como um resgate: não é retorno nem provento. O retorno acumulado é igual ao do mesmo contrato sem amortização.
 - **Fluxo mensal da classe.** Entra como saída.
-- **Amortização maior que o principal** retém o valor da posição (`unmatched_withdrawal`).
+- **Amortização maior que o principal**: o excedente é rendimento pago junto (seção 16). O valor só fica retido (`unmatched_withdrawal`) quando o pagamento passa do saldo inteiro.
 
 O que protege o que já existe:
 
@@ -304,12 +304,9 @@ O que protege o que já existe:
 
 Limites e pontos de atenção:
 
-- **Amortização só por lançamento manual.** As importações não aceitam o tipo. Para FIIs e ações nada mudou: o tipo é recusado fora da renda fixa, e a regra fiscal de amortização de FII (redução de custo por unidade) não foi tocada.
+- **FIIs e ações.** Nada mudou: o tipo é recusado fora da renda fixa, e a regra fiscal de amortização de FII (redução de custo por unidade) não foi tocada.
 - **Sem contrato que amortiza**, uma linha `Amortização` que exista no livro é ignorada no saldo e deixa o mês sem retorno nas séries (`unsupported_flow` no TWR diário), como qualquer tipo desconhecido.
-- **IR da amortização** não é calculado: o IR estimado segue sendo o do saldo que resta.
-- **Aviso de venda antes da liquidez** não foi feito. O campo é só informativo.
 - **Juros maiores que o saldo** esvaziam a posição e ela some da carteira, como já acontece com um resgate maior que o saldo.
-- **Relatório fiscal (`TaxReport`)** não foi alterado: não lê o contrato, e um papel com lançamento de `Amortização` aparece nele como "Histórico insuficiente".
 - **RDB pelo nome** segue no trecho antigo do TWR diário; juros e amortização não valem para ele ali.
 - **Um vencimento de contrato já passado** retém o saldo de uma posição que hoje aparece com valor. Só acontece em produto novo, porque nenhum produto gravado tem o campo.
 - Um `Rendimento` lançado em qualquer outro ativo continua bloqueando o mês no TWR diário. Não foi alterado.
@@ -318,7 +315,7 @@ Contrato: `maturity`, `liquidity` e `payments` (texto opcional) em `CreateCustom
 
 O que muda em números já publicados: nada, enquanto nenhum produto declarar os campos novos. Não houve leitura de produção.
 
-## 15. Estado da fase 4 (marcas de banco implementadas; nomes neutros aguardam decisão)
+## 15. Estado da fase 4 (implementada; os nomes neutros estão na seção 16)
 
 ### Marcas de banco de qualquer instituição (implementado, não commitado)
 
@@ -343,13 +340,85 @@ O que muda em números já publicados: nada para quem só tem marcas em `RDB-NU-
 
 Testes: `TwrPrivateReleaseTests.AStatementOfAnyBankMarksItsOwnPaper`, `DailyTwrContractTests.ABankStatementReplacesTheCurveValueOfAnyContract` e as conferências de `StatementSource` em `OfficialIndicatorTests`.
 
-### Nomes neutros (não implementado)
+### Nomes neutros: o problema
 
-Os nomes com `rdb` no contrato publicado são de dois tipos, e nenhum dos dois é só troca de texto:
+Os nomes com `rdb` no contrato publicado são de dois tipos, e nenhum dos dois é só troca de texto. A solução adotada está na seção 16.
 
 | Tipo | Nomes | O que impede a troca simples |
 |---|---|---|
 | Campos e valores de escopo | `deferredRdb`, `rdbSource`, `portfolio_ex_rdb`, `portfolio_including_rdb` | Publicar um nome neutro ao lado muda o conteúdo do relatório de retornos, e com isso a revisão (`returns.revision`) de todos os livros na próxima reconciliação. O Flutter precisa passar a ler o nome novo antes de o antigo sair |
 | Sinais em dicionário | `rdb_deferred`, `rdb_curve`, `rdb_gross_cdi`, `rdb_excess_redemption` | Só o trecho antigo do RDB os emite. O caminho de contrato já publica os equivalentes neutros (`contract_curve`, `curve_conflict`, `curve_excess_redemption`). Eles somem quando o RDB passar pelo caminho de contrato, o que muda números (decisão A) |
 
-Decisões pendentes: B (como publicar os nomes) e o resto da A (RDB pela curva como os demais).
+Decisão pendente: o resto da A (RDB pela curva como os demais).
+
+## 16. O que completou as fases 3 e 4 (implementado)
+
+### Importação de `Amortização`
+
+A regra do lançamento manual foi para um lugar só (`AmortizationRule`) e vale nos três caminhos: `POST /transactions`, importação da carteira e importação em lote. A linha precisa ser de "Renda Fixa", com valor positivo, em ticker com compra ou aporte não cancelado e contrato que amortiza. A compra pode vir no mesmo arquivo, em qualquer ordem. Uma linha recusada recusa o arquivo inteiro, com o número da linha.
+
+A importação por IA (`GeminiAiService`) não oferece o tipo: ela rotularia amortização de FII, que a regra recusa.
+
+### IR e IOF do que o contrato paga
+
+Cada pagamento de um contrato com `juros_periodicos` ou `amortizacao` gera um registro em `fixedIncome.payments`: valor pago, principal, rendimento, alíquota média, IR, IOF e líquido estimados.
+
+- **O que é rendimento.** Um `Rendimento` é rendimento por inteiro. Uma `Amortização` devolve primeiro o principal, que não é tributado; só o que passa do principal ainda devido é rendimento pago junto. Quem recebe os dois no mesmo dia deve lançar cada parte com o seu tipo.
+- **Alíquota.** Cada lote paga pela idade que tem no dia do pagamento, contada da aquisição. O IOF (dias 1 a 29) sai antes do IR. `taxRegime` e `iof` do contrato valem como no resgate.
+- **Base legal.** O art. 46 da IN RFB 1.585/2015 prevê a retenção no pagamento do rendimento periódico, com a alíquota contada da aplicação ou aquisição (§§ 4º e 5º), e a base líquida de IOF (§ 1º). Leitura feita em [cópia não oficial](https://www.normaslegais.com.br/legislacao/instrucao-normativa-1585-2015.htm). Ela não traz regra própria para amortização: a ordem "principal primeiro" é interpretação deste desenho.
+- **O imposto do saldo** continua sendo só o do rendimento que resta. O do pagamento fica no registro do pagamento e não é somado a ele.
+
+### Relatório fiscal e conferência
+
+- As linhas de `Rendimento` e de `Amortização` desses contratos levam a estimativa em `payment` e no texto. O principal devolvido não entra como rendimento.
+- O papel deixa de aparecer como "Histórico insuficiente" só por ter amortização ou por não ter quantidade. A situação diz se o principal voltou em parte ou por inteiro.
+- Um pagamento lançado sem contrato é ligado ao único contrato do ticker, quando esse contrato paga ao longo do prazo.
+- A conferência com o informe aceita, para esses contratos, valor lançado bruto ou líquido, e amortização que traz rendimento.
+- É estimativa para conferência. O informe da fonte pagadora continua prevalecendo.
+
+### Aviso de liquidez
+
+`GET /portfolio` devolve `liquidityNotices` quando há posição que ainda não pode ser resgatada: `ticker`, `contractId`, `reason` (`maturity`, só no vencimento; `grace_period`, a partir de uma data) e `redeemableFrom`. É calculado no dia da leitura, com dados já lidos, e não é gravado: some sozinho quando a data chega. Nenhuma leitura ou venda é bloqueada, e não há aviso sobre venda antecipada já lançada.
+
+### Nomes neutros
+
+| Nome antigo (mantido) | Nome neutro ao lado |
+|---|---|
+| `dailyTwr.rdbSource` | `dailyTwr.fixedIncomeSource` |
+| `scope` em `dailyTwr`, `managementScope` e `primaryManagement` | `neutralScope` |
+| mês de `managementScope`: `deferredRdb` | `deferredFixedIncome` |
+| `estimate` das métricas de risco | `neutralEstimate` |
+| `portfolio_ex_rdb` | `portfolio_ex_deferred_fixed_income` |
+| `portfolio_including_rdb` | `portfolio_including_fixed_income` |
+| `daily_twr_with_rdb` | `daily_twr` |
+
+Os sinais em dicionário (`rdb_deferred`, `rdb_curve`, `rdb_gross_cdi`, `rdb_excess_redemption`) continuam com a chave antiga apenas. Uma segunda chave faria quem soma os contadores contar duas vezes. A tradução vai em `returns.neutralSignals`.
+
+**A revisão dos retornos não muda.** Os nomes neutros repetem um valor já publicado e ficam fora do cálculo de `returns.revision`. Um teste fixa a revisão capturada no código anterior.
+
+### O que muda em números já publicados
+
+Nada para carteira sem contrato com `juros_periodicos` ou `amortizacao`. Com um deles:
+
+- a revisão dos retornos só muda se houver amortização acima do principal, que antes retinha o valor da posição e agora é aceita;
+- um papel com o principal todo devolvido fica com custo zero e sai da carteira quando não resta saldo;
+- o relatório fiscal muda como descrito acima.
+
+Não houve leitura de produção, então o efeito em carteiras reais não foi medido.
+
+### Contrato
+
+A captura `contracts.runtime.json` só ganhou itens: os esquemas `LiquidityNotice` e `FixedIncomePayment`, `liquidityNotices` na carteira, `payments` em `FixedIncomeLedger` e os nomes neutros. Nenhuma rota, política ou campo existente mudou. O relatório fiscal não tem esquema na captura, então `payment` não aparece nela. O OpenSpec e a cópia do contrato no Flutter não foram revisados e precisam ser sincronizados.
+
+### Limites
+
+- Os valores lançados são tratados como brutos. Juros lançados pelo líquido deixam o saldo alto e o IR estimado baixo.
+- Quem comprou o papel entre dois pagamentos (mercado secundário) não tem o ajuste de custo do § 6º do art. 46.
+- A retenção lida de extrato bancário só se liga a `Venda`; não substitui a estimativa de um pagamento.
+- Um contrato que paga ao longo do prazo e teve venda sem quantidade continua como "Histórico insuficiente" no relatório.
+- O aviso de liquidez não está em `GET /portfolio/positions`.
+- RDB pelo nome segue no trecho antigo do TWR diário (decisão A).
+
+### Reversão
+
+Reverter o PR basta. Não há migração. Posições gravadas depois da publicação podem levar o campo `payments` em `fixedIncome`, que o código anterior ignora. Lançamentos `Amortização` já importados continuam no livro e seguem a regra da fase 3.

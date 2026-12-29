@@ -245,6 +245,7 @@ public sealed class PortfolioUseCasesTests
         public List<PortfolioAsset> Assets { get; } = [];
         public List<PortfolioTransaction> Transactions { get; } = [];
         public List<PlanQuote> PlanQuotes { get; } = [];
+        public List<CustomProduct> Products { get; } = [];
         public Dictionary<string, double> Targets { get; } = new();
         public PortfolioConsolidatedSummary? Summary { get; private set; }
         public bool ResetCalled { get; private set; }
@@ -261,7 +262,7 @@ public sealed class PortfolioUseCasesTests
                 uid,
                 [.. Assets],
                 [.. Transactions],
-                [],
+                [.. Products],
                 [],
                 [],
                 new Dictionary<string, double>(Targets),
