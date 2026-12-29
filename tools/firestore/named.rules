@@ -50,7 +50,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
           'textScale', 'highContrast', 'reduceMotion',
-          'cerradoNotes', 'watchlistIds', 'compareTickers', 'createdAt', 'updatedAt'
+          'cerradoNotes', 'watchlistIds', 'compareTickers', 'journey', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
@@ -71,8 +71,88 @@ service cloud.firestore {
           data.compareTickers is list && data.compareTickers.size() <= 8
           && (data.compareTickers.size() == 0 || data.compareTickers[0] is string)
         ))
+        && (!('journey' in data) || isValidJourney(data.journey, existing().get('journey', {})))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // Travessia. A request evaluates at most 1000 expressions, so each key is checked only when it changes
+    // and one write cannot carry both a long incomeSteps and a closing.
+    // Rules have no loops: every position needs its own check. An absent field or another type is an error, which denies.
+    function isValidIncomeStep(step) {
+      return step.size() == 3
+        && step.id.matches('(?s)^.{1,24}$')
+        && step.label.matches('(?s)^.{1,40}$')
+        && step.monthlyBrl > 0 && step.monthlyBrl <= 1000000000;
+    }
+
+    // Checked in pairs to stay within the limit. The last item covers an odd count.
+    function isValidIncomeSteps(steps) {
+      let count = steps.size();
+      return steps is list && count <= 12
+        && (count % 2 == 0 || isValidIncomeStep(steps[count - 1]))
+        && (count < 2 || (isValidIncomeStep(steps[0]) && isValidIncomeStep(steps[1])))
+        && (count < 4 || (isValidIncomeStep(steps[2]) && isValidIncomeStep(steps[3])))
+        && (count < 6 || (isValidIncomeStep(steps[4]) && isValidIncomeStep(steps[5])))
+        && (count < 8 || (isValidIncomeStep(steps[6]) && isValidIncomeStep(steps[7])))
+        && (count < 10 || (isValidIncomeStep(steps[8]) && isValidIncomeStep(steps[9])))
+        && (count < 12 || (isValidIncomeStep(steps[10]) && isValidIncomeStep(steps[11])));
+    }
+
+    // Single source of the closing window, so the tests can move it to any month.
+    function closingClock() {
+      return request.time;
+    }
+
+    // Key of the month that is offset (0 to 3) months before the current one, in UTC.
+    function closableKey(offset) {
+      let year = closingClock().year();
+      let month = closingClock().month() - offset;
+      return month >= 10 ? string(year) + '-' + string(month)
+        : month >= 1 ? string(year) + '-0' + string(month)
+        : string(year - 1) + '-' + string(month + 12);
+    }
+
+    // join() turns numbers into text. The list only equals its own split when every item was already text.
+    // One check per position (60) would exceed the expression limit.
+    function isValidMagic(magic) {
+      return magic is list && magic.size() <= 60
+        && (magic.size() == 0 || magic == magic.join(',').split(','))
+        && magic.join(',').size() <= 1259
+        && magic.join(',').matches('^[A-Z0-9.,-]*$');
+    }
+
+    function isValidClosing(closing) {
+      return closing.keys().hasOnly(['closedAt', 'balanced', 'maxGapPp', 'darf', 'magic'])
+        && closing.closedAt == request.time
+        && (closing.get('balanced', null) == null || closing.balanced is bool)
+        && (closing.get('maxGapPp', null) == null
+          || (closing.maxGapPp is number && closing.maxGapPp >= 0 && closing.maxGapPp <= 100))
+        && closing.get('darf', null) in [null, 'paid', 'due', 'below', 'none']
+        && (!('magic' in closing) || isValidMagic(closing.magic));
+    }
+
+    // A closed month never changes. It only leaves when a full map (60) receives another one.
+    function isValidClosings(closings, before) {
+      let diff = closings.diff(before);
+      let added = diff.addedKeys();
+      let k0 = closableKey(0);
+      let k1 = closableKey(1);
+      let k2 = closableKey(2);
+      let k3 = closableKey(3);
+      return closings.size() <= 60
+        && diff.changedKeys().size() == 0
+        && added.size() == 1 && added.hasOnly([k0, k1, k2, k3])
+        && isValidClosing(closings[k0 in added ? k0 : k1 in added ? k1 : k2 in added ? k2 : k3])
+        && (diff.removedKeys().size() == 0 || closings.size() == 60);
+    }
+
+    function isValidJourney(journey, before) {
+      return journey is map
+        && journey.keys().hasOnly(['incomeSteps', 'closings'])
+        && (journey.get('incomeSteps', []) == before.get('incomeSteps', []) || isValidIncomeSteps(journey.get('incomeSteps', [])))
+        && (journey.get('closings', {}) == before.get('closings', {})
+          || isValidClosings(journey.closings, before.get('closings', {})));
     }
 
     function isValidPriceAlert(data, userId) {
@@ -123,7 +203,7 @@ service cloud.firestore {
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && !incoming().keys().hasAny(['classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers'])
+        && !incoming().keys().hasAny(['classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'journey'])
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
@@ -132,9 +212,10 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && ('journey' in incoming() || !('closings' in existing().get('journey', {})))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'theme', 'density', 'startMasked', 'textScale', 'highContrast', 'reduceMotion',
-          'cerradoNotes', 'updatedAt'
+          'cerradoNotes', 'journey', 'updatedAt'
         ]);
       allow delete: if false;
 
