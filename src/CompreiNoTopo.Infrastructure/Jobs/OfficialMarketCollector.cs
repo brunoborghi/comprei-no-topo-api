@@ -271,9 +271,10 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
                 {
                     value.Metrics.Remove("estimatedGrossBalance");
                     value.Period = markDate;
-                    value = value with { Source = "Nubank" };
-                    value.Add("statementGrossBalance", asset.BalanceBrl, "BRL", "Nubank statement", "reported");
-                    value.Add("statementNetBalance", asset.NetBalanceBrl, "BRL", "Nubank statement", "reported");
+                    var bank = StatementSource(uid, ticker, asset.CustomProductId, snapshot.CustomProducts);
+                    value = value with { Source = bank };
+                    value.Add("statementGrossBalance", asset.BalanceBrl, "BRL", $"{bank} statement", "reported");
+                    value.Add("statementNetBalance", asset.NetBalanceBrl, "BRL", $"{bank} statement", "reported");
                 }
                 if (asset.ManualBalanceBrl is >= 0 and double manual &&
                     DateOnly.TryParse(asset.Pricing?.AsOf, out var asOf) && asOf <= today)
@@ -310,6 +311,11 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         }
         return result;
     }
+
+    // The issuer named in the contract. A ticker of the first supported statement keeps the name it always had.
+    internal static string StatementSource(string owner, string ticker, string? product, IEnumerable<CustomProduct>? products) =>
+        FixedIncomeYieldEngine.Contract(products, owner, product, ticker)?.Institution.Trim() is { Length: > 0 } issuer ? issuer
+        : ticker.StartsWith("RDB-NU-", StringComparison.Ordinal) ? "Nubank" : "bank";
 
     internal static OfficialIndicators PrivateMetrics(string ticker, string category, PortfolioTransaction[] rows,
         IReadOnlyDictionary<DateOnly, double> rates, DateOnly today, IReadOnlyList<BankMark>? bankMarks = null)

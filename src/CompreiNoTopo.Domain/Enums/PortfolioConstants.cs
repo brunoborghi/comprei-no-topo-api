@@ -59,7 +59,7 @@ public static class PortfolioConstants
             "stocks eua" or "stocks" or "ações eua" or "acoes eua" or "reits" or "reit" => "Stocks EUA",
             "cripto" or "criptomoedas" or "crypto" => "Cripto",
             "tesouro" or "tesouro direto" => "Tesouro",
-            "renda fixa" or "cdb" or "lci" or "lca" or "rdb" or "debêntures" or "debentures" => "Renda Fixa",
+            "renda fixa" or "cdb" or "lci" or "lca" or "rdb" or "debêntures" or "debentures" or "debênture" or "debenture" or "cri" or "cra" => "Renda Fixa",
             "previdência / outros" or "previdencia / outros" or "previdência" or "previdencia" or "previdência privada" or "previdencia privada" or "outros" => "Previdência / Outros",
             _ => ValidAssetClasses.Contains(trimmed) ? trimmed : "Ações BR"
         };

@@ -31,18 +31,19 @@ public sealed class GetPortfolioUseCase(IPortfolioReader repository, IPortfolioA
         if (snapshot.ConsolidatedSummary is null && snapshot.Transactions.Count > 0)
         {
             var time = ConsolidationContextHelper.Capture(clock);
+            var context = PlanQuoteBook.Attach(snapshot, snapshot.Transactions, null);
             if (snapshot.Coverage!.Status == "legacy")
             {
                 var existing = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
                 snapshot = snapshot with
                 {
-                    Assets = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, snapshot.Transactions, existing)
+                    Assets = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, snapshot.Transactions, existing, context)
                 };
                 snapshot = snapshot with { Coverage = snapshot.Coverage with { AssetCount = snapshot.Assets.Count } };
             }
             var computed = PortfolioConsolidationEngine.BuildConsolidatedSummary(time,
                 snapshot.Transactions,
-                snapshot.Assets);
+                snapshot.Assets, marketContext: context);
             return snapshot with { ConsolidatedSummary = computed };
         }
         return snapshot;

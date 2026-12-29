@@ -149,6 +149,24 @@ public sealed class TwrPrivateReleaseTests : IDisposable
     }
 
     [Fact]
+    public void AStatementOfAnyBankMarksItsOwnPaper()
+    {
+        var day = new DateOnly(2024, 1, 2);
+        var paper = Row with { Ticker = "CDB-BANCO-1", ExternalId = "banco:1" };
+        BankMark Mark(string owner = "A", string? symbol = null) =>
+            new(owner, symbol ?? paper.Ticker!, day, 104, 102, TwrPrivateRelease.Digest([paper]));
+        var context = TestReleaseFiles.Personal(dir.FullName, Write(bankMarks: [Mark()])).Apply([paper], new());
+        Assert.Equal("CDB-BANCO-1", Assert.Single(context.BankMarks!).Symbol);
+        var value = FixedIncomeYieldEngine.ComputeDetailedAccrual([paper], paper.YieldCurve!, day,
+            historicalDailyCdiPct: new Dictionary<DateOnly, double> { [day] = 0.05 }, bankMarks: context.BankMarks);
+        Assert.Equal((104, 102), (value.GrossBalanceBrl, value.NetBalanceBrl));
+
+        // A mark still needs a paper to name and the owner of the file.
+        Assert.Throws<InvalidDataException>(() => TestReleaseFiles.Personal(dir.FullName, Write(bankMarks: [Mark(symbol: " ")])));
+        Assert.Throws<InvalidDataException>(() => TestReleaseFiles.Personal(dir.FullName, Write(bankMarks: [Mark("B")])));
+    }
+
+    [Fact]
     public void InvalidTaxBreakdownCannotBePublishedOrTransferredToAnotherOwner()
     {
         var box = Row with { Ticker = "RDB-NU-X", ExternalId = "sale", Type = "Venda" };

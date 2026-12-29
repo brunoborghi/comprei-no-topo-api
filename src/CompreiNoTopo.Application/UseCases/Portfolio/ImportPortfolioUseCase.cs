@@ -75,10 +75,12 @@ public sealed class ImportPortfolioUseCase(
         var snapshot = (await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "import", req, ct)).RequireCurrent(_releases);
         var (newItems, skipped) = PortfolioConsolidationEngine.DeduplicateTransactions(snapshot.Transactions, incoming);
 
+        if (PlanQuoteBook.Refused(snapshot, newItems) is { } unitized)
+            return (false, $"{unitized} é mantido em cotas. Use o extrato do plano.", null);
         var allTransactions = snapshot.Transactions.Concat(newItems).ToList();
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, allTransactions, ct);
-        marketCtx = _releases.ForMutation(allTransactions, marketCtx);
+        marketCtx = PlanQuoteBook.Attach(snapshot, allTransactions, _releases.ForMutation(allTransactions, marketCtx))!;
         marketCtx = await TwrMarketRefresh.ExtendAtAsync(marketCtx, allTransactions, liveQuoteProvider, ct, time.Instant);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, allTransactions, existingByTicker, marketCtx);
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(time,

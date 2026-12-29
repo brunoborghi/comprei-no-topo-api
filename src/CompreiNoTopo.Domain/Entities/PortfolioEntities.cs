@@ -97,7 +97,15 @@ public sealed record CustomProduct(
     string CurveType,
     double RateValue,
     string? TaxRegime = null,
-    string? Notes = null);
+    string? Notes = null,
+    // Null keeps the rule inferred from the ticker.
+    bool? Iof = null,
+    // yyyy-MM-dd. Null: no maturity, unless the holder set one on the valuation.
+    string? Maturity = null,
+    // "diaria", "vencimento" or the first day it can be redeemed. Informative.
+    string? Liquidity = null,
+    // "bullet" or "juros_periodicos". Null is bullet.
+    string? Payments = null);
 
 public sealed record PriceAlert(
     string Id,
@@ -221,6 +229,9 @@ public sealed record PortfolioConsolidatedSummary(
     public string ReturnMethod => Returns?.Method ?? "legacy_unverified";
 }
 
+/// <summary>Official value of one plan unit at the close of a month. Private to the owner.</summary>
+public sealed record PlanQuote(string OwnerId, string Ticker, DateOnly Day, decimal Quote);
+
 public sealed record PortfolioSnapshot(
     string OwnerId,
     List<PortfolioAsset> Assets,
@@ -237,6 +248,9 @@ public sealed record PortfolioSnapshot(
     public CompreiNoTopo.Domain.Services.ManagementComparison? ManagementComparison { get; init; }
     public CompreiNoTopo.Domain.Services.FireReference? Fire { get; init; }
     public CompreiNoTopo.Domain.Services.RiskReport? Risk { get; init; }
+    // Part of the audited book, but never published with it.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<PlanQuote> PlanQuotes { get; init; } = [];
 }
 
 public sealed record PortfolioCoverage(

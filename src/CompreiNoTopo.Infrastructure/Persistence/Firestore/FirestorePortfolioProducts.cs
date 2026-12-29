@@ -16,7 +16,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioProducts
                 !PortfolioAttempt.Valid(product.Id) || product.Id.Length > 64)
                 throw new PortfolioConflictException("Produto incompatível com o recibo.");
 
-            tx.Create(user.Collection("customProducts").Document(product.Id), new Dictionary<string, object?>
+            var fields = new Dictionary<string, object?>
             {
                 ["ownerId"] = user.Id,
                 ["code"] = product.Code,
@@ -29,7 +29,13 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioProducts
                 ["notes"] = product.Notes,
                 ["createdAt"] = FieldValue.ServerTimestamp,
                 ["updatedAt"] = FieldValue.ServerTimestamp
-            });
+            };
+            // Written only when stated, so a product without it keeps the shape it always had.
+            if (product.Iof is { } iof) fields["iof"] = iof;
+            if (product.Maturity != null) fields["maturity"] = product.Maturity;
+            if (product.Liquidity != null) fields["liquidity"] = product.Liquidity;
+            if (product.Payments != null) fields["payments"] = product.Payments;
+            tx.Create(user.Collection("customProducts").Document(product.Id), fields);
 
             // A new product has no positions or movements. Carry forward only an already current projection.
             var transactions = book.TransactionCount;

@@ -12,7 +12,11 @@ public sealed partial class FirestorePortfolioRepository
     private readonly Func<int> resetDays;
     internal Action<int, long>? BackupMeasured { get; init; }
     internal Action<int>? AfterBackupPart { get; init; }
-    private static readonly string[] ResetGroups = ["transactions", "assets", "customProducts", "corporateEventOverrides", "consolidated"];
+    private static readonly string[] ResetGroups = ["transactions", "assets", "customProducts", "corporateEventOverrides", "planQuotes", PlanArchives, "consolidated"];
+    // A copy without a plan is stored exactly as before these groups existed.
+    private static readonly string[] PlanGroups = ["planQuotes", PlanArchives];
+    private static Dictionary<string, int> Stored(Dictionary<string, int> counts) =>
+        counts.Where(pair => pair.Value != 0 || !PlanGroups.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
     private static DocumentReference Manifest(DocumentReference user, string id) => user.Collection("portfolioBackups").Document(id);
 
     private static PortfolioConflictException InvalidCopy() =>
@@ -60,7 +64,7 @@ public sealed partial class FirestorePortfolioRepository
         foreach (var name in ResetGroups)
         {
             if (name == "consolidated") continue;
-            foreach (var doc in book.Groups[name])
+            foreach (var doc in name == PlanArchives ? book.Archives : book.Groups[name])
                 yield return new(name, doc.Id, doc.ToDictionary());
         }
         if (book.History != null) yield return new("consolidated", "returns", book.History.ToDictionary());
@@ -124,7 +128,9 @@ public sealed partial class FirestorePortfolioRepository
         Dictionary<string, int> ReadCounts(string field)
         {
             Check(doc.TryGetValue<Dictionary<string, int>>(field, out var counts) &&
-                counts.Count == ResetGroups.Length && ResetGroups.All(k => counts.TryGetValue(k, out var n) && n >= 0));
+                counts.All(pair => ResetGroups.Contains(pair.Key) && pair.Value >= 0) &&
+                ResetGroups.All(k => counts.ContainsKey(k) || PlanGroups.Contains(k)));
+            foreach (var name in PlanGroups) counts!.TryAdd(name, 0);
             return counts!;
         }
         Check(doc.TryGetValue<Timestamp>("expiresAt", out var expiry));
@@ -213,7 +219,7 @@ public sealed partial class FirestorePortfolioRepository
         var user = UserDoc(db, uid);
         var id = basis.Coverage!.ResetPreview ?? throw InvalidCopy();
         var manifest = Manifest(user, id);
-        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct), cancellationToken: ct);
+        var book = await db.RunTransactionAsync(tx => ReadBookAsync(tx, user, ct, copies: true), cancellationToken: ct);
         Check(book.Token == basis.Coverage.ReadToken && book.Revision == basis.Coverage.Revision);
         var rows = Source(book).ToList();
         if (!book.Current || rows.Count == 0)
@@ -246,8 +252,8 @@ public sealed partial class FirestorePortfolioRepository
                     id,
                     revision = book.Revision,
                     status = state.Status,
-                    counts,
-                    progress = state.Progress,
+                    counts = Stored(counts),
+                    progress = Stored(state.Progress),
                     parts = parts.Count,
                     expiresAt = state.ExpiresAt,
                     checksum = Seal(state, hashes)
@@ -283,7 +289,7 @@ public sealed partial class FirestorePortfolioRepository
                 Check(completed == offset && !existing.Exists);
                 tx.Create(target,
                     new { ownerId = uid, checksum = hashes[index], items = parts[index] });
-                var progress = new Dictionary<string, object> { ["progress"] = Counts(rows.Take(next), packed) };
+                var progress = new Dictionary<string, object> { ["progress"] = Stored(Counts(rows.Take(next), packed)) };
                 if (packed) progress["physicalProgress"] = next;
                 tx.Update(manifest, progress);
             }, cancellationToken: ct);
@@ -293,8 +299,9 @@ public sealed partial class FirestorePortfolioRepository
 
         var ready = await db.RunTransactionAsync(async tx =>
         {
-            var current = await ReadBookAsync(tx, user, ct);
+            var current = await ReadBookAsync(tx, user, ct, copies: true);
             Check(current.Token == book.Token && current.Revision == book.Revision);
+            Check(current.Archives.Select(d => (d.Id, d.UpdateTime)).SequenceEqual(book.Archives.Select(d => (d.Id, d.UpdateTime))));
             var doc = await tx.GetSnapshotAsync(manifest, ct);
             var saved = ParseStatus(doc, uid);
             Check(saved.Status == "preparing" && saved.Revision == book.Revision);

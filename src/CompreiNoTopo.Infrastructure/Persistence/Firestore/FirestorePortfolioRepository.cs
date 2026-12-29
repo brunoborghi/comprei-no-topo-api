@@ -6,7 +6,7 @@ using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPortfolioCommitter, IPortfolioProjection,
+public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPortfolioCommitter, IPortfolioProjection, IPlanLedger,
     IOperationReceipts, IImportProgress, IPortfolioRecovery, IClassTargets, ITaxInputsStore, IPortfolioMaintenance
 {
     private readonly Func<FirestoreDb> database;
@@ -146,6 +146,15 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
                 curveMap["benchmark"] = a.YieldCurve.Benchmark;
             map["yieldCurve"] = curveMap;
         }
+        return map;
+    }
+
+    // A row that comes back from a copy keeps the times it was read with. They order rows of the same day.
+    internal static Dictionary<string, object> ToStoredTransaction(PortfolioTransaction t, string uid)
+    {
+        var map = ToFirestoreTransaction(t, uid);
+        if (t.CreatedAt != null) map["createdAt"] = t.CreatedAt;
+        if (t.UpdatedAt != null) map["updatedAt"] = t.UpdatedAt;
         return map;
     }
 
@@ -573,7 +582,11 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
             CurveType: GetString(data, "curveType", "pct_cdi"),
             RateValue: GetDouble(data, "rateValue"),
             TaxRegime: GetNullableString(data, "taxRegime"),
-            Notes: GetNullableString(data, "notes"));
+            Notes: GetNullableString(data, "notes"),
+            Iof: data.GetValueOrDefault("iof") as bool?,
+            Maturity: GetNullableString(data, "maturity"),
+            Liquidity: GetNullableString(data, "liquidity"),
+            Payments: GetNullableString(data, "payments"));
     }
 
     internal static PriceAlert? MapPriceAlert(DocumentSnapshot doc, string uid)
