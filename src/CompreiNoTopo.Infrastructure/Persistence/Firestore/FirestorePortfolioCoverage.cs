@@ -307,7 +307,7 @@ public sealed partial class FirestorePortfolioRepository
         var db = database();
         var user = UserDoc(db, basis.OwnerId);
         basis.RequireComplete(user.Id);
-        return await db.RunTransactionAsync(async tx =>
+        return await ContendedAsync(() => db.RunTransactionAsync(async tx =>
         {
             DocumentReference? operation = null;
             if (receipt != null)
@@ -345,7 +345,28 @@ public sealed partial class FirestorePortfolioRepository
                 tx.Create(operation!, Encode(user.Id, receipt));
             }
             return write(tx, book, next);
-        }, cancellationToken: ct);
+        }, cancellationToken: ct), ct);
+    }
+
+    internal const int ContentionAttempts = 3;
+
+    // The SDK reruns a transaction only when the commit is aborted. A read inside the callback that
+    // loses a lock is aborted too, and that error left as a 500. Nothing was written at that point
+    // (the transaction is rolled back), so running it again is not a repeated write: the revision and
+    // the receipt are checked again inside the new transaction.
+    internal static async Task<T> ContendedAsync<T>(Func<Task<T>> run, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await run();
+            }
+            catch (Grpc.Core.RpcException e) when (e.StatusCode == Grpc.Core.StatusCode.Aborted &&
+                attempt < ContentionAttempts && !ct.IsCancellationRequested)
+            {
+            }
+        }
     }
 
     private static long ImportEpoch(Book book) => book.State.Exists &&
