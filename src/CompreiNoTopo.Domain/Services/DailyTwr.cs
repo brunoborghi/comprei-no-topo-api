@@ -311,6 +311,12 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         h.Value = Math.Max(0, accrued);
                         h.Buy = h.Sell = 0;
                         Flag("contract_curve");
+                        // The bank's own balance, from whatever bank, replaces the curve on its day.
+                        if (marks?.TryGetValue((key, day), out var stated) == true)
+                        {
+                            h.Value = (decimal)stated.Gross;
+                            Flag("bank_statement");
+                        }
                     }
                     else if (h.Units <= 0 && h.Cash == 0) continue;
                     else if (plans.Contains(key))

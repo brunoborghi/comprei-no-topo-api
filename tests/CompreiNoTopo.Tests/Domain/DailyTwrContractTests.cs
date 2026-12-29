@@ -58,6 +58,25 @@ public class DailyTwrContractTests
         }
     }
 
+    [Fact]
+    public void ABankStatementReplacesTheCurveValueOfAnyContract()
+    {
+        var curve = new YieldCurveConfig("pct_cdi", 110);
+        var rows = new[] { Row("CDB-X", Start, 1000, curve) };
+        var accrued = Series(rows);
+        var mark = new BankMark(Owner, "CDB-X", End, 1500, 1400, new string('0', 64));
+        var marked = Series(rows, Market() with { BankMarks = [mark] });
+        Assert.Empty(Blockers(marked));
+        Assert.Equal(1500m, marked.Months[^1].ClosingBalanceBrl);
+        Assert.True(marked.Months[^1].Estimates.ContainsKey("bank_statement"));
+        Assert.False(Flagged(accrued, "bank_statement"));
+        // Up to the day before the statement the curve is what it was.
+        Assert.Equal(accrued.Months[^2].ClosingBalanceBrl, marked.Months[^2].ClosingBalanceBrl);
+        // A statement of another paper or of another owner says nothing here.
+        foreach (var stray in new[] { mark with { Symbol = "CDB-Y" }, mark with { Owner = "other" } })
+            Assert.Equal(accrued.Months[^1].ClosingBalanceBrl, Series(rows, Market() with { BankMarks = [stray] }).Months[^1].ClosingBalanceBrl);
+    }
+
     [Theory]
     [InlineData("pct_cdi", 110)]
     [InlineData("cdi_plus", 2)]

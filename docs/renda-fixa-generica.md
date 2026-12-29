@@ -1,6 +1,6 @@
 # Renda fixa por contrato, não por produto
 
-Desenho, com as fases 0, 1 e 2, a série mensal e a fase 3 implementadas no worktree (seções 11 a 14). O restante não está implementado. Baseado na leitura estática da API em 28/12/2026 (worktree `previdencia-por-cotas`, sobre a main `2f02be3`). O cliente Flutter não foi lido.
+Desenho, com as fases 0, 1 e 2, a série mensal, a fase 3 e metade da fase 4 implementadas no worktree (seções 11 a 15). O restante não está implementado. Baseado na leitura estática da API em 28/12/2026 (worktree `previdencia-por-cotas`, sobre a main `2f02be3`). O cliente Flutter não foi lido.
 
 ## 1. Problema
 
@@ -317,3 +317,39 @@ Limites e pontos de atenção:
 Contrato: `maturity`, `liquidity` e `payments` (texto opcional) em `CreateCustomProduct` e `CustomProduct`. Nenhuma rota nova. `Amortização` é um valor novo de `type` em `POST /transactions`, que no esquema é texto livre. A captura `contracts.runtime.json` mudou só nesses seis pontos. O OpenSpec do Flutter não foi revisado.
 
 O que muda em números já publicados: nada, enquanto nenhum produto declarar os campos novos. Não houve leitura de produção.
+
+## 15. Estado da fase 4 (marcas de banco implementadas; nomes neutros aguardam decisão)
+
+### Marcas de banco de qualquer instituição (implementado, não commitado)
+
+| O que mudou | Antes | Agora | Onde |
+|---|---|---|---|
+| Manifesto privado | Marca só para ticker `RDB-NU-*` | Qualquer ticker não vazio, do titular do arquivo | `TwrPrivateRelease` |
+| TWR diário | Marca só valia no trecho do RDB | Também substitui o saldo de curva de qualquer contrato, no dia da marca, com o sinal `bank_statement` | `DailyTwr.Build` |
+| Indicadores privados | Fonte fixa "Nubank" e rótulo "Nubank statement" | Emissor do contrato da posição. Ticker `RDB-NU-*` sem contrato continua "Nubank". Sem contrato e sem esse prefixo: "bank" | `OfficialMarketCollector.StatementSource` |
+
+O motor de avaliação e a série mensal já aplicavam marcas a qualquer ticker; não mudaram.
+
+O que não mudou:
+
+- Os manifestos já emitidos continuam válidos: a regra nova aceita tudo o que a antiga aceitava.
+- A validação da marca (titular, dia, bruto e líquido, resumo dos lançamentos, uma por ticker e dia) e a do extrato anexo não mudaram.
+- **Saldos de referência do Investidor10** continuam restritos a `RDB` e `RDB-*`, e só valem no trecho do RDB.
+- **Tolerância de um centavo** em histórico vindo só de extrato (`BlocksValuation`) continua restrita a `RDB-NU-*` com identificador `nubank-rdb:`. Não foi generalizada porque nada em `src` gera esses identificadores, e não há outro formato de origem para servir de regra.
+- **Estimativa do CDI ainda não publicado** no trecho do RDB continua escolhida pelo identificador `nubank-rdb:`.
+- Nenhum leitor de extrato bancário foi criado. A marca continua chegando só pelo manifesto privado.
+
+O que muda em números já publicados: nada para quem só tem marcas em `RDB-NU-*`. Uma posição com contrato cadastrado em nome de outro emissor passaria a mostrar esse emissor no lugar de "Nubank"; hoje isso só é possível para ticker `RDB-NU-*` com produto cadastrado. Não foi medido na sua carteira.
+
+Testes: `TwrPrivateReleaseTests.AStatementOfAnyBankMarksItsOwnPaper`, `DailyTwrContractTests.ABankStatementReplacesTheCurveValueOfAnyContract` e as conferências de `StatementSource` em `OfficialIndicatorTests`.
+
+### Nomes neutros (não implementado)
+
+Os nomes com `rdb` no contrato publicado são de dois tipos, e nenhum dos dois é só troca de texto:
+
+| Tipo | Nomes | O que impede a troca simples |
+|---|---|---|
+| Campos e valores de escopo | `deferredRdb`, `rdbSource`, `portfolio_ex_rdb`, `portfolio_including_rdb` | Publicar um nome neutro ao lado muda o conteúdo do relatório de retornos, e com isso a revisão (`returns.revision`) de todos os livros na próxima reconciliação. O Flutter precisa passar a ler o nome novo antes de o antigo sair |
+| Sinais em dicionário | `rdb_deferred`, `rdb_curve`, `rdb_gross_cdi`, `rdb_excess_redemption` | Só o trecho antigo do RDB os emite. O caminho de contrato já publica os equivalentes neutros (`contract_curve`, `curve_conflict`, `curve_excess_redemption`). Eles somem quando o RDB passar pelo caminho de contrato, o que muda números (decisão A) |
+
+Decisões pendentes: B (como publicar os nomes) e o resto da A (RDB pela curva como os demais).
