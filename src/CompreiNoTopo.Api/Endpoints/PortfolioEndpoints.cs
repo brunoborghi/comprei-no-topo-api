@@ -205,6 +205,50 @@ public static partial class PortfolioEndpoints
                 return progress == null ? Results.NotFound(new { code = "import_not_found" }) : Results.Ok(progress);
             }));
 
+        // A plan statement of any supported issuer: the raw PDF body, read in memory and discarded.
+        // The issuer is detected from the file, or named in ?source=.
+        group.MapPost("/statements/preview", async (HttpContext context, PreviewStatementHandler handler,
+            StatementSources sources, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+            {
+                context.Response.Headers.CacheControl = "private, no-store";
+                var source = context.Request.Query["source"].FirstOrDefault()?.Trim();
+                if (source != null && !sources.Knows(source)) return Results.BadRequest(new { code = "unknown_source" });
+                if (StatementMode(context) is not { } migrate) return Results.BadRequest(new { code = "unknown_mode" });
+                if (await ReadStatement(context, ct) is not { } pdf) return Results.BadRequest(new { code = "invalid_statement" });
+                return Results.Ok(await handler.ExecuteAsync(GetUid(context.User), pdf, source, ct, migrate));
+            })).Produces<StatementPreview>().Produces(StatusCodes.Status400BadRequest);
+
+        // Records only what the preview shows as new, against the revision of that preview.
+        // ?mode=migrate also takes out the rows the statement replaces and keeps a copy of them.
+        group.MapPost("/statements/import", async (HttpContext context, ImportStatementUseCase useCase,
+            StatementSources sources, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+            {
+                CheckImportEnabled(context);
+                var source = context.Request.Query["source"].FirstOrDefault()?.Trim();
+                if (source != null && !sources.Knows(source)) return Results.BadRequest(new { code = "unknown_source" });
+                if (StatementMode(context) is not { } migrate) return Results.BadRequest(new { code = "unknown_mode" });
+                if (await ReadStatement(context, ct) is not { } pdf) return Results.BadRequest(new { code = "invalid_statement" });
+                if (Attempt(context, ImportStatementUseCase.Action, ImportStatementUseCase.Intent(source, pdf, migrate)) is not
+                    { ExpectedRevision: not null } attempt)
+                    throw new MissingPreconditionException();
+                var result = await useCase.ExecuteAsync(GetUid(context.User), pdf, source, attempt, ct, migrate);
+                return result.Ok ? Results.Ok(result) : Results.Conflict(result);
+            })).Produces<StatementImportResult>().Produces<StatementImportResult>(StatusCodes.Status409Conflict)
+            .Produces(StatusCodes.Status400BadRequest).Produces(StatusCodes.Status428PreconditionRequired);
+
+        // Undoes a migration by the id of its operation: its rows leave and the copy comes back.
+        group.MapPost("/statements/migrations/{id}/revert", async (HttpContext context, string id,
+            ImportStatementUseCase useCase, CancellationToken ct) => await ExecuteSafeAsync(async () =>
+            {
+                CheckImportEnabled(context);
+                if (!PortfolioAttempt.Valid(id)) return Results.NotFound();
+                if (Attempt(context, ImportStatementUseCase.RevertAction, id) is not { ExpectedRevision: not null } attempt)
+                    throw new MissingPreconditionException();
+                var result = await useCase.RevertAsync(GetUid(context.User), id, attempt, ct);
+                return result.Ok ? Results.Ok(result) : Results.NotFound();
+            })).Produces<StatementRevertResult>().Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status428PreconditionRequired);
+
         group.MapPost("/imports/{id}", async (HttpContext context, string id, ImportBatch body,
             ImportBatchUseCase useCase, CancellationToken ct) => await ExecuteSafeAsync(async () =>
         {
@@ -286,6 +330,33 @@ public static partial class PortfolioEndpoints
 
     private sealed class InvalidAttemptException : Exception;
     private sealed class MissingPreconditionException : Exception;
+
+    private const int MaxStatementBytes = 5 * 1024 * 1024;
+
+    // Absent or "append" only adds. "migrate" also replaces rows. Anything else is refused.
+    private static bool? StatementMode(HttpContext context) => context.Request.Query["mode"].FirstOrDefault()?.Trim() switch
+    {
+        null or "" or "append" => false,
+        "migrate" => true,
+        _ => null
+    };
+
+    private static async Task<MemoryStream?> ReadStatement(HttpContext context, CancellationToken ct)
+    {
+        if (context.Request.ContentType?.StartsWith("application/pdf", StringComparison.OrdinalIgnoreCase) != true ||
+            context.Request.ContentLength > MaxStatementBytes) return null;
+        var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await context.Request.Body.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > MaxStatementBytes) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        if (buffer.Length < 5) return null;
+        buffer.Position = 0;
+        return buffer;
+    }
 
     private static void CheckImportEnabled(HttpContext context)
     {

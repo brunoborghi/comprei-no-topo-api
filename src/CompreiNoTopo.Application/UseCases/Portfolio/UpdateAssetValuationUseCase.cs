@@ -72,7 +72,7 @@ public sealed class UpdateAssetValuationUseCase(
         };
 
         var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, snapshot.Transactions, ct);
-        marketCtx = _releases.ForMutation(snapshot.Transactions, marketCtx);
+        marketCtx = PlanQuoteBook.Attach(snapshot, snapshot.Transactions, _releases.ForMutation(snapshot.Transactions, marketCtx))!;
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, snapshot.Transactions, existingByTicker, marketCtx);
         var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));
         if (updated == null || updated.CustomProductId != current.CustomProductId) return new(false, "Contrato divergente ou encerrado.", null);

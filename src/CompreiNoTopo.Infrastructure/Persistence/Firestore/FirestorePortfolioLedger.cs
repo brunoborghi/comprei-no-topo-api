@@ -15,8 +15,28 @@ public sealed partial class FirestorePortfolioRepository : ITransactionPageReade
     // Use the documents already checked inside the publication transaction.
     // The revision is replaced on every commit, so an ineligible book cannot inherit a stale index.
     private static string? EncodeLedgerDays(Book book, long revision, int expected, IReadOnlyList<PortfolioTransaction>? additions,
-        string? deleteId)
+        string? deleteId, IReadOnlyCollection<string>? removals = null)
     {
+        if (removals is { Count: > 0 })
+        {
+            // A swap of several rows applies only to an expanded book or to one document per row.
+            var gone = removals.ToHashSet(StringComparer.Ordinal);
+            var kept = book.Expanded?.Where(t => !gone.Contains(t.Id)).ToList();
+            if (kept == null)
+            {
+                kept = [];
+                foreach (var doc in book.Groups["transactions"].Where(d => !gone.Contains(d.Id)))
+                {
+                    if (!doc.TryGetValue<string>("ownerId", out var holder) || holder != book.Profile.Id ||
+                        MapTransaction(doc, holder) is not { } row) return null;
+                    kept.Add(row);
+                }
+            }
+            kept.AddRange(additions ?? []);
+            if (kept.Count != expected || LedgerIndex.Create(book.Profile.Id, revision, kept) is not { } swapped) return null;
+            var text = JsonSerializer.Serialize(swapped);
+            return text.Length <= MaxLedgerBytes ? text : null;
+        }
         var rows = new List<PortfolioTransaction>(expected);
         if (book.Expanded != null)
             rows.AddRange(book.Expanded.Where(t => t.Id != deleteId));

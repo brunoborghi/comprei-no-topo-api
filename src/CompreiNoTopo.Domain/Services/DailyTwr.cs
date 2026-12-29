@@ -1,5 +1,6 @@
 using System.Globalization;
 using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Domain.Services;
 
@@ -31,7 +32,13 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
     private sealed class Holding
     {
         public decimal Units, Value, Rate, Buy, Sell;
+        // Plan contributions still waiting for the month's quote, at face value.
+        public decimal Cash;
         public DateOnly? LastPrice;
+        // Fixed income chosen by its contract, not by its name: it accrues on these terms.
+        public YieldCurveConfig? Curve;
+        // The contract the position was entered under. An income row may not repeat it.
+        public string? Product;
         // What the last close had at the ledger cost, for want of any price yet.
         public decimal CostUnits, Cost;
     }
@@ -62,8 +69,18 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
         var positions = new Dictionary<string, Holding>();
         var adjustments = new Dictionary<string, decimal>();
         var marks = market.BankMarks?.Where(m => m.Owner == rows[0].OwnerId).ToDictionary(m => (m.Symbol, m.Day));
+        var quotes = market.PlanQuotes;
+        var plans = quotes?.Keys.Select(k => k.Symbol).ToHashSet() ?? [];
         var bankSymbols = rows.Where(t => t.ExternalId?.StartsWith("nubank-rdb:", StringComparison.Ordinal) == true)
             .Select(t => t.Ticker).ToHashSet();
+        // A contract speaks for the ticker it was registered under, when it is the only one with that id.
+        var contracts = (market.Products ?? []).Where(p => p.OwnerId == rows[0].OwnerId).ToLookup(p => p.Id);
+        YieldCurveConfig? Agreed(string? id, string key) =>
+            id != null && contracts[id].Take(2).ToArray() is [var one] &&
+            string.Equals(one.Code.Trim(), key, StringComparison.OrdinalIgnoreCase) &&
+            new YieldCurveConfig(one.CurveType, one.RateValue) is var terms && AssetPricing.Valid(terms) ? terms : null;
+        // A security with a market price is marked to it, whatever its contract says.
+        var priced = prices.Keys.Select(k => k.Symbol).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var months = new List<DailyTwrMonth>();
         var first = trades.Min(g => g.Key);
         DateOnly? quoteDate = null, fxDate = null;
@@ -97,6 +114,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 var iso = day.ToString("yyyy-MM-dd", inv);
                 if (conflicts.Contains(iso)) Block("income_conflict");
                 decimal buys = 0, sales = 0, conversions = 0;
+                // Plan flows settle at the day's closing quote: they do not share in the day's return.
+                decimal closingBuys = 0, closingSales = 0;
                 // The ledger carries tax cost through a conversion. Until the receipt trades,
                 // transfer the previous marked value, independently of the accounting basis.
                 var legs = trades[day].Where(t => t.Group == "Conversão").ToArray();
@@ -131,6 +150,17 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         continue;
                     }
                     var buy = t.Type is "Compra" or "Aporte";
+                    // Interest the contract pays leaves the accrued balance. The payment itself is counted as income.
+                    if (t.Type is "Rendimento" or FixedIncomeYieldEngine.Amortization && h.Curve != null && h.Rate == 0 &&
+                        FixedIncomeYieldEngine.Contract(market.Products, rows[0].OwnerId, t.CustomProductId ?? h.Product, key)
+                            is { } paper)
+                    {
+                        var payment = Math.Abs((decimal)t.TotalBrl);
+                        if (t.Type == "Rendimento" && FixedIncomeYieldEngine.PaysInterest(paper)) { h.Sell += payment; continue; }
+                        // Principal paid back is money leaving, like a redemption.
+                        if (t.Type != "Rendimento" && FixedIncomeYieldEngine.Amortizes(paper))
+                        { h.Sell += payment; sales += payment; continue; }
+                    }
                     if (!buy && t.Type is not ("Venda" or "Retirada")) { Block("unsupported_flow"); continue; }
                     var amount = Math.Abs((decimal)t.TotalBrl);
                     var conversion = t.Group == "Conversão";
@@ -145,9 +175,15 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     }
                     else if (t.Currency is not ("BRL" or "USD")) { Block("unsupported_currency"); continue; }
                     var fee = Math.Abs((decimal)t.FeesBrl);
+                    var plan = plans.Contains(key);
+                    var awaitingQuote = plan && PlanQuotes.Pending(t);
+                    var closing = plan && (awaitingQuote || quotes!.ContainsKey((key, day)));
                     if (conversion) conversions += buy ? amount : -amount;
+                    else if (closing && buy) closingBuys += amount + fee;
+                    else if (closing) closingSales += amount - fee;
                     else if (buy) buys += amount + fee;
                     else sales += amount - fee;
+                    if (awaitingQuote) { h.Cash += amount; continue; }
                     if (ManagementScope.Deferred(key))
                     {
                         if (t.YieldCurve is not { CurveType: "pct_cdi", RateValue: > 0 } curve ||
@@ -157,12 +193,29 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         if (buy) h.Buy += amount; else h.Sell += amount;
                         continue;
                     }
+                    // Any fixed income with contract terms accrues on them and needs no units.
+                    // A position already held in units stays in units.
+                    if (h.Curve != null || h.Units == 0 && !conversion && !priced.Contains(key) &&
+                        PortfolioConstants.NormalizeAssetClass(t.AssetClass) == "Renda Fixa")
+                    {
+                        var stated = t.YieldCurve is { } own && AssetPricing.Valid(own) ? own : Agreed(t.CustomProductId, key);
+                        if ((stated ?? h.Curve) is { } terms)
+                        {
+                            if (h.Curve != null && stated != null && (h.Value > 0 || h.Buy > 0) &&
+                                (stated.CurveType, stated.RateValue) != (h.Curve.CurveType, h.Curve.RateValue))
+                            { Block("curve_conflict"); continue; }
+                            h.Curve = terms;
+                            h.Product ??= t.CustomProductId;
+                            if (buy) h.Buy += amount; else h.Sell += amount;
+                            continue;
+                        }
+                    }
                     if (q == 0) { Block("missing_units"); continue; }
                     if (buy)
                     {
                         h.Value += conversion ? transferred ?? 0 : amount;
                         h.Units += q;
-                        if (conversion && !prices.ContainsKey((key, day))) Flag("conversion_mark");
+                        if (conversion && !plans.Contains(key) && !prices.ContainsKey((key, day))) Flag("conversion_mark");
                     }
                     else
                     {
@@ -237,10 +290,63 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         h.Buy = h.Sell = 0;
                         Flag("rdb_gross_cdi");
                     }
-                    else if (h.Units <= 0)
+                    else if (h.Curve is { } terms)
+                    {
+                        if (h.Value == 0 && h.Buy == 0 && h.Sell == 0) continue;
+                        // The curve engine accrues on the days the CDI was published, and on
+                        // business days after the last publication. Keep the same calendar.
+                        double cdi = 0;
+                        var published = market.HistoricalDailyCdiPct?.TryGetValue(day, out cdi) == true && double.IsFinite(cdi);
+                        var accrues = published || (cdiDate == null || day > cdiDate) && FixedIncomeYieldEngine.IsBusinessDay(day);
+                        var growth = 1d;
+                        if (accrues && h.Value > 0)
+                        {
+                            var follows = terms.CurveType is "pct_cdi" or "cdi_plus";
+                            if (follows && !published)
+                            {
+                                cdi = 0;
+                                missingDates.Add(day);
+                                Flag("missing_cdi");
+                                if (cdiDate is { } latest && day.DayNumber - latest.DayNumber is > 0 and <= 7)
+                                { cdi = market.HistoricalDailyCdiPct![latest]; Flag("carried_cdi"); }
+                            }
+                            var spread = Math.Pow(1 + terms.RateValue / 100, 1d / 252);
+                            if (terms.CurveType == "pct_cdi") growth = 1 + cdi / 100 * terms.RateValue / 100;
+                            else if (terms.CurveType == "cdi_plus") growth = (1 + cdi / 100) * spread;
+                            else if (terms.CurveType == "prefixado") growth = spread;
+                            else if (market.HistoricalMonthlyIpcaPct?.TryGetValue((day.Year, day.Month), out var inflation) == true &&
+                                double.IsFinite(inflation) && inflation > -100) growth = Math.Pow(1 + inflation / 100, 1d / 21) * spread;
+                            else
+                            {
+                                growth = Math.Pow(1 + Math.Max(0, market.IpcaAnnualPct) / 100, 1d / 252) * spread;
+                                Flag("estimated_ipca");
+                            }
+                        }
+                        var accrued = h.Value * (decimal)growth + h.Buy - h.Sell;
+                        if (accrued < 0) Flag("curve_excess_redemption");
+                        h.Value = Math.Max(0, accrued);
+                        h.Buy = h.Sell = 0;
+                        Flag("contract_curve");
+                        // The bank's own balance, from whatever bank, replaces the curve on its day.
+                        if (marks?.TryGetValue((key, day), out var stated) == true)
+                        {
+                            h.Value = (decimal)stated.Gross;
+                            Flag("bank_statement");
+                        }
+                    }
+                    else if (h.Units <= 0 && h.Cash == 0)
                     {
                         h.CostUnits = 0;
                         continue;
+                    }
+                    else if (plans.Contains(key))
+                    {
+                        if (quotes!.TryGetValue((key, day), out var quote) && quote > 0)
+                        {
+                            h.Value = h.Units * quote;
+                            h.LastPrice = day;
+                        }
+                        else estimates["monthly_quote"] = 1;
                     }
                     else if (prices.TryGetValue((key, day), out var price) && price > 0)
                     {
@@ -263,24 +369,29 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                        position.BalanceBrl > 0 && double.IsFinite(position.BalanceBrl))
                     {
                         var actual = (decimal)position.BalanceBrl;
-                        if (actual != h.Value) adjustments[key] = actual - h.Value;
+                        if (actual != h.Value + h.Cash) adjustments[key] = actual - h.Value - h.Cash;
                     }
-                    close += h.Value;
+                    close += h.Value + h.Cash;
                 }
                 var cash = paid[iso].Sum(e => (decimal)e.NetTotalBrl);
                 var entries = buys + restated;
                 var basis = previous + entries;
+                var nav = close - closingBuys + closingSales + sales + cash;
                 if (basis > 0)
                 {
                     exposed = true;
-                    if (close + sales + cash < 0) Block("negative_nav");
-                    else factor *= (close + sales + cash) / basis;
+                    if (nav < 0) Block("negative_nav");
+                    else factor *= nav / basis;
                 }
-                else if (close + sales + cash != 0) Block("missing_basis");
+                // A first contribution at the close opens the position with a zero return.
+                // Units are rounded to four places, so allow the resulting cent.
+                else if (closingBuys > 0 && Math.Abs(nav) <= 0.01m) exposed = true;
+                else if (nav != 0) Block("missing_basis");
                 previous = close;
                 receipts += cash;
-                flow += entries - sales;
-                weighted += (entries * (through.Day - day.Day + 1) - sales * (through.Day - day.Day)) / through.Day;
+                flow += entries - sales + closingBuys - closingSales;
+                weighted += (entries * (through.Day - day.Day + 1) - sales * (through.Day - day.Day)
+                    + (closingBuys - closingSales) * (through.Day - day.Day)) / through.Day;
             }
             if (!exposed) blockers["no_exposure"] = 1;
             if (invalid || !exposed) linked = null;

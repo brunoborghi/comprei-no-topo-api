@@ -84,6 +84,14 @@ public class OfficialIndicatorTests
             [tx, tx with { Id = "2", Type = "Venda", TotalBrl = 1200 }], rates, End);
         Assert.Contains("2026-09-28", deficit.Metrics["unmatchedWithdrawal"].Formula);
         Assert.False(deficit.Metrics.ContainsKey("estimatedGrossBalance"));
+        // The statement is named after the issuer of the contract. The legacy ticker keeps its name.
+        var contract = new CustomProduct("p", "A", "CDB-X", "CDB X", "CDB", " Banco X ", "pct_cdi", 110);
+        Assert.Equal("Banco X", OfficialMarketCollector.StatementSource("A", "CDB-X", "p", [contract]));
+        Assert.Equal("Nubank", OfficialMarketCollector.StatementSource("A", "RDB-NU-CAIXA", null, [contract]));
+        Assert.Equal("bank", OfficialMarketCollector.StatementSource("A", "CDB-X", null, [contract]));
+        Assert.Equal("bank", OfficialMarketCollector.StatementSource("B", "CDB-X", "p", [contract]));
+        Assert.Equal("bank", OfficialMarketCollector.StatementSource("A", "CDB-Y", "p", [contract]));
+
         var plan = OfficialMarketCollector.PrivateMetrics("PLAN", "Previdência / Outros", [tx], rates, End);
         Assert.Contains("participant_statement_required", plan.Issues);
         Assert.False(plan.Metrics.ContainsKey("estimatedGrossBalance"));

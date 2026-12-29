@@ -60,7 +60,7 @@ public sealed partial class FirestorePortfolioRepository
             if (state.Status == "restored") return (state, new VerifiedCopy([], string.Empty, default));
             if (state.Status == "cleared")
             {
-                var book = await ReadBookAsync(tx, user, ct);
+                var book = await ReadBookAsync(tx, user, ct, copies: true);
                 Check(book.Revision == checked(state.Revision + 1) && book.State.GetValue<bool>("reset") &&
                     book.State.TryGetValue<string>("restoreId", out var restoreId) && restoreId == id && !Source(book).Any());
                 Check((Layout(book.State) != null) == (doc.GetValue<int>("version") == 2));
@@ -139,7 +139,7 @@ public sealed partial class FirestorePortfolioRepository
 
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var book = await ReadBookAsync(tx, user, ct, saved.Id,
-                    restore ? normal.Count(r => r.Group == "transactions") : 0);
+                    restore ? normal.Count(r => r.Group == "transactions") : 0, copies: true);
                 Check(book.TransactionCount == (restore ? saved.Counts["transactions"] : 0));
                 MeasureTransfer?.Invoke("book", System.Diagnostics.Stopwatch.GetElapsedTime(started));
                 started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -161,7 +161,8 @@ public sealed partial class FirestorePortfolioRepository
                     else tx.Delete(target);
                 }
                 SetRevision(tx, book, next, restore ? saved.Counts["transactions"] : 0,
-                    restore ? saved.Counts["assets"] : 0, !restore, restore ? null : saved.Id, restoring: restore);
+                    restore ? saved.Counts["assets"] : 0, !restore, restore ? null : saved.Id, restoring: restore,
+                    planQuotes: restore && normal.Any(r => r.Group == "planQuotes"));
                 if (!restore)
                 {
                     // Legacy in-flight copies lack a policy snapshot. Fail closed without an approved window.

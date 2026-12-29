@@ -34,6 +34,7 @@ internal sealed class WealthHistoryBackfill(IPortfolioMaintenance maintenance, J
         var context = releases.Attach(book.Transactions, new ConsolidationMarketContext(
             HistoricalDailyCdiPct: await treasury.GetHistoricalDailyCdiPctAsync(ct),
             DailyPtaxSales: await treasury.GetDailyPtaxSalesAsync(ct)));
+        context = PlanQuoteBook.Attach(book, book.Transactions, context)!;
         context = await TwrMarketRefresh.ExtendAsync(context, book.Transactions, quotes, ct);
         context = AtOriginalCutoff(context, daily);
         var end = DateOnly.ParseExact(report.Through, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);

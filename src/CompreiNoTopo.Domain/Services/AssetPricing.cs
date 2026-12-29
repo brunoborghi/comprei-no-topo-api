@@ -18,14 +18,20 @@ public static class AssetPricing
     {
         var prior = previous?.Pricing;
         var date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var manual = asset.ManualBalanceBrl.HasValue && asset.AssetClass is "Previdência / Outros" or "Renda Fixa" or "Tesouro";
-        var method = manual ? "manual" : asset.AssetClass == "Tesouro" ? "redemption" :
+        // An official plan quote supersedes a typed balance and a contract curve.
+        var unitized = PlanQuotes.Unitized(context, asset.Ticker);
+        var planQuote = unitized ? PlanQuotes.Latest(context, asset.Ticker, day) : null;
+        var manual = !unitized && asset.ManualBalanceBrl.HasValue && asset.AssetClass is "Previdência / Outros" or "Renda Fixa" or "Tesouro";
+        var method = unitized ? "plan_quote" : manual ? "manual" : asset.AssetClass == "Tesouro" ? "redemption" :
             asset.AssetClass is "Renda Fixa" or "Previdência / Outros" ? "curve" : "last_quote";
         string? reason = null;
         string? estimatedAfter = null;
         var contracts = txs.Select(t => t.CustomProductId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(2).Count();
         if (manual && prior?.Method == "manual") date = prior.AsOf;
-        if (!manual && prior?.Maturity is { } end && string.CompareOrdinal(date, end) >= 0) reason = "matured";
+        // The date the holder set on the valuation wins over the contract's.
+        var maturity = prior?.Maturity ?? (asset.AssetClass == "Renda Fixa" ? FixedIncomeYieldEngine.Contract(context?.Products,
+            asset.OwnerId, asset.CustomProductId, asset.Ticker)?.Maturity : null);
+        if (!manual && maturity is { } end && string.CompareOrdinal(date, end) >= 0) reason = "matured";
         else if (method == "curve")
         {
             if (asset.YieldCurve is not { } curve || !Valid(curve)) reason = "missing_curve";
@@ -51,6 +57,16 @@ public static class AssetPricing
                 }
             }
         }
+        else if (unitized)
+        {
+            if (planQuote is not { } quote) reason = "missing_quote";
+            else
+            {
+                date = quote.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                // Month M is published during M+1. Older than that is a carried value.
+                if (quote.Day < new DateOnly(day.Year, day.Month, 1).AddMonths(-2)) estimatedAfter = date;
+            }
+        }
         else if (!manual && asset.CurrentPrice <= 0) reason = method == "redemption" ? "missing_pu" : "missing_price";
         else if (asset.Currency == "USD" && asset.FxRate <= 0) reason = "missing_fx";
         if (method == "last_quote" && asset.CurrentPrice > 0 && !(previous?.CurrentPrice > 0)) method = "monthly_close";
@@ -68,7 +84,7 @@ public static class AssetPricing
             asset = asset with { EstimatedIrBrl = null, EstimatedIrRatePct = null };
         }
         var basis = new PricingBasis(method, date, reason == null ? asset.BalanceBrl : null, missingCost ? null : asset.InvestedBrl,
-            reason ?? (missingCost ? "missing_cost_fx" : null), prior?.Version ?? 0, prior?.Maturity, prior?.History ?? [],
+            reason ?? (missingCost ? "missing_cost_fx" : null), prior?.Version ?? 0, maturity, prior?.History ?? [],
             EstimatedAfter: reason == null ? estimatedAfter : null,
             // The cost in reais was converted by the official rate of each trade date.
             CostEstimate: ptaxCost && !missingCost ? "ptax" : null);

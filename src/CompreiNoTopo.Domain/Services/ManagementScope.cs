@@ -1,4 +1,5 @@
 using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Domain.Services;
 
@@ -60,6 +61,15 @@ public sealed record ManagementScope(List<ManagementMonth> Months)
                 continue;
             }
             var closes = ManagementBalances.Resolve(instrument, rows, context, positions.GetValueOrDefault(key));
+            // Fixed income that some month can only carry at cost has no rate of its own to add.
+            // Leave the whole instrument out, as an RDB is: dropping single months would turn
+            // its balance entering and leaving the scope into return.
+            if (closes.Values.Any(c => c.Estimate == "ledger_cost") && PortfolioConstants.NormalizeAssetClass(
+                    rows.FirstOrDefault(t => string.Equals(t.Ticker?.Trim(), key, StringComparison.OrdinalIgnoreCase))?.AssetClass) == "Renda Fixa")
+            {
+                foreach (var p in instrument.Points) buckets[p.Input.Month].DeferredCount++;
+                continue;
+            }
             foreach (var point in instrument.Points)
             {
                 var input = point.Input;

@@ -20,6 +20,8 @@ public sealed record FixedIncomeAccrualResult(
     // Value of one unit invested at the first deposit. It only moves on days with a balance.
     FixedIncomeLedger? Ledger = null, double TwrQuota = 1.0);
 
+public sealed record FixedIncomeTax(bool Exempt, bool Iof);
+
 public static partial class FixedIncomeYieldEngine
 {
     // Keep the actual FIFO residual for diagnostics. Only a statement-only
@@ -46,6 +48,37 @@ public static partial class FixedIncomeYieldEngine
 
     [GeneratedRegex(@"\b(LCI|LCA|CRI|CRA|LIG)\b|DEB[EÊ]NTURE\s+INCENTIVADA", RegexOptions.IgnoreCase)]
     private static partial Regex TaxExemptRegex();
+
+    // What the contract says about tax. Null wherever the contract is silent, so
+    // the rule inferred from the ticker and name keeps applying.
+    public static FixedIncomeTax? ContractTax(CustomProduct? product, string? ticker, string? name = null)
+    {
+        bool? exempt = product?.TaxRegime?.Trim().ToLowerInvariant() switch
+        {
+            "isento" or "isenta" => true,
+            "regressivo" or "regressiva" => false,
+            _ => null
+        };
+        if (product == null || exempt == null && product.Iof == null) return null;
+        var free = exempt ?? IsTaxExemptFixedIncome(ticker, name);
+        return new(free, product.Iof ?? !free && InfersIof(ticker));
+    }
+
+    // A contract speaks for the ticker it was registered under, for its owner, when it is the only one with that id.
+    public static CustomProduct? Contract(IEnumerable<CustomProduct>? products, string? owner, string? id, string? ticker) =>
+        id != null && ticker != null && products?.Where(p => p.OwnerId == owner && p.Id == id).Take(2).ToArray() is [var one] &&
+        string.Equals(one.Code.Trim(), ticker.Trim(), StringComparison.OrdinalIgnoreCase) ? one : null;
+
+    // Interest paid along the way leaves the accrued balance. Otherwise an income row is only income.
+    public static bool PaysInterest(CustomProduct? product) => product?.Payments is "juros_periodicos" or "amortizacao";
+
+    // Principal paid back along the way leaves both the balance and the cost.
+    public const string Amortization = "Amortização";
+    public static bool Amortizes(CustomProduct? product) => product?.Payments == "amortizacao";
+
+    private static bool InfersIof(string? instrument) =>
+        instrument?.StartsWith("RDB", StringComparison.OrdinalIgnoreCase) == true ||
+        instrument?.StartsWith("CDB", StringComparison.OrdinalIgnoreCase) == true;
 
     public static bool IsTaxExemptFixedIncome(string? ticker, string? name = null) =>
         (!string.IsNullOrWhiteSpace(ticker) && TaxExemptRegex().IsMatch(ticker)) ||
@@ -156,7 +189,8 @@ public static partial class FixedIncomeYieldEngine
         IReadOnlyDictionary<(int Year, int Month), double>? historicalMonthlyIpcaPct = null,
         string? ticker = null,
         string? name = null, Action<WithdrawalCheck>? onWithdrawal = null,
-        IReadOnlyList<BankMark>? bankMarks = null)
+        IReadOnlyList<BankMark>? bankMarks = null, FixedIncomeTax? tax = null, bool paysInterest = false,
+        bool amortizes = false)
     {
         if (orderedAssetTxs.Count == 0)
         {
@@ -166,7 +200,7 @@ public static partial class FixedIncomeYieldEngine
         var fallbackAnnualRate = ResolveAnnualRate(curve, cdiAnnualPct, ipcaAnnualPct);
         var curveType = curve.CurveType.Trim().ToLowerInvariant();
         var rateValue = Math.Max(0, curve.RateValue);
-        var isTaxExempt = IsTaxExemptFixedIncome(ticker, name);
+        var isTaxExempt = tax?.Exempt ?? IsTaxExemptFixedIncome(ticker, name);
 
         List<DateOnly>? sortedBcbDates = null;
         if (historicalDailyCdiPct is { Count: > 0 })
@@ -273,6 +307,29 @@ public static partial class FixedIncomeYieldEngine
                 }
             }
 
+            else if (paysInterest && amount > 0 && tx.Type.Equals("Rendimento", StringComparison.OrdinalIgnoreCase))
+            {
+                // Every lot gives up its share of the interest. Principal and acquisition dates stay.
+                var held = lots.Sum(l => l.AccruedBrl);
+                var paid = Math.Min(amount, held);
+                if (held > 0) foreach (var lot in lots) lot.AccruedBrl *= 1 - paid / held;
+                unmatched += amount - paid;
+            }
+            else if (amortizes && amount > 0 && tx.Type == Amortization)
+            {
+                // Every lot returns its share of the principal. The gain it carries stays.
+                var owed = lots.Sum(l => l.PrincipalBrl);
+                var paid = Math.Min(amount, owed);
+                foreach (var lot in lots)
+                {
+                    var part = owed > 0 ? paid * lot.PrincipalBrl / owed : 0;
+                    lot.PrincipalBrl -= part;
+                    lot.AccruedBrl = Math.Max(0, lot.AccruedBrl - part);
+                }
+                lots.RemoveAll(l => l.PrincipalBrl < 0.005 && l.AccruedBrl < 0.005);
+                unmatched += amount - paid;
+            }
+
             lastDate = txDate;
         }
 
@@ -310,8 +367,7 @@ public static partial class FixedIncomeYieldEngine
         var twrProfitabilityPct = Math.Round((twrQuota - 1.0) * 100.0, 2);
 
         var instrument = ticker ?? orderedAssetTxs[0].Ticker ?? "";
-        bool applyIof = !isTaxExempt && (instrument.StartsWith("RDB", StringComparison.OrdinalIgnoreCase) ||
-            instrument.StartsWith("CDB", StringComparison.OrdinalIgnoreCase));
+        bool applyIof = tax?.Iof ?? !isTaxExempt && InfersIof(instrument);
         var details = new List<FixedIncomeLot>();
         // Round cumulative balances so fractional cents cannot accumulate across many lots.
         double accrued = 0, invested = 0;
@@ -357,14 +413,14 @@ public static partial class FixedIncomeYieldEngine
         DateOnly? earliestDepositDate,
         DateOnly asOfDate,
         string? ticker = null,
-        string? name = null)
+        string? name = null, FixedIncomeTax? tax = null)
     {
         var grossBalance = Math.Max(0, grossBalanceBrl);
         var principal = Math.Max(0, principalBrl);
         var grossProfit = grossBalance - principal;
         var grossProfitPct = principal > 0 ? (grossProfit / principal) * 100.0 : 0.0;
 
-        var isTaxExempt = IsTaxExemptFixedIncome(ticker, name);
+        var isTaxExempt = tax?.Exempt ?? IsTaxExemptFixedIncome(ticker, name);
         var holdingDays = earliestDepositDate.HasValue
             ? Math.Max(0, asOfDate.DayNumber - earliestDepositDate.Value.DayNumber)
             : 365;

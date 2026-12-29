@@ -34,7 +34,7 @@ public sealed class TwrPrivateRelease
         digest = file.TransactionDigest;
         instrumentDigests = file.InstrumentDigests;
         marks = file.BankMarks ?? [];
-        if (marks.Any(m => m.Owner != file.Owner || !m.Symbol.StartsWith("RDB-NU-", StringComparison.Ordinal)
+        if (marks.Any(m => m.Owner != file.Owner || string.IsNullOrWhiteSpace(m.Symbol)
             || m.Day == default || m.Gross <= 0 || m.Net < 0 || m.Net > m.Gross || m.Digest.Length != 64) ||
             marks.DistinctBy(m => (m.Symbol, m.Day)).Count() != marks.Length)
             throw new InvalidDataException("Invalid bank marks");
