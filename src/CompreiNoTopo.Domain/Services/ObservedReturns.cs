@@ -18,7 +18,10 @@ public sealed record ReturnPoint(ReturnInput Input, decimal? ChangeBrl, decimal?
 public sealed record ReturnWindow(string From, string Through);
 public sealed record ManagementPrimary(string Method, string Scope, string Series, string Month,
     decimal? ReturnPct, decimal? LinkedPct, string Quality, bool Provisional, string? ComparisonMethod,
-    decimal? ComparisonPct, decimal? ComparisonLinkedPct);
+    decimal? ComparisonPct, decimal? ComparisonLinkedPct)
+{
+    [NeutralName] public string NeutralScope => NeutralNames.Of(Scope);
+}
 public sealed record ReturnSeries(string Scope, string Key, List<ReturnPoint> Points, List<ReturnWindow> Windows);
 public sealed record ReturnReport(string Version, string Revision, string Through, string Method, ReturnSeries Portfolio,
     List<ReturnSeries> Classes, List<ReturnSeries> Instruments, int QualityVersion = 0)
@@ -44,6 +47,7 @@ public sealed record ReturnReport(string Version, string Revision, string Throug
                 old.Quality, old.Provisional, null, null, null);
         }
     }
+    [NeutralName] public IReadOnlyDictionary<string, string> NeutralSignals => NeutralNames.Signals;
     public string Quality => Portfolio.Points.LastOrDefault() is { } p && p.Input.Month == Through[..7]
         ? p.LinkedQuality : "unavailable";
 }
@@ -486,8 +490,8 @@ public static class ObservedReturns
         management = management with { Instruments = held, Classes = ManagementClasses.Build(resolved, classes) };
         var daily = orphan ? null : DailyTwr.Build(active, end, context, income, closingPositions: positions);
         var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            daily == null ? JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management })
-                : JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management, daily })));
+            daily == null ? JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management }, NeutralNames.Revision)
+                : JsonSerializer.SerializeToUtf8Bytes(new { through, series, byClass, portfolio, management, daily }, NeutralNames.Revision)));
         return new("returns.v1", revision, through, "modified_dietz_monthly", portfolio, byClass, series, QualityVersion: 1)
         { ManagementScope = management, DailyTwr = daily };
     }

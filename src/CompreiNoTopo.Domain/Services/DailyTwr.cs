@@ -22,6 +22,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
 {
     public string Method => "daily_twr";
     public string Scope => "portfolio_including_rdb";
+    [NeutralName] public string NeutralScope => NeutralNames.Of(Scope);
+    [NeutralName] public string FixedIncomeSource => RdbSource;
     public bool ManagementOnly => true;
     public DateOnly? LastQuoteDate { get; init; }
     public DateOnly? LastPtaxDate { get; init; }

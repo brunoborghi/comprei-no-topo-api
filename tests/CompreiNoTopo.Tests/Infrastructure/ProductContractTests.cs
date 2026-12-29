@@ -91,6 +91,12 @@ public class ProductContractTests
         Assert.Equal("current", book.Coverage!.Status);
         var amortized = book.Assets.Single(a => a.Ticker == "DEB-D");
         Assert.Equal(900, amortized.InvestedBrl);
+        // The estimate of what each contract paid survives the round trip to the store.
+        var returned = Assert.Single(amortized.FixedIncome!.Payments!);
+        Assert.Equal((100d, 100d, 0d), (returned.PaidBrl, returned.PrincipalBrl, returned.EstimatedIrBrl));
+        var coupon = Assert.Single(book.Assets.Single(a => a.Ticker == "DEB-C").FixedIncome!.Payments!);
+        Assert.Equal((50d, 0d, 22.5, 11.25), (coupon.PaidBrl, coupon.PrincipalBrl, coupon.EstimatedIrRatePct, coupon.EstimatedIrBrl));
+        Assert.Null(book.Assets.Single(a => a.Ticker == "LF-A").FixedIncome!.Payments);
         Assert.Equal("Evento corporativo", book.Transactions.Single(t => t.Type == "Amortização").Group);
         var exempt = book.Assets.Single(a => a.Ticker == "LF-A");
         var taxed = book.Assets.Single(a => a.Ticker == "LF-B");
