@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Market;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CompreiNoTopo.Infrastructure.Ai;
 
@@ -24,15 +26,18 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
     private const long PrimaryCooldownMs = 5 * 60 * 1000;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly Func<string?> _key;
+    private readonly ILogger<GeminiAiService> _logger;
     private long _primaryCooldownUntilMs;
 
     public string PrimaryModel { get; }
     public string FallbackModel { get; }
 
-    public GeminiAiService(IHttpClientFactory httpClientFactory) : this(httpClientFactory, GetApiKey) { }
+    public GeminiAiService(IHttpClientFactory httpClientFactory, ILogger<GeminiAiService> logger)
+        : this(httpClientFactory, GetApiKey, logger) { }
 
-    internal GeminiAiService(IHttpClientFactory httpClientFactory, Func<string?> key)
+    internal GeminiAiService(IHttpClientFactory httpClientFactory, Func<string?> key, ILogger<GeminiAiService>? logger = null)
     {
+        _logger = logger ?? NullLogger<GeminiAiService>.Instance;
         _key = key;
         _httpClientFactory = httpClientFactory;
         PrimaryModel = Environment.GetEnvironmentVariable("GEMINI_PRIMARY_MODEL")?.Trim() is { Length: > 0 } p
@@ -217,25 +222,30 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
             "Responda em português brasileiro claro, analítico, direto e educacional, sem recomendações diretas de compra ou venda. Conecte o cenário macro (juros, inflação, câmbio, bolsa global) com o perfil da carteira informada."
         ]);
 
+        var journey = JourneyNote.Read(body.Journey, portfolioTickers, DateTimeOffset.UtcNow);
+        if (journey is not null) prompt += "\n" + JourneyNote.Prompt(journey);
+
         var schema = new
         {
             type = "OBJECT",
-            properties = new
+            properties = new Dictionary<string, object>
             {
-                headline = new { type = "STRING", description = "Manchete curta de 1 frase sintetizando o dia de mercado." },
-                summary = new { type = "STRING", description = "Resumo executivo de 2 a 3 frases conectando Brasil, EUA e juros." },
-                sentiment = new
+                ["headline"] = new { type = "STRING", description = "Manchete curta de 1 frase sintetizando o dia de mercado." },
+                ["summary"] = new { type = "STRING", description = "Resumo executivo de 2 a 3 frases conectando Brasil, EUA e juros." },
+                ["sentiment"] = new
                 {
                     type = "STRING",
                     @enum = new[] { "Construtivo", "Neutro", "Cauteloso", "Volátil" },
                     description = "Termômetro de humor do mercado hoje."
                 },
-                macroHighlights = new { type = "ARRAY", items = new { type = "STRING" }, description = "3 pontos-chave objetivos sobre macroeconomia, bolsa e juros." },
-                portfolioImpact = new { type = "STRING", description = "Leitura prática de como o cenário de hoje conversa com os ativos e classes da carteira do investidor." },
-                watchToday = new { type = "ARRAY", items = new { type = "STRING" }, description = "3 pontos de atenção ou gatilhos para acompanhar nos próximos pregões." }
+                ["macroHighlights"] = new { type = "ARRAY", items = new { type = "STRING" }, description = "3 pontos-chave objetivos sobre macroeconomia, bolsa e juros." },
+                ["portfolioImpact"] = new { type = "STRING", description = "Leitura prática de como o cenário de hoje conversa com os ativos e classes da carteira do investidor." },
+                ["watchToday"] = new { type = "ARRAY", items = new { type = "STRING" }, description = "3 pontos de atenção ou gatilhos para acompanhar nos próximos pregões." }
             },
             required = new[] { "headline", "summary", "sentiment", "macroHighlights", "portfolioImpact", "watchToday" }
         };
+        // Opcional: a falta da nota não invalida o boletim.
+        if (journey is not null) schema.properties[JourneyNote.Field] = JourneyNote.Schema(journey);
 
         var result = await RunResilientGeminiJsonAsync(
             prompt,
@@ -247,7 +257,15 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         var briefingDict = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var prop in result.Data.EnumerateObject())
         {
+            // A nota do modelo só volta depois da conferência abaixo.
+            if (prop.Name.Equals(JourneyNote.Field, StringComparison.OrdinalIgnoreCase)) continue;
             briefingDict[prop.Name] = prop.Value.Clone();
+        }
+        if (journey is not null)
+        {
+            var (note, outcome) = JourneyNote.Check(result.Data);
+            if (note is not null) briefingDict[JourneyNote.Field] = note;
+            _logger.LogInformation("Nota da Travessia {Outcome}.", outcome);
         }
         briefingDict["generatedAt"] = result.GeneratedAt;
         briefingDict["model"] = result.Model;

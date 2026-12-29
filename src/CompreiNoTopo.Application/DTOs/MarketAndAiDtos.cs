@@ -236,7 +236,9 @@ public sealed record MarketBriefingRequest(
     JsonElement? FocusSummary,
     List<string>? PortfolioTickers,
     JsonElement? AllocationSummary,
-    bool? ForceRefresh);
+    bool? ForceRefresh,
+    // Resumo opcional da Travessia. Livre de tipo: um corpo malformado só deixa o boletim sem nota.
+    JsonElement? Journey = null);
 
 public sealed record ImportSheetSample(
     string? SheetName,
