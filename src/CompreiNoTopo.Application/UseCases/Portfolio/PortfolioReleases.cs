@@ -1,3 +1,4 @@
+using System.Globalization;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 
@@ -99,10 +100,26 @@ public sealed class PortfolioReleases
 
     public ConsolidationMarketContext Attach(IEnumerable<PortfolioTransaction> transactions, ConsolidationMarketContext context)
     {
-        var updated = Prices(context);
+        var updated = Prices(context) with { PaymentEvidence = Payments(transactions) };
         return updated.DailyBrlPrices is { Count: > 0 } && Personal is { } release
             ? release.Apply(transactions, updated) : updated;
     }
+
+    /// The two sources of payment dates alone, for a read that builds the income book without prices.
+    public ConsolidationMarketContext PaymentSources(IReadOnlyList<PortfolioTransaction> transactions, ConsolidationMarketContext context) =>
+        context with
+        {
+            PaymentEvidence = Payments(transactions),
+            InvestorPayments = Versions.Daily != null ? Personal?.Apply(transactions, new()).InvestorPayments : null
+        };
+
+    // An amortization is principal and an unconfirmed identity may be another paper. Neither dates income.
+    // A quantity under review does not matter: the book computes its own.
+    private PaymentEvidence[]? Payments(IEnumerable<PortfolioTransaction> transactions) => Archive is not { } archive ? null :
+        archive.Project(transactions.Where(t => DateOnly.TryParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out _)), archive.Through)
+            .Where(e => e.Kind != "Amortizacao" && e.Status is "estimated" or "position_review")
+            .Select(e => new PaymentEvidence(e.Ticker, e.EligibilityDay, e.Pay, (double)e.Rate, e.Currency)).ToArray();
 
     public ConsolidationMarketContext ForMutation(IEnumerable<PortfolioTransaction> transactions, ConsolidationMarketContext context)
     {

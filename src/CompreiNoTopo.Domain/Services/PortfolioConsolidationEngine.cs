@@ -62,7 +62,9 @@ public sealed record ConsolidationMarketContext(
     IReadOnlyDictionary<string, DateOnly>? SplitCoverageFrom = null,
     IReadOnlySet<string>? SplitFeedFailed = null,
     // Redemption price of each Treasury bond by day, under every ticker that names only that bond.
-    IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>? DailyTreasuryPu = null);
+    IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>? DailyTreasuryPu = null,
+    // Documented distributions of the tickers in the ledger. They only tell when a right was paid.
+    IReadOnlyList<PaymentEvidence>? PaymentEvidence = null);
 
 public static partial class PortfolioConsolidationEngine
 {
