@@ -41,6 +41,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         _docs.TryGetValue(ticker, out var doc) ? doc : null;
 
     public SharedMarketSnapshot? Snapshot { get; set; }
+    public SharedMarketSnapshot? LastWrite { get; private set; }
 
     public Task<SharedMarketSnapshot?> GetSnapshotAsync(string snapshotKey, CancellationToken ct) =>
         Task.FromResult(Snapshot?.SnapshotKey == snapshotKey ? Snapshot : null);
@@ -51,6 +52,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     public Task SaveSnapshotAsync(SharedMarketSnapshot snapshot, CancellationToken ct)
     {
         SnapshotWrites++;
+        LastWrite = snapshot;
         return Task.CompletedTask;
     }
 
@@ -112,7 +114,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
             meta is null ? previous?.ChosenSource : meta.ChosenSource,
             meta is null ? previous?.ChosenBy : meta.ChosenBy,
             meta is null ? previous?.ChosenAt : meta.ChosenAt, CoveredFrom: previous?.CoveredFrom)
-        { Sources = previous?.Sources, BrapiDividends = previous?.BrapiDividends };
+        { Sources = previous?.Sources, BrapiDividends = previous?.BrapiDividends, Restatement = previous?.Restatement };
     }
 
     public Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
@@ -133,10 +135,12 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     }
 
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
-        DateOnly? coveredFrom, CancellationToken ct)
+        DateOnly? coveredFrom, CancellationToken ct, int? restatement = null)
     {
         SaveCount++;
         Write(ticker, events, null);
+        if (restatement is { } version) _docs[ticker.Trim().ToUpperInvariant()] = _docs[ticker.Trim().ToUpperInvariant()] with
+        { Restatement = version };
         if (coveredFrom is { } from) _docs[ticker.Trim().ToUpperInvariant()] = _docs[ticker.Trim().ToUpperInvariant()] with
         { CoveredFrom = from.ToString("yyyy-MM-dd") };
         return Task.CompletedTask;

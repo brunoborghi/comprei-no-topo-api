@@ -50,6 +50,8 @@ internal static class ConsolidationContextHelper
             HistoricalMonthlyIpcaPct: (await monthlyIpcaTask),
             HistoricalMonthlyTreasuryPu: (await treasuryHistoryTask),
             DailyPtaxSales: (await monthlyPtaxTask).Count > 0 ? await provider.GetDailyPtaxSalesAsync(ct) : null,
-            MonthlyUsdBrl: (await monthlyPtaxTask) is { Count: > 0 } ? (await monthlyPtaxTask) : null);
+            MonthlyUsdBrl: (await monthlyPtaxTask) is { Count: > 0 } ? (await monthlyPtaxTask) : null,
+            // Kept by the price read above: asking for it makes no request of its own.
+            DailyTreasuryPu: await provider.GetDailyTreasuryPuAsync(ct));
     }
 }

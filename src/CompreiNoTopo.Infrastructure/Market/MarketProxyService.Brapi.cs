@@ -314,10 +314,11 @@ public sealed partial class MarketProxyService
         return JsonSerializer.Serialize(kept);
     }
 
-    /// The events of today's answer. An older one is already in the stored history.
-    private static List<ServerCorporateEvent> BrapiEvents(string clean, BrapiCollection collection)
+    /// The events of today's answer. An older one is already in the stored history, unless that
+    /// history has to be rebuilt.
+    private static List<ServerCorporateEvent> BrapiEvents(string clean, BrapiCollection collection, bool rebuild = false)
     {
-        if (!IsToday(collection.State.AnsweredAt) || collection.Data is null) return [];
+        if (!(rebuild ? collection.State.AnsweredAt != null : IsToday(collection.State.AnsweredAt)) || collection.Data is null) return [];
         try
         {
             using var doc = JsonDocument.Parse(collection.Data);

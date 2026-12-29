@@ -81,7 +81,7 @@ public sealed partial class MarketProxyService
         foreach (var item in stock.EnumerateArray())
         {
             var day = GetString(item, "lastDatePrior");
-            var label = GetString(item, "label")?.Trim().ToUpperInvariant();
+            var label = WithoutAccents(GetString(item, "label")?.Trim().ToUpperInvariant());
             // Only the kinds checked against the unadjusted amounts. Any other label is left alone.
             if (label is not ("BONIFICACAO" or "DESDOBRAMENTO" or "GRUPAMENTO") || day is not { Length: >= 10 } ||
                 GetNullableDouble(item, "factor") is not { } factor || factor <= 0) continue;
@@ -90,6 +90,22 @@ public sealed partial class MarketProxyService
         }
         return factors;
     }
+
+    private static string? WithoutAccents(string? text) => text is null ? null
+        : string.Concat(text.Normalize(System.Text.NormalizationForm.FormD)
+            .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark));
+
+    /// Version of the rule that gives each dividend the amount paid on its day, here and in the feed.
+    /// Raise it when the rule changes: every stored history is then rebuilt from what the sources said.
+    internal const int RestatementRule = 1;
+
+    private static bool NeedsRestatement(CorporateEventsCacheDocument document) => !(document.Restatement >= RestatementRule);
+
+    /// True when no stored dividend of the source is older than the first day rebuilt. One that is keeps
+    /// an amount nobody can vouch for.
+    private static bool Reaches(IEnumerable<ServerCorporateEvent> stored, string source, string? from) =>
+        !stored.Any(e => IsCashKind(e.Kind) && e.Source.Equals(source, StringComparison.OrdinalIgnoreCase) &&
+            (from is null || string.CompareOrdinal(e.ExDate, from) < 0));
 
     /// The market feed divides each past dividend by the splits and bonuses that came after it.
     /// Its own quantity events undo that: the income of a day is the quantity held then times

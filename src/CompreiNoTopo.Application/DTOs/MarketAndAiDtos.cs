@@ -93,6 +93,10 @@ public sealed record CorporateEventsCacheDocument(
     /// without lists means it answered without that data, which is not the same as an empty list.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? BrapiDividends { get; init; }
+
+    /// Version of the rule that restated the amounts of the whole history. None means it is not known.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? Restatement { get; init; }
 }
 
 /// When a source last answered and last failed for one ticker. Not asking changes neither.

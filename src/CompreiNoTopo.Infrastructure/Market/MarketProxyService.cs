@@ -30,10 +30,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         "PETR4", "VALE3", "ITUB4", "MGLU3"
     };
 
-    private static readonly HashSet<string> CryptoBaseTickers = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "LTC", "DOT", "MATIC", "POL", "TRX", "UNI"
-    };
+    private static readonly IReadOnlySet<string> CryptoBaseTickers = MarketSymbols.CryptoBases;
 
     private static readonly HashSet<string> KnownB3Etfs = new(StringComparer.OrdinalIgnoreCase)
     {

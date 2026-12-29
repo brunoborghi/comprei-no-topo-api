@@ -205,7 +205,8 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 CoveredFrom: data.TryGetValue("coveredFrom", out var cf) ? cf?.ToString() : null)
             {
                 Sources = ParseSources(data),
-                BrapiDividends = data.GetValueOrDefault("brapiDividends") as string
+                BrapiDividends = data.GetValueOrDefault("brapiDividends") as string,
+                Restatement = ParseRestatement(data)
             };
         }
         catch
@@ -221,7 +222,11 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         SaveCachedCorporateEventsAsync(ticker, events, ct, meta: null);
 
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
-        DateOnly? coveredFrom, CancellationToken ct) => SaveCorporateEventsAsync(ticker, events, ct, null, coveredFrom);
+        DateOnly? coveredFrom, CancellationToken ct, int? restatement = null) =>
+        SaveCorporateEventsAsync(ticker, events, ct, null, coveredFrom, restatement);
+
+    internal static int? ParseRestatement(IReadOnlyDictionary<string, object> data) =>
+        data.GetValueOrDefault("restatement") is long version ? (int)version : null;
 
     public async Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
         string? brapiDividends, CancellationToken ct)
@@ -290,7 +295,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         string ticker,
         IReadOnlyList<ServerCorporateEvent> events,
         CancellationToken ct,
-        CorporateEventsCacheWriteMeta? meta, DateOnly? coveredFrom)
+        CorporateEventsCacheWriteMeta? meta, DateOnly? coveredFrom, int? restatement = null)
     {
         if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return;
         try
@@ -332,6 +337,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             };
             // The merge keeps the stored range when this write did not hear from the market feed.
             if (coveredFrom is { } covered) payload["coveredFrom"] = covered.ToString("yyyy-MM-dd");
+            if (restatement is { } version) payload["restatement"] = version;
             if (meta is not null)
             {
                 payload["chosenSource"] = meta.ChosenSource ?? string.Empty;

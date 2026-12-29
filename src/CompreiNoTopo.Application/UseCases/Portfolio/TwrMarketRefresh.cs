@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Enums;
 using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
@@ -25,23 +27,32 @@ public static class TwrMarketRefresh
         if (cutoff >= today.AddDays(-1)) return context;
         var symbols = rows.Where(r =>
                 r.Currency == "BRL" && r.AssetClass is "Ações BR" or "FIIs" or "ETFs" or "BDRs" ||
-                r.Currency == "USD" && r.AssetClass is "Stocks EUA" or "ETFs")
-            .Select(r => (Symbol: r.Ticker?.Trim().ToUpperInvariant() ?? "", r.Currency))
+                r.Currency == "USD" && r.AssetClass is "Stocks EUA" or "ETFs" || r.AssetClass == "Cripto")
+            // A coin is quoted in dollars, whatever currency paid for it.
+            .Select(r => (Symbol: r.Ticker?.Trim().ToUpperInvariant() ?? "",
+                Currency: r.AssetClass == "Cripto" ? "USD" : r.Currency, Coin: r.AssetClass == "Cripto"))
             .Distinct().GroupBy(x => x.Symbol).Where(g => g.Count() == 1).Select(g => g.Single())
-            .Where(x => x.Currency == "BRL" ? Regex.IsMatch(x.Symbol, "^[A-Z][A-Z0-9]{3}[0-9]{1,2}$")
+            .Where(x => x.Coin ? MarketSymbols.CryptoBases.Contains(CoinBase(x.Symbol))
+                : x.Currency == "BRL" ? Regex.IsMatch(x.Symbol, "^[A-Z][A-Z0-9]{3}[0-9]{1,2}$")
                 : x.Symbol != "DOC" && Regex.IsMatch(x.Symbol, "^[A-Z]{1,5}$"))
             .Take(128);
         var additions = new ConcurrentDictionary<(string, DateOnly), decimal>();
+        // Already read with the current prices. Only the ticker exactly as the ledger has it.
+        foreach (var bond in rows.Where(r => r.Currency == "BRL" && PortfolioConstants.NormalizeAssetClass(r.AssetClass) == "Tesouro")
+            .Select(r => r.Ticker?.Trim().ToUpperInvariant() ?? "").Distinct())
+            foreach (var (date, unit) in context.DailyTreasuryPu?.GetValueOrDefault(bond) ?? new Dictionary<DateOnly, double>())
+                if (date > cutoff && date < today && double.IsFinite(unit) && unit > 0 && unit < (double)decimal.MaxValue)
+                    additions[(bond, date)] = (decimal)unit;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(4));
         await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
             async (instrument, _) =>
             {
-                var (symbol, currency) = instrument;
+                var (symbol, currency, coin) = instrument;
                 if (budget.IsCancellationRequested) return;
                 try
                 {
-                    var exchangeSymbol = currency == "USD" ? symbol : symbol + ".SA";
+                    var exchangeSymbol = coin ? CoinBase(symbol) + "-USD" : currency == "USD" ? symbol : symbol + ".SA";
                     var series = await provider.GetDailyHistoryAsync(exchangeSymbol, budget.Token)
                         .WaitAsync(budget.Token);
                     if (series is not { Interval: "1d", IsIntraday: false } || series.Currency != currency ||
@@ -68,4 +79,7 @@ public static class TwrMarketRefresh
         foreach (var item in additions) extended.TryAdd(item.Key, item.Value);
         return context with { DailyBrlPrices = extended };
     }
+
+    private static string CoinBase(string symbol) =>
+        symbol.EndsWith("-USD", StringComparison.Ordinal) ? symbol[..^4] : symbol;
 }
