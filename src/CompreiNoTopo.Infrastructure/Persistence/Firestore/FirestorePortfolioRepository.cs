@@ -583,7 +583,10 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
             RateValue: GetDouble(data, "rateValue"),
             TaxRegime: GetNullableString(data, "taxRegime"),
             Notes: GetNullableString(data, "notes"),
-            Iof: data.GetValueOrDefault("iof") as bool?);
+            Iof: data.GetValueOrDefault("iof") as bool?,
+            Maturity: GetNullableString(data, "maturity"),
+            Liquidity: GetNullableString(data, "liquidity"),
+            Payments: GetNullableString(data, "payments"));
     }
 
     internal static PriceAlert? MapPriceAlert(DocumentSnapshot doc, string uid)

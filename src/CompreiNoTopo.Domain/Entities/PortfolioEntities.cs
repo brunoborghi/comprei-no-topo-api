@@ -99,7 +99,13 @@ public sealed record CustomProduct(
     string? TaxRegime = null,
     string? Notes = null,
     // Null keeps the rule inferred from the ticker.
-    bool? Iof = null);
+    bool? Iof = null,
+    // yyyy-MM-dd. Null: no maturity, unless the holder set one on the valuation.
+    string? Maturity = null,
+    // "diaria", "vencimento" or the first day it can be redeemed. Informative.
+    string? Liquidity = null,
+    // "bullet" or "juros_periodicos". Null is bullet.
+    string? Payments = null);
 
 public sealed record PriceAlert(
     string Id,

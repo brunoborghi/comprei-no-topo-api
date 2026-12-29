@@ -1,6 +1,6 @@
 # Renda fixa por contrato, não por produto
 
-Desenho, com as fases 0, 1 e 2 e a série mensal implementadas no worktree (seções 11 a 13). O restante não está implementado. Baseado na leitura estática da API em 28/12/2026 (worktree `previdencia-por-cotas`, sobre a main `2f02be3`). O cliente Flutter não foi lido.
+Desenho, com as fases 0, 1 e 2, a série mensal e a fase 3 implementadas no worktree (seções 11 a 14). O restante não está implementado. Baseado na leitura estática da API em 28/12/2026 (worktree `previdencia-por-cotas`, sobre a main `2f02be3`). O cliente Flutter não foi lido.
 
 ## 1. Problema
 
@@ -269,3 +269,51 @@ Efeitos além da série gerencial:
 O que muda em números já publicados: meses gerenciais de quem tem renda fixa sem contrato, com saldo digitado ou com curvas divergentes (a posição sai e a taxa deixa de ser diluída) e de quem tem IPCA+ (a posição passa a render). Não foi medido na sua carteira.
 
 Testes: `ManagementCurveTests` (4, com cinco mutações conferidas).
+
+## 14. Estado da fase 3 (implementada)
+
+Entraram os três campos do contrato, o vencimento, os juros periódicos e a amortização.
+
+| Campo | Valores aceitos | Efeito |
+|---|---|---|
+| `maturity` | data `yyyy-MM-dd` | A partir dessa data o saldo fica retido como `matured`, e a data é publicada em `pricing.maturity`. Uma data definida pelo titular na avaliação prevalece |
+| `liquidity` | `diaria`, `vencimento` (exige `maturity`) ou uma data até o vencimento | Nenhum. É gravado e devolvido |
+| `payments` | `bullet`, `juros_periodicos`, `amortizacao` | Com `juros_periodicos`, um lançamento `Rendimento` do papel sai do saldo rendido. Com `amortizacao`, também, e um lançamento `Amortização` devolve principal |
+
+Como os juros são tratados, quando o contrato diz `juros_periodicos` ou `amortizacao`:
+
+- **Saldo.** Cada lote cede a sua parte do valor pago. Principal e datas de aquisição não mudam, então o lucro e o IR estimado caem junto com o saldo.
+- **TWR diário.** O pagamento sai do saldo e entra como provento, uma vez só. O retorno acumulado do papel é igual ao do mesmo contrato sem pagamento. Antes, o lançamento bloqueava o mês (`unsupported_flow`).
+- **Série mensal.** O mês do pagamento fecha com o saldo menor e a renda maior. O retorno do mês fica até 0,03 ponto abaixo do contrato sem pagamento no teste, porque a fórmula mensal não rende o valor pago no resto do mês.
+- **TWR da classe.** Não precisou de alteração: ele nunca considerou lançamentos de renda no saldo, então o pagamento não aparece como perda. Há teste.
+
+Como a amortização é tratada, quando o contrato diz `amortizacao`:
+
+- **Lançamento.** Tipo novo `Amortização`, grupo "Evento corporativo", valor em `totalBrl`. Só é aceito por `POST /transactions`, para classe "Renda Fixa", em ticker que já tem posição e cujo contrato amortiza. Fora disso a resposta é conflito. As importações em lote e por arquivo continuam recusando o tipo.
+- **Saldo e custo.** Cada lote devolve a sua parte do principal: saldo e custo caem pelo mesmo valor, e o ganho acumulado fica. Um resgate do mesmo valor deixa o mesmo saldo, mas entrega parte do ganho.
+- **TWR diário e série mensal.** É dinheiro que sai, como um resgate: não é retorno nem provento. O retorno acumulado é igual ao do mesmo contrato sem amortização.
+- **Fluxo mensal da classe.** Entra como saída.
+- **Amortização maior que o principal** retém o valor da posição (`unmatched_withdrawal`).
+
+O que protege o que já existe:
+
+- Sem `payments`, com `bullet`, sem contrato, ou com contrato de outro titular ou de outro ticker, um `Rendimento` continua sendo só provento: saldo, custo, líquido e IR idênticos aos de antes. Há teste de paridade.
+- Os três campos só são gravados no Firestore quando informados, e ficam fora da assinatura da tentativa quando ausentes.
+- O lançamento de `Rendimento` não precisa repetir o produto nem a curva: vale o contrato sob o qual a posição foi aberta.
+- O vencimento do contrato só vale para a classe "Renda Fixa".
+
+Limites e pontos de atenção:
+
+- **Amortização só por lançamento manual.** As importações não aceitam o tipo. Para FIIs e ações nada mudou: o tipo é recusado fora da renda fixa, e a regra fiscal de amortização de FII (redução de custo por unidade) não foi tocada.
+- **Sem contrato que amortiza**, uma linha `Amortização` que exista no livro é ignorada no saldo e deixa o mês sem retorno nas séries (`unsupported_flow` no TWR diário), como qualquer tipo desconhecido.
+- **IR da amortização** não é calculado: o IR estimado segue sendo o do saldo que resta.
+- **Aviso de venda antes da liquidez** não foi feito. O campo é só informativo.
+- **Juros maiores que o saldo** esvaziam a posição e ela some da carteira, como já acontece com um resgate maior que o saldo.
+- **Relatório fiscal (`TaxReport`)** não foi alterado: não lê o contrato, e um papel com lançamento de `Amortização` aparece nele como "Histórico insuficiente".
+- **RDB pelo nome** segue no trecho antigo do TWR diário; juros e amortização não valem para ele ali.
+- **Um vencimento de contrato já passado** retém o saldo de uma posição que hoje aparece com valor. Só acontece em produto novo, porque nenhum produto gravado tem o campo.
+- Um `Rendimento` lançado em qualquer outro ativo continua bloqueando o mês no TWR diário. Não foi alterado.
+
+Contrato: `maturity`, `liquidity` e `payments` (texto opcional) em `CreateCustomProduct` e `CustomProduct`. Nenhuma rota nova. `Amortização` é um valor novo de `type` em `POST /transactions`, que no esquema é texto livre. A captura `contracts.runtime.json` mudou só nesses seis pontos. O OpenSpec do Flutter não foi revisado.
+
+O que muda em números já publicados: nada, enquanto nenhum produto declarar os campos novos. Não houve leitura de produção.

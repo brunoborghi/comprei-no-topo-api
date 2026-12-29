@@ -422,7 +422,9 @@ public static partial class PortfolioConsolidationEngine
                     historicalCdi,
                     historicalIpca,
                     acc.Ticker,
-                    acc.Name, bankMarks: marketContext?.BankMarks, tax: tax);
+                    acc.Name, bankMarks: marketContext?.BankMarks, tax: tax,
+                    paysInterest: isFixedIncome && FixedIncomeYieldEngine.PaysInterest(Contract(acc.CustomProductId, acc.Ticker)),
+                    amortizes: isFixedIncome && FixedIncomeYieldEngine.Amortizes(Contract(acc.CustomProductId, acc.Ticker)));
 
                 if (acc.ManualBalanceBrl is >= 0)
                 {

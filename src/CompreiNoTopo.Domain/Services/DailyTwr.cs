@@ -37,6 +37,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
         public DateOnly? LastPrice;
         // Fixed income chosen by its contract, not by its name: it accrues on these terms.
         public YieldCurveConfig? Curve;
+        // The contract the position was entered under. An income row may not repeat it.
+        public string? Product;
     }
 
     // The caller supplies ordered, active transactions. No cash account is assumed.
@@ -144,6 +146,17 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         continue;
                     }
                     var buy = t.Type is "Compra" or "Aporte";
+                    // Interest the contract pays leaves the accrued balance. The payment itself is counted as income.
+                    if (t.Type is "Rendimento" or FixedIncomeYieldEngine.Amortization && h.Curve != null && h.Rate == 0 &&
+                        FixedIncomeYieldEngine.Contract(market.Products, rows[0].OwnerId, t.CustomProductId ?? h.Product, key)
+                            is { } paper)
+                    {
+                        var payment = Math.Abs((decimal)t.TotalBrl);
+                        if (t.Type == "Rendimento" && FixedIncomeYieldEngine.PaysInterest(paper)) { h.Sell += payment; continue; }
+                        // Principal paid back is money leaving, like a redemption.
+                        if (t.Type != "Rendimento" && FixedIncomeYieldEngine.Amortizes(paper))
+                        { h.Sell += payment; sales += payment; continue; }
+                    }
                     if (!buy && t.Type is not ("Venda" or "Retirada")) { Block("unsupported_flow"); continue; }
                     var amount = Math.Abs((decimal)t.TotalBrl);
                     var conversion = t.Group == "Conversão";
@@ -188,6 +201,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                                 (stated.CurveType, stated.RateValue) != (h.Curve.CurveType, h.Curve.RateValue))
                             { Block("curve_conflict"); continue; }
                             h.Curve = terms;
+                            h.Product ??= t.CustomProductId;
                             if (buy) h.Buy += amount; else h.Sell += amount;
                             continue;
                         }

@@ -32,6 +32,9 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioProducts
             };
             // Written only when stated, so a product without it keeps the shape it always had.
             if (product.Iof is { } iof) fields["iof"] = iof;
+            if (product.Maturity != null) fields["maturity"] = product.Maturity;
+            if (product.Liquidity != null) fields["liquidity"] = product.Liquidity;
+            if (product.Payments != null) fields["payments"] = product.Payments;
             tx.Create(user.Collection("customProducts").Document(product.Id), fields);
 
             // A new product has no positions or movements. Carry forward only an already current projection.

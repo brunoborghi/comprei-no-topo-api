@@ -213,7 +213,8 @@ public static partial class PortfolioProfitabilityEngine
                     netFlowByMonth[ym] = netFlowByMonth.GetValueOrDefault(ym) + amountBrl;
                 }
                 else if (tx.Type.Equals("Venda", StringComparison.OrdinalIgnoreCase) ||
-                         tx.Type.Equals("Retirada", StringComparison.OrdinalIgnoreCase))
+                         tx.Type.Equals("Retirada", StringComparison.OrdinalIgnoreCase) ||
+                         tx.Type == FixedIncomeYieldEngine.Amortization)
                 {
                     netFlowByMonth[ym] = netFlowByMonth.GetValueOrDefault(ym) - amountBrl;
                 }

@@ -64,6 +64,18 @@ public static partial class FixedIncomeYieldEngine
         return new(free, product.Iof ?? !free && InfersIof(ticker));
     }
 
+    // A contract speaks for the ticker it was registered under, for its owner, when it is the only one with that id.
+    public static CustomProduct? Contract(IEnumerable<CustomProduct>? products, string? owner, string? id, string? ticker) =>
+        id != null && ticker != null && products?.Where(p => p.OwnerId == owner && p.Id == id).Take(2).ToArray() is [var one] &&
+        string.Equals(one.Code.Trim(), ticker.Trim(), StringComparison.OrdinalIgnoreCase) ? one : null;
+
+    // Interest paid along the way leaves the accrued balance. Otherwise an income row is only income.
+    public static bool PaysInterest(CustomProduct? product) => product?.Payments is "juros_periodicos" or "amortizacao";
+
+    // Principal paid back along the way leaves both the balance and the cost.
+    public const string Amortization = "Amortização";
+    public static bool Amortizes(CustomProduct? product) => product?.Payments == "amortizacao";
+
     private static bool InfersIof(string? instrument) =>
         instrument?.StartsWith("RDB", StringComparison.OrdinalIgnoreCase) == true ||
         instrument?.StartsWith("CDB", StringComparison.OrdinalIgnoreCase) == true;
@@ -177,7 +189,8 @@ public static partial class FixedIncomeYieldEngine
         IReadOnlyDictionary<(int Year, int Month), double>? historicalMonthlyIpcaPct = null,
         string? ticker = null,
         string? name = null, Action<WithdrawalCheck>? onWithdrawal = null,
-        IReadOnlyList<BankMark>? bankMarks = null, FixedIncomeTax? tax = null)
+        IReadOnlyList<BankMark>? bankMarks = null, FixedIncomeTax? tax = null, bool paysInterest = false,
+        bool amortizes = false)
     {
         if (orderedAssetTxs.Count == 0)
         {
@@ -292,6 +305,29 @@ public static partial class FixedIncomeYieldEngine
                     onWithdrawal?.Invoke(new(tx.Id, txDate, debit, debit - excess,
                         parts.Sum(part => part.ReleasedBasisBrl), excess));
                 }
+            }
+
+            else if (paysInterest && amount > 0 && tx.Type.Equals("Rendimento", StringComparison.OrdinalIgnoreCase))
+            {
+                // Every lot gives up its share of the interest. Principal and acquisition dates stay.
+                var held = lots.Sum(l => l.AccruedBrl);
+                var paid = Math.Min(amount, held);
+                if (held > 0) foreach (var lot in lots) lot.AccruedBrl *= 1 - paid / held;
+                unmatched += amount - paid;
+            }
+            else if (amortizes && amount > 0 && tx.Type == Amortization)
+            {
+                // Every lot returns its share of the principal. The gain it carries stays.
+                var owed = lots.Sum(l => l.PrincipalBrl);
+                var paid = Math.Min(amount, owed);
+                foreach (var lot in lots)
+                {
+                    var part = owed > 0 ? paid * lot.PrincipalBrl / owed : 0;
+                    lot.PrincipalBrl -= part;
+                    lot.AccruedBrl = Math.Max(0, lot.AccruedBrl - part);
+                }
+                lots.RemoveAll(l => l.PrincipalBrl < 0.005 && l.AccruedBrl < 0.005);
+                unmatched += amount - paid;
             }
 
             lastDate = txDate;

@@ -235,6 +235,8 @@ public static class ObservedReturns
             var indexEstimated = false;
             var unmatchedWithdrawal = false;
             positions.TryGetValue(key, out var position);
+            var paper = cls == "Renda Fixa" ? FixedIncomeYieldEngine.Contract(context?.Products, first.OwnerId,
+                position?.CustomProductId ?? group.Select(t => t.CustomProductId).FirstOrDefault(id => id != null), key) : null;
             var eventsKnown = !listed || cls == "Cripto" || context is { IncomeUnavailable: false } &&
                 context.CorporateDividendsByTicker?.ContainsKey(key) == true;
             var unresolved = income.IncomeBook?.Rights.Any(r => r.Ticker == key && r.Status is "review" or "missing_payment" or "missing_fx") == true;
@@ -312,6 +314,15 @@ public static class ObservedReturns
                         else quantity = t.EventFactor is > 0 ? quantity * (decimal)t.EventFactor.Value : quantity + qty;
                         if (quantity < 0) invalid = true;
                     }
+                    else if (t.Type == FixedIncomeYieldEngine.Amortization && money && FixedIncomeYieldEngine.Amortizes(paper))
+                    {
+                        // Principal paid back is money leaving at the end of its day.
+                        var repaid = Math.Abs((decimal)t.TotalBrl);
+                        var settles = DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).Day;
+                        flow -= repaid;
+                        weighted -= repaid * (last.Day - settles) / last.Day;
+                        capital -= repaid;
+                    }
                     else if (t.Type is not ("Dividendo" or "JCP" or "Rendimento")) invalid = true;
                 }
                 var paid = payments[(key, ym)].Sum(p => (decimal)p.NetTotalBrl);
@@ -361,7 +372,8 @@ public static class ObservedReturns
                             ipcaAnnualPct: context?.IpcaAnnualPct ?? FixedIncomeYieldEngine.DefaultIpcaAnnualPct,
                             historicalDailyCdiPct: terms.CurveType == "prefixado" ? null : context?.HistoricalDailyCdiPct,
                             historicalMonthlyIpcaPct: terms.CurveType == "ipca_plus" ? context?.HistoricalMonthlyIpcaPct : null,
-                            bankMarks: context?.BankMarks);
+                            bankMarks: context?.BankMarks, paysInterest: FixedIncomeYieldEngine.PaysInterest(paper),
+                            amortizes: FixedIncomeYieldEngine.Amortizes(paper));
                         if (FixedIncomeYieldEngine.BlocksValuation(accrued.UnmatchedWithdrawalBrl, prefix))
                         { invalid = true; unmatchedWithdrawal = true; }
                         balance = (decimal)accrued.GrossBalanceBrl;

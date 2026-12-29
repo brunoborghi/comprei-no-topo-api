@@ -2555,6 +2555,24 @@
             "null",
             "boolean"
           ]
+        },
+        "maturity": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "liquidity": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "payments": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "additionalProperties": false
@@ -2628,6 +2646,24 @@
           "type": [
             "null",
             "boolean"
+          ]
+        },
+        "maturity": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "liquidity": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "payments": {
+          "type": [
+            "null",
+            "string"
           ]
         }
       }
