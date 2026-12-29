@@ -81,8 +81,8 @@ POST /api/v1/portfolio/reset,AllowlistedInvestor,portfolio:write,current
 POST /api/v1/portfolio/reset/{id}/restore,AllowlistedInvestor,portfolio:write,current
 POST /api/v1/portfolio/tax-report/reconcile,AllowlistedInvestor,portfolio:write,token
 POST /api/v1/portfolio/tax-report/scenario,AllowlistedInvestor,portfolio:read,token
-POST /api/v1/portfolio/statements/import,AllowlistedInvestor,portfolio:write,token
-POST /api/v1/portfolio/statements/migrations/{id}/revert,AllowlistedInvestor,portfolio:write,token
+POST /api/v1/portfolio/statements/import,AllowlistedInvestor,portfolio:write,current
+POST /api/v1/portfolio/statements/migrations/{id}/revert,AllowlistedInvestor,portfolio:write,current
 POST /api/v1/portfolio/statements/preview,AllowlistedInvestor,portfolio:read,token
 POST /api/v1/portfolio/transactions,AllowlistedInvestor,portfolio:write,token
 PUT /api/v1/admin/market/catalog/{ticker},AdminInvestor,admin:write,current
