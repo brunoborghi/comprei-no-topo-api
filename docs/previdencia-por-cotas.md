@@ -301,7 +301,7 @@ Verificação com o Firestore Emulator 1.23.0 (28/12/2026): suítes Layout, Iden
 Não feito na etapa 1:
 
 - **Suítes Rules e Authority não rodaram.** Dependem de pacotes Node e de Python que não estão instalados aqui. As regras não foram alteradas; a regra padrão nega o acesso do cliente a `planQuotes`, sem teste que o prove.
-- **Reset e restauração** ainda não cobrem `planQuotes` nem a marca (etapa 4). Sem rota de gravação não há o que perder.
+- **Reset e restauração** não cobriam `planQuotes` nem a marca. Feito na etapa 4.
 - `WealthHistoryBackfill` recebe as cotas, sem teste próprio.
 
 #### Estado da etapa 2 (implementada)
@@ -339,12 +339,43 @@ Diferenças em relação ao plano da seção 9.3:
 - A simulação devolve o que sai, o que entra e as somas. A tabela de saldo e rentabilidade antes e depois não é devolvida.
 - A reversão desfaz também os meses gravados depois da migração, porque remove pelo prefixo do plano.
 - Não há como lançar um aporte pendente à mão: a proteção recusa. O pendente só nasce na migração. Depois dela, a contribuição do mês corrente fica fora do saldo até o extrato sair.
-- A cópia não expira e não é coberta por reset, restauração ou exportação (etapa 4). Um reset hoje deixaria a cópia e as cotas para trás.
-- A cópia fica em um documento. O limite de 1 MiB do Firestore comporta alguns milhares de lançamentos; não há divisão.
+- A cópia não expira. Reset e restauração passaram a cobri-la na etapa 4.
+- A cópia fica em um documento, sem divisão. A etapa 4 limitou seu tamanho a 400 KB.
 
 Testes: `MigrateStatementTests` (unidade, dez mutações detectadas) e `PlanMigrationTests` (emulador, nos dois formatos de livro: 76 lançamentos mensais de 09/2020 a 12/2026 trocados por 150 aportes, 1 pendente e 75 cotas em uma transação, e revertidos). O teste no emulador mostrou que a cópia perdia a data de criação dos lançamentos, que desempata a ordem no mesmo dia; a cópia e a restauração passaram a preservá-la.
 
 Sem teste: recusa `other_assets_changed` (nenhum cenário a provoca), autorização HTTP da rota de reversão (conta alheia, escopo errado, credencial expirada), regras do Firestore para `planMigrations`, e um extrato real. O livro sintético tem um perfil só; a troca de perfil com lançamentos antigos está coberta apenas na conciliação.
+
+#### Estado da etapa 4 (implementada, nada executado em dados reais)
+
+O reset, a restauração e a exportação passam a tratar as cotas e a cópia da migração como parte da carteira.
+
+| Operação | Antes | Agora |
+|---|---|---|
+| Reset | Apagava lançamentos, posições, produtos, eventos e projeção. Cotas e cópias de migração ficavam para trás | Copia e apaga também `planQuotes` e `planMigrations`, e retira a marca que faz toda abertura ler cotas |
+| Restauração | Devolvia o livro em cotas sem conferir as cotas | Recria cotas e cópias a partir da cópia verificada, e recoloca a marca. A reversão da migração continua possível depois |
+| Exportação JSON | Não levava as cotas: o campo é omitido de toda serialização do livro | O arquivo ganha `planQuotes` (ticker, dia, cota) quando o livro tem cotas. Sem cotas, o arquivo é idêntico ao anterior. O CSV não muda |
+| Importação de carteira | Não leva cotas | Continua sem levar. O extrato do plano as devolve (ver abaixo) |
+
+Como ficou:
+
+- `ResetGroups` ganhou `planQuotes` e `planMigrations`. As cotas já faziam parte do livro auditado. As cópias de migração continuam fora dele: só o reset e a restauração as leem (`ReadBookAsync(copies: true)`), na mesma transação do livro, e as demais aberturas não ganham leitura.
+- **Cópias antigas continuam válidas.** A validação aceita a cópia de reset com os cinco contadores anteriores. Um livro sem plano grava a cópia exatamente no formato anterior, então a versão anterior do serviço ainda a restaura. Uma cópia de um livro com plano só é restaurada por esta versão.
+- **Restauração não sobrescreve.** Uma cota ou cópia gravada depois do reset bloqueia a restauração, como já acontece com um lançamento.
+- **Limite da cópia de migração.** A cópia vira uma linha da cópia de reset, que aceita até 600 KB por linha. A migração recusa a troca quando a cópia passaria de 400 KB (cerca de 1.500 lançamentos comuns) e nada é gravado. Isso substitui o limite de 1 MiB citado na etapa 3.
+- **Contadores.** `deletedCounts` e os contadores do estado do reset ganham as chaves `planQuotes` e `planMigrations`. São chaves novas em um mapa já existente; o esquema do contrato não muda.
+
+Custo: uma consulta a mais (`planMigrations`) e um documento por migração feita em cada leitura do livro feita pelo reset (três) e pela restauração (duas). Nas outras leituras, nada muda. Sem índice novo.
+
+Decisões que diferem do desenho inicial:
+
+- **A importação de carteira não aceita cotas.** Aceitá-las abriria um caminho para o cliente informar cotas, que hoje só entram por um extrato lido pelo serviço e nunca mudam depois de gravadas. Uma carteira exportada e reimportada em um livro vazio entra com os aportes em unidades e os identificadores do extrato, avaliada pela regra antiga; a importação do extrato do plano reconhece os aportes, grava só as cotas e a avaliação por cota volta.
+- **A exportação leva as cotas, não a cópia da migração.** A cópia é o que permite desfazer a troca, não é dado da carteira. Ela acompanha o reset e a restauração.
+- **A cópia da migração continua sem prazo.** Ela só sai com um reset.
+
+Testes: `PlanResetTests` (emulador, nos dois formatos de livro: reset e restauração de um livro migrado com 75 cotas e a cópia, cota ou cópia intrusa bloqueando a restauração, reversão da migração depois da restauração; cópia de livro sem plano no formato anterior; migração recusada pelo limite da cópia) e `ImportStatementTests` (exportação com cotas, exportação sem plano inalterada, e o caminho exportar, importar em livro vazio e reimportar o extrato, que devolve cotas, quantidade e saldo iguais). Oito mutações nas regras de reset e restauração, todas detectadas; uma só depois de o teste exigir que a restauração seja recusada antes de gravar.
+
+Sem teste: reset interrompido no meio com cotas (os testes de interrupção existentes usam livros sem plano), manutenção autônoma retomando uma transferência com cotas, regras do Firestore para `planQuotes` e `planMigrations`, e a restauração por uma versão anterior do serviço (deduzida do formato igual, não ensaiada).
 
 #### Rotas e formato sem nome de emissor
 
@@ -469,7 +500,7 @@ A cópia dos lançamentos removidos fica em `users/{uid}/planMigrations/{operati
 1. Armazenamento e leitura das cotas, com os pontos de recálculo. Sem rota de gravação, nenhuma cota existe e nada muda em produção. **Feito**, salvo as suítes Rules e Authority.
 2. `DailyLedger.Replace`, a porta e a gravação mensal (`append`). **Feito.**
 3. Modo `migrate`, a cópia para reversão e as proteções. **Feito**, com as diferenças listadas no estado da etapa 3.
-4. Exportação, importação e reset.
+4. Exportação, importação e reset. **Feito**, com as decisões listadas no estado da etapa 4.
 
 ## 5. Contratos
 

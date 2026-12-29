@@ -25,7 +25,7 @@ public class PlanMigrationTests
     public Task MigrationAndRevertAreAtomicOnDailyBlocks() => Check(true);
 
     // One profile, 500 from each origin a month, from 09/2020 to 11/2026: 75 months, 150 contributions.
-    static List<StatementBlock> Statement()
+    internal static List<StatementBlock> Statement()
     {
         var blocks = new List<StatementBlock>();
         decimal balance = 0, quote = 0;

@@ -54,6 +54,15 @@ public sealed class ExportPortfolioUseCase(IPortfolioReader repository, IPortfol
         if (alerts is not null)
             snapshot = (snapshot with { PriceAlerts = await alerts.ReadAsync(uid, ct) }).RequireComplete(uid);
         var json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        // Quotes stay out of every reading of the book. The owner's own file is the one place they are written.
+        if (snapshot.PlanQuotes.Count > 0)
+        {
+            var document = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+            document["planQuotes"] = JsonSerializer.SerializeToNode(snapshot.PlanQuotes
+                .OrderBy(q => q.Ticker, StringComparer.Ordinal).ThenBy(q => q.Day)
+                .Select(q => new { q.Ticker, Day = q.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), q.Quote }), JsonOptions);
+            json = document.ToJsonString(JsonOptions);
+        }
         return new PortfolioExportResult(
             Format: "json",
             ContentType: "application/json; charset=utf-8",

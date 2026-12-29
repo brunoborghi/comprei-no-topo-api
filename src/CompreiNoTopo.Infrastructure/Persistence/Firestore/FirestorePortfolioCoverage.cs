@@ -16,6 +16,8 @@ public sealed partial class FirestorePortfolioRepository
     private sealed record Book(DocumentSnapshot Profile, DocumentSnapshot State, DocumentSnapshot Summary, DocumentSnapshot? History,
         Dictionary<string, List<DocumentSnapshot>> Groups, List<PortfolioTransaction>? Expanded)
     {
+        // Migration copies sit outside the audited book. Only a reset or a restore reads them.
+        public List<DocumentSnapshot> Archives { get; init; } = [];
         public int TransactionCount => Expanded?.Count ?? Groups["transactions"].Count;
         public bool ContainsTransaction(string id) =>
             Expanded?.Any(t => t.Id == id) ?? Groups["transactions"].Any(d => d.Id == id);
@@ -79,7 +81,7 @@ public sealed partial class FirestorePortfolioRepository
     // Firestore pins every page and both projection documents to one transaction snapshot.
     private async Task<Book> ReadBookAsync(Transaction tx, DocumentReference user, CancellationToken ct,
         string? transfer = null, int? expectedTransactions = null, OpeningCache? openings = null,
-        string? requiredTransaction = null)
+        string? requiredTransaction = null, bool copies = false)
     {
         var (state, summary) = await ReadProjectionAsync(tx, user, ct);
         if (state.Exists && state.TryGetValue<string>("transfer", out var active) && active != transfer)
@@ -94,7 +96,8 @@ public sealed partial class FirestorePortfolioRepository
             var collection = user.Collection(name);
             // Most books have no plan. The revision document says when there are
             // quotes to read, so every other opening keeps its number of queries.
-            if (name == "planQuotes" && !HasPlanQuotes(state)) groups[name] = [];
+            // A reset or a restore reads them whatever the mark says, so that nothing is left behind.
+            if (name == "planQuotes" && !copies && !HasPlanQuotes(state)) groups[name] = [];
             else if (name == "transactions" && header != null && openings!.Find(state, header) is { } rows &&
                 (requiredTransaction == null || rows.Any(row =>
                     blocks?.Contains(row, requiredTransaction) ?? row.Id == requiredTransaction)))
@@ -113,7 +116,8 @@ public sealed partial class FirestorePortfolioRepository
             }
             else groups[name] = await ReadPagesAsync(tx, collection, ct);
         }
-        foreach (var doc in groups.Values.SelectMany(x => x).Append(profile).Append(summary).Append(state))
+        var archives = copies ? await ReadPagesAsync(tx, user.Collection(PlanArchives), ct) : [];
+        foreach (var doc in groups.Values.SelectMany(x => x).Concat(archives).Append(profile).Append(summary).Append(state))
             if (doc.Exists && doc.TryGetValue<string>("ownerId", out var owner) && owner != user.Id)
             {
                 openingCache.Suspend(state);
@@ -130,7 +134,7 @@ public sealed partial class FirestorePortfolioRepository
             openingCache.Suspend(state);
             throw;
         }
-        var book = new Book(profile, state, summary, history, groups, expanded);
+        var book = new Book(profile, state, summary, history, groups, expanded) { Archives = archives };
         if (state.Exists && summary.Exists && transfer == null && !book.Current)
             openingCache.Suspend(state);
         return book;
@@ -236,6 +240,7 @@ public sealed partial class FirestorePortfolioRepository
 
     private const string PlanAction = ImportStatementUseCase.Action;
     private const string PlanArchives = "planMigrations";
+    internal const int ArchiveLimit = 400_000;
 
     public async Task<PlanArchive?> ReadArchiveAsync(string uid, string operationId, CancellationToken ct)
     {
@@ -360,7 +365,7 @@ public sealed partial class FirestorePortfolioRepository
             ["updatedAt"] = FieldValue.ServerTimestamp
         };
         if (book.State.Exists && book.State.ContainsField("ledgerLayout")) fields["ledgerLayout"] = 1;
-        if (planQuotes || HasPlanQuotes(book.State)) fields[PlanQuotesFlag] = true;
+        if (planQuotes || !reset && HasPlanQuotes(book.State)) fields[PlanQuotesFlag] = true;
         var epoch = ImportEpoch(book);
         if (restoreId != null)
         {
@@ -455,13 +460,17 @@ public sealed partial class FirestorePortfolioRepository
             if (plan?.ArchivePrefix is { } prefix)
             {
                 var gone = removals.ToHashSet(StringComparer.Ordinal);
-                var rows = (book.Expanded ?? MapChecked(book, "transactions", MapTransaction)).Where(t => gone.Contains(t.Id));
+                var rows = (book.Expanded ?? MapChecked(book, "transactions", MapTransaction)).Where(t => gone.Contains(t.Id))
+                    .Select(t => (t.Id, Data: ToStoredTransaction(t, user.Id))).ToList();
+                // A reset keeps the copy as one row of its backup, which has a size limit.
+                if (rows.Sum(row => (long)RowWeight(row.Data) + row.Id.Length) > ArchiveLimit)
+                    throw new PortfolioConflictException("Cópia da migração acima do limite. Nada foi gravado.");
                 tx.Create(user.Collection(PlanArchives).Document(receipt!.OperationId), new Dictionary<string, object>
                 {
                     ["ownerId"] = user.Id,
                     ["prefix"] = prefix,
                     ["revision"] = revision,
-                    ["rows"] = rows.ToDictionary(t => t.Id, t => (object)ToStoredTransaction(t, user.Id)),
+                    ["rows"] = rows.ToDictionary(row => row.Id, row => (object)row.Data),
                     ["createdAt"] = FieldValue.ServerTimestamp
                 });
             }

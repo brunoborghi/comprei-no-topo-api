@@ -141,4 +141,39 @@ public class ImportStatementTests
         Assert.Equal("", unknown.Source);
         Assert.False(unknown.Writable);
     }
+
+    // The export carries the quotes. An import of that file carries only rows: the statement brings the quotes back.
+    [Fact]
+    public async Task AnExportedBookImportedElsewhereGetsItsQuotesBackFromTheStatement()
+    {
+        var repo = new PortfolioUseCasesTests.FakePortfolioRepository();
+        var first = await UseCase(repo).ExecuteAsync(Uid, Pdf(), null, Attempt("a", Pdf(), 17), default);
+        var plan = repo.Assets.Single(a => a.Ticker == first.Preview.Ticker);
+
+        var export = await new ExportPortfolioUseCase(repo).ExecuteAsync(Uid, "json", default);
+        using var json = System.Text.Json.JsonDocument.Parse(export.Content);
+        var quotes = json.RootElement.GetProperty("planQuotes");
+        Assert.Equal(first.Quotes, quotes.GetArrayLength());
+        Assert.Equal(repo.PlanQuotes.Select(q => (q.Ticker, q.Day.ToString("yyyy-MM-dd"), q.Quote)).Order(),
+            quotes.EnumerateArray().Select(q => (q.GetProperty("ticker").GetString()!, q.GetProperty("day").GetString()!,
+                q.GetProperty("quote").GetDecimal())).Order());
+
+        var rows = System.Text.Json.JsonSerializer.Deserialize<List<CompreiNoTopo.Application.DTOs.AddTransactionRequest>>(
+            json.RootElement.GetProperty("transactions").GetRawText(), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        var other = new PortfolioUseCasesTests.FakePortfolioRepository();
+        Assert.True((await new ImportPortfolioUseCase(other, other, other).ExecuteAsync(Uid, new(rows), default)).Ok);
+        Assert.Equal(first.Imported, other.Transactions.Count);
+        Assert.Empty(other.PlanQuotes);
+        Assert.NotEqual("plan_quote", other.Assets.Single(a => a.Ticker == plan.Ticker).Pricing?.Method);
+
+        // A book without a plan is exported exactly as before.
+        var plain = await new ExportPortfolioUseCase(other).ExecuteAsync(Uid, "json", default);
+        Assert.DoesNotContain("planQuotes", plain.Content);
+
+        var again = await UseCase(other).ExecuteAsync(Uid, Pdf(), null, Attempt("b", Pdf(), other.Revision), default);
+        Assert.True(again.Ok, string.Join("; ", again.Preview.Issues.Select(i => i.Code)));
+        Assert.Equal((0, first.Quotes), (again.Imported, again.Quotes));
+        var back = other.Assets.Single(a => a.Ticker == plan.Ticker);
+        Assert.Equal(("plan_quote", plan.Quantity, plan.BalanceBrl), (back.Pricing!.Method, back.Quantity, back.BalanceBrl));
+    }
 }
