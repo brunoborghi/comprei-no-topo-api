@@ -143,7 +143,8 @@ public class ContendedEmulatorTests
         Assert.Equal(4, book.Transactions.Count);
     }
 
-    // Every transaction of the long operations is aborted once, at its first or at its second read.
+    // Every other transaction of the long operations is aborted, at its first or at its second read. With the
+    // first read, each step is aborted once and then repeated.
     [Trait("Category", "Integration"), Trait("Suite", "Identity")]
     [IntegrationTheory("TEST_OPERATIONS")]
     [InlineData(1)]
