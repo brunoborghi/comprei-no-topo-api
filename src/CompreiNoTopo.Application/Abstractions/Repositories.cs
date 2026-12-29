@@ -161,6 +161,9 @@ public interface ISharedMarketRepository
     /// Only the instants given are written.
     Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
         string? brapiDividends, CancellationToken ct);
+    /// Counts one request to brapi before it is sent, across every instance. False when the day has no room.
+    /// Throws when the count cannot be read or written.
+    Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct);
     Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
     Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct);
 }

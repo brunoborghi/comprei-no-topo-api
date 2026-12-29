@@ -72,13 +72,16 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly B3OfficialMarketDataService? _b3OfficialService;
     private readonly Func<string?> _brapiToken;
     private readonly Func<string?> _brapiBudget;
+    private readonly Func<string?> _brapiDailyBudget;
+    private readonly Func<string?> _brapiQuoteBudget;
 
     public MarketProxyService(
         IHttpClientFactory httpClientFactory,
         IMemoryCache cache,
         ISharedMarketRepository? sharedMarketRepository = null,
         B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null,
-        Func<string?>? brapiToken = null, Func<string?>? brapiBudget = null)
+        Func<string?>? brapiToken = null, Func<string?>? brapiBudget = null,
+        Func<string?>? brapiDailyBudget = null, Func<string?>? brapiQuoteBudget = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
@@ -87,6 +90,8 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         _catalogMode = catalogMode ?? (() => Environment.GetEnvironmentVariable("MARKET_CATALOG_MODE"));
         _brapiToken = brapiToken ?? GetBrapiToken;
         _brapiBudget = brapiBudget ?? (() => Environment.GetEnvironmentVariable("BRAPI_RECONCILE_BUDGET"));
+        _brapiDailyBudget = brapiDailyBudget ?? (() => Environment.GetEnvironmentVariable("BRAPI_DAILY_BUDGET"));
+        _brapiQuoteBudget = brapiQuoteBudget ?? (() => Environment.GetEnvironmentVariable("BRAPI_QUOTE_DAILY_BUDGET"));
     }
 
     public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(_brapiToken());
