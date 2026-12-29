@@ -55,6 +55,7 @@
     "GET /api/v1/portfolio/reset/{id}": "AllowlistedInvestor",
     "GET /api/v1/portfolio/summary": "AllowlistedInvestor",
     "GET /api/v1/portfolio/tax-report": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/wealth-daily": "AllowlistedInvestor",
     "POST /api/ai/analyze-asset": "AllowlistedInvestor",
     "POST /api/ai/analyze-import": "AllowlistedInvestor",
     "POST /api/ai/market-briefing": "AllowlistedInvestor",
@@ -957,6 +958,50 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PortfolioPositionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/wealth-daily": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WealthDailyView"
                 }
               }
             }
@@ -4968,6 +5013,38 @@
         }
       }
     },
+    "MaxDrawdown": {
+      "required": [
+        "pct",
+        "peakDate",
+        "troughDate",
+        "estimated",
+        "partial"
+      ],
+      "type": "object",
+      "properties": {
+        "pct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "peakDate": {
+          "type": "string"
+        },
+        "troughDate": {
+          "type": "string"
+        },
+        "estimated": {
+          "type": "boolean"
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      }
+    },
     "MonthlyProfitabilityPoint": {
       "required": [
         "month",
@@ -5721,6 +5798,41 @@
           "type": [
             "null",
             "string"
+          ]
+        },
+        "wealthPeak": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WealthPeak"
+            }
+          ]
+        },
+        "maxDrawdown": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/MaxDrawdown"
+            }
+          ]
+        },
+        "fromPeakPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "wealthDailyUnavailable": {
+          "type": [
+            "null",
+            "boolean"
           ]
         },
         "returnMethod": {
@@ -7917,6 +8029,109 @@
         },
         "currency": {
           "type": "string"
+        }
+      }
+    },
+    "WealthDailyPoint": {
+      "required": [
+        "date",
+        "balanceBrl",
+        "netFlowBrl",
+        "estimated",
+        "adjusted"
+      ],
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "balanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "netFlowBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimated": {
+          "type": "boolean"
+        },
+        "adjusted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "WealthDailyView": {
+      "required": [
+        "revision",
+        "from",
+        "through",
+        "days",
+        "unavailable"
+      ],
+      "type": "object",
+      "properties": {
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "from": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "through": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WealthDailyPoint"
+          }
+        },
+        "unavailable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "WealthPeak": {
+      "required": [
+        "balanceBrl",
+        "date",
+        "estimated"
+      ],
+      "type": "object",
+      "properties": {
+        "balanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "date": {
+          "type": "string"
+        },
+        "estimated": {
+          "type": "boolean"
         }
       }
     },

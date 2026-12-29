@@ -160,6 +160,8 @@ public sealed partial class FirestorePortfolioRepository
                     }
                     else tx.Delete(target);
                 }
+                // Derived data: not in the copy, and written again by the next reconciliation.
+                if (!restore) tx.Delete(WealthDaily(user));
                 SetRevision(tx, book, next, restore ? saved.Counts["transactions"] : 0,
                     restore ? saved.Counts["assets"] : 0, !restore, restore ? null : saved.Id, restoring: restore,
                     planQuotes: restore && normal.Any(r => r.Group == "planQuotes"));

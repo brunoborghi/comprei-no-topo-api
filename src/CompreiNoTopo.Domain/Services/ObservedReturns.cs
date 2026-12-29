@@ -132,6 +132,17 @@ public static class ObservedReturns
             if (balance is decimal value && input.Capital is decimal cost)
                 wealth.Add(new(input.Month, input.Month, (double)value, (double)cost));
         }
+        // A report read back from storage has no days. What the summary already carries stays.
+        if (report.DailyTwr is { Days: not null } series)
+        {
+            var indicators = WealthIndicators.From(series);
+            summary = summary with
+            {
+                WealthPeak = indicators.Peak,
+                MaxDrawdown = indicators.Drawdown,
+                FromPeakPct = indicators.FromPeakPct
+            };
+        }
         return summary with
         {
             Returns = report,
