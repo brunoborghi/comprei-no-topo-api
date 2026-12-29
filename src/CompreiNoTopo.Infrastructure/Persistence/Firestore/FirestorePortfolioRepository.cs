@@ -217,6 +217,23 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
             map["firstTransactionDate"] = s.FirstTransactionDate;
         if (s.TotalVariationPct.HasValue) map["totalVariationPct"] = s.TotalVariationPct.Value;
         if (s.TotalProfitabilityPct.HasValue) map["totalProfitabilityPct"] = s.TotalProfitabilityPct.Value;
+        if (s.WealthPeak is { } peak)
+            map["wealthPeak"] = new Dictionary<string, object>
+            {
+                ["balanceBrl"] = peak.BalanceBrl,
+                ["date"] = peak.Date,
+                ["estimated"] = peak.Estimated
+            };
+        if (s.MaxDrawdown is { } fall)
+            map["maxDrawdown"] = new Dictionary<string, object>
+            {
+                ["pct"] = fall.Pct,
+                ["peakDate"] = fall.PeakDate,
+                ["troughDate"] = fall.TroughDate,
+                ["estimated"] = fall.Estimated,
+                ["partial"] = fall.Partial
+            };
+        if (s.FromPeakPct.HasValue) map["fromPeakPct"] = s.FromPeakPct.Value;
         if (s.ClassSummaries is { Count: > 0 })
         {
             map["classSummaries"] = s.ClassSummaries.Select(c =>
@@ -564,7 +581,16 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
             DividendsSummary: dividendsSummary,
             Returns: UnpackReturns((separate?.ToDictionary() ?? data).GetValueOrDefault("returnsV1")),
             PriorReturns: UnpackReturns((separate?.ToDictionary() ?? data).GetValueOrDefault("previousReturnsV1")))
-        { DividendRelease = data.GetValueOrDefault("dividendRelease") is string { Length: > 0 } version ? version : null };
+        {
+            DividendRelease = data.GetValueOrDefault("dividendRelease") is string { Length: > 0 } version ? version : null,
+            WealthPeak = data.GetValueOrDefault("wealthPeak") is Dictionary<string, object> peak
+                ? new(GetDouble(peak, "balanceBrl"), GetString(peak, "date"), peak.GetValueOrDefault("estimated") is true) : null,
+            MaxDrawdown = data.GetValueOrDefault("maxDrawdown") is Dictionary<string, object> fall
+                ? new(GetDouble(fall, "pct"), GetString(fall, "peakDate"), GetString(fall, "troughDate"),
+                    fall.GetValueOrDefault("estimated") is true, fall.GetValueOrDefault("partial") is true) : null,
+            FromPeakPct = GetNullableDouble(data, "fromPeakPct"),
+            WealthDailyUnavailable = data.GetValueOrDefault("wealthDailyUnavailable") is true ? true : null
+        };
     }
 
     private static CustomProduct? MapCustomProduct(DocumentSnapshot doc, string uid)
