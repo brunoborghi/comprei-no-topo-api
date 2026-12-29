@@ -30,7 +30,7 @@ API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de
 ### Inteligência Artificial — Gemini (Protegidos por `AllowlistedInvestor`)
 - `GET /api/ai/status` — Status dos modelos, circuit breaker e contagem de cache
 - `POST /api/ai/analyze-asset` — Análise fundamentalista estruturada (JSON Schema)
-- `POST /api/ai/market-briefing` — Resumo diário inteligente de mercado conectado à carteira
+- `POST /api/ai/market-briefing` — Resumo diário inteligente de mercado conectado à carteira. Aceita `journey`, um resumo opcional da Travessia sem valores em dinheiro, e pode devolver `journeyNote`, uma nota de até 280 caracteres. Uma nota com valor monetário ou recomendação é omitida
 - `POST /api/ai/analyze-import` — Mapeamento inteligente de colunas de planilhas e extratos
 
 ---

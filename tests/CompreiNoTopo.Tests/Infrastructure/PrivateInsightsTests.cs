@@ -12,11 +12,12 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 
 public sealed class PrivateInsightsTests
 {
-    private sealed class Provider : HttpMessageHandler, IHttpClientFactory
+    internal sealed class Provider : HttpMessageHandler, IHttpClientFactory
     {
         public List<string> Requests { get; } = [];
         public bool Reject { get; set; }
         public string? Response { get; init; }
+        public Func<string, string>? Reply { get; init; }
         public static string Valid(string marker) => JsonSerializer.Serialize(new
         {
             headline = marker,
@@ -41,7 +42,7 @@ public sealed class PrivateInsightsTests
             if (Reject) return new(HttpStatusCode.Forbidden) { Content = new StringContent("PRIVATE_ERROR") };
             var marker = prompt.Contains("ACCOUNT_A") ? "ACCOUNT_A" :
                 prompt.Contains("ACCOUNT_B") ? "ACCOUNT_B" : $"generation-{Requests.Count}";
-            var text = Response ?? Valid(marker);
+            var text = Reply?.Invoke(prompt) ?? Response ?? Valid(marker);
             return new(HttpStatusCode.OK)
             {
                 Content = JsonContent.Create(new
@@ -53,7 +54,7 @@ public sealed class PrivateInsightsTests
     }
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
-    private static MarketBriefingRequest Brief(string account, int share) => new(
+    internal static MarketBriefingRequest Brief(string account, int share) => new(
         Json(new[] { "Notícia comum de abertura", "Outra notícia" }), null, null, null,
         ["AAA3", "BBB3", "CCC3", "DDD3", "EEE3", "FFF3"], Json(new { account, share }), false);
 
