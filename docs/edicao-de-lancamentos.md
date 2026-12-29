@@ -152,7 +152,7 @@ Nada disto está implementado. Caminhos de `comprei-no-topo-app`, lidos em 29/12
 
 ## 9. Decisões para o titular
 
-1. **Lançamentos importados.** Ficam bloqueados. Em um livro que veio de importação, isso cobre a maior parte das linhas, e talvez a que motivou este pedido. Liberar a edição exige decidir o que fazer na reimportação e no ajuste privado de retornos. Liberar só a data e as notas é uma alternativa menor, com a mesma questão do ajuste privado.
+1. **Lançamentos importados.** Decidido em 29/12/2026: continuam bloqueados para edição e exclusão. A correção é feita na origem. Liberar no futuro exige definir a reimportação e o ajuste privado de retornos.
 2. **Venda a descoberto.** A edição e a exclusão recusam. A inclusão continua aceitando, como antes. Unificar é mudança de comportamento da inclusão.
 3. **Histórico de correções.** Guardar o valor anterior exigiria uma coleção privada nova e regra de retenção.
 

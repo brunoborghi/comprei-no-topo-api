@@ -5,5 +5,5 @@
 - [x] 1.3 Caso de uso, porta e adaptador, nos dois formatos do livro.
 - [x] 1.4 Rota, matriz de acesso, captura do contrato e sha256.
 - [x] 1.5 Aceite comum da API.
-- [ ] 1.6 Decisão do titular sobre lançamentos importados.
+- [x] 1.6 Decisão do titular sobre lançamentos importados: continuam bloqueados (29/12/2026).
 - [ ] 1.7 Contrato no app: `openspec/contracts/openapi.yaml` e a cópia da captura. Depende da mudança de mesmo nome em `comprei-no-topo-app`.
