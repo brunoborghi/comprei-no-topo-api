@@ -89,6 +89,48 @@ public sealed class PortfolioReleaseTests : IDisposable
     }
 
     [Fact]
+    public void PaymentSourcesReachTheIncomeBook()
+    {
+        var hash = Seed();
+        DateOnly ex = new(2025, 11, 10), pay = new(2025, 12, 5);
+        Store("INSTRUMENT_ARCHIVE_SHA256", new InstrumentRelease(hash, through, [], [], [],
+            [new("p1", new string('c', 64), "FUND11", "BRTEST000002", "issuer", "Amortizacao", ex, pay, 1),
+             new("p2", new string('c', 64), "FUND11", "BRTEST000002", "issuer", "Rendimento", ex, pay, 2)],
+            [new("ABC", ex, pay, 1, ["doc"]), new("OTHER", ex, pay, 1, ["doc"])]));
+        foreach (var key in new[] { "RETURN_MONTH_SHA256", "RETURN_EQUITY_SHA256", "RETURN_PRICE_SHA256" }) settings.Remove(key);
+        var buy = new CompreiNoTopo.Domain.Entities.PortfolioTransaction("1", "A", "2025-01-02", "Negociação", "Compra", "ABC",
+            "Stocks EUA", 10, 10, 100, 0, "Confirmado", "", "USD", ExternalId: "inv10:1");
+        // The identity of the fund is not confirmed on that day, and an amortization is never income.
+        var fund = buy with { Id = "2", Ticker = "FUND11", AssetClass = "FIIs", Currency = "BRL", ExternalId = "inv10:2" };
+        CompreiNoTopo.Domain.Entities.PortfolioTransaction[] rows = [buy, fund];
+        var personal = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            owner = "A",
+            from = "2025-01-01",
+            through = "2026-01-31",
+            transactionDigest = TwrPrivateRelease.Digest(rows),
+            balances = new[] { new { symbol = "RDB-X", day = "2026-01-31", balance = 1 } },
+            payments = new[] { new { id = "a", day = "2025-12-05", symbol = "ABC", netBrl = 35 } },
+            instrumentDigests = new Dictionary<string, string> { ["ABC"] = TwrPrivateRelease.Digest([buy]) }
+        });
+        settings["TWR_PRIVATE_SHA256"] = Convert.ToHexStringLower(SHA256.HashData(personal));
+        settings["TWR_PRIVATE_DIR"] = Directory.CreateDirectory(Path.Combine(root.FullName, "private")).FullName;
+        File.WriteAllBytes(Path.Combine(settings["TWR_PRIVATE_DIR"]!, settings["TWR_PRIVATE_SHA256"] + ".json"), personal);
+        var releases = Load();
+        // The reconcile and the paged income read get the same two sources.
+        foreach (var market in new[] { releases.Attach(rows, new()), releases.PaymentSources(rows, new()) })
+        {
+            Assert.Equal(new PaymentEvidence("ABC", ex, pay, 1, "USD"), Assert.Single(market.PaymentEvidence!));
+            Assert.Equal("ABC", Assert.Single(market.InvestorPayments!.Entries).Ticker);
+            // A changed ledger no longer matches the digest. The public document still stands.
+            var changed = releases.PaymentSources([buy with { Quantity = 11 }, fund], new());
+            Assert.Null(changed.InvestorPayments);
+            Assert.Single(changed.PaymentEvidence!);
+        }
+        Assert.Null(PortfolioReleases.Empty.PaymentSources(rows, new()).PaymentEvidence);
+    }
+
+    [Fact]
     public void PrivateInputsNeverFallBackToSharedFiles()
     {
         var hash = Seed();

@@ -158,6 +158,45 @@ public class IncomeBookTests
     }
 
     [Fact]
+    public void UnresolvedRightsCoverTheWholeHistoryBeyondTheCut()
+    {
+        var day = new DateOnly(2024, 4, 30);
+        var start = new DateOnly(2022, 1, 3);
+        var events = Enumerable.Range(1, 520).Select(i => new HistoricalDividendEvent(start.AddDays(i), 1, "BRL",
+            PaymentDate: start.AddDays(i + 2), Source: "b3", EventId: $"e{i}", RecordDate: start.AddDays(i))).ToList();
+        events.Add(new(start, 1, "BRL", Source: "b3", EventId: "old", RecordDate: start));
+        events.Add(new(start, 1, "USD", PaymentDate: start.AddDays(1), Source: "b3", EventId: "fx", RecordDate: start));
+        var market = new ConsolidationMarketContext(AsOfDate: day, CorporateDividendsByTicker:
+            new Dictionary<string, List<HistoricalDividendEvent>> { { "TEST3", events } });
+        PortfolioTransaction[] rows = [Tx("buy", "2022-01-01", "Compra")];
+        var book = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, rows, [], day, market)
+            .DividendsSummary!.IncomeBook!;
+        Assert.Equal(500, book.Rights.Count);
+        Assert.Equal(522, book.RightsTotal);
+        Assert.DoesNotContain(book.Rights, r => r.EventId is "old" or "fx");
+        Assert.Equal(["fx:missing_fx", "old:missing_payment"], book.Unresolved!.Select(r => $"{r.EventId}:{r.Status}").Order());
+        Assert.False(book.Complete);
+        Assert.Equal(2, FireReference.ReadIncome(book)!.Unresolved);
+
+        // The same right in both lists counts once. A book saved before the field keeps the old count.
+        var both = book with { Rights = [.. book.Rights.Skip(1), book.Unresolved![0]] };
+        Assert.Equal(2, FireReference.ReadIncome(both)!.Unresolved);
+        Assert.Equal(0, FireReference.ReadIncome(book with { Unresolved = null })!.Unresolved);
+        var old = System.Text.Json.JsonSerializer.Deserialize<IncomeBook>(
+            """{"Version":"income.v1","FromExclusive":"2023-04-30","Through":"2024-04-30","Complete":true,"ProjectionMethod":"announced","Rights":[]}""")!;
+        Assert.Null(old.Unresolved);
+        Assert.Null(old.RightsTotal);
+
+        // The list itself is capped too.
+        var open = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(rows, [], day, market with
+        {
+            CorporateDividendsByTicker = new Dictionary<string, List<HistoricalDividendEvent>>
+            { { "TEST3", events.Select(e => e with { PaymentDate = null }).ToList() } }
+        }, int.MaxValue).IncomeBook!;
+        Assert.Equal((500, 522, 522), (open.Unresolved!.Count, open.RightsTotal, open.Rights.Count));
+    }
+
+    [Fact]
     public void LeapWindowAndSplit()
     {
         var result = Build([Ev()], Tx("split", "2024-01-14", "Desdobramento") with { EventFactor = 2 },

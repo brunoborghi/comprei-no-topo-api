@@ -60,7 +60,9 @@ public sealed record ConsolidationMarketContext(
     bool SplitAdjustedCloses = false,
     // Start of the range the market feed answered for each ticker, and the tickers it did not answer for.
     IReadOnlyDictionary<string, DateOnly>? SplitCoverageFrom = null,
-    IReadOnlySet<string>? SplitFeedFailed = null);
+    IReadOnlySet<string>? SplitFeedFailed = null,
+    // Documented distributions of the tickers in the ledger. They only tell when a right was paid.
+    IReadOnlyList<PaymentEvidence>? PaymentEvidence = null);
 
 public static partial class PortfolioConsolidationEngine
 {

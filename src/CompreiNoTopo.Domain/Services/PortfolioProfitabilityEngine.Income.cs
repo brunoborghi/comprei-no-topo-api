@@ -47,6 +47,8 @@ public static partial class PortfolioProfitabilityEngine
             }
             var used = new HashSet<string>();
             var ordered = txs.Where(t => t.Status is not ("Cancelado" or "Cancelada" or "A Receber")).ToList();
+            var held = new List<(HistoricalDividendEvent Event, double Quantity, string Kind, string Id, CorporateEventOverride[] Overrides,
+                DateOnly? Pay, double Unit, double Gross)>();
             foreach (var ev in CorporateDividendCanonicalizer.WithoutSettled(
                          CorporateDividendCanonicalizer.Canonicalize(events!, assetClass, ticker)))
             {
@@ -68,7 +70,25 @@ public static partial class PortfolioProfitabilityEngine
                 if (ev.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase)) pay = null;
                 if (DateOnly.TryParseExact(ov?.PaymentDate, "yyyy-MM-dd", out var overrideDay)) pay = overrideDay;
                 var unit = ov?.AmountPerShare ?? ev.AmountPerShare;
-                var gross = Math.Round(qty * unit, 8);
+                held.Add((ev, qty, kind, id, overrides, pay, unit, Math.Round(qty * unit, 8)));
+            }
+            // An ignored or ambiguous right does not look for a date. One linked by hand has the date of its receipt.
+            DateOnly? Linked(int i) => manual.FirstOrDefault(m => m.Tx.Type == held[i].Kind &&
+                (m.Tx.ExternalId == $"{held[i].Id}#{held[i].Event.Installment}" ||
+                held[i].Event.Installment == "1" && m.Tx.ExternalId == held[i].Id)).Tx is { } tx
+                ? DateOnly.ParseExact(tx.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+            var asking = Enumerable.Range(0, held.Count).Where(i => held[i].Overrides is [] or [{ Action: not ("ignore" or "delete") }]).ToArray();
+            var dates = PaymentDates.Resolve(ticker, txs[0].OwnerId, asking.Select(i => new PaymentRight(held[i].Event.ExDate,
+                held[i].Unit, held[i].Gross, held[i].Event.Currency, held[i].Pay ?? Linked(i))).ToArray(), marketContext)
+                .ToDictionary(d => asking[d.Key], d => d.Value);
+            for (var index = 0; index < held.Count; index++)
+            {
+                var (ev, qty, kind, id, overrides, pay, unit, gross) = held[index];
+                var record = ev.RecordDate ?? ev.ExDate;
+                var key = $"{id}#{ev.Installment}";
+                var ov = overrides.Length == 1 ? overrides[0] : null;
+                string? dateSource = null;
+                if (dates.TryGetValue(index, out var date)) (pay, dateSource) = date;
                 var usd = ev.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase);
                 var rate = ov?.TaxRatePct / 100 ?? (1 - NetDividendMultiplier(ev.IsJcp, usd, ev.ExDate));
                 var tax = ev.WithholdingNative ?? Math.Round(gross * rate, 8);
@@ -83,6 +103,16 @@ public static partial class PortfolioProfitabilityEngine
                 if (links.Length == 0 && pay.HasValue && total.HasValue)
                     links = manual.Where(m => m.Tx.Type == kind && string.IsNullOrWhiteSpace(m.Tx.ExternalId) &&
                         m.Tx.Date == Iso(pay.Value) && m.Entry.NetTotalBrl == total.Value).ToArray();
+                // A receipt typed by hand that is not an exact match may be this same money. The right then
+                // stays without a date, as before, instead of being added to it.
+                if (dateSource != null && links.Length == 0 && total is { } expected && manual.Any(m => !used.Contains(m.Tx.Id) &&
+                    m.Entry.Status == "Pago" && DateOnly.ParseExact(m.Tx.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture) is var typed &&
+                    typed >= ev.ExDate && (typed <= ev.ExDate.AddDays(35) || typed <= pay!.Value.AddDays(5)) &&
+                    PaymentDates.SameMoney(m.Entry.NetTotalBrl, expected)))
+                {
+                    (pay, dateSource) = (null, null);
+                    if (usd) (fx, total) = (null, ov?.TotalOverrideBrl);
+                }
                 var status = ov?.Action is "ignore" or "delete" ? "ignored" :
                     overrides.Length > 1 || links.Length > 1 || net < 0 || tax < 0 || ev.FeesNative < 0 || total < 0 ? "review" :
                     links.Length == 1 ? used.Add(links[0].Tx.Id) ? "linked" : "review" :
@@ -99,7 +129,7 @@ public static partial class PortfolioProfitabilityEngine
                     ev.Announcement is { } announced ? Iso(announced) : null, Iso(record), Iso(ev.ExDate),
                     pay is { } payment ? Iso(payment) : null, qty, unit, gross, tax, ev.FeesNative, net, ev.Currency,
                     fx, usd && fx != null ? marketContext.FxSource : null, usd && fx != null ? month : null, total, status,
-                    status == "linked" ? links[0].Tx.Id : null, ov?.Id, ev.WithholdingNative == null && ov?.TaxRatePct == null));
+                    status == "linked" ? links[0].Tx.Id : null, ov?.Id, ev.WithholdingNative == null && ov?.TaxRatePct == null, dateSource));
                 if (status is not ("paid" or "upcoming")) continue;
                 entries.Add(new(key, Iso(pay!.Value), Iso(ev.ExDate), ticker, assetClass, kind, qty, unit, ev.Currency, fx ?? 0,
                     total!.Value, ev.Source, string.IsNullOrWhiteSpace(ev.Label) ? kind : ev.Label, status == "paid" ? "Pago" : "A Receber"));
@@ -180,6 +210,7 @@ public static partial class PortfolioProfitabilityEngine
             .Take(limit)
             .ToList();
 
+        var latest = rights.OrderByDescending(r => r.RecordDate).ToList();
         return new DividendsConsolidatedSummary(
             TotalAllTimeBrl: Math.Round(totalAllTime, 2),
             Total12mBrl: Math.Round(total12m, 2),
@@ -190,7 +221,8 @@ public static partial class PortfolioProfitabilityEngine
             ByTicker: byTicker,
             Entries: orderedEntries,
             UpcomingTotalBrl: Math.Round(upcomingTotal, 2),
-            IncomeBook: new("income.v1", Iso(cutoff12m), Iso(asOfDate), complete && entries.Count <= limit && rights.Count <= limit, "announced", rights.OrderByDescending(r => r.RecordDate).Take(limit).ToList()));
+            IncomeBook: new("income.v1", Iso(cutoff12m), Iso(asOfDate), complete && entries.Count <= limit && rights.Count <= limit, "announced", latest.Take(limit).ToList(),
+                rights.Count, latest.Where(r => r.Status is "missing_payment" or "missing_fx" or "review").Take(500).ToList()));
     }
 
     /// <summary>
