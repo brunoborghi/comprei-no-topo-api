@@ -226,6 +226,16 @@ public sealed record PortfolioConsolidatedSummary(
 {
     [System.Text.Json.Serialization.JsonIgnore] public string? DividendRelease { get; init; }
     public string? PreviousReturnsRevision => PriorReturns?.Revision;
+    // Absent means not calculated for this revision.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CompreiNoTopo.Domain.Services.WealthPeak? WealthPeak { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CompreiNoTopo.Domain.Services.MaxDrawdown? MaxDrawdown { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? FromPeakPct { get; init; }
+    // The daily series was too large to store. Only ever true.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? WealthDailyUnavailable { get; init; }
     public string ReturnMethod => Returns?.Method ?? "legacy_unverified";
 }
 

@@ -58,6 +58,15 @@ public static partial class PortfolioEndpoints
                 return page == null ? Results.BadRequest(new { code = "invalid_position_page" }) : Results.Ok(page);
             })).Produces<PortfolioPositionPage>().Produces(400).Produces(409).Produces(503);
 
+        group.MapGet("/wealth-daily", async (HttpContext context, QueryPortfolioOverview query,
+            string? from, string? to, CancellationToken ct) =>
+            await ExecuteSafeAsync(async () =>
+            {
+                context.Response.Headers.CacheControl = "private, no-store";
+                var view = await query.WealthDailyAsync(GetUid(context.User), from, to, ct);
+                return view == null ? Results.BadRequest(new { code = "invalid_wealth_period" }) : Results.Ok(view);
+            })).Produces<WealthDailyView>().Produces(400).Produces(409).Produces(503);
+
         group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, IBenchmarkHistory history,
             ProjectIncomeEvidence evidence, PortfolioReportOptions reports, bool? includeIncomeEvidence, string? returnsRevision, bool? useProjection, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
