@@ -12,13 +12,15 @@ public class FeedWindowTests
     sealed class Fixture : HttpMessageHandler, IHttpClientFactory
     {
         public bool Offline;
+        public string? Hangs;
         public HttpClient CreateClient(string name) => new(this, false);
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            if (Offline) return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+            if (Hangs != null && request.RequestUri!.Host.Contains(Hangs)) await Task.Delay(Timeout.Infinite, ct);
+            if (Offline) return new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
             var body = request.RequestUri!.Host.Contains("google") ? "<rss><channel><language>pt-BR</language><item><title>PETR4 divulga balanço</title></item></channel></rss>" :
                 """{"news":[{"title":"Resultado","link":"https://example.org/a?utm_source=x"},{"title":"Resultado","link":"https://example.org/a#b"},{"title":"Outra","link":"javascript:foo"}]}""";
-            return Task.FromResult(new HttpResponseMessage() { Content = new StringContent(body) });
+            return new HttpResponseMessage() { Content = new StringContent(body) };
         }
     }
     [Theory]
@@ -49,6 +51,45 @@ public class FeedWindowTests
         Assert.Equal("Carteira", first.Items.Single(n => n.Source == "rss").Category);
         Assert.NotEqual("Carteira", second.Items.Single(n => n.Source == "rss").Category);
         Assert.True(second.Cached);
+    }
+
+    [Fact]
+    public void FeedBudgetEndsBeforeTheAppGivesUp()
+    {
+        // O app desiste se a resposta não começar em 8 s.
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var http = new Fixture();
+        Assert.InRange(new NewsAndLogoService(http, cache).FeedBudget, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(6));
+    }
+
+    [Theory]
+    [InlineData("google", "partial")]
+    [InlineData(".", "unavailable")]
+    public async Task HangingSourceDoesNotHoldTheOthers(string hangs, string status)
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var http = new Fixture() { Hangs = hangs };
+        var service = new NewsAndLogoService(http, cache) { FeedBudget = TimeSpan.FromSeconds(1) };
+        // Mais fontes do que consultas simultâneas: a fila também respeita o prazo.
+        var window = new FeedWindow(Enumerable.Range(0, 20).Select(i => "SYM" + i));
+        var (rows, _) = await service.GetNewsAsync(window, default).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(status, JsonSerializer.SerializeToElement(window.Coverage()).GetProperty("status").GetString());
+        Assert.Equal(status == "partial" ? 2 : 24, window.Failed.Count);
+        Assert.Equal(status == "partial", rows.Any(n => n.Source == "yahoo"));
+
+        http.Hangs = null;
+        var again = await service.GetNewsAsync(new FeedWindow([]), default);
+        Assert.Contains(again.Items, n => n.Source == "rss");
+    }
+
+    [Fact]
+    public async Task CallerCancellationIsNotAPartialFeed()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var http = new Fixture() { Hangs = "google" };
+        using var caller = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new NewsAndLogoService(http, cache).GetNewsAsync(new FeedWindow([]), caller.Token));
     }
 
     [Fact]
