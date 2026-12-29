@@ -4,6 +4,6 @@
 - [x] 1.2 Regras de bloqueio e consistência, comuns à edição e à exclusão.
 - [x] 1.3 Caso de uso, porta e adaptador, nos dois formatos do livro.
 - [x] 1.4 Rota, matriz de acesso, captura do contrato e sha256.
-- [ ] 1.5 Aceite comum da API.
+- [x] 1.5 Aceite comum da API.
 - [ ] 1.6 Decisão do titular sobre lançamentos importados.
 - [ ] 1.7 Contrato no app: `openspec/contracts/openapi.yaml` e a cópia da captura. Depende da mudança de mesmo nome em `comprei-no-topo-app`.
