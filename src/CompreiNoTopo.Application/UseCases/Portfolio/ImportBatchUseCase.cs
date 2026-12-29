@@ -55,35 +55,40 @@ public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommit
         var existing = basis.Transactions.Select(PortfolioConsolidationEngine.BuildDeduplicationKey)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var additions = new List<PortfolioTransaction>();
+        static PortfolioConflictException Rejected(int line, string message) =>
+            new($"Linha {line} rejeitada. {message} Lote sem gravação.");
         var outcomes = new char[batch.Rows.Count];
         var time = ConsolidationContextHelper.Capture(clock);
         var now = time.Timestamp;
+        var lines = new Dictionary<string, int>();
         for (int i = 0; i < batch.Rows.Count; i++)
         {
             int position = batch.Index * 400 + i + 1;
             var row = batch.Rows[i];
-            PortfolioConflictException Reject(string message) => new($"Linha {position} rejeitada. {message} Lote sem gravação.");
             if (row == null || row.Position != position || row.Transaction == null ||
                 row.Decision is not ("include" or "ignore" or "distinct"))
-                throw Reject("Posição ou decisão inválida.");
+                throw Rejected(position, "Posição ou decisão inválida.");
             if (row.Decision == "ignore") { outcomes[i] = 'I'; continue; }
             var x = row.Transaction;
             if (!DateOnly.TryParseExact(x.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
-                string.IsNullOrWhiteSpace(x.Type) || !PortfolioConstants.ValidTransactionTypes.Contains(x.Type) ||
+                string.IsNullOrWhiteSpace(x.Type) || !AmortizationRule.Accepts(x.Type) ||
                 string.IsNullOrWhiteSpace(x.AssetClass) || x.Currency is not ("BRL" or "USD") ||
                 x.Quantity < 0 || x.UnitPrice < 0 || x.FeesBrl < 0 || x.TotalBrl < 0 ||
                 (x.TotalBrl == 0 && x.Type is not ("Desdobramento" or "Grupamento" or "Bonificação")) ||
                 (x.Type is "Compra" or "Venda" && (x.Quantity is not > 0 || string.IsNullOrWhiteSpace(x.Ticker))))
-                throw Reject("Confira data, tipo, moeda, quantidade, valor e taxas.");
+                throw Rejected(position, "Confira data, tipo, moeda, quantidade, valor e taxas.");
             var item = ImportPortfolioUseCase.Map(uid, x, now, $"imp_{Guid.NewGuid():N}");
             if (item.ExternalId != null && !external.Add(item.ExternalId))
-                throw Reject("Identificador externo repetido. Ignore a repetição ou corrija a origem.");
+                throw Rejected(position, "Identificador externo repetido. Ignore a repetição ou corrija a origem.");
             if (!existing.Add(PortfolioConsolidationEngine.BuildDeduplicationKey(item)) && row.Decision != "distinct")
-                throw Reject("Possível duplicidade. Escolha importar como distinta ou ignorar.");
+                throw Rejected(position, "Possível duplicidade. Escolha importar como distinta ou ignorar.");
             additions.Add(item);
+            lines[item.Id] = position;
             outcomes[i] = 'C';
         }
 
+        if (AmortizationRule.Refused(basis, additions) is { } unpaid)
+            throw Rejected(lines[unpaid.Id], AmortizationRule.Message);
         if (PlanQuoteBook.Refused(basis, additions) is { } unitized)
             throw new PortfolioConflictException($"{unitized} é mantido em cotas. Use o extrato do plano. Lote sem gravação.");
         var all = basis.Transactions.Concat(additions).ToList();

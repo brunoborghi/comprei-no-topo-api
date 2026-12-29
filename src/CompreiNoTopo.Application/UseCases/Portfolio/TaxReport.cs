@@ -1,6 +1,7 @@
 using System.Globalization;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
@@ -18,6 +19,8 @@ public sealed record TaxLine(string Title, string Status, string Detail, string 
 {
     public TaxProperty? Property { get; init; }
     public decimal? RecordedIncome { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TaxPayment? Payment { get; init; }
     public string? DocumentUrl { get; init; }
     public TaxSource? Origin { get; init; }
 }
@@ -65,13 +68,14 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
         var earliest = Math.Min(year, today.Year - 5);
         var known = data.Transactions.Select(t => (t.AssetClass, t.Ticker, t.CustomProductId)).ToHashSet();
         var history = new List<(PortfolioTransaction Tx, DateOnly Day)>();
+        var contracted = TaxContracts.Resolver(data);
         foreach (var tx in data.Transactions)
         {
             if (!DateOnly.TryParseExact(tx.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
                 throw new PortfolioConflictException("Data de lançamento inválida. Revise o extrato.");
             if (day > today) continue;
             earliest = Math.Min(earliest, day.Year);
-            if (day.Year <= year) history.Add((tx, day));
+            if (day.Year <= year) history.Add((contracted(tx), day));
         }
         var supported = TaxRules.Supports(year);
         inputs ??= TaxInputs.Empty;
@@ -106,10 +110,19 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             var current = group.Where(x => x.Day.Year == year).ToList();
             var trades = group.Where(x => x.Tx.Type is "Compra" or "Venda").OrderBy(x => x.Day).ToList();
             var fixedIncome = kind is "Renda Fixa" or "Tesouro";
+            var paper = kind == "Renda Fixa" && TaxContracts.Paper(data, ticker, contract) is { } terms &&
+                FixedIncomeYieldEngine.PaysInterest(terms) ? terms : null;
+            var amortizes = FixedIncomeYieldEngine.Amortizes(paper);
+            var payments = paper == null ? [] : TaxContracts.Payments(data, paper, group.Select(x => x.Tx), cut);
+            var returned = group.Where(x => amortizes && x.Tx.Type == FixedIncomeYieldEngine.Amortization).Sum(x => x.Tx.TotalBrl);
+            // A paper that pays on the way is followed in reais. It needs no units while nothing was redeemed.
+            var unsold = paper != null && trades.Count > 0 && trades.All(x => x.Tx.Type == "Compra");
+            var repaid = unsold && returned > 0 && returned >= trades.Sum(x => x.Tx.TotalBrl) - 0.005;
             var uncertain = missingContract || group.Any(x => x.Tx.Status != "Confirmado" || x.Tx.Type is not
-                ("Compra" or "Venda" or "Dividendo" or "JCP" or "Rendimento"));
+                ("Compra" or "Venda" or "Dividendo" or "JCP" or "Rendimento") &&
+                !(amortizes && x.Tx.Type == FixedIncomeYieldEngine.Amortization));
             decimal units = 0;
-            foreach (var (tx, _) in trades)
+            foreach (var (tx, _) in unsold ? [] : trades)
             {
                 if (tx.Quantity is not > 0 || !double.IsFinite(tx.Quantity.Value) || tx.Quantity >= (double)decimal.MaxValue)
                 {
@@ -123,6 +136,8 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             }
             var redeemed = trades.Any(x => x.Tx.Type == "Venda" && x.Day.Year == year);
             var situation = uncertain || trades.Count == 0 ? "Histórico insuficiente"
+                : repaid ? "Principal devolvido por inteiro nos lançamentos"
+                : unsold ? returned > 0 ? "Principal devolvido em parte nos lançamentos" : "Posição nos lançamentos"
                 : units == 0 ? "Posição zerada nos lançamentos"
                 : redeemed ? "Saída parcial registrada" : "Posição nos lançamentos";
             var instruction = fixedIncome
@@ -130,9 +145,9 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
                 : "Confira modalidade, custódia e custo de aquisição. Sem saldo declaratório.";
             var detail = unsupported + situation + ". " + instruction;
             if (missingContract) detail += " Contrato não identificado de forma unívoca. Não consolide por emissor.";
-            if (fixedIncome && units == 0 && !uncertain && trades.Count > 0)
+            if (fixedIncome && (unsold ? repaid : units == 0) && !uncertain && trades.Count > 0)
                 detail += " Confirme vencimento ou resgate total no informe. Não equivale a imposto zero.";
-            if (kind != "Direitos" && (current.Count > 0 || units != 0 || uncertain) &&
+            if (kind != "Direitos" && (current.Count > 0 || units != 0 || uncertain || unsold && !repaid) &&
                 !(current.Count == 0 && calc?.ClosedBeforeYear(kind, ticker) == true))
             {
                 var asset = instruments[(kind, ticker!, contract)].FirstOrDefault();
@@ -145,13 +160,17 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
             }
 
             foreach (var (tx, day) in current.Where(x => x.Tx.Type is "Dividendo" or "JCP" or "Rendimento"
-                         || fixedIncome && x.Tx.Type == "Venda"))
+                         || fixedIncome && x.Tx.Type == "Venda" || amortizes && x.Tx.Type == FixedIncomeYieldEngine.Amortization))
             {
                 var label = $"{day:dd/MM/yyyy} · {title} · {tx.Type}";
-                var note = unsupported + "Confira natureza, rendimento e IRRF com a fonte pagadora. Valor da operação não comprova rendimento.";
+                var payment = tx.Status == "Confirmado" && tx.Currency == "BRL" ? payments.GetValueOrDefault(tx.Id) : null;
+                var note = unsupported + "Confira natureza, rendimento e IRRF com a fonte pagadora. Valor da operação não comprova rendimento." +
+                    (payment == null ? "" : TaxContracts.Explain(payment));
                 income.Add(new(label, "incomplete", note, label + " — " + note)
                 {
-                    RecordedIncome = tx.Type != "Venda" && tx.Currency == "BRL" && tx.Status == "Confirmado" &&
+                    Payment = payment,
+                    RecordedIncome = tx.Type == FixedIncomeYieldEngine.Amortization ? payment is { IncomeBrl: > 0 } ? payment.IncomeBrl : null
+                        : tx.Type != "Venda" && tx.Currency == "BRL" && tx.Status == "Confirmado" &&
                         tx.TotalBrl is > 0 and <= 1e12 ? decimal.Round((decimal)tx.TotalBrl, 2) : null,
                     Origin = origin with
                     {

@@ -104,7 +104,7 @@ public sealed record CustomProduct(
     string? Maturity = null,
     // "diaria", "vencimento" or the first day it can be redeemed. Informative.
     string? Liquidity = null,
-    // "bullet" or "juros_periodicos". Null is bullet.
+    // "bullet", "juros_periodicos" or "amortizacao". Null is bullet.
     string? Payments = null);
 
 public sealed record PriceAlert(
@@ -256,6 +256,8 @@ public sealed record PortfolioSnapshot(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CompreiNoTopo.Domain.Services.ManagementComparison? ManagementComparison { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<CompreiNoTopo.Domain.Services.LiquidityNotice>? LiquidityNotices { get; init; }
     public CompreiNoTopo.Domain.Services.FireReference? Fire { get; init; }
     public CompreiNoTopo.Domain.Services.RiskReport? Risk { get; init; }
     // Part of the audited book, but never published with it.

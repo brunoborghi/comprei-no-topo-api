@@ -20,6 +20,8 @@ public sealed record PortfolioReadResponse(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ManagementComparison? ManagementComparison { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<LiquidityNotice>? LiquidityNotices { get; init; }
     public FireReference? Fire { get; init; }
     public RiskReport? Risk { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -34,6 +36,7 @@ public sealed record PortfolioReadResponse(
             Fire = book.Fire,
             Risk = book.Risk,
             ManagementComparison = book.ManagementComparison,
+            LiquidityNotices = book.LiquidityNotices,
             IncomeEvidence = evidence,
             IncomeEvidenceUnavailable = evidence is null ? true : null
         };

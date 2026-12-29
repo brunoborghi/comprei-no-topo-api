@@ -2741,6 +2741,18 @@
             "string"
           ]
         },
+        "neutralScope": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "fixedIncomeSource": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
         "managementOnly": {
           "type": "boolean"
         },
@@ -3226,6 +3238,15 @@
         },
         "incompleteBasis": {
           "type": "boolean"
+        },
+        "payments": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/FixedIncomePayment"
+          }
         }
       }
     },
@@ -3284,6 +3305,89 @@
           "format": "double"
         },
         "gainBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedIrBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedIofBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedNetBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "FixedIncomePayment": {
+      "required": [
+        "id",
+        "day",
+        "type",
+        "paidBrl",
+        "principalBrl",
+        "incomeBrl",
+        "estimatedIrRatePct",
+        "estimatedIrBrl",
+        "estimatedIofBrl",
+        "estimatedNetBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "day": {
+          "type": "string",
+          "format": "date"
+        },
+        "type": {
+          "type": "string"
+        },
+        "paidBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "principalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "incomeBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimatedIrRatePct": {
           "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
           "type": [
             "number",
@@ -4428,6 +4532,29 @@
         }
       }
     },
+    "LiquidityNotice": {
+      "required": [
+        "ticker",
+        "contractId",
+        "reason",
+        "redeemableFrom"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "contractId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "redeemableFrom": {
+          "type": "string"
+        }
+      }
+    },
     "LotRedemption": {
       "required": [
         "lotId",
@@ -4761,6 +4888,14 @@
         },
         "linkedQuality": {
           "type": "string"
+        },
+        "deferredFixedIncome": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
         }
       }
     },
@@ -4839,6 +4974,12 @@
             "string"
           ],
           "format": "double"
+        },
+        "neutralScope": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       }
     },
@@ -4867,6 +5008,12 @@
           }
         },
         "scope": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "neutralScope": {
           "type": [
             "null",
             "string"
@@ -6075,6 +6222,15 @@
             }
           ]
         },
+        "liquidityNotices": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/LiquidityNotice"
+          }
+        },
         "fire": {
           "oneOf": [
             {
@@ -6867,6 +7023,15 @@
         "primaryManagement": {
           "$ref": "#/components/schemas/ManagementPrimary"
         },
+        "neutralSignals": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "quality": {
           "type": [
             "null",
@@ -6944,6 +7109,12 @@
           ]
         },
         "estimate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "neutralEstimate": {
           "type": [
             "null",
             "string"

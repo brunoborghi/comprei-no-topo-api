@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
@@ -40,7 +41,7 @@ public static class TaxReconciliation
     {
         var rows = data.Transactions.Where(t => t.Date.StartsWith($"{year}-", StringComparison.Ordinal)
                 && (through == null || string.CompareOrdinal(t.Date, through.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) <= 0))
-            .Select(t => new
+            .Select(TaxContracts.Resolver(data)).Select(t => new
             {
                 transaction = t.Id,
                 ticker = t.Ticker,
@@ -100,8 +101,10 @@ public static class TaxReconciliation
         var ids = statements.Select(s => s.Id).ToHashSet();
         if (file.Entries.Any(e => !ids.Contains(e.Statement)) || file.Adjustments.Any(a => !ids.Contains(a.Statement)))
             throw new InvalidDataException();
+        var contracted = TaxContracts.Resolver(snapshot);
         var ledger = snapshot.Transactions.Where(t => t.Date.StartsWith($"{year}-", StringComparison.Ordinal)
-            && string.CompareOrdinal(t.Date, legacy.AsOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) <= 0).ToDictionary(t => t.Id);
+            && string.CompareOrdinal(t.Date, legacy.AsOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) <= 0)
+            .Select(contracted).ToDictionary(t => t.Id);
         var entries = file.Entries.ToLookup(e => e.Statement);
         var linked = file.Entries.Where(e => !Missing(e.Transaction)).ToLookup(e => e.Transaction!);
         var missingKeys = ledger.Values.Where(t => !linked.Contains(t.Id)).Select(t => (t.AssetClass, t.Ticker, t.CustomProductId ?? "")).ToHashSet();
@@ -113,7 +116,7 @@ public static class TaxReconciliation
         static void Add(List<TaxLine> target, string name, string text, TaxSource origin, string state = "unapproved") =>
             target.Add(new(name, state, text, name + " — " + text) { Origin = origin });
         var declared = statements.Select(s => (s.Product, s.Ticker, s.Contract ?? "")).ToHashSet();
-        foreach (var prior in snapshot.Transactions
+        foreach (var prior in snapshot.Transactions.Select(contracted)
             .Where(t => string.CompareOrdinal(t.Date, $"{year}-01-01") < 0 && t.Type is "Compra" or "Venda")
             .DistinctBy(t => (t.AssetClass, t.Ticker, t.CustomProductId ?? "")))
         {
@@ -203,8 +206,11 @@ public static class TaxReconciliation
                         if (e.Kind == "Compra" && t.Currency == "BRL" && Market(s.Product) &&
                            e.CostBrl != (decimal)t.TotalBrl + e.FeesBrl) ok = false;
                     }
-                    if (proceeds && (e.CostBrl != 0 || e.IncomeBrl is not > 0 || t.Currency == "BRL" &&
-                        (decimal)t.TotalBrl != e.IncomeBrl - e.WithheldBrl - e.FeesBrl)) ok = false;
+                    // The balance of a contract that pays on the way takes the amount recorded as gross. Accept it next to the net one.
+                    var paper = s.Product == "Renda Fixa" ? TaxContracts.Paper(snapshot, t.Ticker, t.CustomProductId) : null;
+                    bool Recorded(decimal? gross) => (decimal)t.TotalBrl == gross - e.WithheldBrl - e.FeesBrl ||
+                        FixedIncomeYieldEngine.PaysInterest(paper) && (decimal)t.TotalBrl == gross;
+                    if (proceeds && (e.CostBrl != 0 || e.IncomeBrl is not > 0 || t.Currency == "BRL" && !Recorded(e.IncomeBrl))) ok = false;
                     if (corporate)
                     {
                         delta = e.Kind == "Amortização" ? -e.CostBrl : e.CostBrl;
@@ -223,7 +229,8 @@ public static class TaxReconciliation
                             }
                             if (units is not > 0 || documented != qty || qty is null or 0) ok = false;
                         }
-                        if (e.Kind == "Amortização" && e.CostBrl != (decimal)t.TotalBrl) ok = false;
+                        if (e.Kind == "Amortização" && e.CostBrl != (decimal)t.TotalBrl &&
+                            !(FixedIncomeYieldEngine.Amortizes(paper) && e.IncomeBrl > 0 && Recorded(e.CostBrl + e.IncomeBrl))) ok = false;
                         if (CustodyUnits(s.Product) && qty == null) ok = false;
                     }
                 }

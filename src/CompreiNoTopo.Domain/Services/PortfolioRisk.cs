@@ -1,9 +1,14 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Domain.Services;
 
-public sealed record RiskMetric(double? Value, int N, string? Reason = null, string? Estimate = null);
+public sealed record RiskMetric(double? Value, int N, string? Reason = null, string? Estimate = null)
+{
+    [NeutralName, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NeutralEstimate => Estimate == null ? null : NeutralNames.Of(Estimate);
+}
 public sealed record RiskRow(string Scope, string Key, RiskMetric Volatility, RiskMetric Sharpe, RiskMetric Beta);
 public sealed record RiskPair(string Scope, string Left, string Right, RiskMetric Correlation);
 public sealed record RateExposure(string Key, string? Indexer, string? Maturity, double Balance,

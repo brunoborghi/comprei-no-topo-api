@@ -64,7 +64,7 @@ public sealed class ImportPortfolioUseCase(
         {
             if (string.IsNullOrWhiteSpace(item.Date) || item.Date.Trim().Length != 10)
                 return (false, $"Transação #{idx + 1} com data inválida (esperado YYYY-MM-DD).", null);
-            if (string.IsNullOrWhiteSpace(item.Type) || !PortfolioConstants.ValidTransactionTypes.Contains(item.Type.Trim()))
+            if (string.IsNullOrWhiteSpace(item.Type) || !AmortizationRule.Accepts(item.Type.Trim()))
                 return (false, $"Transação #{idx + 1} com tipo inválido: {item.Type}.", null);
 
             var txId = $"imp_{Guid.NewGuid():N}";
@@ -75,6 +75,8 @@ public sealed class ImportPortfolioUseCase(
         var snapshot = (await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "import", req, ct)).RequireCurrent(_releases);
         var (newItems, skipped) = PortfolioConsolidationEngine.DeduplicateTransactions(snapshot.Transactions, incoming);
 
+        if (AmortizationRule.Refused(snapshot, newItems) is { } unpaid)
+            return (false, $"Transação #{incoming.IndexOf(unpaid) + 1}: {AmortizationRule.Message}", null);
         if (PlanQuoteBook.Refused(snapshot, newItems) is { } unitized)
             return (false, $"{unitized} é mantido em cotas. Use o extrato do plano.", null);
         var allTransactions = snapshot.Transactions.Concat(newItems).ToList();

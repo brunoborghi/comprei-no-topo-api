@@ -20,7 +20,10 @@ public sealed class GetPortfolioUseCase(IPortfolioReader repository, IPortfolioA
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
 
     public async Task<PortfolioSnapshot> ExecuteAsync(string uid, CancellationToken ct, bool includeAlerts = false,
-        bool useProjection = false)
+        bool useProjection = false) => LiquidityNotice.Attach(await ReadAsync(uid, includeAlerts, useProjection, ct),
+            ConsolidationContextHelper.Capture(clock).BusinessDate);
+
+    private async Task<PortfolioSnapshot> ReadAsync(string uid, bool includeAlerts, bool useProjection, CancellationToken ct)
     {
         var snapshot = (useProjection && overview != null
             ? await overview.ReadOpeningAsync(uid, ct)

@@ -159,7 +159,7 @@ public static partial class PortfolioConsolidationEngine
         return (newItems, skipped);
     }
 
-    private static int GetSameDaySortRank(string type) => type.Trim().ToLowerInvariant() switch
+    public static int GetSameDaySortRank(string type) => type.Trim().ToLowerInvariant() switch
     {
         "compra" or "aporte" => 0,
         "bonificação" or "bonificacao" or "desdobramento" or "grupamento" => 1,
@@ -431,11 +431,14 @@ public static partial class PortfolioConsolidationEngine
                     acc.Name, bankMarks: marketContext?.BankMarks, tax: tax,
                     paysInterest: isFixedIncome && FixedIncomeYieldEngine.PaysInterest(Contract(acc.CustomProductId, acc.Ticker)),
                     amortizes: isFixedIncome && FixedIncomeYieldEngine.Amortizes(Contract(acc.CustomProductId, acc.Ticker)));
+                // The rows in units know nothing of principal paid back. Once it all is, no cost is left.
+                var repaid = detailed.RemainingPrincipalBrl <= 0 && detailed.Ledger?.Payments?.Any(p => p.PrincipalBrl > 0) == true;
+                var principal = detailed.RemainingPrincipalBrl > 0 || repaid ? detailed.RemainingPrincipalBrl : acc.InvestedBrl;
 
                 if (acc.ManualBalanceBrl is >= 0)
                 {
                     balanceBrl = Math.Round(acc.ManualBalanceBrl.Value, 2);
-                    effectiveInvested = detailed.RemainingPrincipalBrl > 0 ? detailed.RemainingPrincipalBrl : acc.InvestedBrl;
+                    effectiveInvested = principal;
                     yieldMetrics = FixedIncomeYieldEngine.ComputeYieldMetricsFromBalances(
                         balanceBrl,
                         effectiveInvested,
@@ -447,11 +450,12 @@ public static partial class PortfolioConsolidationEngine
                 else
                 {
                     balanceBrl = detailed.GrossBalanceBrl;
-                    effectiveInvested = detailed.RemainingPrincipalBrl > 0 ? detailed.RemainingPrincipalBrl : acc.InvestedBrl;
+                    effectiveInvested = principal;
                     yieldMetrics = detailed;
                 }
 
-                if (acc.ManualBalanceBrl == null && balanceBrl <= 0.01 && acc.Quantity <= 1e-8) continue;
+                if (acc.ManualBalanceBrl == null && balanceBrl <= 0.01 &&
+                    (repaid ? detailed.UnmatchedWithdrawalBrl <= 0 : acc.Quantity <= 1e-8)) continue;
                 effectiveQuantity = Math.Max(effectiveQuantity, effectiveInvested > 0 ? effectiveInvested : balanceBrl);
                 effectivePrice = effectiveQuantity > 1e-8 ? balanceBrl / effectiveQuantity : 1.0;
                 investedNative = Math.Round(effectiveInvested, 2);
