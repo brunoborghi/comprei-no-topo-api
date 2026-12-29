@@ -1,3 +1,4 @@
+using System.Globalization;
 using Google.Cloud.Firestore;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
@@ -22,6 +23,65 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
 
     private CollectionReference MonthlyClosesCollection(FirestoreDb db) =>
         db.Collection("market").Document("shared").Collection("monthlyCloses");
+
+    private CollectionReference DailyClosesCollection(FirestoreDb db) =>
+        db.Collection("market").Document("shared").Collection("dailyCloses");
+
+    // Each close also has its index entries, which count for the size of a commit.
+    private const int DailyClosesPerBatch = 10_000;
+
+    public async Task<IReadOnlyDictionary<string, DailyCloses>> GetDailyClosesAsync(IReadOnlyCollection<string> symbols, CancellationToken ct)
+    {
+        if (symbols.Count == 0) return new Dictionary<string, DailyCloses>();
+        var db = factory.GetRequiredDb();
+        var found = await db.GetAllSnapshotsAsync(symbols.Distinct().Select(DailyClosesCollection(db).Document), ct);
+        return found.Where(d => d.Exists).Select(d => ParseDailyCloses(d.Id, d.ToDictionary())).OfType<DailyCloses>()
+            .ToDictionary(d => d.Symbol, StringComparer.Ordinal);
+    }
+
+    public async Task SaveDailyClosesAsync(IReadOnlyCollection<DailyCloses> documents, CancellationToken ct)
+    {
+        if (documents.Count == 0) return;
+        var db = factory.GetRequiredDb();
+        var batch = db.StartBatch();
+        var closes = 0;
+        foreach (var document in documents)
+        {
+            if (closes > 0 && closes + document.Closes.Count > DailyClosesPerBatch)
+            {
+                await batch.CommitAsync(ct);
+                (batch, closes) = (db.StartBatch(), 0);
+            }
+            // Replaced, not merged: a day the source took back does not stay.
+            batch.Set(DailyClosesCollection(db).Document(document.Symbol), DailyClosesPayload(document));
+            closes += document.Closes.Count;
+        }
+        await batch.CommitAsync(ct);
+    }
+
+    internal static Dictionary<string, object> DailyClosesPayload(DailyCloses document) => new()
+    {
+        ["symbol"] = document.Symbol,
+        ["currency"] = document.Currency,
+        ["source"] = document.Source,
+        ["closes"] = document.Closes.ToDictionary(c => c.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), c => c.Value),
+        ["updatedAt"] = FieldValue.ServerTimestamp
+    };
+
+    /// Null when the document is not of this symbol or has no map of closes.
+    internal static DailyCloses? ParseDailyCloses(string symbol, IReadOnlyDictionary<string, object> data)
+    {
+        if (data.GetValueOrDefault("symbol") as string != symbol || data.GetValueOrDefault("currency") is not string currency ||
+            data.GetValueOrDefault("source") is not string source || data.GetValueOrDefault("closes") is not Dictionary<string, object> raw) return null;
+        var closes = new Dictionary<DateOnly, double>();
+        foreach (var (key, value) in raw)
+        {
+            var close = value switch { double d => d, long l => l, _ => 0 };
+            if (close > 0 && double.IsFinite(close) &&
+                DateOnly.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) closes[day] = close;
+        }
+        return new(symbol, currency, source, closes);
+    }
 
     public async Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(
         string ticker,

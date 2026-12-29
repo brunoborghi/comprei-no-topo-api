@@ -19,6 +19,24 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         return Task.CompletedTask;
     }
 
+    public Dictionary<string, DailyCloses> Daily { get; } = [];
+    public List<string[]> DailyReads { get; } = [];
+    public List<string[]> DailyWrites { get; } = [];
+
+    public Task<IReadOnlyDictionary<string, DailyCloses>> GetDailyClosesAsync(IReadOnlyCollection<string> symbols, CancellationToken ct)
+    {
+        DailyReads.Add([.. symbols]);
+        return Task.FromResult<IReadOnlyDictionary<string, DailyCloses>>(
+            symbols.Where(Daily.ContainsKey).ToDictionary(s => s, s => Daily[s]));
+    }
+
+    public Task SaveDailyClosesAsync(IReadOnlyCollection<DailyCloses> documents, CancellationToken ct)
+    {
+        if (documents.Count > 0) DailyWrites.Add([.. documents.Select(d => d.Symbol).Order()]);
+        foreach (var document in documents) Daily[document.Symbol] = document;
+        return Task.CompletedTask;
+    }
+
     public Task<CorporateEventsCacheDocument?> ReadDividendBaseAsync(string ticker, CancellationToken ct) =>
         GetCorporateEventsCacheDocumentAsync(ticker, ct);
 

@@ -1,5 +1,9 @@
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using Google.Cloud.Firestore;
 using Microsoft.Extensions.Caching.Memory;
 using Xunit;
 
@@ -34,11 +38,26 @@ public sealed class TreasuryDailyHistoryTests
         Row("Tesouro Prefixado", "01/01/2032", 3, "700,00"), Row("Tesouro Prefixado", "01/07/2032", 3, "680,00"),
         Row("Tesouro Prefixado com Juros Semestrais", "01/01/2032", 3, "900,00"));
 
+    private static readonly string[] Held = ["TESOURO-IPCA45", "TESOURO-IPCA-2045", "TESOURO-PRE32", "TESOURO-PRE-2032", "TESOURO-PREJS32",
+        "TESOURO-SELIC31", "TESOURO-SELIC25", "TESOURO-IPCAJS55"];
+
     /// Each call is a new process: only the repository is shared.
-    private static async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>> Read(Source source, InMemorySharedMarketRepository repo)
+    private static async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>> Read(
+        Source source, InMemorySharedMarketRepository repo, params string[] tickers)
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        return await new TreasuryPriceService(source, cache, null!, repo).GetDailyTreasuryPuAsync(default);
+        return await new TreasuryPriceService(source, cache, null!, repo).GetDailyTreasuryPuAsync(tickers.Length > 0 ? tickers : Held, default);
+    }
+
+    private static SharedMarketSnapshot Saved(TimeSpan age, string? dailyPu = null)
+    {
+        var summary = new Dictionary<string, object?>
+        {
+            ["basis"] = "redemption.v1",
+            ["unitPrices"] = new Dictionary<string, object> { ["TESOURO-IPCA45"] = 1300.5 }
+        };
+        if (dailyPu != null) summary["dailyPu"] = dailyPu;
+        return new("treasury", "tesouro_transparente_ckan", summary, 1, "system", (DateTimeOffset.UtcNow - age).ToString("O"));
     }
 
     [Fact]
@@ -82,19 +101,18 @@ public sealed class TreasuryDailyHistoryTests
     }
 
     [Fact]
-    public async Task AWarmSnapshotFromBeforeTheHistoryIsReadWithoutTheDownload()
+    public async Task AWarmSnapshotFromBeforeTheHistoryWaitsForItsNextRefresh()
     {
-        var repo = new InMemorySharedMarketRepository
-        {
-            Snapshot = new("treasury", "tesouro_transparente_ckan", new()
-            {
-                ["basis"] = "redemption.v1",
-                ["unitPrices"] = new Dictionary<string, object> { ["TESOURO-IPCA45"] = 1300.5 }
-            }, 1, "system", DateTimeOffset.UtcNow.AddHours(-1).ToString("O"))
-        };
+        var repo = new InMemorySharedMarketRepository { Snapshot = Saved(TimeSpan.FromHours(1)) };
         var source = new Source(File);
         Assert.Empty(await Read(source, repo));
         Assert.Equal(0, source.Downloads);
+        Assert.Empty(repo.DailyWrites);
+
+        repo.Snapshot = Saved(TimeSpan.FromHours(13));
+        Assert.Equal(3, (await Read(source, repo))["TESOURO-IPCA45"].Count);
+        Assert.Equal(1, source.Downloads);
+        Assert.Equal(["TESOURO-IPCA45", "TESOURO-PREJS32"], Assert.Single(repo.DailyWrites));
     }
 
     [Fact]
@@ -118,19 +136,128 @@ public sealed class TreasuryDailyHistoryTests
     }
 
     [Fact]
-    public async Task ASnapshotWithOnePriceForEveryDayIsStillRead()
+    public async Task ASnapshotWithTheOldTextIsIgnoredAndNotWrittenAgain()
     {
-        var repo = new InMemorySharedMarketRepository
-        {
-            Snapshot = new("treasury", "tesouro_transparente_ckan", new()
-            {
-                ["basis"] = "redemption.v1",
-                ["unitPrices"] = new Dictionary<string, object> { ["TESOURO-IPCA45"] = 1300.5 },
-                ["dailyPu"] = """{"Days":["2026-01-05","2026-01-06"],"Bonds":{"Tesouro IPCA\u002B 15/05/2045":[null,1300.5]}}"""
-            }, 1, "system", DateTimeOffset.UtcNow.AddHours(-1).ToString("O"))
-        };
-        Assert.Equal(new Dictionary<DateOnly, double> { [new(2026, 1, 6)] = 1300.5 }, (await Read(new Source(null), repo))["TESOURO-IPCA45"]);
+        const string old = """{"Days":["2026-01-05","2026-01-06"],"Bonds":{"Tesouro IPCA\u002B 15/05/2045":[null,1300.5]}}""";
+        var repo = new InMemorySharedMarketRepository { Snapshot = Saved(TimeSpan.FromHours(1), old) };
+        Assert.Empty(await Read(new Source(null), repo));
+
+        repo.Snapshot = Saved(TimeSpan.FromHours(13), old);
+        await Read(new Source(File), repo);
+        Assert.Equal(["basis", "unitPrices"], repo.LastWrite!.Summary.Keys.Order());
     }
+
+    [Fact]
+    public async Task EachBondIsOneDocumentWithTheReservedFieldsAndANativeMap()
+    {
+        var repo = new InMemorySharedMarketRepository();
+        await Read(new Source(File), repo);
+        Assert.Equal(["TESOURO-IPCA45", "TESOURO-PREJS32"], repo.Daily.Keys.Order());
+
+        var payload = FirestoreSharedMarketRepository.DailyClosesPayload(repo.Daily["TESOURO-IPCA45"]);
+        Assert.Equal(["closes", "currency", "source", "symbol", "updatedAt"], payload.Keys.Order());
+        Assert.Equal(("TESOURO-IPCA45", "BRL", "tesouro_transparente_ckan"), (payload["symbol"], payload["currency"], payload["source"]));
+        Assert.Equal(FieldValue.ServerTimestamp, payload["updatedAt"]);
+        var closes = Assert.IsType<Dictionary<string, double>>(payload["closes"]);
+        Assert.Equal(1400.1, closes[Today.AddDays(-4).ToString("yyyy-MM-dd")]);
+
+        // As the database gives it back.
+        payload["closes"] = closes.ToDictionary(c => c.Key, c => (object)c.Value);
+        Assert.Equal(repo.Daily["TESOURO-IPCA45"].Closes, FirestoreSharedMarketRepository.ParseDailyCloses("TESOURO-IPCA45", payload)!.Closes);
+        payload["closes"] = "{}";
+        Assert.Null(FirestoreSharedMarketRepository.ParseDailyCloses("TESOURO-IPCA45", payload));
+    }
+
+    [Fact]
+    public async Task OnlyTheDocumentsTheFileChangedAreWritten()
+    {
+        var repo = new InMemorySharedMarketRepository();
+        await Read(new Source(File), repo);
+        await Read(new Source(File), repo);
+        Assert.Single(repo.DailyWrites);
+
+        // The oldest day of a bond with coupons left the window: nothing new to write.
+        var coupons = repo.Daily["TESOURO-PREJS32"];
+        repo.Daily["TESOURO-PREJS32"] = coupons with { Closes = new Dictionary<DateOnly, double>(coupons.Closes) { [Today.AddDays(-371)] = 880 } };
+        await Read(new Source(File), repo);
+        Assert.Single(repo.DailyWrites);
+
+        await Read(new Source(File + Row("Tesouro IPCA+", "15/05/2045", 1, "1.402,00")), repo);
+        Assert.Equal(["TESOURO-IPCA45"], repo.DailyWrites[^1]);
+        // A corrected price and a day taken back are changes too.
+        await Read(new Source(File.Replace("1.401,20", "1.401,30")), repo);
+        Assert.Equal(3, repo.DailyWrites.Count);
+        Assert.Equal(1401.3, repo.Daily["TESOURO-IPCA45"].Closes[Today.AddDays(-3)]);
+        Assert.DoesNotContain(Today.AddDays(-1), repo.Daily["TESOURO-IPCA45"].Closes.Keys);
+    }
+
+    [Fact]
+    public async Task OnlyTheBondsAskedForAreReadAndOnlyOnce()
+    {
+        var repo = new InMemorySharedMarketRepository();
+        await Read(new Source(File), repo);
+        repo.Snapshot = Saved(TimeSpan.FromHours(1));
+        repo.DailyReads.Clear();
+
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var service = new TreasuryPriceService(new Source(null), cache, null!, repo);
+        Assert.Empty(await service.GetDailyTreasuryPuAsync([], default));
+        Assert.Empty(await service.GetDailyTreasuryPuAsync(["TESOURO-IPCA", "PETR4", ""], default));
+        Assert.Empty(repo.DailyReads);
+
+        var daily = await service.GetDailyTreasuryPuAsync(["TESOURO-IPCA-2045", "TESOURO-IPCA45"], default);
+        Assert.Equal(["TESOURO-IPCA45"], Assert.Single(repo.DailyReads));
+        Assert.Equal(["TESOURO-IPCA-2045", "TESOURO-IPCA45"], daily.Keys.Order(StringComparer.Ordinal));
+        await service.GetDailyTreasuryPuAsync(["TESOURO-IPCA45"], default);
+        Assert.Single(repo.DailyReads);
+
+        // Without a document there is no price, and it is asked for again.
+        Assert.Empty(await service.GetDailyTreasuryPuAsync(["TESOURO-SELIC31"], default));
+        repo.Daily["TESOURO-SELIC31"] = new("TESOURO-SELIC31", "BRL", "x", new Dictionary<DateOnly, double> { [Today] = 17000 });
+        Assert.Equal(17000, (await service.GetDailyTreasuryPuAsync(["TESOURO-SELIC31"], default))["TESOURO-SELIC31"][Today]);
+    }
+
+    [Fact]
+    public async Task AReconcileAsksOnlyForTheTreasuryBondsOfTheLedger()
+    {
+        var market = new InMemorySharedMarketRepository { Snapshot = Saved(TimeSpan.FromHours(1)) };
+        var book = new Application.PortfolioUseCasesTests.FakePortfolioRepository();
+        PortfolioTransaction Buy(string ticker, string assetClass) =>
+            new(ticker, "u", "2026-01-06", "Negocia\u00e7\u00e3o", "Compra", ticker, assetClass, 1, 1000, 1000, 0, "Confirmado", "");
+        book.Transactions.AddRange([Buy("TESOURO-IPCA-2045", "Tesouro Direto"), Buy("PETR4", "A\u00e7\u00f5es BR"), Buy("CDB-A", "Renda Fixa")]);
+
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var source = new Source(null);
+        await new ReconcilePortfolioUseCase(book, book, book, new TreasuryPriceService(source, cache, null!, market)).ExecuteAsync("u", default);
+        Assert.Equal(["TESOURO-IPCA45"], Assert.Single(market.DailyReads));
+        Assert.Equal(0, source.Downloads);
+    }
+
+    [Fact]
+    public async Task ASecondMaturityWithdrawsThePricesSavedForTheFirst()
+    {
+        var repo = new InMemorySharedMarketRepository();
+        var first = Row("Tesouro Prefixado", "01/01/2032", 3, "700,00");
+        Assert.NotEmpty(await Read(new Source(Csv(first)), repo, "TESOURO-PRE32"));
+
+        var both = Csv(first, Row("Tesouro Prefixado", "01/07/2032", 2, "680,00"));
+        Assert.Empty(await Read(new Source(both), repo, "TESOURO-PRE32"));
+        repo.Snapshot = Saved(TimeSpan.FromHours(1));
+        Assert.Empty(await Read(new Source(null), repo, "TESOURO-PRE32"));
+        await Read(new Source(both), repo);
+        Assert.Equal(2, repo.DailyWrites.Count);
+    }
+
+    [Theory]
+    [InlineData("Tesouro IPCA+ 15/05/2045", "TESOURO-IPCA45")]
+    [InlineData("Tesouro IPCA+ com Juros Semestrais 15/05/2055", "TESOURO-IPCAJS55")]
+    [InlineData("Tesouro Selic 01/03/2031", "TESOURO-SELIC31")]
+    [InlineData("Tesouro Prefixado 01/01/2032", "TESOURO-PRE32")]
+    [InlineData("Tesouro Prefixado com Juros Semestrais 01/01/2035", "TESOURO-PREJS35")]
+    [InlineData("Tesouro Renda+ Aposentadoria Extra 15/12/2049", "TESOURO-RENDA49")]
+    [InlineData("Tesouro Educa+ 15/12/2030", "TESOURO-EDUCA30")]
+    public void EveryTickerOfABondFindsItsDocument(string bond, string symbol) =>
+        Assert.All(TreasuryPriceService.BuildTickerAliases(bond), alias => Assert.Equal(symbol, TreasuryPriceService.DailySymbol(alias)));
 
     [Theory]
     [InlineData("BTC-USD", "range=5y")]

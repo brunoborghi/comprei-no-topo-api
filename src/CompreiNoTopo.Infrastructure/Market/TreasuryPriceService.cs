@@ -1,8 +1,10 @@
 using CompreiNoTopo.Infrastructure.Caching;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -38,6 +40,9 @@ public sealed partial class TreasuryPriceService(
     private const string TreasuryCacheKey = "treasury_secondary_pu_v3";
     private const string TreasuryHistoryCacheKey = "treasury_monthly_pu_history_v2";
     private const string TreasuryDailyCacheKey = "treasury_daily_pu_v1";
+    private const string DailySource = "tesouro_transparente_ckan";
+    private static readonly TimeSpan DailyStorageBudget = TimeSpan.FromSeconds(4);
+    private readonly SemaphoreSlim _dailySave = new(1, 1);
     // A bond without a price in this window is not kept. One with coupons keeps only the window.
     private const int DailyHistoryDays = 370;
     private const string DailyCdiCacheKey = "bcb_sgs12_daily_cdi_v2";
@@ -65,7 +70,6 @@ public sealed partial class TreasuryPriceService(
         // 1) Try shared Firestore snapshot if fresh (< 12h). An older one is kept for when
         // the official sources do not answer: a price of a few days ago beats no price.
         Dictionary<string, double>? lastKnown = null;
-        DailyPuHistory? daily = null;
         if (sharedMarketRepository is { IsConfigured: true })
         {
             try
@@ -88,12 +92,9 @@ public sealed partial class TreasuryPriceService(
                         }
                     }
 
-                    // A snapshot from before the daily prices has none until its next refresh.
-                    daily = ReadDailyPu(snap.Summary.GetValueOrDefault("dailyPu") as string);
                     if (fromSnap.Count > 0 && DateTimeOffset.UtcNow - updatedAt < TimeSpan.FromHours(12))
                     {
                         cache.Store(cacheKey, fromSnap, TimeSpan.FromHours(6));
-                        if (publishSnapshot && daily != null) cache.Store(TreasuryDailyCacheKey, daily.ByTicker(), TimeSpan.FromHours(6));
                         return fromSnap;
                     }
                     if (fromSnap.Count > 0) lastKnown = fromSnap;
@@ -120,9 +121,8 @@ public sealed partial class TreasuryPriceService(
             {
                 await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
                 using var reader = new StreamReader(stream);
-                var collected = new DailyPuCollector(DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-DailyHistoryDays));
+                var collected = publishSnapshot ? new DailyPuCollector(DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-DailyHistoryDays)) : null;
                 var (csvPrices, csvHistory) = ParseTesouroTransparenteCsvWithHistory(reader, collected);
-                if (collected.Build() is { Days.Length: > 0 } fresh) daily = fresh;
                 foreach (var (k, v) in csvPrices)
                 {
                     map[k] = v;
@@ -130,6 +130,11 @@ public sealed partial class TreasuryPriceService(
                 if (publishSnapshot && csvHistory.Count > 0)
                 {
                     cache.Store(TreasuryHistoryCacheKey, csvHistory, TimeSpan.FromHours(6));
+                }
+                if (collected?.Build() is { Count: > 0 } daily)
+                {
+                    cache.Store(TreasuryDailyCacheKey, new ConcurrentDictionary<string, IReadOnlyDictionary<DateOnly, double>>(daily), TimeSpan.FromHours(6));
+                    await SaveDailyAsync(daily, ct);
                 }
             }
         }
@@ -176,9 +181,6 @@ public sealed partial class TreasuryPriceService(
             // Graceful fallback when Tesouro Direto endpoint is unreachable
         }
 
-        // Each price carries its own day, so the last history known still serves when the file does not answer.
-        if (publishSnapshot && daily != null) cache.Store(TreasuryDailyCacheKey, daily.ByTicker(), TimeSpan.FromHours(6));
-
         if (map.Count == 0 && lastKnown != null)
         {
             logger?.LogWarning("Treasury prices: official sources did not answer, using the last saved snapshot");
@@ -194,7 +196,6 @@ public sealed partial class TreasuryPriceService(
             {
                 var summaryObj = map.ToDictionary(kv => kv.Key, kv => (object?)kv.Value, StringComparer.OrdinalIgnoreCase);
                 var summary = new Dictionary<string, object?> { ["basis"] = "redemption.v1", ["unitPrices"] = summaryObj };
-                if (daily != null) summary["dailyPu"] = JsonSerializer.Serialize(daily);
                 await sharedMarketRepository.SaveSnapshotAsync(
                     new SharedMarketSnapshot(
                         SnapshotKey: "treasury",
@@ -429,40 +430,84 @@ public sealed partial class TreasuryPriceService(
         return new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
     }
 
-    public async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>> GetDailyTreasuryPuAsync(CancellationToken ct)
+    public async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>> GetDailyTreasuryPuAsync(
+        IReadOnlyCollection<string> tickers, CancellationToken ct)
     {
-        // The price read keeps the history, from the saved snapshot or from the file. It is never downloaded only for this.
+        // A due price read brings the history with it. The file is never downloaded only for this.
         await GetSecondaryMarketUnitPricesAsync(ct);
-        return cache.Get<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>>(TreasuryDailyCacheKey)
-            ?? new Dictionary<string, IReadOnlyDictionary<DateOnly, double>>();
+        var known = cache.Get<ConcurrentDictionary<string, IReadOnlyDictionary<DateOnly, double>>>(TreasuryDailyCacheKey)
+            ?? cache.Store(TreasuryDailyCacheKey, new ConcurrentDictionary<string, IReadOnlyDictionary<DateOnly, double>>(), TimeSpan.FromHours(6));
+        var symbols = tickers.Distinct().Select(t => (Ticker: t, Symbol: DailySymbol(t))).Where(t => t.Symbol != null).ToArray();
+        var missing = symbols.Select(t => t.Symbol!).Distinct().Where(s => !known.ContainsKey(s)).ToArray();
+        if (missing.Length > 0 && sharedMarketRepository is { IsConfigured: true })
+        {
+            try
+            {
+                using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                budget.CancelAfter(DailyStorageBudget);
+                // A bond without a document is asked for again next time.
+                foreach (var (symbol, stored) in await sharedMarketRepository.GetDailyClosesAsync(missing, budget.Token))
+                    if (stored.Currency == "BRL") known[symbol] = stored.Closes;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger?.LogWarning(ex, "Treasury daily prices: the saved history could not be read");
+            }
+        }
+        var result = new Dictionary<string, IReadOnlyDictionary<DateOnly, double>>(StringComparer.Ordinal);
+        foreach (var (ticker, symbol) in symbols)
+            if (known.TryGetValue(symbol!, out var closes) && closes.Count > 0) result[ticker] = closes;
+        return result;
     }
 
-    /// Prices of each bond in the order of the days, up to the last one. A shorter list starts later.
-    /// Null is a day without a price.
-    internal sealed record DailyPuHistory(DateOnly[] Days, Dictionary<string, double?[]> Bonds)
+    // Writes only the documents the file changed. What does not fit in the time is left for the next refresh.
+    private async Task SaveDailyAsync(IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>> daily, CancellationToken ct)
     {
-        public IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>> ByTicker()
+        // Two reads that found the cache empty bring the same file: one of them saves it.
+        if (sharedMarketRepository is not { IsConfigured: true } || !await _dailySave.WaitAsync(0, ct)) return;
+        try
         {
-            var result = new Dictionary<string, IReadOnlyDictionary<DateOnly, double>>(StringComparer.Ordinal);
-            foreach (var (bond, prices) in Bonds)
-            {
-                var series = Days.TakeLast(prices.Length).Zip(prices).Where(p => p.Second is > 0).ToDictionary(p => p.First, p => p.Second!.Value);
-                foreach (var alias in BuildTickerAliases(bond)) result[alias] = series;
-            }
-            return result;
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            budget.CancelAfter(DailyStorageBudget);
+            var stored = await sharedMarketRepository.GetDailyClosesAsync([.. daily.Keys], budget.Token);
+            var changed = daily.Where(d => !SameCloses(stored.GetValueOrDefault(d.Key), d.Value))
+                .Select(d => new DailyCloses(d.Key, "BRL", DailySource, d.Value)).ToArray();
+            await sharedMarketRepository.SaveDailyClosesAsync(changed, budget.Token);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Treasury daily prices: the history was not saved");
+        }
+        finally
+        {
+            _dailySave.Release();
         }
     }
 
-    private static DailyPuHistory? ReadDailyPu(string? json)
+    private static bool SameCloses(DailyCloses? stored, IReadOnlyDictionary<DateOnly, double> fresh)
     {
-        if (json is null) return null;
-        try { return JsonSerializer.Deserialize<DailyPuHistory>(json) is { Days: not null, Bonds: not null } saved ? saved : null; }
-        catch (JsonException) { return null; }
+        // Nothing to withdraw from a ticker that never had a document.
+        if (fresh.Count == 0) return stored is null || stored.Closes.Count == 0;
+        if (stored is not { Currency: "BRL", Source: DailySource }) return false;
+        // The window of a bond with coupons moves every day: only losing its oldest days is not a change.
+        var from = fresh.Keys.Min();
+        return stored.Closes.Keys.Count(d => d >= from) == fresh.Count &&
+            fresh.All(p => stored.Closes.TryGetValue(p.Key, out var pu) && pu == p.Value);
     }
+
+    // One name for each kind BuildTickerAliases knows.
+    private static readonly string[] BondKinds = ["Tesouro IPCA+", "Tesouro IPCA+ com Juros Semestrais", "Tesouro Selic", "Tesouro Prefixado",
+        "Tesouro Prefixado com Juros Semestrais", "Tesouro Renda+", "Tesouro Educa+"];
+
+    /// The bond has one document, under the first of its tickers (TESOURO-IPCA45). Null when the ticker is of no bond.
+    internal static string? DailySymbol(string ticker) =>
+        !ticker.StartsWith("TESOURO-", StringComparison.Ordinal) ? null
+            : BondKinds.Select(kind => BuildTickerAliases($"{kind} 20{ticker[^2..]}").ToArray())
+                .FirstOrDefault(aliases => aliases.Contains(ticker, StringComparer.Ordinal))?[0];
 
     internal sealed class DailyPuCollector(DateOnly from)
     {
-        private readonly Dictionary<string, HashSet<string>> _bondsByAlias = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Dictionary<string, Dictionary<DateOnly, double>>> _bondsBySymbol = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Dictionary<DateOnly, double>> _prices = new(StringComparer.Ordinal);
 
         public void Add(string bond, DateOnly day, double pu)
@@ -470,21 +515,21 @@ public sealed partial class TreasuryPriceService(
             if (!_prices.TryGetValue(bond, out var series))
             {
                 _prices[bond] = series = [];
-                foreach (var alias in BuildTickerAliases(bond))
-                    (_bondsByAlias.TryGetValue(alias, out var bonds) ? bonds : _bondsByAlias[alias] = []).Add(bond);
+                if (BuildTickerAliases(bond).FirstOrDefault() is { } symbol)
+                    (_bondsBySymbol.TryGetValue(symbol, out var bonds) ? bonds : _bondsBySymbol[symbol] = [])[bond] = series;
             }
             if (pu > 0 && (day >= from || !bond.Contains("Juros Semestrais", StringComparison.OrdinalIgnoreCase))) series[day] = pu;
         }
 
-        /// The ticker has the year of the maturity and no day: when two bonds of the file share it, neither is kept.
-        public DailyPuHistory Build()
+        /// The ticker has the year of the maturity and no day: when two bonds of the file share it, it has no price.
+        /// It is still listed, empty, to withdraw what was saved when only one of them existed.
+        public Dictionary<string, IReadOnlyDictionary<DateOnly, double>> Build()
         {
-            var shared = _bondsByAlias.Values.Where(b => b.Count > 1).SelectMany(b => b).ToHashSet();
-            var kept = _bondsByAlias.Values.SelectMany(b => b).Distinct()
-                .Where(b => !shared.Contains(b) && _prices[b].Keys.Any(d => d >= from)).ToArray();
-            var days = kept.SelectMany(b => _prices[b].Keys).Distinct().Order().ToArray();
-            return new(days, kept.ToDictionary(b => b, b => days[Array.IndexOf(days, _prices[b].Keys.Min())..]
-                .Select(d => _prices[b].TryGetValue(d, out var pu) ? pu : (double?)null).ToArray()));
+            var result = new Dictionary<string, IReadOnlyDictionary<DateOnly, double>>(StringComparer.Ordinal);
+            foreach (var (symbol, bonds) in _bondsBySymbol)
+                if (bonds.Count > 1) result[symbol] = new Dictionary<DateOnly, double>();
+                else if (bonds.Values.Single() is var series && series.Keys.Any(d => d >= from)) result[symbol] = series;
+            return result;
         }
     }
 

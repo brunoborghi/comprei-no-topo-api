@@ -46,8 +46,7 @@ public static class TwrMarketRefresh
             .Take(128);
         var additions = new ConcurrentDictionary<(string, DateOnly), decimal>();
         // Already read with the current prices. Only the ticker exactly as the ledger has it.
-        foreach (var bond in rows.Where(r => r.Currency == "BRL" && PortfolioConstants.NormalizeAssetClass(r.AssetClass) == "Tesouro")
-            .Select(r => r.Ticker?.Trim().ToUpperInvariant() ?? "").Distinct())
+        foreach (var bond in Bonds(rows))
         {
             var from = From(bond, !bond.Contains("JS", StringComparison.Ordinal));
             foreach (var (date, unit) in context.DailyTreasuryPu?.GetValueOrDefault(bond) ?? new Dictionary<DateOnly, double>())
@@ -95,6 +94,10 @@ public static class TwrMarketRefresh
             UnreleasedPrices = additions.Keys.Select(k => k.Item1).Where(s => !released.Contains(s)).ToHashSet()
         };
     }
+
+    internal static string[] Bonds(IEnumerable<PortfolioTransaction> rows) =>
+        [.. rows.Where(r => r.Currency == "BRL" && PortfolioConstants.NormalizeAssetClass(r.AssetClass) == "Tesouro")
+            .Select(r => r.Ticker?.Trim().ToUpperInvariant() ?? "").Distinct()];
 
     private static string CoinBase(string symbol) =>
         symbol.EndsWith("-USD", StringComparison.Ordinal) ? symbol[..^4] : symbol;

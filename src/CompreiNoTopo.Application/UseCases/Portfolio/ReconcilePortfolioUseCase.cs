@@ -29,7 +29,7 @@ public sealed class ReconcilePortfolioUseCase(
         var snapshot = await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "reconcile", "reconcile", ct);
         var time = ConsolidationContextHelper.Capture(clock);
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, snapshot.Transactions, ct);
 
         if (liveQuoteProvider is not null)
         {

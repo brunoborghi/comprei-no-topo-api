@@ -75,6 +75,10 @@ printf '%s' "<seu-brapi-token>"      | gcloud secrets create BRAPI_TOKEN --data-
 printf '%s' "<sua-gemini-api-key>"   | gcloud secrets create GEMINI_API_KEY --data-file=-
 ```
 
+### Preço diário do Tesouro
+
+Cada título tem um documento em `market/shared/dailyCloses/{symbol}`, com o PU de venda por data em um mapa nativo (`symbol`, `currency`, `source`, `closes`, `updatedAt`). A atualização do arquivo do Tesouro Transparente, no máximo a cada 12 horas, lê os documentos e regrava só os que mudaram. A consolidação lê um documento por título do livro, guarda em cache por até seis horas por instância e espera no máximo quatro segundos. Sem documento, o título fica sem preço diário. Um `closes` vazio retira um código que passou a ter dois vencimentos.
+
 ### Fluxo de investidores da B3
 
 O deploy deste projeto habilita a coleta autorizada do [Boletim Diário da B3](https://arquivos.b3.com.br/bdi/tabelas). Em outros ambientes, habilite `Market__BdiEnabled=true` somente com autorização da B3. Para desligar no Cloud Run, defina a variável de repositório `BDI_ENABLED=false` e publique novamente. `DISABLED_MARKET_ADAPTERS=flow` pausa a coleta de todas as fontes de fluxo e mantém a leitura do histórico.

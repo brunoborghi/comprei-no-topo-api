@@ -27,6 +27,7 @@ internal static class ConsolidationContextHelper
 
     public static async Task<ConsolidationMarketContext> BuildAsync(
         ITreasuryPriceProvider? provider,
+        IEnumerable<PortfolioTransaction> rows,
         CancellationToken ct)
     {
         if (provider is null)
@@ -40,7 +41,8 @@ internal static class ConsolidationContextHelper
         var dailyCdiTask = provider.GetHistoricalDailyCdiPctAsync(ct);
         var monthlyIpcaTask = provider.GetHistoricalMonthlyIpcaPctAsync(ct);
         var monthlyPtaxTask = provider.GetHistoricalMonthlyPtaxUsdBrlAsync(ct);
-        await Task.WhenAll(ratesTask, treasuryTask, treasuryHistoryTask, dailyCdiTask, monthlyIpcaTask, monthlyPtaxTask);
+        var dailyTreasuryTask = DailyTreasuryAsync();
+        await Task.WhenAll(ratesTask, treasuryTask, treasuryHistoryTask, dailyCdiTask, monthlyIpcaTask, monthlyPtaxTask, dailyTreasuryTask);
         var (cdi, ipca) = (await ratesTask);
         return new ConsolidationMarketContext(
             CdiAnnualPct: cdi,
@@ -51,7 +53,13 @@ internal static class ConsolidationContextHelper
             HistoricalMonthlyTreasuryPu: (await treasuryHistoryTask),
             DailyPtaxSales: (await monthlyPtaxTask).Count > 0 ? await provider.GetDailyPtaxSalesAsync(ct) : null,
             MonthlyUsdBrl: (await monthlyPtaxTask) is { Count: > 0 } ? (await monthlyPtaxTask) : null,
-            // Kept by the price read above: asking for it makes no request of its own.
-            DailyTreasuryPu: await provider.GetDailyTreasuryPuAsync(ct));
+            DailyTreasuryPu: await dailyTreasuryTask);
+
+        async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>> DailyTreasuryAsync()
+        {
+            // After the price read, which may have just refreshed the history: it is not downloaded again.
+            await treasuryTask;
+            return await provider.GetDailyTreasuryPuAsync(TwrMarketRefresh.Bonds(rows), ct);
+        }
     }
 }

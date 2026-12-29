@@ -116,6 +116,9 @@ public sealed record BrapiSpend(DateOnly Day, int Sent, int Quotes)
     }
 }
 
+/// Closes of one instrument by day, in the currency of the source. Without any close, the symbol is not priced.
+public sealed record DailyCloses(string Symbol, string Currency, string Source, IReadOnlyDictionary<DateOnly, double> Closes);
+
 /// CoveredFrom is the oldest start of a range the market feed answered for the ticker.
 /// Failed lists the tickers whose feed did not answer in this read.
 public sealed record CorporateEventsBatch(
