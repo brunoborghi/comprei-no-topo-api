@@ -344,7 +344,7 @@ Diferenças em relação ao plano da seção 9.3:
 
 Testes: `MigrateStatementTests` (unidade, dez mutações detectadas) e `PlanMigrationTests` (emulador, nos dois formatos de livro: 76 lançamentos mensais de 09/2020 a 12/2026 trocados por 150 aportes, 1 pendente e 75 cotas em uma transação, e revertidos). O teste no emulador mostrou que a cópia perdia a data de criação dos lançamentos, que desempata a ordem no mesmo dia; a cópia e a restauração passaram a preservá-la.
 
-Sem teste: recusa `other_assets_changed` (nenhum cenário a provoca), autorização HTTP da rota de reversão (conta alheia, escopo errado, credencial expirada), regras do Firestore para `planMigrations`, e um extrato real. O livro sintético tem um perfil só; a troca de perfil com lançamentos antigos está coberta apenas na conciliação.
+Sem teste: recusa `other_assets_changed` (nenhum cenário a provoca), regras do Firestore para `planMigrations`, e um extrato real. O livro sintético tem um perfil só; a troca de perfil com lançamentos antigos está coberta apenas na conciliação.
 
 #### Estado da etapa 4 (implementada, nada executado em dados reais)
 
@@ -377,6 +377,31 @@ Testes: `PlanResetTests` (emulador, nos dois formatos de livro: reset e restaura
 
 Sem teste: reset interrompido no meio com cotas (os testes de interrupção existentes usam livros sem plano), manutenção autônoma retomando uma transferência com cotas, regras do Firestore para `planQuotes` e `planMigrations`, e a restauração por uma versão anterior do serviço (deduzida do formato igual, não ensaiada).
 
+#### Autorização das rotas de extrato (testada)
+
+`StatementHttpTests`, sobre o serviço inteiro em memória, com as três rotas (`preview`, `import` e `migrations/{id}/revert`):
+
+| Cenário | Resposta |
+|---|---|
+| Sem credencial, ou credencial expirada | 401 |
+| E-mail fora da lista de investidores | 403 |
+| Escopo sem relação com a carteira (`market:read`) | 403 |
+| Só `portfolio:read` | prévia 200; gravação e reversão 403 |
+| `?ownerId=` de outra pessoa | 403 |
+| `mode` ou `source` desconhecido, ou corpo que não é PDF | 400 com o código |
+| Gravação ou reversão sem chave, ou com chave sem revisão | 428 |
+| Revisão diferente da do livro | 409 |
+| Reversão de operação inexistente ou com identificador inválido | 404 |
+| `Portfolio:PauseImports` ligado | gravação e reversão 503; prévia 200 |
+
+Em toda recusa por credencial ou escopo o livro não é lido, e em nenhuma recusa algo é gravado. O titular gravado vem do token. As respostas saem com `no-store` e sem a assinatura do recibo.
+
+Com emulador (`StatementOwnerTests`, suíte Identity): um investidor migra o plano; o outro recebe 404 ao tentar desfazer e ao consultar a operação, importa o mesmo arquivo com a mesma chave no próprio livro sem tocar no do primeiro, e não enxerga a cópia. O dono com escopo só de leitura recebe 403. O dono desfaz e recupera os lançamentos originais.
+
+**Por que a suíte Identity.** Com esse teste na suíte Operations, os testes antigos que disputam duas gravações no mesmo livro (`ValuationRaceAndLegacyChangesFenceEveryPublication`, `LocalEmulatorConcurrentCommitAndRestart`, `ProductIsAtomicPrivateAndTradableOnAnotherDevice`) responderam 500 em cerca de 6% das execuções da suíte (11 em cerca de 180). A exceção é do emulador: `Aborted: Transaction lock timeout`, na leitura do livro dentro da transação de gravação. Sem o teste, 31 execuções da suíte na branch e 62 na `main` não falharam. Trocar de classe, rodar em série com os testes do plano e reduzir o livro de 76 para 7 lançamentos não mudou a taxa. A causa não foi encontrada. Na suíte Identity o teste tem um emulador próprio; 12 execuções passaram. Fica em aberto se os testes de disputa falham do mesmo modo sob outra carga, e o que o serviço deve responder quando o Firestore esgota as tentativas de uma transação (hoje, 500).
+
+Não coberto: conta revogada e identidade indisponível. As três rotas estão na matriz como `token`, igual a `/import`, então a revogação vale quando o token expira e não a cada chamada; só as rotas `current` (exportação, reset) reconsultam a conta. Rules e Authority seguem sem rodar aqui.
+
 #### Rotas e formato sem nome de emissor
 
 As rotas, os esquemas e a conciliação não citam o IFM. O que é próprio de um emissor é só a leitura do arquivo.
@@ -401,7 +426,7 @@ Limites conhecidos:
 Não feito na etapa 2:
 
 - Cópia dos lançamentos removidos para reversão, modo `migrate`, aporte pendente e recusa de lançamentos em reais em ticker com cotas (etapa 3).
-- Teste HTTP da rota de gravação com conta alheia, escopo errado e credencial expirada. A rota está classificada na matriz de acesso e coberta pelo teste de contrato, mas sem ensaio próprio.
+- Teste HTTP da rota de gravação com conta alheia, escopo errado e credencial expirada. Feito depois da etapa 4 (ver "Autorização das rotas de extrato").
 - OpenSpec do Flutter: rota e esquema `StatementImportResult` não revistos lá.
 
 #### Onde as cotas ficam
