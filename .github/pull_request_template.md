@@ -4,7 +4,7 @@
 
 ## Change OpenSpec / Contratos
 - [ ] Referencia uma change OpenSpec (se aplicável): `openspec/changes/<id>`
-- [ ] Impacto em `openapi.yaml` ou `firestore-contract.json` revisado (ou N/A)
+- [ ] Impacto em `openapi.yaml` ou `firestore-contract.json`, em `openspec/contracts/` do app, revisado (ou N/A)
 
 ## Checklist de Validação
 - [ ] `dotnet build -c Release` verde (ou validado pelo `CI (.NET 10 Build & Test)`)

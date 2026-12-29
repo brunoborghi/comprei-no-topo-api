@@ -136,7 +136,7 @@ A cota é dado do plano, mas chega pelo extrato do participante e o ticker é do
 
 Alternativa descartada: estender o manifesto de `TwrPrivateRelease` (como `BankMarks`). Ele é fixado por hash em variável de ambiente; uma fonte que muda todo mês exigiria um deploy por mês.
 
-Nova coleção no Firestore exige mudança em `openspec/contracts/firestore-contract.json` antes do código.
+Nova coleção no Firestore exige mudança em `openspec/contracts/firestore-contract.json` do app antes do código.
 
 ### D6. Origem da contribuição
 
@@ -554,7 +554,7 @@ A cópia dos lançamentos removidos fica em `users/{uid}/planMigrations/{operati
 
 ## 5. Contratos
 
-Este repositório implementa contratos definidos em `openspec/`. Antes do código, abrir uma mudança em `openspec/changes/` com:
+Os contratos `openapi.yaml` e `firestore-contract.json` ficam em `openspec/contracts/` do app. A especificação e as mudanças da API ficam em `openspec/` deste repositório. Antes do código, abrir uma mudança em `openspec/changes/` com:
 
 | Contrato | Mudança |
 |---|---|

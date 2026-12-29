@@ -17,7 +17,7 @@ using Provider = CompreiNoTopo.Tests.Infrastructure.PrivateInsightsTests.Provide
 
 namespace CompreiNoTopo.Tests.Infrastructure;
 
-/// <summary>Nota da Travessia no boletim: openspec/changes/travessia-5-narracao/api.md, seção 7, no app.</summary>
+/// <summary>Nota da Travessia no boletim: openspec/changes/archive/2026-12-29-travessia-5-narracao/api.md, seção 7, no app.</summary>
 public sealed class JourneyNoteTests
 {
     private const string Note = "Você atravessou a queda e seguiu aportando. O tempo trabalhou junto.";
