@@ -145,6 +145,79 @@ public class MigrateStatementTests
             UseCase(Legacy()).ExecuteAsync(Uid, Pdf(), null, Attempt("a", Pdf(), 17, false), default, migrate: true));
     }
 
+    // The last published month entered a day late, in the month after it, next to that month's own contribution.
+    static PortfolioUseCasesTests.FakePortfolioRepository Late(double late = 1000, string on = "2026-12-01", double december = 700)
+    {
+        var repo = Legacy();
+        repo.Transactions.RemoveAll(t => t.Id is "m11" or "m12");
+        repo.Transactions.Add(Row("late", on, late));
+        repo.Transactions.Add(Row("m12", "2026-12-15", december));
+        return repo;
+    }
+
+    [Fact]
+    public async Task AContributionEnteredAfterItsMonthClosesThatMonthAndIsNotCountedTwice()
+    {
+        var repo = Late();
+        var result = await UseCase(repo).ExecuteAsync(Uid, Pdf(), null, Attempt("a", Pdf(), 17), default, migrate: true);
+
+        Assert.True(result.Ok, string.Join(" ", result.Preview.Issues.Select(i => i.Code)));
+        Assert.Equal(8, result.Removed);
+        Assert.Equal((7000m, 7000m), (result.Preview.Swap!.RemovedBrl, result.Preview.Swap.ContributedBrl));
+        // Only December waits for its quote. November came with the statement.
+        var pending = repo.Transactions.Single(t => t.Quantity is not > 0 && t.Ticker != "TEST3");
+        Assert.Equal(($"ifm:{result.Preview.PlanId}:2026-12:pendente", "2026-12-15", 700d),
+            (pending.ExternalId, pending.Date, pending.TotalBrl));
+        var plan = repo.Assets.Single(a => a.Ticker == result.Preview.Ticker);
+        Assert.InRange((decimal)plan.BalanceBrl - result.Preview.BalanceBrl - 700, -0.02m, 0.02m);
+
+        // Two rows of the same value: the earliest is the late one.
+        var twin = Late(december: 1000);
+        var both = await UseCase(twin).ExecuteAsync(Uid, Pdf(), null, Attempt("a", Pdf(), 17), default, migrate: true);
+        Assert.True(both.Ok);
+        Assert.Equal("2026-12-15", twin.Transactions.Single(t => t.Quantity is not > 0 && t.Ticker != "TEST3").Date);
+    }
+
+    [Fact]
+    public async Task ADecemberContributionEnteredInJanuaryClosesTheYearBefore()
+    {
+        var repo = Legacy();
+        repo.Transactions.RemoveAll(t => t.Id == "m12");
+        repo.Transactions.Add(Row("late", "2027-01-02", 1000));
+        var result = await UseCase(repo, WithDecember()).ExecuteAsync(Uid, Pdf(2), null, Attempt("a", Pdf(2), 17), default, migrate: true);
+
+        Assert.True(result.Ok, string.Join(" ", result.Preview.Issues.Select(i => i.Month + i.Code)));
+        Assert.Equal((8000m, 8000m), (result.Preview.Swap!.RemovedBrl, result.Preview.Swap.ContributedBrl));
+        Assert.Empty(result.Preview.Swap.Pending);
+        Assert.DoesNotContain(repo.Transactions, t => t.Id == "late");
+    }
+
+    [Theory]
+    // Another value, even split in two rows that add up to it.
+    [InlineData(999.90, "2026-12-01", 700)]
+    [InlineData(600, "2026-12-01", 400)]
+    // Two months after: not a late entry.
+    [InlineData(1000, "2027-01-02", 700)]
+    public async Task ALaterRowThatDoesNotCloseTheMonthStillRefuses(double late, string on, double december)
+    {
+        var repo = Late(late, on, december);
+        var result = await UseCase(repo).ExecuteAsync(Uid, Pdf(), null, Attempt("a", Pdf(), 17), default, migrate: true);
+        Assert.False(result.Ok);
+        Assert.Contains(result.Preview.Issues, i => i is { Month: "2026", Code: "migration_mismatch" });
+        Assert.Equal(17, repo.Revision);
+    }
+
+    [Fact]
+    public async Task ALateRowIsNotTakenWhenTheYearAlreadyCloses()
+    {
+        // Nothing is missing: both December rows keep waiting, as one pending contribution.
+        var repo = Legacy();
+        repo.Transactions.Add(Row("extra", "2026-12-01", 1000));
+        var result = await UseCase(repo).ExecuteAsync(Uid, Pdf(), null, Attempt("a", Pdf(), 17), default, migrate: true);
+        Assert.True(result.Ok);
+        Assert.Equal(2000d, repo.Transactions.Single(t => t.Quantity is not > 0 && t.Ticker != "TEST3").TotalBrl);
+    }
+
     [Fact]
     public async Task RevertPutsTheCopyBackAndTakesThePlanRowsOut()
     {

@@ -183,9 +183,20 @@ public static class PlanStatementImport
             var through = DateOnly.ParseExact(closed.Month + "-01", "yyyy-MM-dd", Inv).AddMonths(1).AddDays(-1).ToString("yyyy-MM-dd", Inv);
             var replaced = legacy.Where(t => string.CompareOrdinal(t.Date, through) <= 0).ToList();
             // What the ledger held and what the statement says must be the same money, year by year.
-            var before = replaced.GroupBy(t => t.Date[..4]).ToDictionary(g => g.Key, g => g.Sum(t => (decimal)t.TotalBrl));
             var after = rows.Where(r => r.Type == "Aporte").GroupBy(r => r.Date[..4])
                 .ToDictionary(g => g.Key, g => g.Sum(r => (decimal)r.TotalBrl));
+            // A contribution entered after its month had closed: one row of the following month whose value
+            // is exactly what the last year lacks belongs to the statement, not to the month still waiting.
+            // Left as pending it would be counted twice. The earliest such row is taken, and only one.
+            var lacking = after.GetValueOrDefault(through[..4]) -
+                replaced.Where(t => t.Date.StartsWith(through[..4], StringComparison.Ordinal)).Sum(t => (decimal)t.TotalBrl);
+            var following = DateOnly.ParseExact(closed.Month + "-01", "yyyy-MM-dd", Inv).AddMonths(1).ToString("yyyy-MM", Inv);
+            if (lacking > 0.05m && legacy.Except(replaced).Where(t => t.Date.StartsWith(following, StringComparison.Ordinal))
+                    .OrderBy(t => t.Date, StringComparer.Ordinal).ThenBy(t => t.Id, StringComparer.Ordinal)
+                    .FirstOrDefault(t => Math.Abs((decimal)t.TotalBrl - lacking) <= 0.05m) is { } late)
+                replaced.Add(late);
+            var before = replaced.GroupBy(t => string.CompareOrdinal(t.Date, through) <= 0 ? t.Date[..4] : through[..4])
+                .ToDictionary(g => g.Key, g => g.Sum(t => (decimal)t.TotalBrl));
             foreach (var year in before.Keys.Union(after.Keys).Order(StringComparer.Ordinal))
                 if (Math.Abs(before.GetValueOrDefault(year) - after.GetValueOrDefault(year)) > 0.05m)
                     issues.Add(new(year, "migration_mismatch", "Aportes do livro e do extrato não somam o mesmo no ano."));
