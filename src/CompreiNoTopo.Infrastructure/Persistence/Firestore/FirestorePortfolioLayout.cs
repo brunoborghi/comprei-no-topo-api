@@ -91,7 +91,7 @@ public sealed partial class FirestorePortfolioRepository
         var state = user.Collection("consolidated").Document("revision");
         var ledger = user.Collection("transactions");
         var run = Guid.NewGuid().ToString("N");
-        var (result, batches, fingerprint) = await db.RunTransactionAsync(async tx =>
+        var (result, batches, fingerprint) = await db.RunContendedAsync(async tx =>
         {
             var book = await ReadBookAsync(tx, user, ct, LayoutFence);
             var resuming = book.State.Exists && book.State.ContainsField("transfer");
@@ -137,7 +137,7 @@ public sealed partial class FirestorePortfolioRepository
         for (var index = 0; index < batches.Length; index++)
         {
             var batch = batches[index];
-            await db.RunTransactionAsync(async tx =>
+            await db.RunContendedAsync(async tx =>
             {
                 CheckFence(await tx.GetSnapshotAsync(state, ct), index);
                 var inputsToCheck = batch.SelectMany(m => m.From).ToArray();
@@ -162,7 +162,7 @@ public sealed partial class FirestorePortfolioRepository
             AfterLayoutBatch?.Invoke(index + 1);
         }
 
-        await db.RunTransactionAsync(async tx =>
+        await db.RunContendedAsync(async tx =>
         {
             var book = await ReadBookAsync(tx, user, ct, LayoutFence);
             CheckFence(book.State, batches.Length);

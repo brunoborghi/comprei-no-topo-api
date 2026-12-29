@@ -28,7 +28,7 @@ public sealed partial class FirestorePortfolioRepository
         var db = database();
         var user = UserDoc(db, uid);
         var reference = FiscalBook(user, coverage.ImportEpoch);
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var book = await ReadBookAsync(tx, user, ct);
             var current = DecodeInputs(await tx.GetSnapshotAsync(reference, ct), uid);

@@ -38,7 +38,7 @@ public sealed partial class FirestorePortfolioRepository
     {
         var db = database();
         var reference = UserDoc(db, uid).Collection("operations").Document(id);
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var current = await tx.GetSnapshotAsync(reference, ct);
             if (current.Exists) return Decode(current);

@@ -78,7 +78,7 @@ public sealed partial class FirestorePortfolioRepository : ITransactionPageReade
         var user = UserDoc(db, ownerId);
         try
         {
-            return await db.RunTransactionAsync<LedgerPage?>(async tx =>
+            return await db.RunContendedAsync<LedgerPage?>(async tx =>
             {
                 var (state, summary) = await ReadProjectionAsync(tx, user, ct);
                 if (DecodeLedgerDays(state) is not { } index || openingCache.Suspended(state) ||

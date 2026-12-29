@@ -90,7 +90,7 @@ public sealed class FirestoreAccessStore(FirestoreDbFactory factory, TimeProvide
     public Task<PendingAuthCode?> ConsumeAsync(string code, CancellationToken ct)
     {
         var reference = Reference("oauthCodes", code);
-        return factory.GetRequiredDb().RunTransactionAsync<PendingAuthCode?>(async transaction =>
+        return factory.GetRequiredDb().RunContendedAsync<PendingAuthCode?>(async transaction =>
         {
             var doc = await transaction.GetSnapshotAsync(reference, ct);
             if (!doc.Exists) return null;

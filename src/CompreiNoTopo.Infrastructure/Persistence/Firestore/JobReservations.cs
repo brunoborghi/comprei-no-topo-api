@@ -24,7 +24,7 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
         if ((expected, next) is not (("worker" or "compatibility", "drained") or ("drained", "worker" or "compatibility")))
             throw new InvalidOperationException("Drene a origem ativa antes de escolher outro executor.");
         var db = factory.GetRequiredDb();
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var (source, generation) = Active(await tx.GetSnapshotAsync(Control(db), ct));
             if (source != expected) throw new JobUnavailableException();
@@ -41,7 +41,7 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
         var db = factory.GetRequiredDb();
         var slot = Slot(db, JobLease.Digest((role == "rehearsal" ? "preview/" : "live/") + identity));
         var run = Run(db, JobLease.Digest(slot.Id + "/" + version));
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var snapshots = await tx.GetAllSnapshotsAsync([Control(db), slot, run], ct);
             var (source, generation) = Active(snapshots[0]);
@@ -106,7 +106,7 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
     public Task FinishAsync(JobLease lease, bool success, string receipt, CancellationToken ct)
     {
         var db = factory.GetRequiredDb();
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var run = await CheckAsync(tx, db, lease, ct);
             tx.Update(run.Reference, new Dictionary<string, object>

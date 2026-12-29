@@ -61,7 +61,7 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
     {
         var db = database();
         var profile = UserDoc(db, uid);
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             var doc = await tx.GetSnapshotAsync(profile, ct);
             var state = await tx.GetSnapshotAsync(profile.Collection("consolidated").Document("revision"), ct);

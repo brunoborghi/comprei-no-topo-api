@@ -9,7 +9,7 @@ public static class JobDocuments
         JobPublication publication, CancellationToken ct)
     {
         var db = prior.Reference.Database;
-        return db.RunTransactionAsync(async tx =>
+        return db.RunContendedAsync(async tx =>
         {
             if (!await JobReservations.StageAsync(tx, db, publication, ct)) return;
             if (prior.Exists)
