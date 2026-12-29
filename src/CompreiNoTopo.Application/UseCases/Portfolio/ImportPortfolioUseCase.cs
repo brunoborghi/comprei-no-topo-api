@@ -77,7 +77,7 @@ public sealed class ImportPortfolioUseCase(
 
         var allTransactions = snapshot.Transactions.Concat(newItems).ToList();
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, allTransactions, ct);
         marketCtx = _releases.ForMutation(allTransactions, marketCtx);
         marketCtx = await TwrMarketRefresh.ExtendAtAsync(marketCtx, allTransactions, liveQuoteProvider, ct, time.Instant);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, allTransactions, existingByTicker, marketCtx);

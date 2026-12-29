@@ -50,13 +50,16 @@ public sealed partial class MarketProxyService
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(12));
-            using var doc = await FetchBrapiDetailedQuoteAsync(clean, cts.Token);
-            if (doc is null)
+            var stored = _sharedMarketRepository is null || !BrapiCovers(clean) ? null
+                : await _sharedMarketRepository.GetCorporateEventsCacheDocumentAsync(clean, cts.Token);
+            var collection = await ReadBrapiDividendsAsync(clean, stored, mayAsk: true, cts.Token);
+            await SaveBrapiAsync(clean, collection, []);
+            if (!IsToday(collection.State.AnsweredAt))
             {
-                return B3OfficialMarketDataService.BuildProbe("brapi", "empty", started, [], "Brapi sem payload.");
+                return B3OfficialMarketDataService.BuildProbe("brapi", "error", started, [], "Brapi sem resposta hoje.");
             }
 
-            var events = ParseBrapiCashDividends(clean, doc);
+            var events = BrapiEvents(clean, collection);
             return B3OfficialMarketDataService.BuildProbe("brapi", events.Count == 0 ? "empty" : "ok", started, events, events.Count == 0 ? "Brapi sem proventos." : null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -78,7 +81,7 @@ public sealed partial class MarketProxyService
         foreach (var item in stock.EnumerateArray())
         {
             var day = GetString(item, "lastDatePrior");
-            var label = GetString(item, "label")?.Trim().ToUpperInvariant();
+            var label = WithoutAccents(GetString(item, "label")?.Trim().ToUpperInvariant());
             // Only the kinds checked against the unadjusted amounts. Any other label is left alone.
             if (label is not ("BONIFICACAO" or "DESDOBRAMENTO" or "GRUPAMENTO") || day is not { Length: >= 10 } ||
                 GetNullableDouble(item, "factor") is not { } factor || factor <= 0) continue;
@@ -87,6 +90,22 @@ public sealed partial class MarketProxyService
         }
         return factors;
     }
+
+    private static string? WithoutAccents(string? text) => text is null ? null
+        : string.Concat(text.Normalize(System.Text.NormalizationForm.FormD)
+            .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark));
+
+    /// Version of the rule that gives each dividend the amount paid on its day, here and in the feed.
+    /// Raise it when the rule changes: every stored history is then rebuilt from what the sources said.
+    internal const int RestatementRule = 1;
+
+    private static bool NeedsRestatement(CorporateEventsCacheDocument document) => !(document.Restatement >= RestatementRule);
+
+    /// True when no stored dividend of the source is older than the first day rebuilt. One that is keeps
+    /// an amount nobody can vouch for.
+    private static bool Reaches(IEnumerable<ServerCorporateEvent> stored, string source, string? from) =>
+        !stored.Any(e => IsCashKind(e.Kind) && e.Source.Equals(source, StringComparison.OrdinalIgnoreCase) &&
+            (from is null || string.CompareOrdinal(e.ExDate, from) < 0));
 
     /// The market feed divides each past dividend by the splits and bonuses that came after it.
     /// Its own quantity events undo that: the income of a day is the quantity held then times
@@ -111,11 +130,10 @@ public sealed partial class MarketProxyService
         }).ToList();
     }
 
-    private static List<ServerCorporateEvent> ParseBrapiCashDividends(string clean, JsonDocument brapiDoc)
+    private static List<ServerCorporateEvent> ParseBrapiCashDividends(string clean, JsonElement divData)
     {
         var events = new List<ServerCorporateEvent>();
-        if (!brapiDoc.RootElement.TryGetProperty("dividendsData", out var divData) ||
-            !divData.TryGetProperty("cashDividends", out var cashDivs) ||
+        if (!divData.TryGetProperty("cashDividends", out var cashDivs) ||
             cashDivs.ValueKind != JsonValueKind.Array)
         {
             return events;
@@ -149,7 +167,10 @@ public sealed partial class MarketProxyService
                 null,
                 "BRL",
                 "brapi",
-                string.IsNullOrWhiteSpace(labelRaw) ? (kind == "jcp" ? "JCP" : "Dividendo") : labelRaw));
+                string.IsNullOrWhiteSpace(labelRaw) ? (kind == "jcp" ? "JCP" : "Dividendo") : labelRaw,
+                // The payment date may stand in for the day above, but it is not the record date.
+                RecordDate: DateOnly.TryParseExact(GetString(cd, "lastDatePrior") is { Length: >= 10 } last ? last[..10] : null,
+                    "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var record) ? record : null));
         }
 
         return events;
@@ -331,29 +352,17 @@ public sealed partial class MarketProxyService
         }
     }
 
-    private async Task<JsonDocument?> SafeFetchBrapiDetailedQuoteAsync(string clean, CancellationToken ct)
-    {
-        try
-        {
-            return await FetchBrapiDetailedQuoteAsync(clean, ct);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private async Task<List<ServerCorporateEvent>> SafeFetchB3OfficialDividendsAsync(string clean, CancellationToken ct)
+    private async Task<(List<ServerCorporateEvent> Events, bool? Answered)> SafeFetchB3OfficialDividendsAsync(string clean, CancellationToken ct)
     {
         try
         {
             return _b3OfficialService is not null
-                ? await _b3OfficialService.FetchOfficialDividendsAsync(clean, ct)
-                : [];
+                ? await _b3OfficialService.ReadOfficialDividendsAsync(clean, ct)
+                : ([], null);
         }
         catch
         {
-            return [];
+            return ([], false);
         }
     }
 }

@@ -47,6 +47,70 @@ public class IncomeBookTests
         Assert.Equal(20, metrics.TotalDividendsBrl);
     }
     [Fact]
+    public void TheRecordDateOfTheProviderOnlySaysThatTheIncomeIsCovered()
+    {
+        // The feed is five days away: still inside the window that settles its total.
+        var feed = new HistoricalDividendEvent(Ex.AddDays(5), 2, "BRL", Source: "yahoo", EventId: "feed", RecordDate: Ex.AddDays(5));
+        var before = Build([Ev() with { Source = "brapi", RecordDate = null }, feed]);
+        var after = Build([Ev() with { Source = "brapi" }, feed]);
+        Assert.Equal(before.IncomeBook!.Rights, after.IncomeBook!.Rights);
+        Assert.Equal("brapi", Assert.Single(after.IncomeBook.Rights).Source);
+        Assert.Equal(before.TotalAllTimeBrl, after.TotalAllTimeBrl);
+        Assert.False(before.IncomeBook.Complete);
+        Assert.True(after.IncomeBook.Complete);
+    }
+    static HistoricalDividendEvent Twin(int days) => new(Ex, 0.5, "BRL", PaymentDate: Ex.AddDays(days), Source: "brapi",
+        EventId: "abc", RecordDate: Ex);
+    [Fact]
+    public void EqualInstallmentsAreTwoPaidRightsAndSettleTheFeedTotal()
+    {
+        HistoricalDividendEvent[] events = [Twin(5), Twin(35), new(Ex.AddDays(1), 1, "BRL", Source: "yahoo", EventId: "feed")];
+        var result = Build(events);
+        var rights = result.IncomeBook!.Rights;
+        Assert.Equal(2, rights.Count);
+        Assert.All(rights, r => Assert.Equal(("paid", 5.0), (r.Status, r.NetNative)));
+        Assert.Equal(["1", "2"], rights.Select(r => r.Installment).Order());
+        Assert.Equal(10, result.TotalAllTimeBrl);
+        Assert.True(result.IncomeBook.Complete);
+
+        // The other readers of the same events.
+        var fire = FireReference.ReadIncome(result.IncomeBook)!;
+        Assert.Equal((2, 0, 10.0), (fire.PaidCount, fire.Unresolved, fire.ReceivedBrl));
+        var metrics = PortfolioProfitabilityEngine.ComputeListedAssetProfitability([Tx("buy", "2024-01-01", "Compra")],
+            30, 20, 1, false, new(2024, 4, 30), corporateDividends: events, assetClass: "Ações BR", ticker: "TEST3");
+        Assert.Equal(10, metrics.TotalDividendsBrl);
+
+        // The class return sees the same money as one payment of the sum.
+        double? ClassReturn(params HistoricalDividendEvent[] list) => PortfolioProfitabilityEngine.ComputeListedClassTwrPct("Ações BR",
+            [Tx("buy", "2024-01-01", "Compra")], [], new(2024, 4, 30),
+            new(CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>> { { "TEST3", [.. list] } },
+                MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>>
+                {
+                    { "TEST3", new Dictionary<string, double> { { "2024-01", 2 }, { "2024-02", 2 }, { "2024-03", 2 }, { "2024-04", 2 } } }
+                }));
+        Assert.NotNull(ClassReturn(events));
+        Assert.Equal(ClassReturn(Twin(5) with { AmountPerShare = 1 }), ClassReturn(events));
+        Assert.NotEqual(ClassReturn(Twin(5)), ClassReturn(events));
+    }
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("abc#1")]
+    public void SavedOverrideAndLinkStayOnTheFirstOfEqualInstallments(string key)
+    {
+        var events = new Dictionary<string, List<HistoricalDividendEvent>> { { "TEST3", [Twin(5), Twin(35)] } };
+        var overridden = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary([Tx("buy", "2024-01-01", "Compra")], [], new(2024, 4, 30),
+            new(CorporateDividendsByTicker: events,
+                IncomeOverrides: [new("override-1", "u", key, "TEST3", "dividend", "override", "2024-02-28", null, null, 19, null, null, null, "")]));
+        Assert.Equal(24, overridden.TotalAllTimeBrl);
+        var changed = Assert.Single(overridden.IncomeBook!.Rights, r => r.OverrideId == "override-1");
+        Assert.Equal(("1", "2024-03-04"), (changed.Installment, changed.PaymentDate));
+
+        var linked = Build([Twin(5), Twin(35)], Tx("m", "2024-03-04", "Dividendo", 5, key));
+        Assert.Equal(10, linked.TotalAllTimeBrl);
+        Assert.Equal("1", Assert.Single(linked.IncomeBook!.Rights, r => r.TransactionId == "m").Installment);
+        Assert.Equal("paid", Assert.Single(linked.IncomeBook.Rights, r => r.Installment == "2").Status);
+    }
+    [Fact]
     public void MissingFxAndDateAreNotCash()
     {
         var result = Build([Ev() with { Currency = "USD" }, Ev("2") with { PaymentDate = null }]);
@@ -91,6 +155,45 @@ public class IncomeBookTests
         Assert.Equal(85, report.TotalAllTimeBrl);
         Assert.Contains(report.IncomeBook!.Rights, r => r.FxMonth == "2024-03" && r.Fx == 5);
         Assert.Contains(report.IncomeBook.Rights, r => r.Status == "missing_payment");
+    }
+
+    [Fact]
+    public void UnresolvedRightsCoverTheWholeHistoryBeyondTheCut()
+    {
+        var day = new DateOnly(2024, 4, 30);
+        var start = new DateOnly(2022, 1, 3);
+        var events = Enumerable.Range(1, 520).Select(i => new HistoricalDividendEvent(start.AddDays(i), 1, "BRL",
+            PaymentDate: start.AddDays(i + 2), Source: "b3", EventId: $"e{i}", RecordDate: start.AddDays(i))).ToList();
+        events.Add(new(start, 1, "BRL", Source: "b3", EventId: "old", RecordDate: start));
+        events.Add(new(start, 1, "USD", PaymentDate: start.AddDays(1), Source: "b3", EventId: "fx", RecordDate: start));
+        var market = new ConsolidationMarketContext(AsOfDate: day, CorporateDividendsByTicker:
+            new Dictionary<string, List<HistoricalDividendEvent>> { { "TEST3", events } });
+        PortfolioTransaction[] rows = [Tx("buy", "2022-01-01", "Compra")];
+        var book = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, rows, [], day, market)
+            .DividendsSummary!.IncomeBook!;
+        Assert.Equal(500, book.Rights.Count);
+        Assert.Equal(522, book.RightsTotal);
+        Assert.DoesNotContain(book.Rights, r => r.EventId is "old" or "fx");
+        Assert.Equal(["fx:missing_fx", "old:missing_payment"], book.Unresolved!.Select(r => $"{r.EventId}:{r.Status}").Order());
+        Assert.False(book.Complete);
+        Assert.Equal(2, FireReference.ReadIncome(book)!.Unresolved);
+
+        // The same right in both lists counts once. A book saved before the field keeps the old count.
+        var both = book with { Rights = [.. book.Rights.Skip(1), book.Unresolved![0]] };
+        Assert.Equal(2, FireReference.ReadIncome(both)!.Unresolved);
+        Assert.Equal(0, FireReference.ReadIncome(book with { Unresolved = null })!.Unresolved);
+        var old = System.Text.Json.JsonSerializer.Deserialize<IncomeBook>(
+            """{"Version":"income.v1","FromExclusive":"2023-04-30","Through":"2024-04-30","Complete":true,"ProjectionMethod":"announced","Rights":[]}""")!;
+        Assert.Null(old.Unresolved);
+        Assert.Null(old.RightsTotal);
+
+        // The list itself is capped too.
+        var open = PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(rows, [], day, market with
+        {
+            CorporateDividendsByTicker = new Dictionary<string, List<HistoricalDividendEvent>>
+            { { "TEST3", events.Select(e => e with { PaymentDate = null }).ToList() } }
+        }, int.MaxValue).IncomeBook!;
+        Assert.Equal((500, 522, 522), (open.Unresolved!.Count, open.RightsTotal, open.Rights.Count));
     }
 
     [Fact]

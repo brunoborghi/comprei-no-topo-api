@@ -18,7 +18,8 @@ internal class OfflineQuoteProvider(Dictionary<string, LiveQuoteEntry>? quotes =
         IReadOnlyList<string> tickers, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, List<ServerCorporateEvent>>>(new Dictionary<string, List<ServerCorporateEvent>>());
 
-    public async Task<CorporateEventsBatch> GetCorporateEventsCoverageAsync(IReadOnlyList<string> tickers, CancellationToken ct) =>
+    public async Task<CorporateEventsBatch> GetCorporateEventsCoverageAsync(IReadOnlyList<string> tickers, CancellationToken ct,
+        IReadOnlySet<string>? held = null) =>
         new(await GetCorporateEventsBatchAsync(tickers, ct), new Dictionary<string, DateOnly>(), new HashSet<string>());
 
     public Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(

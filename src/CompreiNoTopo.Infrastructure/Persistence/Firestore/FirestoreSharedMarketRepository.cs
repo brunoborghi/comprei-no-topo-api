@@ -1,3 +1,4 @@
+using System.Globalization;
 using Google.Cloud.Firestore;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
@@ -22,6 +23,65 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
 
     private CollectionReference MonthlyClosesCollection(FirestoreDb db) =>
         db.Collection("market").Document("shared").Collection("monthlyCloses");
+
+    private CollectionReference DailyClosesCollection(FirestoreDb db) =>
+        db.Collection("market").Document("shared").Collection("dailyCloses");
+
+    // Each close also has its index entries, which count for the size of a commit.
+    private const int DailyClosesPerBatch = 10_000;
+
+    public async Task<IReadOnlyDictionary<string, DailyCloses>> GetDailyClosesAsync(IReadOnlyCollection<string> symbols, CancellationToken ct)
+    {
+        if (symbols.Count == 0) return new Dictionary<string, DailyCloses>();
+        var db = factory.GetRequiredDb();
+        var found = await db.GetAllSnapshotsAsync(symbols.Distinct().Select(DailyClosesCollection(db).Document), ct);
+        return found.Where(d => d.Exists).Select(d => ParseDailyCloses(d.Id, d.ToDictionary())).OfType<DailyCloses>()
+            .ToDictionary(d => d.Symbol, StringComparer.Ordinal);
+    }
+
+    public async Task SaveDailyClosesAsync(IReadOnlyCollection<DailyCloses> documents, CancellationToken ct)
+    {
+        if (documents.Count == 0) return;
+        var db = factory.GetRequiredDb();
+        var batch = db.StartBatch();
+        var closes = 0;
+        foreach (var document in documents)
+        {
+            if (closes > 0 && closes + document.Closes.Count > DailyClosesPerBatch)
+            {
+                await batch.CommitAsync(ct);
+                (batch, closes) = (db.StartBatch(), 0);
+            }
+            // Replaced, not merged: a day the source took back does not stay.
+            batch.Set(DailyClosesCollection(db).Document(document.Symbol), DailyClosesPayload(document));
+            closes += document.Closes.Count;
+        }
+        await batch.CommitAsync(ct);
+    }
+
+    internal static Dictionary<string, object> DailyClosesPayload(DailyCloses document) => new()
+    {
+        ["symbol"] = document.Symbol,
+        ["currency"] = document.Currency,
+        ["source"] = document.Source,
+        ["closes"] = document.Closes.ToDictionary(c => c.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), c => c.Value),
+        ["updatedAt"] = FieldValue.ServerTimestamp
+    };
+
+    /// Null when the document is not of this symbol or has no map of closes.
+    internal static DailyCloses? ParseDailyCloses(string symbol, IReadOnlyDictionary<string, object> data)
+    {
+        if (data.GetValueOrDefault("symbol") as string != symbol || data.GetValueOrDefault("currency") is not string currency ||
+            data.GetValueOrDefault("source") is not string source || data.GetValueOrDefault("closes") is not Dictionary<string, object> raw) return null;
+        var closes = new Dictionary<DateOnly, double>();
+        foreach (var (key, value) in raw)
+        {
+            var close = value switch { double d => d, long l => l, _ => 0 };
+            if (close > 0 && double.IsFinite(close) &&
+                DateOnly.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) closes[day] = close;
+        }
+        return new(symbol, currency, source, closes);
+    }
 
     public async Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(
         string ticker,
@@ -202,7 +262,12 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 ChosenSource: data.TryGetValue("chosenSource", out var cs) ? cs?.ToString() : null,
                 ChosenBy: data.TryGetValue("chosenBy", out var cb) ? cb?.ToString() : null,
                 ChosenAt: data.TryGetValue("chosenAt", out var ca) ? ca?.ToString() : null,
-                CoveredFrom: data.TryGetValue("coveredFrom", out var cf) ? cf?.ToString() : null);
+                CoveredFrom: data.TryGetValue("coveredFrom", out var cf) ? cf?.ToString() : null)
+            {
+                Sources = ParseSources(data),
+                BrapiDividends = data.GetValueOrDefault("brapiDividends") as string,
+                Restatement = ParseRestatement(data)
+            };
         }
         catch
         {
@@ -217,7 +282,92 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         SaveCachedCorporateEventsAsync(ticker, events, ct, meta: null);
 
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
-        DateOnly? coveredFrom, CancellationToken ct) => SaveCorporateEventsAsync(ticker, events, ct, null, coveredFrom);
+        DateOnly? coveredFrom, CancellationToken ct, int? restatement = null) =>
+        SaveCorporateEventsAsync(ticker, events, ct, null, coveredFrom, restatement);
+
+    internal static int? ParseRestatement(IReadOnlyDictionary<string, object> data) =>
+        data.GetValueOrDefault("restatement") is long version ? (int)version : null;
+
+    public async Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
+        string? brapiDividends, CancellationToken ct)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(ticker) || sources.Count == 0) return;
+        try
+        {
+            var db = factory.GetRequiredDb();
+            var clean = ticker.Trim().ToUpperInvariant();
+            var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
+            await db.RunTransactionAsync(async tx =>
+            {
+                var current = await tx.GetSnapshotAsync(docRef, ct);
+                tx.Set(docRef, SourcesPayload(clean, sources, brapiDividends, current.Exists), SetOptions.MergeAll);
+            }, cancellationToken: ct);
+        }
+        catch
+        {
+            // Non-blocking cache write
+        }
+    }
+
+    public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        // One document, restarted each day.
+        var docRef = db.Collection("market").Document("shared").Collection("usage").Document("brapi");
+        return db.RunTransactionAsync(async tx =>
+        {
+            var current = await tx.GetSnapshotAsync(docRef, ct);
+            var stored = current.Exists && current.TryGetValue<string>("day", out var raw) &&
+                DateOnly.TryParseExact(raw, "yyyy-MM-dd", out var day)
+                ? new BrapiSpend(day, current.GetValue<int>("sent"), current.GetValue<int>("quotes")) : null;
+            if (BrapiSpend.Next(stored, today, quote, daily, quoteDaily) is not { } next) return false;
+            tx.Set(docRef, new Dictionary<string, object>
+            {
+                ["day"] = next.Day.ToString("yyyy-MM-dd"),
+                ["sent"] = next.Sent,
+                ["quotes"] = next.Quotes
+            });
+            return true;
+        }, cancellationToken: ct);
+    }
+
+    internal static Dictionary<string, object> SourcesPayload(string clean,
+        IReadOnlyDictionary<string, SourceCollection> sources, string? brapiDividends, bool exists)
+    {
+        // The merge keeps the instants, the events and the date this write does not name.
+        var payload = new Dictionary<string, object>
+        {
+            ["ticker"] = clean,
+            ["sources"] = sources.ToDictionary(s => s.Key, object (s) =>
+            {
+                var instants = new Dictionary<string, object>();
+                if (s.Value.AnsweredAt != null) instants["answeredAt"] = s.Value.AnsweredAt;
+                if (s.Value.FailedAt != null) instants["failedAt"] = s.Value.FailedAt;
+                if (s.Value.Answer != null) instants["answer"] = s.Value.Answer;
+                return instants;
+            })
+        };
+        if (brapiDividends != null) payload["brapiDividends"] = brapiDividends;
+        if (!exists)
+        {
+            // Readers treat a document without the list as damaged.
+            payload["events"] = new List<object>();
+            payload["eventsCount"] = 0;
+        }
+        return payload;
+    }
+
+    internal static IReadOnlyDictionary<string, SourceCollection>? ParseSources(IReadOnlyDictionary<string, object> data) =>
+        data.GetValueOrDefault("sources") is IDictionary<string, object> raw
+            ? raw.Where(s => s.Value is IDictionary<string, object>).ToDictionary(s => s.Key, s =>
+            {
+                var instants = (IDictionary<string, object>)s.Value;
+                return new SourceCollection(
+                    instants.TryGetValue("answeredAt", out var answered) ? answered as string : null,
+                    instants.TryGetValue("failedAt", out var failed) ? failed as string : null,
+                    instants.TryGetValue("answer", out var answer) ? answer as string : null);
+            })
+            : null;
 
     public Task SaveCachedCorporateEventsAsync(
         string ticker,
@@ -229,7 +379,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         string ticker,
         IReadOnlyList<ServerCorporateEvent> events,
         CancellationToken ct,
-        CorporateEventsCacheWriteMeta? meta, DateOnly? coveredFrom)
+        CorporateEventsCacheWriteMeta? meta, DateOnly? coveredFrom, int? restatement = null)
     {
         if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return;
         try
@@ -271,6 +421,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             };
             // The merge keeps the stored range when this write did not hear from the market feed.
             if (coveredFrom is { } covered) payload["coveredFrom"] = covered.ToString("yyyy-MM-dd");
+            if (restatement is { } version) payload["restatement"] = version;
             if (meta is not null)
             {
                 payload["chosenSource"] = meta.ChosenSource ?? string.Empty;

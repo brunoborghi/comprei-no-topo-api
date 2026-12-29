@@ -9,6 +9,12 @@ public static partial class MarketSymbols
         "TD-", "TESOURO-", "RDB-", "CDB-", "LCI-", "LCA-", "LFT", "NTN", "LTN", "VGBL", "PGBL", "PREV", "CRI-", "CRA-"
     ];
 
+    /// The coins the market feed quotes in dollars as SYMBOL-USD.
+    public static IReadOnlySet<string> CryptoBases { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "LTC", "DOT", "MATIC", "POL", "TRX", "UNI"
+    };
+
     public static IReadOnlySet<string> AllowedRanges { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "ytd"

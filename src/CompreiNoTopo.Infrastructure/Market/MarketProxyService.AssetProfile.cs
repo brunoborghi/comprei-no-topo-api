@@ -26,31 +26,35 @@ public sealed partial class MarketProxyService
         }
 
         var yahooTask = FetchYahooEventsAndMetaAsync(clean, "5y", ct);
-        var brapiTask = FetchBrapiDetailedQuoteAsync(clean, ct);
+        var brapiTask = BrapiProfileAsync(clean, ct);
         var catTask = IsBrazilianExchangeTicker(clean)
             ? FetchBrapiCatalogAsync(clean, null, null, 5, 1, ct)
             : Task.FromResult<(List<SearchResultItem>, int, List<string>)>(([], 0, []));
 
         await Task.WhenAll(yahooTask, brapiTask, catTask);
 
-        using var brapiDoc = (await brapiTask);
+        var (brapiDocument, brapiNow, brapiAt) = await brapiTask;
+        using var brapiDoc = brapiDocument;
         var brapiEl = brapiDoc?.RootElement;
         var meta = (await yahooTask).Meta;
         var listHit = (await catTask).Item1.FirstOrDefault(i => i.DisplayTicker.Equals(clean, StringComparison.OrdinalIgnoreCase));
 
-        double? price = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "regularMarketPrice") : null)
+        // The stored answer can be a week old: its price only stands when no other source has one.
+        var brapiPrice = brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "regularMarketPrice") : null;
+        var livePrice = (brapiNow ? brapiPrice : null)
             ?? (meta.HasValue ? GetNullableDouble(meta.Value, "regularMarketPrice") : null)
             ?? listHit?.Price
             ?? ((await yahooTask).Sparkline.Count > 0 ? (await yahooTask).Sparkline[^1] : null);
+        var price = livePrice ?? brapiPrice;
 
         if (price is not > 0) return null;
 
         var prevClose = (meta.HasValue ? GetNullableDouble(meta.Value, "previousClose") : null)
             ?? (meta.HasValue ? GetNullableDouble(meta.Value, "chartPreviousClose") : null);
 
-        double? changePct = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "regularMarketChangePercent") : null) is { } bChg
+        double? changePct = (brapiEl.HasValue && brapiNow ? GetNullableDouble(brapiEl.Value, "regularMarketChangePercent") : null) is { } bChg
             ? Math.Round(bChg, 2)
-            : listHit?.ChangePct ?? (prevClose is > 0 ? Math.Round(((price.Value - prevClose.Value) / prevClose.Value) * 100d, 2) : null);
+            : listHit?.ChangePct ?? (prevClose is > 0 && livePrice is not null ? Math.Round(((price.Value - prevClose.Value) / prevClose.Value) * 100d, 2) : null);
 
         var cls = ClassifyMarketTicker(
             clean,
@@ -92,10 +96,11 @@ public sealed partial class MarketProxyService
         var vpa = keyStats.HasValue && GetNullableDouble(keyStats.Value, "bookValue") is > 0 and var vpav ? Math.Round(vpav, 2) : (double?)null;
         var roePct = finData.HasValue && GetNullableDouble(finData.Value, "returnOnEquity") is { } roev ? Math.Round(roev * 100d, 2) : (double?)null;
 
-        var mcapRaw = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "marketCap") : null) ?? listHit?.MarketCap;
+        var brapiCap = brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "marketCap") : null;
+        var mcapRaw = (brapiNow ? brapiCap : null) ?? listHit?.MarketCap ?? brapiCap;
         var valorMercadoBi = mcapRaw is > 0 ? Math.Round(mcapRaw.Value / 1e9, 2) : (double?)null;
 
-        var volRaw = (brapiEl.HasValue ? GetNullableDouble(brapiEl.Value, "regularMarketVolume") : null)
+        var volRaw = (brapiEl.HasValue && brapiNow ? GetNullableDouble(brapiEl.Value, "regularMarketVolume") : null)
             ?? (meta.HasValue ? GetNullableDouble(meta.Value, "regularMarketVolume") : null)
             ?? listHit?.Volume;
         var assetClass = listHit?.AssetClass ?? cls.AssetClass;
@@ -143,7 +148,7 @@ public sealed partial class MarketProxyService
             events,
             brapiEl.HasValue ? "hybrid" : "yahoo",
             brapiEl.HasValue,
-            DateTimeOffset.UtcNow.ToString("O"));
+            livePrice is null && brapiAt is not null ? brapiAt : DateTimeOffset.UtcNow.ToString("O"));
 
         _cache.Store(cacheKey, profile, TimeSpan.FromMinutes(10));
         return profile;

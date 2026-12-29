@@ -110,6 +110,10 @@ public interface ITreasuryPriceProvider
     Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct);
     Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct);
     Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct);
+    /// Daily redemption prices of the tickers asked for, of the whole life of the bond. With coupons, only the last year.
+    /// A ticker without prices, or that two maturities share, is left out.
+    Task<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>> GetDailyTreasuryPuAsync(
+        IReadOnlyCollection<string> tickers, CancellationToken ct);
     /// <summary>Official BCB PTAX (SGS 1) last USD/BRL value per month (`yyyy-MM`).</summary>
     Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct);
     Task<IReadOnlyDictionary<DateOnly, double>> GetDailyPtaxSalesAsync(CancellationToken ct);
@@ -126,7 +130,9 @@ public interface ILiveQuoteProvider
     Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(
         IReadOnlyList<string> tickers,
         CancellationToken ct);
-    Task<CorporateEventsBatch> GetCorporateEventsCoverageAsync(IReadOnlyList<string> tickers, CancellationToken ct);
+    /// The tickers still held go first where a source is rationed.
+    Task<CorporateEventsBatch> GetCorporateEventsCoverageAsync(IReadOnlyList<string> tickers, CancellationToken ct,
+        IReadOnlySet<string>? held = null);
 }
 
 public interface ISharedMarketRepository
@@ -149,8 +155,20 @@ public interface ISharedMarketRepository
         CancellationToken ct,
         CorporateEventsCacheWriteMeta? meta);
     /// Stores the history and, when the market feed answered, the start of the covered range.
+    /// Without the restatement version the stored one stays.
     Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, DateOnly? coveredFrom,
-        CancellationToken ct);
+        CancellationToken ct, int? restatement = null);
+    /// Records when each source answered or failed, without touching the events or their date.
+    /// Only the instants given are written.
+    Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
+        string? brapiDividends, CancellationToken ct);
+    /// Counts one request to brapi before it is sent, across every instance. False when the day has no room.
+    /// Throws when the count cannot be read or written.
+    Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct);
     Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
     Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct);
+    /// One document for each symbol asked for. A symbol without one is left out. Throws when the read fails.
+    Task<IReadOnlyDictionary<string, DailyCloses>> GetDailyClosesAsync(IReadOnlyCollection<string> symbols, CancellationToken ct);
+    /// Replaces the document of each symbol, in batches. When it throws, the batches already sent stay.
+    Task SaveDailyClosesAsync(IReadOnlyCollection<DailyCloses> documents, CancellationToken ct);
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Domain.Services;
@@ -53,9 +54,11 @@ public static class CorporateDividendCanonicalizer
         if (events.Count <= 1) return events.ToList();
         if (events.Any(e => !string.IsNullOrWhiteSpace(e.EventId)))
         {
-            var identified = events.Where(e => !string.IsNullOrWhiteSpace(e.EventId))
-                .GroupBy(e => (e.EventId, e.Installment, e.IsJcp))
-                .Select(g => g.OrderByDescending(e => e.Revision).First());
+            var rows = events.Where(e => !string.IsNullOrWhiteSpace(e.EventId)).ToList();
+            var numbers = rows.GroupBy(e => e.EventId!)
+                .ToDictionary(g => g.Key, g => g.Select(e => e.Installment).ToHashSet());
+            var identified = rows.GroupBy(e => (e.EventId, e.Installment, e.IsJcp))
+                .SelectMany(g => ByPaymentDate(g, numbers[g.Key.EventId!]));
             return identified.Concat(Canonicalize(events.Where(e => string.IsNullOrWhiteSpace(e.EventId)).ToList(), assetClass, ticker))
                 .OrderBy(e => e.ExDate).ThenBy(e => e.PaymentDate).ToList();
         }
@@ -76,6 +79,28 @@ public static class CorporateDividendCanonicalizer
             .ThenBy(x => x.Event.PaymentDate ?? x.Event.ExDate)
             .Select(x => x.Event)
             .ToList();
+    }
+
+    /// <summary>
+    /// The latest revision of one identity. A source whose identity leaves the payment date out gives
+    /// equal installments the same key: each date is one payment. The first keeps the key, because
+    /// saved overrides and links point to it; the others take the next numbers the event does not use.
+    /// </summary>
+    private static HistoricalDividendEvent[] ByPaymentDate(
+        IEnumerable<HistoricalDividendEvent> group, HashSet<string> numbers)
+    {
+        var latest = group.GroupBy(e => e.Revision).MaxBy(g => g.Key)!.ToArray();
+        var dated = latest.Where(e => e.PaymentDate != null).DistinctBy(e => e.PaymentDate)
+            .OrderBy(e => e.PaymentDate).ToArray();
+        if (dated.Length == 0) return [latest[0]];
+        var next = int.TryParse(dated[0].Installment, NumberStyles.None, CultureInfo.InvariantCulture, out var first) ? first : 1;
+        for (var i = 1; i < dated.Length; i++)
+        {
+            string number;
+            do number = (++next).ToString(CultureInfo.InvariantCulture); while (!numbers.Add(number));
+            dated[i] = dated[i] with { Installment = number };
+        }
+        return dated;
     }
 
     /// <summary>

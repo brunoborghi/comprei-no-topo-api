@@ -29,7 +29,7 @@ public sealed class ReconcilePortfolioUseCase(
         var snapshot = await PortfolioWrite.ReadBasisAsync(reader, receipts, uid, attempt, "reconcile", "reconcile", ct);
         var time = ConsolidationContextHelper.Capture(clock);
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, ct);
+        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, snapshot.Transactions, ct);
 
         if (liveQuoteProvider is not null)
         {
@@ -48,7 +48,9 @@ public sealed class ReconcilePortfolioUseCase(
                     enrichCts.CancelAfter(TimeSpan.FromSeconds(15));
 
                     var hasPtax = marketCtx.MonthlyUsdBrl is { Count: > 0 };
-                    var eventsTask = liveQuoteProvider.GetCorporateEventsCoverageAsync(listedTickers, enrichCts.Token);
+                    var held = snapshot.Assets.Where(a => a.Quantity > 0).Select(a => a.Ticker.Trim())
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var eventsTask = liveQuoteProvider.GetCorporateEventsCoverageAsync(listedTickers, enrichCts.Token, held);
                     var closesRequest = hasPtax
                         ? listedTickers
                         : listedTickers.Append("USDBRL=X").Distinct(StringComparer.OrdinalIgnoreCase).ToList();

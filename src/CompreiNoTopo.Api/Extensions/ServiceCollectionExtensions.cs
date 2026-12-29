@@ -34,7 +34,8 @@ public static class ServiceCollectionExtensions
             options.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(Math.Max(30, seconds * 2));
             var transient = options.Retry.ShouldHandle;
             options.Retry.ShouldHandle = args =>
-                args.Context.GetRequestMessage()?.Method.Method is "GET" or "HEAD" or "OPTIONS"
+                args.Context.GetRequestMessage() is { Method.Method: "GET" or "HEAD" or "OPTIONS" } request &&
+                !SpendsQuota(request, args.Outcome.Result)
                     ? transient(args) : ValueTask.FromResult(false);
             options.Retry.MaxRetryAttempts = 1;
             options.Retry.Delay = TimeSpan.FromMilliseconds(150);
@@ -43,6 +44,12 @@ public static class ServiceCollectionExtensions
         // The standard handler sets an infinite HttpClient timeout. Bound body buffering too.
         client.ConfigureHttpClient(http => http.Timeout = timeout);
     }
+
+    // This provider has a monthly quota. A retry with the key spends it twice, and a retry on 429 waits for
+    // Retry-After in here until the caller gives up, so the refusal never reaches the code that pauses it.
+    private static bool SpendsQuota(HttpRequestMessage request, HttpResponseMessage? response) =>
+        request.RequestUri?.Host == "brapi.dev" &&
+        (request.Headers.Authorization != null || response?.StatusCode == HttpStatusCode.TooManyRequests);
 
     // Authorization services are also constructed on anonymous probes. Only a job needs the store.
     private sealed class JobReceipts(Func<IJobReceipts> resolve) : IJobReceipts

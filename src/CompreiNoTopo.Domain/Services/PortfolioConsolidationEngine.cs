@@ -60,7 +60,13 @@ public sealed record ConsolidationMarketContext(
     bool SplitAdjustedCloses = false,
     // Start of the range the market feed answered for each ticker, and the tickers it did not answer for.
     IReadOnlyDictionary<string, DateOnly>? SplitCoverageFrom = null,
-    IReadOnlySet<string>? SplitFeedFailed = null);
+    IReadOnlySet<string>? SplitFeedFailed = null,
+    // Redemption price of each Treasury bond by day, under every ticker that names only that bond.
+    IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>? DailyTreasuryPu = null,
+    // Documented distributions of the tickers in the ledger. They only tell when a right was paid.
+    IReadOnlyList<PaymentEvidence>? PaymentEvidence = null,
+    // Symbols the daily price release never had: their first price can come after days at the ledger cost.
+    IReadOnlySet<string>? UnreleasedPrices = null);
 
 public static partial class PortfolioConsolidationEngine
 {

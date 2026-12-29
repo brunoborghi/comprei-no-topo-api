@@ -34,7 +34,8 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                 CorporateEventsCacheDocument? cached;
                 try { cached = await market.ReadDividendBaseAsync(ticker, token); }
                 catch (DividendReconciliationException) { Interlocked.Increment(ref missing); return; }
-                if (cached == null)
+                // A document with no event may hold only the state of a collection that failed.
+                if (cached is null or { Events.Count: 0 })
                 {
                     Interlocked.Increment(ref missing);
                     var partial = new List<HistoricalDividendEvent>();
@@ -56,9 +57,10 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                 if ((releases ?? PortfolioReleases.Empty).Supplement(ticker, list)) Interlocked.Increment(ref missing);
                 events[ticker] = CorporateDividendCanonicalizer.Canonicalize(list, ticker: ticker);
             });
-        var fx = events.Values.SelectMany(v => v).Any(v => v.Currency == "USD")
-            ? await treasury.GetHistoricalMonthlyPtaxUsdBrlAsync(ct) : null;
-        return new(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx, IncomeOverrides: data.CorporateEventOverrides,
-            IncomeUnavailable: missing > 0);
+        var usd = events.Values.SelectMany(v => v).Any(v => v.Currency == "USD");
+        var fx = usd ? await treasury.GetHistoricalMonthlyPtaxUsdBrlAsync(ct) : null;
+        return (releases ?? PortfolioReleases.Empty).PaymentSources(data.Transactions,
+            new(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx, IncomeOverrides: data.CorporateEventOverrides,
+                DailyPtaxSales: usd ? await treasury.GetDailyPtaxSalesAsync(ct) : null, IncomeUnavailable: missing > 0));
     }
 }
