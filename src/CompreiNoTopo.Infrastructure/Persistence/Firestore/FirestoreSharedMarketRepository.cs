@@ -249,6 +249,28 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         }
     }
 
+    public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        // One document, restarted each day.
+        var docRef = db.Collection("market").Document("shared").Collection("usage").Document("brapi");
+        return db.RunTransactionAsync(async tx =>
+        {
+            var current = await tx.GetSnapshotAsync(docRef, ct);
+            var stored = current.Exists && current.TryGetValue<string>("day", out var raw) &&
+                DateOnly.TryParseExact(raw, "yyyy-MM-dd", out var day)
+                ? new BrapiSpend(day, current.GetValue<int>("sent"), current.GetValue<int>("quotes")) : null;
+            if (BrapiSpend.Next(stored, today, quote, daily, quoteDaily) is not { } next) return false;
+            tx.Set(docRef, new Dictionary<string, object>
+            {
+                ["day"] = next.Day.ToString("yyyy-MM-dd"),
+                ["sent"] = next.Sent,
+                ["quotes"] = next.Quotes
+            });
+            return true;
+        }, cancellationToken: ct);
+    }
+
     internal static Dictionary<string, object> SourcesPayload(string clean,
         IReadOnlyDictionary<string, SourceCollection> sources, string? brapiDividends, bool exists)
     {
@@ -261,6 +283,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 var instants = new Dictionary<string, object>();
                 if (s.Value.AnsweredAt != null) instants["answeredAt"] = s.Value.AnsweredAt;
                 if (s.Value.FailedAt != null) instants["failedAt"] = s.Value.FailedAt;
+                if (s.Value.Answer != null) instants["answer"] = s.Value.Answer;
                 return instants;
             })
         };
@@ -281,7 +304,8 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 var instants = (IDictionary<string, object>)s.Value;
                 return new SourceCollection(
                     instants.TryGetValue("answeredAt", out var answered) ? answered as string : null,
-                    instants.TryGetValue("failedAt", out var failed) ? failed as string : null);
+                    instants.TryGetValue("failedAt", out var failed) ? failed as string : null,
+                    instants.TryGetValue("answer", out var answer) ? answer as string : null);
             })
             : null;
 

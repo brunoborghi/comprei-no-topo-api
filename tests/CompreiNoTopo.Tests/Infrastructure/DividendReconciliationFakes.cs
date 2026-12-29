@@ -86,8 +86,14 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         CancellationToken ct) =>
         SaveCachedCorporateEventsAsync(ticker, events, ct, meta: null);
 
-    public Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(string ticker, CancellationToken ct) =>
-        Task.FromResult(_docs.TryGetValue(ticker, out var document) ? document : null);
+    private int _documentReads;
+    public int DocumentReads => _documentReads;
+
+    public Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(string ticker, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _documentReads);
+        return Task.FromResult(_docs.TryGetValue(ticker, out var document) ? document : null);
+    }
 
     public Task SaveCachedCorporateEventsAsync(
         string ticker,
@@ -127,11 +133,27 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
             foreach (var (source, state) in sources)
             {
                 var before = merged.GetValueOrDefault(source) ?? new();
-                merged[source] = new(state.AnsweredAt ?? before.AnsweredAt, state.FailedAt ?? before.FailedAt);
+                merged[source] = new(state.AnsweredAt ?? before.AnsweredAt, state.FailedAt ?? before.FailedAt, state.Answer ?? before.Answer);
             }
             _docs[ticker] = previous with { Sources = merged, BrapiDividends = brapiDividends ?? previous.BrapiDividends };
         }
         return Task.CompletedTask;
+    }
+
+    public BrapiSpend? Spend { get; set; }
+    public int SpendCalls { get; private set; }
+    public bool SpendFails { get; set; }
+
+    public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct)
+    {
+        lock (_docs)
+        {
+            SpendCalls++;
+            if (SpendFails) throw new InvalidOperationException("Contador indisponível.");
+            var next = BrapiSpend.Next(Spend, today, quote, daily, quoteDaily);
+            Spend = next ?? Spend;
+            return Task.FromResult(next is not null);
+        }
     }
 
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,

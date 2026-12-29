@@ -79,24 +79,10 @@ public sealed partial class MarketProxyService
             }
 
             // Brapi fallback for B3 tickers
-            using var brapi = await FetchBrapiDetailedQuoteAsync(clean, token);
-            if (brapi is not null)
+            if (await BrapiQuoteAsync(clean, token) is { } brapi)
             {
-                var bp = GetNullableDouble(brapi.RootElement, "regularMarketPrice");
-                if (bp is > 0)
-                {
-                    var chg = GetNullableDouble(brapi.RootElement, "regularMarketChangePercent");
-                    var entry = new LiveQuoteEntry(
-                        clean,
-                        Math.Round(bp.Value, 4),
-                        chg is not null ? Math.Round(chg.Value, 2) : null,
-                        "BRL",
-                        "brapi",
-                        DateTimeOffset.UtcNow.ToString("O"));
-                    entry = Stamp(entry, brapi.RootElement) with { Sparkline = QuoteSparkline(brapi.RootElement) };
-                    _cache.Store(cacheKey, entry, TimeSpan.FromSeconds(12));
-                    lock (result) result[clean] = entry;
-                }
+                _cache.Store(cacheKey, brapi, TimeSpan.FromSeconds(12));
+                lock (result) result[clean] = brapi;
             }
         });
 

@@ -100,7 +100,21 @@ public sealed record CorporateEventsCacheDocument(
 }
 
 /// When a source last answered and last failed for one ticker. Not asking changes neither.
-public sealed record SourceCollection(string? AnsweredAt = null, string? FailedAt = null);
+/// Answer is what the source said at AnsweredAt, for the sources that keep it here.
+public sealed record SourceCollection(string? AnsweredAt = null, string? FailedAt = null, string? Answer = null);
+
+/// Requests sent to brapi with the key in one UTC day. Quotes is the part spent on prices, profiles and the index.
+public sealed record BrapiSpend(DateOnly Day, int Sent, int Quotes)
+{
+    /// The count with one more request, or null when the day has no room for it.
+    /// A stored day ahead of today comes from an instance with a faster clock: it does not go back.
+    public static BrapiSpend? Next(BrapiSpend? stored, DateOnly today, bool quote, int daily, int quoteDaily)
+    {
+        var day = stored is not null && stored.Day >= today ? stored : new(today, 0, 0);
+        return day.Sent >= daily || quote && day.Quotes >= quoteDaily ? null
+            : day with { Sent = day.Sent + 1, Quotes = day.Quotes + (quote ? 1 : 0) };
+    }
+}
 
 /// CoveredFrom is the oldest start of a range the market feed answered for the ticker.
 /// Failed lists the tickers whose feed did not answer in this read.
