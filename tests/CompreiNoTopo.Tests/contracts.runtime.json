@@ -3489,6 +3489,24 @@
           "items": {
             "$ref": "#/components/schemas/IncomeRight"
           }
+        },
+        "rightsTotal": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "unresolved": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/IncomeRight"
+          }
         }
       }
     },
@@ -3925,6 +3943,12 @@
         },
         "estimatedTax": {
           "type": "boolean"
+        },
+        "paymentDateSource": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       }
     },
