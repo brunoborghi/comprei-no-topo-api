@@ -395,10 +395,27 @@ public sealed partial class FirestorePortfolioRepository
         PortfolioConsolidatedSummary summary, OperationReceipt receipt, CancellationToken ct) =>
         CommitAsync(basis, change.Additions, null, change, assets, summary, ct, receipt, null);
 
-    private async Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions,
-        string? deleteId, PlanLedgerChange? plan, IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt, ImportPublication? publication)
+    public Task AmendAsync(PortfolioSnapshot basis, PortfolioTransaction amended, IReadOnlyList<PortfolioAsset> assets,
+        PortfolioConsolidatedSummary summary, OperationReceipt receipt, CancellationToken ct) =>
+        CommitAsync(basis, [amended], null, null, assets, summary, ct, receipt, null, amend: true);
+
+    // Only the fields the ledger knows are replaced. The creation date and any other field stay as they were stored.
+    private static Dictionary<string, object> Amended(Dictionary<string, object> stored, PortfolioTransaction row, string uid)
     {
-        var removals = plan?.Removals ?? [];
+        var fields = ToFirestoreTransaction(row, uid);
+        var merged = new Dictionary<string, object>(stored, StringComparer.Ordinal);
+        foreach (var name in new[] { "ticker", "quantity", "unitPrice", "customProductId", "externalId", "eventFactor", "yieldCurve" })
+            merged.Remove(name);
+        foreach (var (name, value) in fields)
+            if (name != "createdAt" || !stored.ContainsKey(name)) merged[name] = value;
+        return merged;
+    }
+
+    private async Task CommitAsync(PortfolioSnapshot basis, IReadOnlyList<PortfolioTransaction> additions,
+        string? deleteId, PlanLedgerChange? plan, IReadOnlyList<PortfolioAsset> assets, PortfolioConsolidatedSummary summary, CancellationToken ct, OperationReceipt? receipt, ImportPublication? publication, bool amend = false)
+    {
+        // An amendment takes the row out and puts it back under the same id.
+        var removals = amend ? [additions[0].Id] : plan?.Removals ?? [];
         var committed = await PublishAsync(basis, (tx, book, revision) =>
         {
             var user = book.Profile.Reference;
@@ -407,6 +424,8 @@ public sealed partial class FirestorePortfolioRepository
             if (additions.Any(entry => entry.OwnerId != user.Id) || assets.Any(asset => asset.OwnerId != user.Id) ||
                 deleteId != null && (additions.Count > 0 || !book.ContainsTransaction(deleteId)))
                 throw new PortfolioConflictException("Lançamento ou posição incompatível com a carteira.");
+            if (amend != (receipt?.Action == EditTransactionUseCase.Action) || amend && !book.ContainsTransaction(additions[0].Id))
+                throw new PortfolioConflictException("Correção incompatível com a carteira.");
             if ((plan != null) != (receipt?.Action is PlanAction or ImportStatementUseCase.RevertAction) || plan != null && (
                 plan.ArchivePrefix != null && (removals.Count == 0 || receipt!.Action != PlanAction) ||
                 removals.Distinct(StringComparer.Ordinal).Count() != removals.Count ||
@@ -416,6 +435,7 @@ public sealed partial class FirestorePortfolioRepository
                 throw new PortfolioConflictException("Troca de lançamentos do plano incompatível com a carteira.");
             if (receipt != null && (receipt.AssetCount != assets.Count || receipt.Action switch
             {
+                EditTransactionUseCase.Action => receipt.TransactionId != additions[0].Id,
                 "add" => additions.Count != 1 || receipt.TransactionId != additions[0].Id,
                 "delete" => deleteId == null || receipt.TransactionId != deleteId,
                 "valuation" => deleteId != null || additions.Count != 0 ||
@@ -433,10 +453,26 @@ public sealed partial class FirestorePortfolioRepository
                 throw new PortfolioConflictException("A alteração não corresponde ao lote.");
 
             var restore = receipt?.Action == ImportStatementUseCase.RevertAction;
-            if (removals.Count > 0)
+            if (amend)
+            {
+                var row = additions[0];
+                if (blocks != null)
+                {
+                    var stored = DailyLedger.Unpack(book.Groups["transactions"].Single(d => blocks.Contains(d, row.Id))).Single(i => i.Id == row.Id);
+                    DailyLedger.Replace(tx, ledger, book.Groups["transactions"], book.Expanded!, removals, additions,
+                        entry => Amended(stored.Data, entry, user.Id));
+                }
+                else
+                {
+                    var stored = book.Groups["transactions"].Single(d => d.Id == row.Id);
+                    tx.Set(stored.Reference, Amended(stored.ToDictionary(), row, user.Id));
+                }
+            }
+            else if (removals.Count > 0)
             {
                 if (blocks != null)
-                    DailyLedger.Replace(tx, ledger, book.Groups["transactions"], book.Expanded!, removals, additions, restore);
+                    DailyLedger.Replace(tx, ledger, book.Groups["transactions"], book.Expanded!, removals, additions,
+                        entry => restore ? ToStoredTransaction(entry, user.Id) : ToFirestoreTransaction(entry, user.Id));
                 else
                 {
                     foreach (var id in removals) tx.Delete(ledger.Document(id));

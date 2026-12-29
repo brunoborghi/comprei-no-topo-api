@@ -301,6 +301,13 @@ public sealed class PortfolioUseCasesTests
             return Task.CompletedTask;
         }
 
+        public async Task AmendAsync(PortfolioSnapshot basis, PortfolioTransaction amended, IReadOnlyList<PortfolioAsset> assets,
+            PortfolioConsolidatedSummary summary, OperationReceipt receipt, CancellationToken ct)
+        {
+            await CommitAsync(basis, [], null, assets, summary, ct, receipt);
+            Transactions[Transactions.FindIndex(t => t.Id == amended.Id)] = amended;
+        }
+
         public long TargetVersion;
         public Task<TargetResult> SaveClassTargetsAsync(string uid, Dictionary<string, double> targets, long expected, CancellationToken ct)
         {

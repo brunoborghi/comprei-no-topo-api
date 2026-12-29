@@ -89,3 +89,4 @@ PUT /api/v1/admin/market/catalog/{ticker},AdminInvestor,admin:write,current
 PUT /api/v1/portfolio/assets/{ticker}/valuation,AllowlistedInvestor,portfolio:write,token
 PUT /api/v1/portfolio/targets,AllowlistedInvestor,portfolio:write,token
 PUT /api/v1/portfolio/tax-report/inputs,AllowlistedInvestor,portfolio:write,token
+PUT /api/v1/portfolio/transactions/{id},AllowlistedInvestor,portfolio:write,token

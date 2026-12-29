@@ -21,12 +21,15 @@ Enviar `Idempotency-Key` com 1 a 96 caracteres ASCII alfanuméricos, hífen ou s
 | Rota | `receipt.action` | `receipt.transactionId` |
 | --- | --- | --- |
 | `POST /transactions` | `add` | ID criado |
+| `PUT /transactions/{id}` | `edit` | ID editado, que não muda |
 | `DELETE /transactions/{id}` | `delete` | ID excluído |
 | `PUT /assets/{ticker}/valuation` | `valuation` | Ticker em maiúsculas, inclusive em restauração |
 | `POST /reconcile` | `reconcile` | `reconcile` |
 | `POST /import` | `import` | `import` |
 
 Na avaliação, `expected` continua sendo a versão da avaliação do ativo. `restore` exige essa versão. O ticker, o corpo tipado, o vencimento, as duas versões e a restauração compõem a intenção. `preview=true` dispensa os cabeçalhos e devolve `updated=false`, sem publicar nem consumir a chave. Na importação clássica com chave, um lote só de duplicatas também publica revisão e recibo. O fluxo por manifesto em `POST /imports/{id}` mantém até 400 linhas por lote e continua usando a revisão do corpo, a ordem, as decisões e os recibos próprios.
+
+`PUT /transactions/{id}` exige os dois cabeçalhos sempre, com ou sem `RequireVersionedCommands`. `PUT` e `DELETE` recusam com 422 o lançamento que não se corrige à mão e a alteração que deixaria o livro inconsistente. As regras estão em [edição de lançamentos](edicao-de-lancamentos.md).
 
 Se a resposta se perder, consultar `GET /operations/{operationId}` com a mesma identidade. A repetição exata retorna HTTP 200 com o recibo original, inclusive depois de excluir o lançamento. Chave cancelada ou reutilizada com outra intenção e revisão desatualizada resultam em 409. A consulta de chave ausente retorna 404 e a de recibo expirado retorna 410 após sete dias. Em uma resposta incerta, um 404 isolado não prova que a gravação terminou. `DELETE /operations/{operationId}` devolve o recibo se já houve confirmação ou registra o cancelamento que impede confirmação posterior.
 

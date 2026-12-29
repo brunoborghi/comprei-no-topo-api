@@ -35,6 +35,7 @@ public sealed class StatementSources(IEnumerable<IStatementSource> sources)
     private readonly List<IStatementSource> _sources = [.. sources];
 
     public bool Knows(string key) => _sources.Any(s => s.Plan.Key == key);
+    public bool Wrote(string externalId) => _sources.Any(s => externalId.StartsWith(s.Plan.Key + ":", StringComparison.OrdinalIgnoreCase));
     public PlanSource? Plan(string key) => _sources.FirstOrDefault(s => s.Plan.Key == key)?.Plan;
 
     // A named source is used as asked. Otherwise the first layout that reads a plan out of the file wins.

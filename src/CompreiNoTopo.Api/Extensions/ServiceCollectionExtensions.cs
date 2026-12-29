@@ -196,6 +196,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<QueryLedgerHandler>();
         services.AddScoped<TaxPortfolioHandler>();
         services.AddScoped<AddTransactionUseCase>();
+        services.AddScoped<EditTransactionUseCase>();
         services.AddScoped<DeleteTransactionUseCase>();
         services.AddScoped<UpdateClassTargetsUseCase>();
         services.AddScoped<ImportPortfolioUseCase>();

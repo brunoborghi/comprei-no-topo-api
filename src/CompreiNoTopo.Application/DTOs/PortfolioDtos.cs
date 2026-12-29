@@ -1,5 +1,6 @@
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Domain.Entities;
+using System.Text.Json.Serialization;
 
 namespace CompreiNoTopo.Application.DTOs;
 
@@ -22,6 +23,26 @@ public sealed record AddTransactionRequest(
     double? EventFactor = null);
 
 public sealed record AddTransactionResponse(
+    PortfolioTransaction Transaction,
+    int ConsolidatedAssetsCount,
+    string UpdatedAt,
+    OperationReceipt? Receipt = null);
+
+/// <summary>Every editable field, always sent. A null quantity or price means the row has none.
+/// A field that is missing, or that cannot change, is refused instead of ignored.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record EditTransactionRequest(
+    [property: JsonRequired] string Date,
+    [property: JsonRequired] string Type,
+    [property: JsonRequired] double? Quantity,
+    [property: JsonRequired] double? UnitPrice,
+    [property: JsonRequired] double TotalBrl,
+    [property: JsonRequired] double FeesBrl,
+    [property: JsonRequired] string Notes);
+
+public sealed record EditTransactionIntent(string Id, EditTransactionRequest Changes);
+
+public sealed record EditTransactionResponse(
     PortfolioTransaction Transaction,
     int ConsolidatedAssetsCount,
     string UpdatedAt,

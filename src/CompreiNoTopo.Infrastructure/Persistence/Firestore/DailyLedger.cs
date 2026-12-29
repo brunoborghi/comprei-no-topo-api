@@ -116,7 +116,7 @@ internal class DailyLedger(bool optimized = true)
     // read, so a row removed from a block is never written back with a new one.
     internal static void Replace(Transaction tx, CollectionReference ledger, List<DocumentSnapshot> docs,
         List<PortfolioTransaction> previous, IReadOnlyCollection<string> removals,
-        IReadOnlyList<PortfolioTransaction> additions, bool restore = false)
+        IReadOnlyList<PortfolioTransaction> additions, Func<PortfolioTransaction, Dictionary<string, object>> encode)
     {
         var owner = ledger.Parent.Id;
         var gone = removals.ToHashSet(StringComparer.Ordinal);
@@ -126,27 +126,29 @@ internal class DailyLedger(bool optimized = true)
         var added = additions.ToLookup(row => row.Date, StringComparer.Ordinal);
         var days = previous.Where(r => gone.Contains(r.Id)).Select(r => r.Date).Concat(additions.Select(r => r.Date))
             .ToHashSet(StringComparer.Ordinal);
-        var taken = docs.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+        // The affected days give their names back before any is taken: a row that names its block may
+        // change day and name the new one. Each document is then written once.
+        var stored = docs.ToLookup(d => days.Contains(d.GetValue<string>("date")), d => d.Id);
+        var taken = stored[false].ToHashSet(StringComparer.Ordinal);
+        var written = new List<Block>();
         foreach (var day in days)
         {
             var old = byDate[day].ToArray();
             var rows = old.SelectMany(Unpack).Where(item => !gone.Contains(item.Id))
-                .Concat(added[day].Select(row => new Item(row.Id, restore
-                    ? FirestorePortfolioRepository.ToStoredTransaction(row, owner)
-                    : FirestorePortfolioRepository.ToFirestoreTransaction(row, owner))))
+                .Concat(added[day].Select(row => new Item(row.Id, encode(row))))
                 .ToList();
-            var parts = Pack(owner, rows).ToArray();
-            var current = old.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
-            foreach (var doc in old)
-                if (!parts.Any(p => p.Id == doc.Id)) { tx.Delete(doc.Reference); taken.Remove(doc.Id); }
-            foreach (var part in parts)
+            foreach (var part in Pack(owner, rows))
             {
-                if (current.Contains(part.Id)) tx.Set(ledger.Document(part.Id), part.Data);
                 // A block is named after its last row. Another day must not hold that name.
-                else if (!taken.Add(part.Id)) throw Invalid();
-                else tx.Create(ledger.Document(part.Id), part.Data);
+                if (!taken.Add(part.Id)) throw Invalid();
+                written.Add(part);
             }
         }
+        foreach (var id in stored[true].Where(id => !taken.Contains(id))) tx.Delete(ledger.Document(id));
+        var current = stored[true].ToHashSet(StringComparer.Ordinal);
+        foreach (var part in written)
+            if (current.Contains(part.Id)) tx.Set(ledger.Document(part.Id), part.Data);
+            else tx.Create(ledger.Document(part.Id), part.Data);
     }
 
     private static PortfolioConflictException Invalid() => new("Bloco de lançamentos inválido.");

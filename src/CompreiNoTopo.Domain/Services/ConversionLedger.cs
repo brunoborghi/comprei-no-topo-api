@@ -6,6 +6,8 @@ namespace CompreiNoTopo.Domain.Services;
 // from two unrelated trades or use the provider's reference value as cost.
 internal static class ConversionLedger
 {
+    internal const string Open = "Conversão pendente";
+
     internal static List<PortfolioTransaction> Resolve(IEnumerable<PortfolioTransaction> source)
     {
         var rows = source as List<PortfolioTransaction> ?? source.ToList();
@@ -17,7 +19,7 @@ internal static class ConversionLedger
         foreach (var day in active.Where(x => x.tx.Group == "Conversão")
             .GroupBy(x => (x.tx.OwnerId, x.tx.Date)).OrderBy(g => g.Key.Date, StringComparer.Ordinal))
         {
-            foreach (var x in day) result[x.index] = x.tx with { Type = "Conversão pendente" };
+            foreach (var x in day) result[x.index] = x.tx with { Type = Open };
             if (day.Count() != 2 || day.Count(x => x.tx.Type == "Venda") != 1 || day.Count(x => x.tx.Type == "Compra") != 1) continue;
             var outgoing = day.Single(x => x.tx.Type == "Venda");
             var incoming = day.Single(x => x.tx.Type == "Compra");
