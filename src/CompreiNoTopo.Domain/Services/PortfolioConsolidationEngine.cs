@@ -64,7 +64,9 @@ public sealed record ConsolidationMarketContext(
     // Redemption price of each Treasury bond by day, under every ticker that names only that bond.
     IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>? DailyTreasuryPu = null,
     // Documented distributions of the tickers in the ledger. They only tell when a right was paid.
-    IReadOnlyList<PaymentEvidence>? PaymentEvidence = null);
+    IReadOnlyList<PaymentEvidence>? PaymentEvidence = null,
+    // Symbols the daily price release never had: their first price can come after days at the ledger cost.
+    IReadOnlySet<string>? UnreleasedPrices = null);
 
 public static partial class PortfolioConsolidationEngine
 {

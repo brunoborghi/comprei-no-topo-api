@@ -141,7 +141,9 @@ public sealed partial class MarketProxyService
         if (previous != null && _cache.Get<bool>(key + ":fresh")) return previous;
         try
         {
-            var series = await GetCandlesAsync(symbol, "1y", "1d", ct);
+            // A coin has no other daily source and no split: its history goes back to the purchase.
+            var range = symbol.EndsWith("-USD", StringComparison.Ordinal) ? "5y" : "1y";
+            var series = await GetCandlesAsync(symbol, range, "1d", ct);
             ct.ThrowIfCancellationRequested();
             if (series is { Bars.Count: > 0, IsIntraday: false, Interval: "1d" } &&
                 series.ResolvedSymbol == symbol &&

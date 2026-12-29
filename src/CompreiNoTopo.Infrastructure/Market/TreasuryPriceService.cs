@@ -38,7 +38,7 @@ public sealed partial class TreasuryPriceService(
     private const string TreasuryCacheKey = "treasury_secondary_pu_v3";
     private const string TreasuryHistoryCacheKey = "treasury_monthly_pu_history_v2";
     private const string TreasuryDailyCacheKey = "treasury_daily_pu_v1";
-    // As far back as the daily candles of the other classes. Keeps the stored history small.
+    // A bond without a price in this window is not kept. One with coupons keeps only the window.
     private const int DailyHistoryDays = 370;
     private const string DailyCdiCacheKey = "bcb_sgs12_daily_cdi_v2";
     private const string MonthlyIpcaCacheKey = "bcb_sgs433_monthly_ipca_v1";
@@ -437,7 +437,8 @@ public sealed partial class TreasuryPriceService(
             ?? new Dictionary<string, IReadOnlyDictionary<DateOnly, double>>();
     }
 
-    /// Prices of each bond in the order of the days. Null is a day without a price.
+    /// Prices of each bond in the order of the days, up to the last one. A shorter list starts later.
+    /// Null is a day without a price.
     internal sealed record DailyPuHistory(DateOnly[] Days, Dictionary<string, double?[]> Bonds)
     {
         public IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>> ByTicker()
@@ -445,7 +446,7 @@ public sealed partial class TreasuryPriceService(
             var result = new Dictionary<string, IReadOnlyDictionary<DateOnly, double>>(StringComparer.Ordinal);
             foreach (var (bond, prices) in Bonds)
             {
-                var series = Days.Zip(prices).Where(p => p.Second is > 0).ToDictionary(p => p.First, p => p.Second!.Value);
+                var series = Days.TakeLast(prices.Length).Zip(prices).Where(p => p.Second is > 0).ToDictionary(p => p.First, p => p.Second!.Value);
                 foreach (var alias in BuildTickerAliases(bond)) result[alias] = series;
             }
             return result;
@@ -472,7 +473,7 @@ public sealed partial class TreasuryPriceService(
                 foreach (var alias in BuildTickerAliases(bond))
                     (_bondsByAlias.TryGetValue(alias, out var bonds) ? bonds : _bondsByAlias[alias] = []).Add(bond);
             }
-            if (day >= from && pu > 0) series[day] = pu;
+            if (pu > 0 && (day >= from || !bond.Contains("Juros Semestrais", StringComparison.OrdinalIgnoreCase))) series[day] = pu;
         }
 
         /// The ticker has the year of the maturity and no day: when two bonds of the file share it, neither is kept.
@@ -480,9 +481,9 @@ public sealed partial class TreasuryPriceService(
         {
             var shared = _bondsByAlias.Values.Where(b => b.Count > 1).SelectMany(b => b).ToHashSet();
             var kept = _bondsByAlias.Values.SelectMany(b => b).Distinct()
-                .Where(b => !shared.Contains(b) && _prices[b].Count > 0).ToArray();
+                .Where(b => !shared.Contains(b) && _prices[b].Keys.Any(d => d >= from)).ToArray();
             var days = kept.SelectMany(b => _prices[b].Keys).Distinct().Order().ToArray();
-            return new(days, kept.ToDictionary(b => b, b => days
+            return new(days, kept.ToDictionary(b => b, b => days[Array.IndexOf(days, _prices[b].Keys.Min())..]
                 .Select(d => _prices[b].TryGetValue(d, out var pu) ? pu : (double?)null).ToArray()));
         }
     }

@@ -110,7 +110,8 @@ public interface ITreasuryPriceProvider
     Task<IReadOnlyDictionary<DateOnly, double>> GetHistoricalDailyCdiPctAsync(CancellationToken ct);
     Task<IReadOnlyDictionary<(int Year, int Month), double>> GetHistoricalMonthlyIpcaPctAsync(CancellationToken ct);
     Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetHistoricalMonthlyTreasuryPuAsync(CancellationToken ct);
-    /// The last year of daily redemption prices by ticker. A ticker two maturities share is left out.
+    /// Daily redemption prices by ticker, of the whole life of the bond. With coupons, only the last year.
+    /// A ticker two maturities share is left out.
     Task<IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>>> GetDailyTreasuryPuAsync(CancellationToken ct);
     /// <summary>Official BCB PTAX (SGS 1) last USD/BRL value per month (`yyyy-MM`).</summary>
     Task<IReadOnlyDictionary<string, double>> GetHistoricalMonthlyPtaxUsdBrlAsync(CancellationToken ct);

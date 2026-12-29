@@ -32,6 +32,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
     {
         public decimal Units, Value, Rate, Buy, Sell;
         public DateOnly? LastPrice;
+        // What the last close had at the ledger cost, for want of any price yet.
+        public decimal CostUnits, Cost;
     }
 
     // The caller supplies ordered, active transactions. No cash account is assumed.
@@ -121,9 +123,11 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     {
                         var scale = (decimal)(t.EventFactor ?? 0);
                         var group = t.Type == "Grupamento";
+                        var units = h.Units;
                         h.Units = scale > 0 ? h.Units * (group && scale > 1 ? 1 / scale : scale)
                             : h.Units + (group ? -q : q);
                         if (h.Units <= 0) Block("invalid_event");
+                        else if (units > 0) h.CostUnits *= h.Units / units;
                         continue;
                     }
                     var buy = t.Type is "Compra" or "Aporte";
@@ -176,6 +180,18 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     }
                 }
                 if (Math.Abs(conversions) > 0.01m) Block("unpaired_conversion");
+                // The first price of a position held at cost restates its opening. What it gained or lost
+                // before that has no day: it goes to the balance as an entry, never to the return of this one.
+                decimal restated = 0;
+                if (market.UnreleasedPrices is { } unreleased)
+                    foreach (var (key, h) in positions)
+                        if (h.CostUnits > 0 && unreleased.Contains(key) &&
+                            prices.TryGetValue((key, day), out var opened) && opened > 0)
+                        {
+                            restated += h.CostUnits * opened - h.Cost;
+                            h.CostUnits = 0;
+                            Flag("price_basis");
+                        }
                 decimal close = 0;
                 foreach (var (key, h) in positions)
                 {
@@ -221,7 +237,11 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         h.Buy = h.Sell = 0;
                         Flag("rdb_gross_cdi");
                     }
-                    else if (h.Units <= 0) continue;
+                    else if (h.Units <= 0)
+                    {
+                        h.CostUnits = 0;
+                        continue;
+                    }
                     else if (prices.TryGetValue((key, day), out var price) && price > 0)
                     {
                         h.Value = h.Units * price;
@@ -231,6 +251,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     else
                     {
                         Flag(h.LastPrice == null ? "ledger_cost" : "carried_price");
+                        if (h.LastPrice == null) (h.CostUnits, h.Cost) = (h.Units, h.Value);
                         if (h.LastPrice is { } lastPrice && day.DayNumber - lastPrice.DayNumber > 7)
                             Flag("price_older_than_week");
                     }
@@ -247,7 +268,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     close += h.Value;
                 }
                 var cash = paid[iso].Sum(e => (decimal)e.NetTotalBrl);
-                var basis = previous + buys;
+                var entries = buys + restated;
+                var basis = previous + entries;
                 if (basis > 0)
                 {
                     exposed = true;
@@ -257,8 +279,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 else if (close + sales + cash != 0) Block("missing_basis");
                 previous = close;
                 receipts += cash;
-                flow += buys - sales;
-                weighted += (buys * (through.Day - day.Day + 1) - sales * (through.Day - day.Day)) / through.Day;
+                flow += entries - sales;
+                weighted += (entries * (through.Day - day.Day + 1) - sales * (through.Day - day.Day)) / through.Day;
             }
             if (!exposed) blockers["no_exposure"] = 1;
             if (invalid || !exposed) linked = null;
