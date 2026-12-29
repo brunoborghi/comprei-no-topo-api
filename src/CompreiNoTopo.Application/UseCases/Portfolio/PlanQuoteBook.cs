@@ -27,6 +27,30 @@ public static class PlanQuoteBook
         return accepted.Count == 0 ? null : accepted;
     }
 
+    // A ticker whose rows are in plan units is valued by its quotes. A row in reais next to them
+    // would send the whole ticker back to the old valuation, so only rows at a stored quote enter.
+    // The statement route is the one that writes anything else there. A ticker that only has
+    // quotes left, after a migration was undone, is in reais again and takes any row.
+    public static string? Refused(PortfolioSnapshot book, IEnumerable<PortfolioTransaction> rows)
+    {
+        if (book.PlanQuotes.Count == 0) return null;
+        var quotes = book.PlanQuotes.ToLookup(q => q.Ticker.Trim().ToUpperInvariant());
+        var valued = Accept(book.Transactions, book.PlanQuotes.GroupBy(q => (q.Ticker.Trim().ToUpperInvariant(), q.Day))
+            .ToDictionary(g => g.Key, g => g.First().Quote))?.Keys.Select(k => k.Symbol).ToHashSet() ?? [];
+        var kept = book.Transactions.Where(t => t.Status is not ("Cancelado" or "Cancelada") && t.Quantity is > 0)
+            .Select(t => t.Ticker?.Trim().ToUpperInvariant()).Where(k => k != null && valued.Contains(k)).ToHashSet();
+        foreach (var t in rows)
+        {
+            var key = t.Ticker?.Trim().ToUpperInvariant();
+            if (key == null || !kept.Contains(key) || t.Status is "Cancelado" or "Cancelada") continue;
+            if (t.Quantity is > 0 && t.UnitPrice is { } price &&
+                DateOnly.TryParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) &&
+                quotes[key].Any(q => q.Day == day && Math.Abs((decimal)price - q.Quote) <= 0.00005m)) continue;
+            return key;
+        }
+        return null;
+    }
+
     // Every recalculation of a book must pass through here, or a ledger kept in
     // plan units is valued by the contract curve. The context stays null when
     // the caller had none and the book has no usable quote.

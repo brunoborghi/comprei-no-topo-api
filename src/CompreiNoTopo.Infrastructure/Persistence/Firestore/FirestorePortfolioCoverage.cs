@@ -235,6 +235,23 @@ public sealed partial class FirestorePortfolioRepository
     }
 
     private const string PlanAction = ImportStatementUseCase.Action;
+    private const string PlanArchives = "planMigrations";
+
+    public async Task<PlanArchive?> ReadArchiveAsync(string uid, string operationId, CancellationToken ct)
+    {
+        if (!PortfolioAttempt.Valid(operationId)) return null;
+        var doc = await UserDoc(database(), uid).Collection(PlanArchives).Document(operationId).GetSnapshotAsync(ct);
+        if (!doc.Exists) return null;
+        var data = doc.ToDictionary();
+        if (data.GetValueOrDefault("ownerId") as string != uid || data.GetValueOrDefault("prefix") is not string { Length: > 0 } prefix ||
+            data.GetValueOrDefault("rows") is not Dictionary<string, object> rows)
+            throw new PortfolioConflictException("planMigrations: documento inválido.");
+        var restored = new List<PortfolioTransaction>();
+        foreach (var (id, row) in rows)
+            restored.Add(row is Dictionary<string, object> fields && MapTransaction(id, fields, uid) is { } entry && entry.OwnerId == uid
+                ? entry : throw new PortfolioConflictException("planMigrations: documento inválido."));
+        return new(prefix, restored);
+    }
 
     // Each ticker document is rewritten whole. A published quote never changes:
     // a different value for a stored month is a conflict, not a correction.
@@ -385,7 +402,8 @@ public sealed partial class FirestorePortfolioRepository
             if (additions.Any(entry => entry.OwnerId != user.Id) || assets.Any(asset => asset.OwnerId != user.Id) ||
                 deleteId != null && (additions.Count > 0 || !book.ContainsTransaction(deleteId)))
                 throw new PortfolioConflictException("Lançamento ou posição incompatível com a carteira.");
-            if ((plan != null) != (receipt?.Action == PlanAction) || plan != null && (
+            if ((plan != null) != (receipt?.Action is PlanAction or ImportStatementUseCase.RevertAction) || plan != null && (
+                plan.ArchivePrefix != null && (removals.Count == 0 || receipt!.Action != PlanAction) ||
                 removals.Distinct(StringComparer.Ordinal).Count() != removals.Count ||
                 removals.Any(id => !book.ContainsTransaction(id)) || additions.Any(row => book.ContainsTransaction(row.Id)) ||
                 additions.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != additions.Count || additions.Count + plan.Quotes.Count == 0 ||
@@ -401,6 +419,7 @@ public sealed partial class FirestorePortfolioRepository
                 "reconcile" => deleteId != null || additions.Count != 0 || receipt.TransactionId != "reconcile",
                 "import" => deleteId != null || receipt.TransactionId != "import",
                 PlanAction => string.IsNullOrWhiteSpace(receipt.TransactionId),
+                ImportStatementUseCase.RevertAction => removals.Count == 0 || additions.Count == 0 || plan!.Quotes.Count != 0,
                 _ => true
             }))
                 throw new PortfolioConflictException("A alteração não corresponde ao recibo.");
@@ -408,14 +427,16 @@ public sealed partial class FirestorePortfolioRepository
                 publication.Progress.Batches[^1].Assets != assets.Count))
                 throw new PortfolioConflictException("A alteração não corresponde ao lote.");
 
+            var restore = receipt?.Action == ImportStatementUseCase.RevertAction;
             if (removals.Count > 0)
             {
                 if (blocks != null)
-                    DailyLedger.Replace(tx, ledger, book.Groups["transactions"], book.Expanded!, removals, additions);
+                    DailyLedger.Replace(tx, ledger, book.Groups["transactions"], book.Expanded!, removals, additions, restore);
                 else
                 {
                     foreach (var id in removals) tx.Delete(ledger.Document(id));
-                    foreach (var entry in additions) tx.Create(ledger.Document(entry.Id), ToFirestoreTransaction(entry, user.Id));
+                    foreach (var entry in additions)
+                        tx.Create(ledger.Document(entry.Id), restore ? ToStoredTransaction(entry, user.Id) : ToFirestoreTransaction(entry, user.Id));
                 }
             }
             else if (blocks != null && additions.Count > 0)
@@ -430,6 +451,20 @@ public sealed partial class FirestorePortfolioRepository
             }
 
             if (plan != null) WritePlanQuotes(tx, book, plan.Quotes);
+            // The copy is written with the swap or not at all. It sits outside the audited book.
+            if (plan?.ArchivePrefix is { } prefix)
+            {
+                var gone = removals.ToHashSet(StringComparer.Ordinal);
+                var rows = (book.Expanded ?? MapChecked(book, "transactions", MapTransaction)).Where(t => gone.Contains(t.Id));
+                tx.Create(user.Collection(PlanArchives).Document(receipt!.OperationId), new Dictionary<string, object>
+                {
+                    ["ownerId"] = user.Id,
+                    ["prefix"] = prefix,
+                    ["revision"] = revision,
+                    ["rows"] = rows.ToDictionary(t => t.Id, t => (object)ToStoredTransaction(t, user.Id)),
+                    ["createdAt"] = FieldValue.ServerTimestamp
+                });
+            }
 
             var keep = new HashSet<string>(StringComparer.Ordinal);
             foreach (var asset in assets)

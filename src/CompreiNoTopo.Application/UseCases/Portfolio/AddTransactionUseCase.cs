@@ -65,6 +65,8 @@ public sealed class AddTransactionUseCase(
             !snapshot.CustomProducts.Any(product => product.Id == transaction.CustomProductId &&
                 product.OwnerId == uid && string.Equals(product.Code.Trim(), cleanTicker, StringComparison.OrdinalIgnoreCase)))
             throw new PortfolioConflictException("Produto personalizado ausente ou divergente. Atualize a carteira.");
+        if (PlanQuoteBook.Refused(snapshot, [transaction]) is { } unitized)
+            throw new PortfolioConflictException($"{unitized} é mantido em cotas. Use o extrato do plano.");
         if (transaction.Type == "Venda" && transaction.Quantity is > 0)
         {
             var held = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, snapshot.Transactions)

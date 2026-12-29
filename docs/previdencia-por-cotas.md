@@ -313,9 +313,38 @@ Não feito na etapa 1:
 - `ImportStatementUseCase` e `POST /api/v1/portfolio/statements/import` (`portfolio:write`, corpo `application/pdf`). Exigem `Idempotency-Key` e `X-Expected-Revision`. A tentativa é assinada com o SHA-256 do arquivo: a mesma chave com outro PDF é recusada, e a repetição devolve o recibo. Só grava o que a prévia mostra como novo; extrato que não concilia devolve 409 com a prévia. Respeita `Portfolio:PauseImports` e `Portfolio:PauseTransactions`.
 - A prévia e a gravação acusam `quote_conflict` quando o extrato traz, para um mês já gravado, uma cota diferente.
 - A trava de lançamentos antigos (`legacy_rows`) passou a valer para todos os perfis do plano, e não só para os tickers presentes no extrato lido. Um teste mostrou que um extrato iniciado depois de 12/2023 gravaria ao lado dos lançamentos em reais de `PREV-IFM-B3`.
-- Remoções só são usadas pelos testes. A rota grava no modo de acréscimo, então a sua carteira atual, com lançamentos em reais, é recusada até a etapa 3.
+- Na etapa 2 as remoções só eram usadas pelos testes e a rota gravava apenas no modo de acréscimo. A etapa 3, abaixo, acrescentou o modo de migração.
 
 Testes: `ImportStatementTests` (unidade) e `PlanLedgerTests` (emulador, nos dois formatos de livro: um documento por lançamento e blocos diários).
+
+#### Estado da etapa 3 (implementada, nada executado em dados reais)
+
+**Modo de migração.** `?mode=migrate` nas duas rotas de extrato. Sem o parâmetro, ou com `append`, vale o comportamento da etapa 2; outro valor devolve 400 `unknown_mode`. O modo entra na assinatura da tentativa, junto com a fonte e o hash do arquivo.
+
+- A prévia passa a trazer `swap` quando o extrato toma o lugar de lançamentos do livro: os identificadores removidos, os aportes pendentes que serão criados e a soma dos aportes antes e depois. Sem troca, `swap` é nulo.
+- Saem todos os lançamentos do plano que não vieram do extrato, em qualquer perfil. Só aportes (`Compra` ou `Aporte`) podem ser trocados; qualquer outro tipo recusa com `legacy_unsupported`.
+- A soma por ano dos lançamentos até a última competência conciliada precisa ser igual à soma dos aportes do extrato, com R$ 0,05 de tolerância por ano. Diferença recusa com `migration_mismatch` no ano.
+- A gravação recalcula o livro antigo e o novo com os mesmos dados de mercado e exige quantidade, saldo e custo iguais em toda posição fora do plano. Diferença recusa com `other_assets_changed`.
+- A revisão é a da prévia (`X-Expected-Revision`), como na etapa 2.
+
+**Aporte pendente.** O lançamento posterior à última competência conciliada vira um `Aporte` sem quantidade no perfil atual, um por mês, com identificador `{fonte}:{plano}:{aaaa-mm}:pendente`. Ele entra no saldo pelo valor de face. Quando um extrato concilia essa competência, a gravação comum (sem `migrate`) remove o pendente e grava os aportes oficiais na mesma revisão.
+
+**Cópia e reversão.** Na migração, os lançamentos removidos são copiados para `users/{uid}/planMigrations/{operação}`, na mesma transação da troca, fora do livro auditado. `POST /api/v1/portfolio/statements/migrations/{id}/revert` (`portfolio:write`, `Idempotency-Key` e `X-Expected-Revision`) remove os lançamentos do plano com o prefixo da migração e recria os originais, com os mesmos identificadores e as mesmas datas de criação. As cotas ficam gravadas e não avaliam nada sem lançamentos em cotas. A segunda reversão é recusada.
+
+**Proteção.** Lançamento manual, importação de carteira e importação em lotes recusam, em ticker que está em cotas, qualquer lançamento que não esteja na cota gravada do dia. Um ticker que só tem cotas guardadas, depois de uma reversão, volta a aceitar reais.
+
+Diferenças em relação ao plano da seção 9.3:
+
+- A trava "identificador `inv10:`" não foi implementada. A troca vale para qualquer lançamento do plano fora do extrato, inclusive manual, e a conferência é a soma por ano. Amarrar a um prefixo prenderia a regra a um importador.
+- A simulação devolve o que sai, o que entra e as somas. A tabela de saldo e rentabilidade antes e depois não é devolvida.
+- A reversão desfaz também os meses gravados depois da migração, porque remove pelo prefixo do plano.
+- Não há como lançar um aporte pendente à mão: a proteção recusa. O pendente só nasce na migração. Depois dela, a contribuição do mês corrente fica fora do saldo até o extrato sair.
+- A cópia não expira e não é coberta por reset, restauração ou exportação (etapa 4). Um reset hoje deixaria a cópia e as cotas para trás.
+- A cópia fica em um documento. O limite de 1 MiB do Firestore comporta alguns milhares de lançamentos; não há divisão.
+
+Testes: `MigrateStatementTests` (unidade, dez mutações detectadas) e `PlanMigrationTests` (emulador, nos dois formatos de livro: 76 lançamentos mensais de 09/2020 a 12/2026 trocados por 150 aportes, 1 pendente e 75 cotas em uma transação, e revertidos). O teste no emulador mostrou que a cópia perdia a data de criação dos lançamentos, que desempata a ordem no mesmo dia; a cópia e a restauração passaram a preservá-la.
+
+Sem teste: recusa `other_assets_changed` (nenhum cenário a provoca), autorização HTTP da rota de reversão (conta alheia, escopo errado, credencial expirada), regras do Firestore para `planMigrations`, e um extrato real. O livro sintético tem um perfil só; a troca de perfil com lançamentos antigos está coberta apenas na conciliação.
 
 #### Rotas e formato sem nome de emissor
 
@@ -439,7 +468,7 @@ A cópia dos lançamentos removidos fica em `users/{uid}/planMigrations/{operati
 
 1. Armazenamento e leitura das cotas, com os pontos de recálculo. Sem rota de gravação, nenhuma cota existe e nada muda em produção. **Feito**, salvo as suítes Rules e Authority.
 2. `DailyLedger.Replace`, a porta e a gravação mensal (`append`). **Feito.**
-3. Modo `migrate`, a cópia para reversão e as proteções.
+3. Modo `migrate`, a cópia para reversão e as proteções. **Feito**, com as diferenças listadas no estado da etapa 3.
 4. Exportação, importação e reset.
 
 ## 5. Contratos

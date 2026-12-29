@@ -116,7 +116,7 @@ internal class DailyLedger(bool optimized = true)
     // read, so a row removed from a block is never written back with a new one.
     internal static void Replace(Transaction tx, CollectionReference ledger, List<DocumentSnapshot> docs,
         List<PortfolioTransaction> previous, IReadOnlyCollection<string> removals,
-        IReadOnlyList<PortfolioTransaction> additions)
+        IReadOnlyList<PortfolioTransaction> additions, bool restore = false)
     {
         var owner = ledger.Parent.Id;
         var gone = removals.ToHashSet(StringComparer.Ordinal);
@@ -131,7 +131,9 @@ internal class DailyLedger(bool optimized = true)
         {
             var old = byDate[day].ToArray();
             var rows = old.SelectMany(Unpack).Where(item => !gone.Contains(item.Id))
-                .Concat(added[day].Select(row => new Item(row.Id, FirestorePortfolioRepository.ToFirestoreTransaction(row, owner))))
+                .Concat(added[day].Select(row => new Item(row.Id, restore
+                    ? FirestorePortfolioRepository.ToStoredTransaction(row, owner)
+                    : FirestorePortfolioRepository.ToFirestoreTransaction(row, owner))))
                 .ToList();
             var parts = Pack(owner, rows).ToArray();
             var current = old.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);

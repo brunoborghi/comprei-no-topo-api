@@ -230,10 +230,16 @@ public sealed class PortfolioUseCasesTests
         public async Task ReplaceAsync(PortfolioSnapshot basis, PlanLedgerChange change, IReadOnlyList<PortfolioAsset> assets,
             PortfolioConsolidatedSummary summary, OperationReceipt receipt, CancellationToken ct)
         {
+            var removed = Transactions.Where(t => change.Removals.Contains(t.Id)).ToList();
             await CommitAsync(basis, change.Additions, null, assets, summary, ct, receipt);
             Transactions.RemoveAll(t => change.Removals.Contains(t.Id));
             PlanQuotes.AddRange(change.Quotes);
+            if (change.ArchivePrefix != null) Archives[receipt.OperationId] = new(change.ArchivePrefix, removed);
         }
+
+        public Dictionary<string, PlanArchive> Archives { get; } = new();
+        public Task<PlanArchive?> ReadArchiveAsync(string uid, string operationId, CancellationToken ct) =>
+            Task.FromResult(Archives.GetValueOrDefault(operationId));
 
         public bool IsConfigured => true;
         public List<PortfolioAsset> Assets { get; } = [];

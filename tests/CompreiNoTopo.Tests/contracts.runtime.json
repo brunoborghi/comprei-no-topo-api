@@ -80,6 +80,7 @@
     "POST /api/v1/portfolio/reset": "AllowlistedInvestor",
     "POST /api/v1/portfolio/reset/{id}/restore": "AllowlistedInvestor",
     "POST /api/v1/portfolio/statements/import": "AllowlistedInvestor",
+    "POST /api/v1/portfolio/statements/migrations/{id}/revert": "AllowlistedInvestor",
     "POST /api/v1/portfolio/statements/preview": "AllowlistedInvestor",
     "POST /api/v1/portfolio/tax-report/reconcile": "AllowlistedInvestor",
     "POST /api/v1/portfolio/tax-report/scenario": "AllowlistedInvestor",
@@ -1321,6 +1322,41 @@
           },
           "400": {
             "description": "Bad Request"
+          },
+          "428": {
+            "description": "Precondition Required"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/statements/migrations/{id}/revert": {
+      "post": {
+        "tags": [
+          "Carteira"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementRevertResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
           },
           "428": {
             "description": "Precondition Required"
@@ -6935,6 +6971,14 @@
               "$ref": "#/components/schemas/OperationReceipt"
             }
           ]
+        },
+        "removed": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
         }
       }
     },
@@ -7096,6 +7140,16 @@
           "items": {
             "$ref": "#/components/schemas/StatementIssue"
           }
+        },
+        "swap": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/StatementSwap"
+            }
+          ]
         }
       }
     },
@@ -7123,6 +7177,45 @@
         }
       }
     },
+    "StatementRevertResult": {
+      "required": [
+        "ok",
+        "restored",
+        "removed"
+      ],
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "restored": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "removed": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "receipt": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OperationReceipt"
+            }
+          ]
+        }
+      }
+    },
     "StatementRow": {
       "required": [
         "transaction",
@@ -7135,6 +7228,45 @@
         },
         "status": {
           "type": "string"
+        }
+      }
+    },
+    "StatementSwap": {
+      "required": [
+        "removed",
+        "pending",
+        "removedBrl",
+        "contributedBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AddTransactionRequest"
+          }
+        },
+        "removedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "contributedBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
         }
       }
     },

@@ -12,7 +12,15 @@ public sealed record StatementRow(AddTransactionRequest Transaction, string Stat
 public sealed record StatementQuote(string Ticker, string Day, decimal Quote);
 public sealed record StatementPreview(string Source, string? PlanId, string? PlanCnpj, string? Through, string? Ticker, decimal Units,
     decimal BalanceBrl, bool Writable, List<StatementMonth> Months, List<StatementRow> Rows, List<StatementQuote> Quotes,
-    List<StatementIssue> Issues);
+    List<StatementIssue> Issues)
+{
+    // Rows of the ledger this statement takes the place of. Null when it only adds.
+    public StatementSwap? Swap { get; init; }
+}
+
+// Removed: ids of the rows that leave. Pending: contributions later than the last published
+// month, kept at face value. The two sums are the contributions before and after, for the months replaced.
+public sealed record StatementSwap(List<string> Removed, List<AddTransactionRequest> Pending, decimal RemovedBrl, decimal ContributedBrl);
 
 // Turns the statement into ledger rows and plan quotes, after checking that the
 // statement closes with itself. A month that does not close blocks itself and
@@ -20,6 +28,7 @@ public sealed record StatementPreview(string Source, string? PlanId, string? Pla
 public static class PlanStatementImport
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    public const string PendingSuffix = ":pendente";
 
     private sealed class Position
     {
@@ -31,7 +40,8 @@ public static class PlanStatementImport
     // Quotes are printed with four places and balances grow, so scale the allowance.
     private static decimal Allowance(decimal basis) => Math.Max(0.10m, Math.Abs(basis) * 0.000005m);
 
-    public static StatementPreview Build(PlanSource plan, PlanStatement statement, IReadOnlyList<PortfolioTransaction>? existing = null)
+    public static StatementPreview Build(PlanSource plan, PlanStatement statement, IReadOnlyList<PortfolioTransaction>? existing = null,
+        bool migrate = false)
     {
         var issues = new List<StatementIssue>();
         var months = new List<StatementMonth>();
@@ -152,10 +162,42 @@ public static class PlanStatementImport
         // Every profile of the plan counts, including one this statement does not reach.
         var tickers = plan.Tickers.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var recorded = (existing ?? []).Where(t => t.Status is not ("Cancelado" or "Cancelada")).ToList();
-        var legacy = recorded.Count(t => t.Ticker != null && tickers.Contains(t.Ticker.Trim()) &&
-            t.ExternalId?.StartsWith(plan.Key + ":", StringComparison.OrdinalIgnoreCase) != true);
-        if (legacy > 0)
-            issues.Add(new("", "legacy_rows", $"{legacy} lançamento(s) do plano fora do extrato. Migre antes de gravar."));
+        var own = $"{plan.Key}:{statement.PlanId}:";
+        var legacy = recorded.Where(t => t.Ticker != null && tickers.Contains(t.Ticker.Trim()) &&
+            t.ExternalId?.StartsWith(plan.Key + ":", StringComparison.OrdinalIgnoreCase) != true).ToList();
+        var closed = months.LastOrDefault(m => m.Status == "ok");
+        // A contribution recorded at face value while its month had no quote gives way to the official rows.
+        var removed = closed == null ? [] : recorded.Where(t => t.ExternalId is { } id &&
+            id.StartsWith(own, StringComparison.OrdinalIgnoreCase) && id.EndsWith(PendingSuffix, StringComparison.Ordinal) &&
+            id.Length == own.Length + 7 + PendingSuffix.Length &&
+            string.CompareOrdinal(id.Substring(own.Length, 7), closed.Month) <= 0).ToList();
+        var pending = new List<AddTransactionRequest>();
+        decimal removedBrl = 0, contributedBrl = 0;
+        if (legacy.Count > 0 && !migrate)
+            issues.Add(new("", "legacy_rows", $"{legacy.Count} lançamento(s) do plano fora do extrato. Migre antes de gravar."));
+        else if (legacy.Count > 0 && closed != null && statement.PlanId != null)
+        {
+            // Only plain contributions can be told apart from what the statement brings.
+            var odd = legacy.Count(t => t.Type is not ("Compra" or "Aporte") || t.Group == "Conversão");
+            if (odd > 0) issues.Add(new("", "legacy_unsupported", $"{odd} lançamento(s) do plano que não são aporte."));
+            var through = DateOnly.ParseExact(closed.Month + "-01", "yyyy-MM-dd", Inv).AddMonths(1).AddDays(-1).ToString("yyyy-MM-dd", Inv);
+            var replaced = legacy.Where(t => string.CompareOrdinal(t.Date, through) <= 0).ToList();
+            // What the ledger held and what the statement says must be the same money, year by year.
+            var before = replaced.GroupBy(t => t.Date[..4]).ToDictionary(g => g.Key, g => g.Sum(t => (decimal)t.TotalBrl));
+            var after = rows.Where(r => r.Type == "Aporte").GroupBy(r => r.Date[..4])
+                .ToDictionary(g => g.Key, g => g.Sum(r => (decimal)r.TotalBrl));
+            foreach (var year in before.Keys.Union(after.Keys).Order(StringComparer.Ordinal))
+                if (Math.Abs(before.GetValueOrDefault(year) - after.GetValueOrDefault(year)) > 0.05m)
+                    issues.Add(new(year, "migration_mismatch", "Aportes do livro e do extrato não somam o mesmo no ano."));
+            removedBrl = before.Values.Sum();
+            contributedBrl = after.Values.Sum();
+            // Later than the last published month: kept at face value on the current profile until its quote exists.
+            pending.AddRange(legacy.Except(replaced).GroupBy(t => t.Date[..7]).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => new AddTransactionRequest(g.Max(t => t.Date)!, "Fluxo externo", "Aporte", closed.Ticker, plan.AssetClass,
+                    null, null, g.Sum(t => t.TotalBrl), Notes: "Contribuição aguardando a cota da competência",
+                    ExternalId: $"{own}{g.Key}{PendingSuffix}")));
+            removed.AddRange(legacy);
+        }
         var byId = recorded.Where(t => t.ExternalId != null).ToLookup(t => t.ExternalId!, StringComparer.OrdinalIgnoreCase);
         var decided = rows.Select(r =>
         {
@@ -170,6 +212,9 @@ public static class PlanStatementImport
 
         var last = months.LastOrDefault(m => m.Status == "ok");
         return new(plan.Key, statement.PlanId, statement.PlanCnpj, last?.Month, last?.Ticker, last?.Units ?? 0, last?.BalanceBrl ?? 0,
-            issues.Count == 0, months, decided, quotes, issues);
+            issues.Count == 0, months, decided, quotes, issues)
+        {
+            Swap = removed.Count == 0 ? null : new(removed.Select(t => t.Id).ToList(), pending, removedBrl, contributedBrl)
+        };
     }
 }

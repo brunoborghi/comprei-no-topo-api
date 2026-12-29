@@ -149,6 +149,15 @@ public sealed partial class FirestorePortfolioRepository : IPortfolioReader, IPo
         return map;
     }
 
+    // A row that comes back from a copy keeps the times it was read with. They order rows of the same day.
+    internal static Dictionary<string, object> ToStoredTransaction(PortfolioTransaction t, string uid)
+    {
+        var map = ToFirestoreTransaction(t, uid);
+        if (t.CreatedAt != null) map["createdAt"] = t.CreatedAt;
+        if (t.UpdatedAt != null) map["updatedAt"] = t.UpdatedAt;
+        return map;
+    }
+
     internal static Dictionary<string, object> ToFirestoreTransaction(PortfolioTransaction t, string uid)
     {
         var map = new Dictionary<string, object>
