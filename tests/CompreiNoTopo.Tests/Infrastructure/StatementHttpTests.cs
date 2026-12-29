@@ -4,6 +4,7 @@ using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Portfolio;
+using CompreiNoTopo.Infrastructure.Auth;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using CompreiNoTopo.Tests.Application;
 using Google.Cloud.Firestore;
@@ -21,9 +22,11 @@ public partial class PortfolioOperationTests
     internal static string Revert(string id) => Base + $"statements/migrations/{id}/revert";
     private static readonly string[] StatementRoutes = [Preview, Import, Revert("op-M")];
 
-    private static WebApplicationFactory<Program> StatementHost(PortfolioUseCasesTests.FakePortfolioRepository repo) =>
+    private static WebApplicationFactory<Program> StatementHost(PortfolioUseCasesTests.FakePortfolioRepository repo,
+        IAccountStatus? accounts = null) =>
         Host(services =>
         {
+            if (accounts != null) services.AddSingleton(accounts);
             services.AddSingleton<IPortfolioReader>(repo);
             services.AddSingleton<IPortfolioCommitter>(repo);
             services.AddSingleton<IPortfolioProjection>(repo);
@@ -83,6 +86,62 @@ public partial class PortfolioOperationTests
         Assert.True(preview.Headers.CacheControl!.NoStore);
         Assert.True((await preview.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("writable").GetBoolean());
         Assert.Equal((17, 0, 0), (repo.Revision, repo.Transactions.Count, repo.PlanQuotes.Count));
+    }
+
+    private sealed class Account : IAccountStatus
+    {
+        public Func<bool> Answer = () => true;
+        public readonly List<string> Asked = [];
+        public Task<bool> IsCurrentAsync(string uid, string email, long authTime, CancellationToken ct)
+        {
+            Asked.Add(uid);
+            return Task.FromResult(Answer());
+        }
+    }
+
+    // The token is still valid in both cases. Only the routes that take rows out of the book ask for the account.
+    [Theory]
+    [InlineData(false, HttpStatusCode.Forbidden, "ACCESS_REVOKED")]
+    [InlineData(true, HttpStatusCode.ServiceUnavailable, "IDENTITY_UNAVAILABLE")]
+    public async Task ARevokedOrUnverifiableAccountCannotRecordOrUndoAStatement(bool offline, HttpStatusCode status, string code)
+    {
+        const string user = "user@test.com";
+        var repo = new PortfolioUseCasesTests.FakePortfolioRepository();
+        var account = new Account { Answer = () => offline ? throw new HttpRequestException("offline") : false };
+        using var host = StatementHost(repo, account);
+        using var expired = Bearer(host, user, minutes: -1);
+        using var market = Bearer(host, user, "market:read");
+        using var reader = Bearer(host, user, "portfolio:read");
+        using var client = Bearer(host, user);
+
+        // A bad credential or scope is refused by itself, without a lookup.
+        foreach (var path in StatementRoutes)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await Status(expired, path, "k", 17));
+            Assert.Equal(HttpStatusCode.Forbidden, await Status(market, path, "k", 17));
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, await Status(reader, Import, "k", 17));
+        Assert.Equal(HttpStatusCode.Forbidden, await Status(reader, Revert("op-M"), "k", 17));
+        Assert.Empty(account.Asked);
+
+        foreach (var path in new[] { Import, Import + "?mode=migrate", Revert("op-M") })
+        {
+            using var refused = await Statement(client, path, "k", 17);
+            Assert.Equal(status, refused.StatusCode);
+            Assert.Equal(code, (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        }
+        Assert.Equal([user, user, user], account.Asked);
+        Assert.Equal(0, repo.SnapshotCalls);
+
+        // The preview records nothing and follows the token until it expires.
+        Assert.Equal(HttpStatusCode.OK, await Status(client, Preview));
+        Assert.Equal(3, account.Asked.Count);
+        Assert.Equal((17, 0, 0), (repo.Revision, repo.Transactions.Count, repo.PlanQuotes.Count));
+
+        // The refusal left no receipt behind: the same key records once the account answers.
+        account.Answer = () => true;
+        Assert.Equal(HttpStatusCode.OK, await Status(client, Import, "k", 17));
+        Assert.Equal(18, repo.Revision);
     }
 
     [Fact]

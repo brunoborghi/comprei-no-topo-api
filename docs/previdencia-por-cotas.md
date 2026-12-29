@@ -300,7 +300,7 @@ Verificação com o Firestore Emulator 1.23.0 (28/12/2026): suítes Layout, Iden
 
 Não feito na etapa 1:
 
-- **Suítes Rules e Authority não rodaram.** Dependem de pacotes Node e de Python que não estão instalados aqui. As regras não foram alteradas; a regra padrão nega o acesso do cliente a `planQuotes`, sem teste que o prove.
+- **Suítes Rules e Authority** não rodaram nessa data. Feito em 29/12/2026 (ver "Autorização das rotas de extrato").
 - **Reset e restauração** não cobriam `planQuotes` nem a marca. Feito na etapa 4.
 - `WealthHistoryBackfill` recebe as cotas, sem teste próprio.
 
@@ -375,7 +375,7 @@ Decisões que diferem do desenho inicial:
 
 Testes: `PlanResetTests` (emulador, nos dois formatos de livro: reset e restauração de um livro migrado com 75 cotas e a cópia, cota ou cópia intrusa bloqueando a restauração, reversão da migração depois da restauração; cópia de livro sem plano no formato anterior; migração recusada pelo limite da cópia) e `ImportStatementTests` (exportação com cotas, exportação sem plano inalterada, e o caminho exportar, importar em livro vazio e reimportar o extrato, que devolve cotas, quantidade e saldo iguais). Oito mutações nas regras de reset e restauração, todas detectadas; uma só depois de o teste exigir que a restauração seja recusada antes de gravar.
 
-Sem teste: reset interrompido no meio com cotas (os testes de interrupção existentes usam livros sem plano), manutenção autônoma retomando uma transferência com cotas, regras do Firestore para `planQuotes` e `planMigrations`, e a restauração por uma versão anterior do serviço (deduzida do formato igual, não ensaiada).
+Sem teste: reset interrompido no meio com cotas (os testes de interrupção existentes usam livros sem plano), manutenção autônoma retomando uma transferência com cotas, e a restauração por uma versão anterior do serviço (deduzida do formato igual, não ensaiada).
 
 #### Autorização das rotas de extrato (testada)
 
@@ -388,6 +388,8 @@ Sem teste: reset interrompido no meio com cotas (os testes de interrupção exis
 | Escopo sem relação com a carteira (`market:read`) | 403 |
 | Só `portfolio:read` | prévia 200; gravação e reversão 403 |
 | `?ownerId=` de outra pessoa | 403 |
+| Conta revogada, com credencial ainda válida | gravação e reversão 403 `ACCESS_REVOKED`; prévia 200 |
+| Consulta da conta indisponível | gravação e reversão 503 `IDENTITY_UNAVAILABLE`; prévia 200 |
 | `mode` ou `source` desconhecido, ou corpo que não é PDF | 400 com o código |
 | Gravação ou reversão sem chave, ou com chave sem revisão | 428 |
 | Revisão diferente da do livro | 409 |
@@ -421,7 +423,9 @@ Esgotadas as tentativas, `Aborted` vira `FirestoreUnavailableException`, com tex
 
 No emulador, cada pedido tem 2 segundos para obter todas as travas. A disputa foi reproduzida com gravações que seguram um lançamento cada enquanto esperam um documento preso por outra transação: a leitura do livro espera um lançamento após o outro e estoura o prazo. Sem a repetição, o teste falha. Outro teste aborta uma leitura em transações alternadas de reset, restauração, conversão, expurgo e rotinas (na primeira leitura, cada etapa é abortada uma vez e repetida), e confere que o resultado é o de uma única execução. Os dois ficam na suíte Identity.
 
-Não coberto: conta revogada e identidade indisponível. As três rotas estão na matriz como `token`, igual a `/import`, então a revogação vale quando o token expira e não a cada chamada; só as rotas `current` (exportação, reset) reconsultam a conta. Rules e Authority seguem sem rodar aqui.
+**Revogação (29/12/2026).** `statements/import` e `statements/migrations/{id}/revert` passaram de `token` para `current` na matriz: reconsultam a conta a cada chamada, como exportação, reset e restauração. As duas retiram ou repõem lançamentos em lote (`?mode=migrate` troca os lançamentos por cotas e guarda a cópia; a reversão restaura a cópia). `/import` só inclui lançamentos e continua `token`; a prévia não grava e também continua. O critério está na [E02](E02.md#quando-a-rota-da-carteira-é-current). O custo é uma consulta de conta por gravação de extrato, com limite de 5 segundos, sem leitura adicional no Firestore. Para reverter a política, voltar as duas linhas de `access.csv` para `token`, junto com os testes e a E02; não há efeito em dados.
+
+**Rules (29/12/2026).** `rules.test.cjs` cobre `planQuotes` e `planMigrations` nos dois bancos. O cliente não lê nem grava, nem o próprio titular: o acesso é só pela API. As regras não mudaram; a negação padrão já cobria as duas coleções. Suítes executadas neste ambiente pela primeira vez: Rules 8 de 8, Authority 18 testes e o ensaio de corte e reversão. Liberar cada operação ao titular, em cada coleção e banco, faz a suíte falhar.
 
 #### Rotas e formato sem nome de emissor
 
