@@ -20,10 +20,11 @@ async function environment(name,project=name,adjust=rules=>rules) {
 }
 
 test('banco da API nega leitura e escrita pelo SDK',async()=>{
-  const {env,a,guest}=await environment('api');
+  const {env,a,b,guest}=await environment('api');
   try {
-    for(const client of [a,guest]) for(const key of ['users/A','users/A/transactions/1','users/A/assets/1',
-      'users/A/customProducts/1','users/A/corporateEventOverrides/1','users/A/operations/1','users/A/consolidated/revision','oauthCodes/id','taskRuns/id']) {
+    for(const client of [a,b,guest]) for(const key of ['users/A','users/A/transactions/1','users/A/assets/1',
+      'users/A/customProducts/1','users/A/corporateEventOverrides/1','users/A/operations/1','users/A/consolidated/revision',
+      'users/A/planQuotes/1','users/A/planMigrations/1','oauthCodes/id','taskRuns/id']) {
       await assertFails(getDoc(doc(client,key)));
       await assertFails(setDoc(doc(client,key),{ownerId:'A'}));
     }
@@ -79,18 +80,19 @@ test('banco nomeado exige conta permitida, titular e campos válidos',async()=>{
       curveType:'prefixado',rateValue:10,notes:'',taxRegime:'IR',...stamp()};
     await assertFails(setDoc(doc(a,'users/A/customProducts/new'),product));
     for (const name of ['transactions','assets','customProducts','corporateEventOverrides',
-      'operations','imports','taxInputs','consolidated','portfolioBackups']) {
+      'operations','imports','taxInputs','consolidated','portfolioBackups',
+      'planQuotes','planMigrations']) {
       const path='users/A/'+name+'/id';
       await env.withSecurityRulesDisabled(async ctx => {
         await setDoc(doc(ctx.firestore(),path),name==='customProducts'?product:{ownerId:'A'});
       });
-      for(const client of [a,b]){
+      for(const client of [a,b,guest,outside,unverified]){
         await assertFails(getDoc(doc(client,path)));
         await assertFails(getDocs(query(collection(client,'users/A/'+name),where('ownerId','==','A'),limit(1))));
         await assertFails(updateDoc(doc(client,path),{notes:'x',updatedAt:serverTimestamp()}));
         await assertFails(deleteDoc(doc(client,path)));
+        await assertFails(setDoc(doc(client,'users/A/'+name+'/other'),{ownerId:'A'}));
       }
-      await assertFails(setDoc(doc(a,'users/A/'+name+'/other'),{ownerId:'A'}));
     }
     await assertFails(setDoc(doc(a,'market/shared'),{ownerId:'A'}));
   }finally{await env.cleanup();}
