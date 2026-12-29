@@ -93,6 +93,8 @@ public class AmortizationImportTests
         // No position, and rows of principal that would only vouch for each other.
         await Refused(Book(), Amortize());
         if (way != "single") await Refused(Book(), Amortize(), Amortize(total: 100));
+        // Naming the contract does not make a position either.
+        await Refused(Book(), Amortize() with { CustomProductId = "p" });
         // A contract that does not amortize, or that belongs to someone else.
         foreach (var payments in new[] { null, "bullet", "juros_periodicos" })
             await Refused(Book(payments, held: true), Amortize());

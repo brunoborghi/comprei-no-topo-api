@@ -254,7 +254,7 @@ public static partial class FixedIncomeYieldEngine
                 var charged = part * iofPct / 100;
                 iof += charged;
                 ir += (part - charged) * irPct / 100;
-                lot.AccruedBrl -= part;
+                lot.AccruedBrl = Math.Max(0, lot.AccruedBrl - part);
             }
             if (principal + paid > 0)
             {

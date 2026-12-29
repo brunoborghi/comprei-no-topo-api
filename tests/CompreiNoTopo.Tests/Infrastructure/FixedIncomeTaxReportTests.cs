@@ -96,6 +96,8 @@ public class FixedIncomeTaxReportTests
         Assert.Contains("Histórico insuficiente", Assert.Single(Property(Report(Data("juros_periodicos", null, rows))).Rows).Detail);
         var pending = Report(Data("juros_periodicos", null, rows[0], rows[1] with { Status = "Pendente" }));
         Assert.Null(Assert.Single(Income(pending).Rows).Payment);
+        // An amount nobody can own is not estimated, and does not break the report.
+        Assert.Null(Assert.Single(Income(Report(Data("juros_periodicos", null, rows[0], rows[1] with { TotalBrl = 1e30 }))).Rows).Payment);
         // Two contracts under one ticker: a payment that names neither belongs to neither.
         var second = Buy() with { Id = "c2", CustomProductId = "q" };
         Assert.Contains(Property(Report(Data("juros_periodicos", null, rows[0], second, rows[1]))).Rows, r => r.Origin!.Contract == null);

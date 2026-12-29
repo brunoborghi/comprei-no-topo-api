@@ -34,7 +34,7 @@ internal static class TaxContracts
     {
         var active = rows.Where(t => t.Status is not ("Cancelado" or "Cancelada")).OrderBy(t => t.Date, StringComparer.Ordinal)
             .ThenBy(t => PortfolioConsolidationEngine.GetSameDaySortRank(t.Type)).ThenBy(t => t.CreatedAt ?? "", StringComparer.Ordinal).ToList();
-        if (active.Count == 0) return [];
+        if (active.Count == 0 || active.Any(t => !(Math.Abs(t.TotalBrl) <= 1e12))) return [];
         var curve = active.Select(t => t.YieldCurve).FirstOrDefault(c => c != null) ?? new YieldCurveConfig(paper.CurveType, paper.RateValue);
         var name = book.Assets.FirstOrDefault(a => a.Ticker == active[0].Ticker && a.CustomProductId == paper.Id)?.Name ?? paper.Name;
         var made = FixedIncomeYieldEngine.ComputeDetailedAccrual(active, curve, through, ticker: active[0].Ticker, name: name,
