@@ -101,15 +101,24 @@ public sealed class MarketCalendarService : IMarketCalendar
         var pay = NormalizeEventDate(ev.PaymentDate);
         var record = ev.RecordDate?.ToString("yyyy-MM-dd");
         var label = string.IsNullOrWhiteSpace(ev.Label) ? ev.Kind + " " + ev.Ticker : ev.Label;
-        var id = string.IsNullOrWhiteSpace(ev.PublicEventId) ? ev.Id : ev.PublicEventId + ":" + ev.Installment;
+        // Without a public identity, equal installments differ only in the payment date.
+        var id = !string.IsNullOrWhiteSpace(ev.PublicEventId) ? ev.PublicEventId + ":" + ev.Installment
+            : pay == null ? ev.Id : ev.Id + ":" + pay;
         return new(id, pay ?? ex ?? record ?? "", label.Replace("Dividend", "Dividendo", StringComparison.OrdinalIgnoreCase), MapCategory(ev.Kind), ev.Ticker)
         { Source = ev.Source, RecordDate = record, ExDate = ex, PaymentDate = pay, Revision = ev.Revision };
     }
     public static List<MarketCalendarItemDto> SelectEvents(IEnumerable<MarketCalendarItemDto> items, DateOnly start, DateOnly end, string? category, bool undated)
-        => items.GroupBy(e => (e.Ticker, e.Id)).Select(g => g.OrderByDescending(e => e.Revision).ThenByDescending(e => e.EventDate != null).ThenBy(e => e.Source).First())
+        => WithoutUndatedCopies(items.ToList()).GroupBy(e => (e.Ticker, e.Id)).Select(g => g.OrderByDescending(e => e.Revision).ThenByDescending(e => e.EventDate != null).ThenBy(e => e.Source).First())
             .Where(e => string.IsNullOrWhiteSpace(category) || e.Category.Equals(category.Trim(), StringComparison.OrdinalIgnoreCase))
             .Where(e => DateOnly.TryParseExact(e.Date, "yyyy-MM-dd", out var day) ? day >= start && day <= end : undated)
             .OrderBy(e => e.EventDate == null).ThenBy(e => e.Date, StringComparer.Ordinal).ThenBy(e => e.Ticker, StringComparer.Ordinal).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
+
+    private static IEnumerable<MarketCalendarItemDto> WithoutUndatedCopies(List<MarketCalendarItemDto> items)
+    {
+        var dated = items.Where(e => e.PaymentDate != null && e.Id.EndsWith(":" + e.PaymentDate, StringComparison.Ordinal))
+            .Select(e => (e.Ticker, e.Id[..^(e.PaymentDate!.Length + 1)])).ToHashSet();
+        return items.Where(e => e.PaymentDate != null || !dated.Contains((e.Ticker, e.Id)));
+    }
 
     public static List<MarketCalendarItemDto> MergeAndFilter(
         IEnumerable<MarketCalendarItemDto> source,
