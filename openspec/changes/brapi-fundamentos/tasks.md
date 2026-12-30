@@ -32,9 +32,9 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 4. Onda 4 · Exposição real
 
-- [ ] 4.1 Testes de `design.md` Onda 4, com carteira sintética.
-- [ ] 4.2 `BrapiHoldingsReader` e `PortfolioExposure`.
-- [ ] 4.3 Aceite comum.
+- [x] 4.1 Testes de `design.md` Onda 4, com carteira sintética.
+- [x] 4.2 `BrapiHoldingsReader` e `PortfolioExposure`.
+- [x] 4.3 Aceite comum.
 
 ## 5. Onda 5 · Indicadores e relatório da raspagem
 
