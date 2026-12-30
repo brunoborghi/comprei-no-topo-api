@@ -185,11 +185,6 @@ public sealed class FundamentalsReadingsHttpTests
     }
 
     [Theory]
-    [InlineData("/api/v1/market/fii/TEST11")]
-    [InlineData("/api/market/fii/TEST11")]
-    public Task TheFundIsNotFilledYet(string route) => NotFilledYet(route);
-
-    [Theory]
     [InlineData("/api/v1/market")]
     [InlineData("/api/market")]
     public async Task TheFundKeepsTheFormOfTheContract(string prefix)
@@ -271,9 +266,6 @@ public sealed class FundamentalsReadingsHttpTests
         else Assert.Contains(accepted, body.GetProperty("accepted").EnumerateArray().Select(k => k.GetString()));
         Assert.Empty(readers.Screens);
     }
-
-    [Fact]
-    public Task TheComparisonIsNotFilledYet() => NotFilledYet("/api/v1/admin/market/fundamentals/compare", admin: true);
 
     [Fact]
     public async Task TheComparisonIsPrivateAndByIndicator()

@@ -20,14 +20,15 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     private sealed record Pages(MarketReading[] Readings, string[] Unavailable, DateTimeOffset RetryAt);
     private readonly SemaphoreSlim[] locks = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1)).ToArray();
 
-    public async Task<ConsolidatedMarket?> Find(string ticker, string? category, CancellationToken ct,
-        JobPublication? publication = null)
+    private bool Reads(string ticker, string? category) => Regex.IsMatch(ticker, @"^[A-Z0-9]{4}[0-9]{1,2}$") &&
+        category is (null or "FIIs" or "Ações BR") && config.GetValue("Fundamentals:Enabled", true) && factory.IsConfigured;
+
+    /// What goes out: the provider, then the own calculation. The pages are collected only to be compared.
+    public async Task<ConsolidatedMarket?> Find(string ticker, string? category, CancellationToken ct)
     {
-        if (!Regex.IsMatch(ticker, @"^[A-Z0-9]{4}[0-9]{1,2}$") ||
-            category is not (null or "FIIs" or "Ações BR") || !config.GetValue("Fundamentals:Enabled", true) ||
-            !factory.IsConfigured) return null;
-        var baseline = await worker.Find(ticker, category, ct);
-        category ??= baseline?.AssetClass;
+        if (!Reads(ticker, category)) return null;
+        var provided = await worker.Provided(ticker, category, ct);
+        category ??= provided?.AssetClass;
         OfficialIndicators? primary = null;
         if (collector != null)
         {
@@ -35,12 +36,34 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             {
                 primary = await collector.Read(ticker, category ?? "Ações BR", ct);
                 if (primary == null && category == null) primary = await collector.Read(ticker, "FIIs", ct);
+                if (primary != null) primary = WithoutPages(primary);
                 category ??= primary?.AssetClass;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             { logger.LogWarning("Indicators read failed: {Kind}", ex.GetType().Name); }
         }
         if (category == null) return null;
+        var now = DateTimeOffset.UtcNow;
+        if (provided is { } found)
+            return ConsolidatedMarket.Merge(category, [found.Reading], [], now, config["DISABLED_FUNDAMENTALS"]).Prefer(ticker, primary, now);
+        if (primary == null || primary.CollectedAt.AddDays(1) <= now) return null;
+        return new ConsolidatedMarket(category, primary.CollectedAt, new(null, null, null, null, null, null, null, null),
+            primary.Name, primary.IssuerId, primary.Name, "single", [], [], [ConsolidatedMarket.Provider]).Prefer(ticker, primary, now);
+    }
+
+    /// The own report completes some indicators with a page. Those stay in the report and out of this answer.
+    internal static OfficialIndicators WithoutPages(OfficialIndicators report) => report with
+    {
+        Source = report.Source.Replace("+Investidor10", "", StringComparison.Ordinal),
+        Metrics = report.Metrics.Where(m => !m.Value.Formula.Contains("Investidor10", StringComparison.Ordinal)).ToDictionary(),
+        Issues = [.. report.Issues.Where(i => i is not ("provisional_cash_history" or "external_firm_value"))]
+    };
+
+    /// The three pages of one ticker, for the job: the identity of the issuer and the values to compare.
+    public async Task<ConsolidatedMarket?> Collect(string ticker, string category, JobPublication publication, CancellationToken ct)
+    {
+        if (!Reads(ticker, category)) return null;
+        var baseline = await worker.Find(ticker, category, ct);
         var fund = category == "FIIs";
         var key = (fund ? "fii-" : "stock-") + ticker;
         var gate = locks[(uint)key.GetHashCode() % locks.Length];
@@ -51,80 +74,67 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             var readings = new List<MarketReading>();
             if (baseline is { } b) readings.Add(new("fundamentus", b.CollectedAt, b.Data));
             readings.AddRange(pages.Readings);
-            var now = DateTimeOffset.UtcNow;
-            if (readings.Count == 0)
-            {
-                if (primary == null || primary.CollectedAt.AddDays(1) <= now) return null;
-                return new ConsolidatedMarket(category, primary.CollectedAt, new(null, null, null, null, null, null, null, null),
-                    primary.Name, primary.IssuerId, primary.Name, "single", [], [], pages.Unavailable).Prefer(ticker, primary, now);
-            }
-            return ConsolidatedMarket.Merge(category, readings.ToArray(), pages.Unavailable, now,
-                config["DISABLED_FUNDAMENTALS"]).Prefer(ticker, primary, now);
+            return readings.Count == 0 ? null : ConsolidatedMarket.Merge(category, readings.ToArray(), pages.Unavailable,
+                DateTimeOffset.UtcNow, config["DISABLED_FUNDAMENTALS"]);
         }
         finally { gate.Release(); }
     }
 
-    private async Task<Pages> Load(string key, string ticker, bool fund, CancellationToken ct, JobPublication? publication)
+    public Task<IReadOnlySet<string>> Complement(JobReservations jobs, IEnumerable<(string Ticker, string Category)> positions, CancellationToken ct) =>
+        worker.Complement(jobs, positions, ct);
+
+    public Task<bool> Compare(JobReservations jobs, IReadOnlyCollection<ComparedPair> pairs, CancellationToken ct) => worker.Compare(jobs, pairs, ct);
+
+    private async Task<Pages> Load(string key, string ticker, bool fund, CancellationToken ct, JobPublication publication)
     {
         var now = DateTimeOffset.UtcNow;
         var sources = new[] { "investidor10", "statusinvest" };
-        if (publication == null && cache.TryGetValue<Pages>(key, out var cached) && cached != null) return cached;
         var pages = new Pages([], sources, now.AddMinutes(10));
-        try
+        var doc = factory.GetRequiredDb().Collection("marketFundamentals").Document(key);
+        var saved = await doc.GetSnapshotAsync(ct);
+        if (saved.Exists && saved.TryGetValue<string>("json", out var json))
+            pages = JsonSerializer.Deserialize<Pages>(json) ?? throw new InvalidDataException();
+        bool Legacy(MarketReading row) => row.Source == "investidor10" && row.Cash == null;
+        if (!publication.Completed && (!saved.Exists || pages.RetryAt <= now || pages.Readings.Any(Legacy)))
         {
-            var doc = factory.GetRequiredDb().Collection("marketFundamentals").Document(key);
-            var saved = await doc.GetSnapshotAsync(ct);
-            if (saved.Exists && saved.TryGetValue<string>("json", out var json))
-                pages = JsonSerializer.Deserialize<Pages>(json) ?? throw new InvalidDataException();
-            bool Legacy(MarketReading row) => row.Source == "investidor10" && row.Cash == null;
-            if (publication is { Completed: false } && (!saved.Exists || pages.RetryAt <= now || pages.Readings.Any(Legacy)))
+            async Task<MarketReading?> Fetch(string source)
             {
-                async Task<MarketReading?> Fetch(string source)
+                var old = pages.Readings.FirstOrDefault(x => x.Source == source);
+                if (old == null && saved.Exists && pages.RetryAt > now) return null;
+                if (old != null && !Legacy(old) && old.CollectedAt.AddDays(1) > now) return old;
+                if (cache.TryGetValue("blocked:" + source, out _)) return old;
+                var path = source == "investidor10"
+                    ? $"https://investidor10.com.br/{(fund ? "fiis" : "acoes")}/{ticker.ToLowerInvariant()}/"
+                    : $"https://statusinvest.com.br/{(fund ? "fundos-imobiliarios" : "acoes")}/{ticker.ToLowerInvariant()}";
+                try
                 {
-                    var old = pages.Readings.FirstOrDefault(x => x.Source == source);
-                    if (old == null && saved.Exists && pages.RetryAt > now) return null;
-                    if (old != null && !Legacy(old) && old.CollectedAt.AddDays(1) > now) return old;
-                    if (cache.TryGetValue("blocked:" + source, out _)) return old;
-                    var path = source == "investidor10"
-                        ? $"https://investidor10.com.br/{(fund ? "fiis" : "acoes")}/{ticker.ToLowerInvariant()}/"
-                        : $"https://statusinvest.com.br/{(fund ? "fundos-imobiliarios" : "acoes")}/{ticker.ToLowerInvariant()}";
-                    try
-                    {
-                        using var client = clients.CreateClient("MarketPages");
-                        var html = await client.GetStringAsync(path, ct);
-                        return MarketPage.Parse(html, ticker, fund, source, now);
-                    }
-                    catch (Exception ex) when (!ct.IsCancellationRequested)
-                    {
-                        if (ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests })
-                            cache.Store("blocked:" + source, true, TimeSpan.FromHours(6));
-                        logger.LogWarning("Market page {Source} {Ticker} unavailable: {Reason}", source, ticker, ex.Message);
-                        return old;
-                    }
+                    using var client = clients.CreateClient("MarketPages");
+                    var html = await client.GetStringAsync(path, ct);
+                    return MarketPage.Parse(html, ticker, fund, source, now);
                 }
-                var results = await Task.WhenAll(sources.Select(Fetch));
-                var rows = results.OfType<MarketReading>().ToArray();
-                var missing = sources.Except(rows.Where(x => x.CollectedAt.AddDays(1) > now).Select(x => x.Source)).ToArray();
-                var retry = rows.Where(x => x.CollectedAt.AddDays(1) > now).Select(x => x.CollectedAt.AddDays(1))
-                    .Append(now.AddHours(missing.Length > 0 ? 6 : 24)).Min();
-                pages = new(rows, missing, retry);
-                var values = new Dictionary<string, object>
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    ["ticker"] = ticker,
-                    ["json"] = JsonSerializer.Serialize(pages),
-                    ["updatedAt"] = now.UtcDateTime,
-                    ["assetClass"] = fund ? "FIIs" : "Ações BR"
-                };
-                await JobDocuments.SaveAsync(saved, values, publication, ct);
+                    if (ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests })
+                        cache.Store("blocked:" + source, true, TimeSpan.FromHours(6));
+                    logger.LogWarning("Market page {Source} {Ticker} unavailable: {Reason}", source, ticker, ex.Message);
+                    return old;
+                }
             }
+            var results = await Task.WhenAll(sources.Select(Fetch));
+            var rows = results.OfType<MarketReading>().ToArray();
+            var missing = sources.Except(rows.Where(x => x.CollectedAt.AddDays(1) > now).Select(x => x.Source)).ToArray();
+            var retry = rows.Where(x => x.CollectedAt.AddDays(1) > now).Select(x => x.CollectedAt.AddDays(1))
+                .Append(now.AddHours(missing.Length > 0 ? 6 : 24)).Min();
+            pages = new(rows, missing, retry);
+            var values = new Dictionary<string, object>
+            {
+                ["ticker"] = ticker,
+                ["json"] = JsonSerializer.Serialize(pages),
+                ["updatedAt"] = now.UtcDateTime,
+                ["assetClass"] = fund ? "FIIs" : "Ações BR"
+            };
+            await JobDocuments.SaveAsync(saved, values, publication, ct);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not JobUnavailableException)
-        {
-            if (publication != null) throw;
-            logger.LogWarning(ex, "Market enrichment storage failed for {Ticker}", ticker);
-            pages = pages with { RetryAt = now.AddMinutes(10) };
-        }
-        if (publication?.Lease.Rehearsal == true) return pages;
-        return cache.Store(key, pages, pages.RetryAt <= now ? now.AddMinutes(5) : pages.RetryAt);
+        return pages;
     }
 }

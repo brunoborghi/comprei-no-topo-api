@@ -5,13 +5,15 @@ using CompreiNoTopo.Application.Abstractions;
 using System.Text;
 using System.Text.Json;
 using CompreiNoTopo.Infrastructure.Intelligence;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Google.Cloud.Firestore;
+using BrapiUse = CompreiNoTopo.Application.DTOs.BrapiUse;
 
 namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClientFactory clients,
-    IConfiguration config, ILogger<FundamentalsWorker> logger)
+    IConfiguration config, ILogger<FundamentalsWorker> logger, BrapiClient? brapi = null)
 {
     private sealed record Snapshot(DateTimeOffset CollectedAt, Dictionary<string, FundamentusRow> Rows);
     private sealed class Table(string page)
@@ -22,6 +24,23 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
         public DateTimeOffset NextCheck;
     }
 
+    private sealed record Screened(DateTimeOffset CollectedAt, Dictionary<string, BrapiIndicatorRow> Rows);
+    private sealed record Complements(Dictionary<string, BrapiComplement> Rows);
+    private sealed class Kept<T>(string name) where T : class
+    {
+        public string Name => name;
+        public readonly SemaphoreSlim Gate = new(1);
+        public volatile T? Current;
+        public DateTimeOffset NextCheck;
+    }
+
+    // Every filing is of a quarter, so the last answer about a ticker is good for days.
+    private static readonly TimeSpan ComplementLife = TimeSpan.FromDays(7);
+    private const int PageSize = 200, MaxPages = 25;
+
+    private readonly Kept<Screened> brapiStocks = new("brapi-stocks");
+    private readonly Kept<Screened> brapiFunds = new("brapi-fiis");
+    private readonly Kept<Complements> complements = new("brapi-complements");
     private readonly Table stocks = new("resultado");
     private readonly Table funds = new("fii_resultado");
 
@@ -29,13 +48,230 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
     {
         if (!config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return false;
         var available = true;
+        if (brapi != null)
+            foreach (var kept in new[] { brapiStocks, brapiFunds })
+                available &= await Provider(jobs, kept, ct);
         foreach (var table in new[] { stocks, funds })
         {
-            var period = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 21600;
+            var period = Period(DateTimeOffset.UtcNow);
             available &= await jobs.RunAsync("table/" + table.Page, period.ToString(), TimeSpan.FromSeconds(25),
                 (lease, token) => Refresh(table, token, lease.Step(table.Page)), ok => ok, ct);
         }
-        return available;
+        var pairs = new List<ComparedPair>();
+        foreach (var (table, kept) in new[] { (stocks, brapiStocks), (funds, brapiFunds) })
+            if (table.Current is { } page && kept.Current is { } market)
+                foreach (var (ticker, row) in page.Rows)
+                    if (Reading(ticker, market) is { } reading)
+                        pairs.AddRange(ComparisonDays.Pairs(ticker, reading, new("fundamentus", page.CollectedAt, row)));
+        return await Compare(jobs, pairs, ct) && available;
+    }
+
+    private static long Period(DateTimeOffset at) => at.ToUnixTimeSeconds() / 21600;
+
+    /// The whole market of one screener. A failure is told by the job and leaves the last collection where it is.
+    private async Task<bool> Provider(JobReservations jobs, Kept<Screened> kept, CancellationToken ct)
+    {
+        try
+        {
+            return await jobs.RunAsync("table/" + kept.Name, Period(DateTimeOffset.UtcNow).ToString(), TimeSpan.FromSeconds(50),
+                async (lease, token) =>
+                {
+                    await kept.Gate.WaitAsync(token);
+                    try
+                    {
+                        var saved = await Load(kept, token);
+                        var now = DateTimeOffset.UtcNow;
+                        var (rows, pages) = kept == brapiStocks
+                            ? await Pages<BrapiScreenedStock>(brapi!.ScreenStocksAsync, BrapiIndicators.Row, token)
+                            : await Pages<BrapiScreenedFund>(brapi!.ScreenFundsAsync, BrapiIndicators.Row, token);
+                        if (rows.Count < Math.Max(50, (kept.Current?.Rows.Count ?? 0) * 0.8))
+                            throw new InvalidDataException("Incomplete screener");
+                        await Save(kept, saved, new(now, rows), rows.Count, lease.Step(kept.Name), token);
+                        logger.LogInformation("Brapi {Page} verified {Count} rows in {Requests} requests", kept.Name, rows.Count, pages);
+                        return true;
+                    }
+                    finally { kept.Gate.Release(); }
+                }, ok => ok, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Brapi refresh failed for {Page}", kept.Name);
+            return false;
+        }
+    }
+
+    /// By symbol: by any indicator a row could move between two pages.
+    private static async Task<(Dictionary<string, BrapiIndicatorRow> Rows, int Pages)> Pages<T>(
+        Func<BrapiScreen, CancellationToken, Task<BrapiReply<BrapiScreenPage<T>>>> ask,
+        Func<T, (string Ticker, BrapiIndicatorRow Row)?> read, CancellationToken ct)
+    {
+        var rows = new Dictionary<string, BrapiIndicatorRow>(StringComparer.Ordinal);
+        for (var page = 1; page <= MaxPages; page++)
+        {
+            var reply = await ask(new(null, null, "symbol", false, page, PageSize, new Dictionary<string, double>()), ct);
+            if (reply is not { Answered: true, Value: { } value })
+                throw new InvalidDataException($"Screener page {page}: {reply.Outcome} {reply.Status}");
+            foreach (var item in value.Results)
+                if (read(item) is { } kept) rows[kept.Ticker] = kept.Row;
+            if (!value.Pagination.HasNextPage) return (rows, page);
+        }
+        throw new InvalidDataException("Screener with too many pages");
+    }
+
+    /// ROIC and vacancy, in batches, once in each window. Returns the tickers whose batch failed.
+    public async Task<IReadOnlySet<string>> Complement(JobReservations jobs, IEnumerable<(string Ticker, string Category)> positions, CancellationToken ct)
+    {
+        var none = new HashSet<string>(StringComparer.Ordinal);
+        // The table already told that there is no key.
+        if (brapi is not { Configured: true } || !config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return none;
+        var wanted = none;
+        try
+        {
+            await Peek(complements, ct);
+            await Peek(brapiStocks, ct);
+            await Peek(brapiFunds, ct);
+            var window = Period(DateTimeOffset.UtcNow);
+            // Only what the screener has: one ticker of another route makes the provider refuse the whole batch.
+            bool Known(string ticker, string category) => category switch
+            {
+                "Ações BR" => brapiStocks.Current?.Rows.ContainsKey(ticker) == true,
+                "FIIs" => brapiFunds.Current?.Rows.ContainsKey(ticker) == true,
+                _ => false
+            };
+            var missing = positions.Where(p => Known(p.Ticker, p.Category) &&
+                (complements.Current?.Rows.GetValueOrDefault(p.Ticker) is not { } known || Period(known.CollectedAt) != window))
+                .Distinct().OrderBy(p => p.Ticker, StringComparer.Ordinal).ToList();
+            foreach (var (category, use) in new[] { ("Ações BR", BrapiUse.Profile), ("FIIs", BrapiUse.Detail) })
+                if (missing.Any(p => p.Category == category) && brapi.Budget.Closed(use))
+                {
+                    // Held back by the budget, which is not a failure. The last answer still serves for its days.
+                    logger.LogWarning("Brapi complement of {Category} held by the budget", category);
+                    missing.RemoveAll(p => p.Category == category);
+                }
+            if (missing.Count == 0) return none;
+            wanted = missing.Select(p => p.Ticker).ToHashSet(StringComparer.Ordinal);
+            var failed = await jobs.RunAsync("fundamentals/brapi/" + JobLease.Digest(string.Join(',', missing)), window.ToString(),
+                TimeSpan.FromSeconds(45), (lease, token) => Complement(missing, lease, token), left => left.Length == 0, ct);
+            return failed.ToHashSet(StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Brapi complement failed: {Kind}", ex.GetType().Name);
+            return wanted;
+        }
+    }
+
+    private async Task<string[]> Complement(IReadOnlyCollection<(string Ticker, string Category)> missing, JobLease lease, CancellationToken ct)
+    {
+        await complements.Gate.WaitAsync(ct);
+        try
+        {
+            var saved = await Load(complements, ct);
+            var now = DateTimeOffset.UtcNow;
+            string[] Of(string category) => [.. missing.Where(p => p.Category == category).Select(p => p.Ticker)];
+            var returns = brapi!.FinancialDataAsync(Of("Ações BR"), ct);
+            var buildings = brapi.FiiPropertiesAsync(Of("FIIs"), ct);
+            await Task.WhenAll(returns, buildings);
+            var (shares, funds) = (await returns, await buildings);
+            string[] failed = [.. shares.Failed, .. funds.Failed];
+            if (failed.Length > 0) logger.LogWarning("Brapi complement refused for {Count} positions", failed.Length);
+            var roic = shares.Rows.ToLookup(r => r.RequestedSymbol, r => r.Data?.ReturnOnInvestedCapital);
+            var vacancy = funds.Rows.ToLookup(r => r.Symbol ?? "", r => r.Summary?.VacancyRate);
+            var rows = (complements.Current?.Rows ?? []).Where(r => r.Value.CollectedAt.Add(ComplementLife) > now).ToDictionary();
+            // Asked and not known by the provider is an answer: the indicator is absent.
+            foreach (var (ticker, _) in missing.Where(p => !failed.Contains(p.Ticker)))
+                rows[ticker] = new(now, BrapiIndicators.Pct(roic[ticker].FirstOrDefault()), BrapiIndicators.Pct(vacancy[ticker].FirstOrDefault()));
+            if (failed.Length < missing.Count)
+                await Save(complements, saved, new(rows), rows.Count, lease.Step(complements.Name), ct);
+            return failed;
+        }
+        finally { complements.Gate.Release(); }
+    }
+
+    /// Never what was scraped. Null when the provider does not have the ticker.
+    public async Task<(MarketReading Reading, string AssetClass)?> Provided(string ticker, string? assetClass, CancellationToken ct)
+    {
+        if (!config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return null;
+        foreach (var kept in new[] { brapiStocks, brapiFunds })
+        {
+            var category = kept == brapiStocks ? "Ações BR" : "FIIs";
+            if (assetClass != null && category != assetClass) continue;
+            await Peek(kept, ct);
+            if (kept.Current?.Rows.ContainsKey(ticker) != true) continue;
+            await Peek(complements, ct);
+            if (Reading(ticker, kept.Current) is { } reading) return (reading, category);
+        }
+        return null;
+    }
+
+    private MarketReading? Reading(string ticker, Screened market)
+    {
+        if (!market.Rows.TryGetValue(ticker, out var row)) return null;
+        var more = complements.Current?.Rows.GetValueOrDefault(ticker);
+        if (more != null && more.CollectedAt.Add(ComplementLife) <= DateTimeOffset.UtcNow) more = null;
+        return new(ConsolidatedMarket.Provider, market.CollectedAt,
+            (row.Values with { RoicPct = more?.RoicPct, VacancyPct = more?.VacancyPct }).Withhold(ticker), row.Name, row.Cnpj);
+    }
+
+    /// The report is market data. It is kept by the day the page was read, and never by whose position it is.
+    public async Task<bool> Compare(JobReservations jobs, IReadOnlyCollection<ComparedPair> pairs, CancellationToken ct)
+    {
+        if (pairs.Count == 0) return true;
+        try
+        {
+            var tickers = JobLease.Digest(string.Join(',', pairs.Select(p => $"{p.Source}/{p.Ticker}/{p.Indicator}").Order(StringComparer.Ordinal)));
+            return await jobs.RunAsync("fundamentals/compare/" + tickers, Period(DateTimeOffset.UtcNow).ToString(), TimeSpan.FromSeconds(30),
+                async (lease, token) =>
+                {
+                    await ComparisonDays.Save(factory.GetRequiredDb(), pairs, lease, token);
+                    return true;
+                }, ok => ok, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Comparison of the indicators not recorded: {Kind}", ex.GetType().Name);
+            return false;
+        }
+    }
+
+    /// For a reader: every half hour, and what it already has when the store does not answer.
+    private async Task Peek<T>(Kept<T> kept, CancellationToken ct) where T : class
+    {
+        await kept.Gate.WaitAsync(ct);
+        try
+        {
+            if (kept.NextCheck > DateTimeOffset.UtcNow) return;
+            kept.NextCheck = DateTimeOffset.UtcNow.AddMinutes(1);
+            await Load(kept, ct);
+            kept.NextCheck = DateTimeOffset.UtcNow.AddMinutes(30);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Stored indicators unavailable for {Page}: {Kind}", kept.Name, ex.GetType().Name);
+        }
+        finally { kept.Gate.Release(); }
+    }
+
+    private async Task<DocumentSnapshot> Load<T>(Kept<T> kept, CancellationToken ct) where T : class
+    {
+        var saved = await factory.GetRequiredDb().Collection("marketFundamentals").Document(kept.Name).GetSnapshotAsync(ct);
+        if (saved.Exists && saved.TryGetValue<string>("json", out var json)) kept.Current = JsonSerializer.Deserialize<T>(json);
+        return saved;
+    }
+
+    private static async Task Save<T>(Kept<T> kept, DocumentSnapshot saved, T next, int count, JobPublication publication, CancellationToken ct)
+        where T : class
+    {
+        await JobDocuments.SaveAsync(saved, new()
+        {
+            ["json"] = JsonSerializer.Serialize(next),
+            ["source"] = ConsolidatedMarket.Provider,
+            ["collectedAt"] = DateTime.UtcNow,
+            ["count"] = count
+        }, publication, ct);
+        if (publication.Lease.Rehearsal) return;
+        kept.Current = next;
+        kept.NextCheck = DateTimeOffset.UtcNow.AddMinutes(30);
     }
 
     public async Task<(FundamentusRow Data, DateTimeOffset CollectedAt, string AssetClass)?> Find(

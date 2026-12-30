@@ -14,6 +14,11 @@ public sealed record FundamentusRow(double? Pl, double? Pvp, double? RoePct, dou
             Allow("roicPct", RoicPct), Allow("ffoYieldPct", FfoYieldPct), Allow("vacancyPct", VacancyPct), Allow("lpa", Lpa), Allow("vpa", Vpa));
     }
 
+    /// Without what no source may publish of the ticker.
+    public FundamentusRow Withhold(string ticker) => Filter(string.Join(',', new[]
+        { "pl", "pvp", "roePct", "dividendYieldPct", "evEbitda", "roicPct", "ffoYieldPct", "vacancyPct", "lpa", "vpa" }
+        .Where(key => OfficialIndicators.Restricted(ticker, key))));
+
     public DynamicAssetProfilePayload Fill(DynamicAssetProfilePayload profile, string source = "fundamentus")
     {
         var f = profile.Fundamentals;

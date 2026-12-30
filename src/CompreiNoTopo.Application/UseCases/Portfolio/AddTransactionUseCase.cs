@@ -12,7 +12,7 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 public sealed class AddTransactionUseCase(
     IPortfolioReader reader, IPortfolioCommitter committer, IOperationReceipts receipts,
     ITreasuryPriceProvider? treasuryProvider = null, ILiveQuoteProvider? liveQuoteProvider = null,
-    TimeProvider? clock = null, PortfolioReleases? releases = null)
+    TimeProvider? clock = null, PortfolioReleases? releases = null, IMarketEvidenceReader? evidence = null)
 {
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
 
@@ -76,7 +76,7 @@ public sealed class AddTransactionUseCase(
                 throw new PortfolioConflictException("Quantidade disponível insuficiente para a venda.");
         }
         var allTransactions = snapshot.Transactions.Concat([transaction]).ToList();
-        var (consolidated, summary) = await RecalculateAsync(snapshot, allTransactions, time, treasuryProvider, liveQuoteProvider, _releases, ct);
+        var (consolidated, summary) = await RecalculateAsync(snapshot, allTransactions, time, treasuryProvider, liveQuoteProvider, evidence, _releases, ct);
 
         var receipt = attempt?.Confirm(transaction.Id, checked(snapshot.Coverage!.Revision + 1), consolidated.Count);
         await committer.CommitAsync(snapshot, [transaction], null, consolidated, summary, ct, receipt);
@@ -88,13 +88,12 @@ public sealed class AddTransactionUseCase(
         !book.CustomProducts.Any(product => product.Id == t.CustomProductId && product.OwnerId == book.OwnerId &&
             string.Equals(product.Code.Trim(), t.Ticker?.Trim(), StringComparison.OrdinalIgnoreCase));
 
-    // The projection of a book that is about to hold these rows. Shared with the edit, so both publish the same numbers.
+    // The projection of a book that is about to hold these rows. Shared with the edit and the deletion, so all publish the same numbers.
     internal static async Task<(List<PortfolioAsset> Assets, PortfolioConsolidatedSummary Summary)> RecalculateAsync(
         PortfolioSnapshot book, List<PortfolioTransaction> rows, ConsolidationTime time, ITreasuryPriceProvider? treasury,
-        ILiveQuoteProvider? quotes, PortfolioReleases releases, CancellationToken ct)
+        ILiveQuoteProvider? quotes, IMarketEvidenceReader? evidence, PortfolioReleases releases, CancellationToken ct)
     {
-        var context = await ConsolidationContextHelper.BuildAsync(treasury, rows, ct);
-        context = PlanQuoteBook.Attach(book, rows, releases.ForMutation(rows, context))!;
+        var context = await ConsolidationContextHelper.ForMutationAsync(book, rows, time, treasury, evidence, releases, ct);
         context = await TwrMarketRefresh.ExtendAtAsync(context, rows, quotes, ct, time.Instant);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, book.OwnerId, rows,
             book.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);
