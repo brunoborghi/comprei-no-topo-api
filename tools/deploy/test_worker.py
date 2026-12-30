@@ -35,6 +35,14 @@ class WorkerManifestTests(unittest.TestCase):
         self.assertIn("valueFrom", env["BRAPI_TOKEN"])
         self.assertEqual(env["FIRESTORE_DATABASE_ID"]["value"], "(default)")
 
+    def test_worker_keeps_the_brapi_settings_of_the_api(self):
+        chosen = {"BRAPI_DAILY_BUDGET": "12000", "BRAPI_QUOTE_DAILY_BUDGET": "6000", "BRAPI_RECONCILE_BUDGET": "200",
+                  "BRAPI_BATCH_SIZE": "20", "BRAPI_MAX_CONCURRENCY": "8", "BRAPI_MONTHLY_QUOTA": "500000",
+                  "MARKET_B3_PRIMARY": "yahoo"}
+        self.api["containers"][0]["env"].extend({"name": k, "value": v} for k, v in chosen.items())
+        env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
+        self.assertEqual({v["name"]: v["value"] for v in env if v["name"] in chosen}, chosen)
+
     def test_rejects_api_identity_unknown_role_or_mutable_image(self):
         with self.assertRaises(ValueError):
             manifest(self.api, "api@test.invalid")

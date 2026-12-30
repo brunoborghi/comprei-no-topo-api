@@ -189,7 +189,11 @@ public interface ISharedMarketRepository
         string? brapiDividends, CancellationToken ct);
     /// Counts one request to brapi before it is sent, across every instance. False when the day has no room.
     /// Throws when the count cannot be read or written.
-    Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct);
+    /// Seen is the last quota of the month this instance read, stored along with the count.
+    Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct,
+        BrapiUse? use = null, BrapiMonth? seen = null);
+    /// The stored count, or null before the first request. Throws when it cannot be read.
+    Task<BrapiSpend?> GetBrapiSpendAsync(CancellationToken ct);
     Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
     Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct);
     /// One document for each symbol asked for. A symbol without one is left out. Throws when the read fails.

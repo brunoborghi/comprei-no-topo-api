@@ -1,0 +1,168 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Tests.Infrastructure;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace CompreiNoTopo.Tests.Integration;
+
+// Reads the live provider once and answers the open points of the plan. Never runs without being asked to.
+// Only answers about the provider's own test tickers are recorded. The key, the account and any other
+// ticker appear in neither the recorded files nor the output.
+[Trait("Category", "Integration")]
+public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
+{
+    private const string Api = "https://brapi.dev/api/";
+    private static readonly string? Key = MarketProxyService.GetBrapiToken();
+
+    /// Recorded name and address. Every ticker here is one the provider publishes for tests.
+    private static readonly (string File, string Path)[] Open =
+    [
+        ("stocks-quote.PETR4", "v2/stocks/quote?symbols=PETR4"),
+        ("stocks-quote.lote", "v2/stocks/quote?symbols=PETR4,VALE3,ITUB4,MGLU3"),
+        ("stocks-historical.PETR4", "v2/stocks/historical?symbols=PETR4&range=5d&interval=1d&includeRaw=true"),
+        ("stocks-dividends.ITUB4", "v2/stocks/dividends?symbols=ITUB4&includeRaw=true"),
+        ("quote-dividends.ITUB4", "quote/ITUB4?fundamental=true&dividends=true"),
+        ("funds-dividends.MXRF11", "v2/funds/dividends?symbols=MXRF11"),
+        ("fii-dividends.MXRF11", "v2/fii/dividends?symbols=MXRF11&startDate=2016-01-01"),
+        ("fii-dividends.HGLG11", "v2/fii/dividends?symbols=HGLG11&startDate=2016-01-01"),
+        ("fii-indicators.MXRF11", "v2/fii/indicators?symbols=MXRF11"),
+        ("stocks-profile.PETR4", "v2/stocks/profile?symbols=PETR4"),
+        ("stocks-statistics.PETR4", "v2/stocks/statistics?symbols=PETR4"),
+        ("stocks-financial-data.PETR4", "v2/stocks/financial-data?symbols=PETR4"),
+        ("stocks-income-statement.PETR4", "v2/stocks/income-statement?symbols=PETR4"),
+        ("stocks-balance-sheet.PETR4", "v2/stocks/balance-sheet?symbols=PETR4"),
+        ("stocks-cash-flow.PETR4", "v2/stocks/cash-flow?symbols=PETR4"),
+        ("treasury-indicators.selic-2031", "v2/treasury/indicators?symbols=tesouro-selic-01032031"),
+        ("treasury-history.selic-2031", "v2/treasury/indicators/history?symbols=tesouro-selic-01032031&startDate=2000-01-01"),
+        ("options-expirations.PETR4", "v2/options/expirations?underlying=PETR4"),
+        ("futures-options-expirations.BGI", "v2/futures/options/expirations?underlying=BGI"),
+        ("tickers.PETR4", "v2/tickers?isin=BRPETRACNPR6"),
+        ("tickers-coverage.teste", "v2/tickers/coverage?symbols=PETR4,PETR4F,MXRF11"),
+        ("tickers-renames.PETR4", "v2/tickers/renames?symbols=PETR4"),
+        ("market-calendar.2026", "v2/market/calendar?year=2026"),
+        ("market-status.b3", "v2/market/status"),
+        ("macro-available.todos", "v2/macro/available")
+    ];
+
+    /// The same tickers in routes that ask for a key.
+    private static readonly (string File, string Path)[] Keyed =
+    [
+        ("stocks-quote.MXRF11", "v2/stocks/quote?symbols=MXRF11"),
+        ("stocks-quote.PETR4F", "v2/stocks/quote?symbols=PETR4F"),
+        ("stocks-historical.MXRF11", "v2/stocks/historical?symbols=MXRF11&range=5d&interval=1d&includeRaw=true"),
+        ("stocks-historical.PETR4F", "v2/stocks/historical?symbols=PETR4F&range=5d&interval=1d&includeRaw=true"),
+        ("stocks-historical.IFIX", "v2/stocks/historical?symbols=IFIX&range=5d&interval=1d"),
+        ("macro.selic-cdi", "v2/macro?symbols=selic,cdi&limit=3"),
+        ("fii-properties.HGLG11", "v2/fii/properties?symbols=HGLG11"),
+        ("fii-portfolio.HGLG11", "v2/fii/portfolio?symbols=HGLG11")
+    ];
+
+    private readonly record struct Answer(int Status, string Body, int? Remaining, int? Limit, string? Reset);
+
+    /// The routes the provider answers without a key: BRAPI_PROBE=1.
+    [IntegrationFact("BRAPI_PROBE")]
+    public async Task OpenRoutesAnswerForTheTestTickers()
+    {
+        using var http = Client(null);
+        await RecordAsync(http, Open);
+    }
+
+    /// The routes and the account counts that need the key: BRAPI_TOKEN in the process environment.
+    [IntegrationFact("BRAPI_TOKEN", null)]
+    public async Task KeyedRoutesAnswerAndABatchIsMeasuredAgainstTheQuota()
+    {
+        Assert.False(string.IsNullOrEmpty(Key), "BRAPI_TOKEN tem caractere inválido.");
+        using var http = Client(Key);
+
+        // S1 and S8. Three readings in a row: one ticker, twenty, one again. The production service may spend a few in between.
+        var names = Rows(await GetAsync(http, "v2/tickers?type=stock&limit=20"), "results").Select(t => t.GetProperty("symbol").GetString()!).ToArray();
+        Assert.Equal(20, names.Length);
+        var before = await UsageAsync(http);
+        var one = await GetAsync(http, "v2/stocks/quote?symbols=PETR4");
+        var batch = await GetAsync(http, "v2/stocks/quote?symbols=" + string.Join(',', names));
+        var last = await GetAsync(http, "v2/stocks/quote?symbols=PETR4");
+        await Task.Delay(TimeSpan.FromSeconds(10)); // the account count may lag a few seconds
+        var after = await UsageAsync(http);
+        Assert.Equal(200, batch.Status);
+        output.WriteLine($"S1 respostas no lote: {Rows(batch, "results").Count()} de 20");
+        output.WriteLine($"S1 RateLimit-Remaining: lote gastou {one.Remaining - batch.Remaining}, um ticker gastou {batch.Remaining - last.Remaining}");
+        output.WriteLine($"S1 currentUsage: três requisições somaram {after.Current - before.Current}");
+        output.WriteLine($"S8 RateLimit-Limit = {one.Limit}, planLimit = {before.Limit}, RateLimit-Reset = {one.Reset}, janela = {before.Window}");
+        output.WriteLine($"S8 remainingUsage - RateLimit-Remaining = {after.Remaining - last.Remaining}");
+
+        // S3 by type, with the most traded of each. Neither the ticker nor the answer is kept.
+        foreach (var type in new[] { "stock", "unit", "fii", "etf", "bdr", "fi-infra", "fi-agro" })
+        {
+            var found = Rows(await GetAsync(http, $"v2/tickers?subType={type}&limit=1"), "results").FirstOrDefault();
+            if (found.ValueKind != JsonValueKind.Object) { output.WriteLine($"S3 {type}: sem ativo na lista"); continue; }
+            var symbol = found.GetProperty("symbol").GetString();
+            var quote = await GetAsync(http, $"v2/stocks/quote?symbols={symbol}");
+            var bars = await GetAsync(http, $"v2/stocks/historical?symbols={symbol}&range=5d&interval=1d&includeRaw=true");
+            output.WriteLine($"S3 {type}: cotação {quote.Status}, histórico {bars.Status}");
+        }
+        await RecordAsync(http, Keyed);
+    }
+
+    private static HttpClient Client(string? key)
+    {
+        var http = new HttpClient { BaseAddress = new Uri(Api), Timeout = TimeSpan.FromSeconds(30) };
+        if (key is not null) http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        return http;
+    }
+
+    private static async Task<Answer> GetAsync(HttpClient http, string path)
+    {
+        using var response = await http.GetAsync(path);
+        int? Number(string name) => response.Headers.TryGetValues(name, out var values) &&
+            int.TryParse(values.First(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
+        return new((int)response.StatusCode, await response.Content.ReadAsStringAsync(), Number("RateLimit-Remaining"),
+            Number("RateLimit-Limit"), response.Headers.TryGetValues("RateLimit-Reset", out var reset) ? reset.First() : null);
+    }
+
+    /// Only the numbers of the count. The rest of the account is not read.
+    private static async Task<(long Current, long Remaining, long Limit, string? Window)> UsageAsync(HttpClient http)
+    {
+        var answer = await GetAsync(http, "v2/user/usage");
+        Assert.Equal(200, answer.Status);
+        using var document = JsonDocument.Parse(answer.Body);
+        var usage = document.RootElement.GetProperty("usage");
+        return (usage.GetProperty("currentUsage").GetInt64(), usage.GetProperty("remainingUsage").GetInt64(),
+            usage.GetProperty("planLimit").GetInt64(), usage.GetProperty("usageWindow").GetProperty("type").GetString());
+    }
+
+    private static IEnumerable<JsonElement> Rows(Answer answer, string list)
+    {
+        using var document = JsonDocument.Parse(answer.Body);
+        return document.RootElement.TryGetProperty(list, out var rows) ? rows.Clone().EnumerateArray().ToArray() : [];
+    }
+
+    private async Task RecordAsync(HttpClient http, (string File, string Path)[] routes)
+    {
+        var folder = Folder();
+        Directory.CreateDirectory(folder);
+        var failed = new List<string>();
+        foreach (var (file, path) in routes)
+        {
+            var answer = await GetAsync(http, path);
+            if (answer.Status == 429 || answer.Remaining == 0 && answer.Limit <= 60)
+            {
+                // Without a key there are twenty requests a minute.
+                await Task.Delay(TimeSpan.FromSeconds(61));
+                if (answer.Status == 429) answer = await GetAsync(http, path);
+            }
+            output.WriteLine($"{file}: {answer.Status}");
+            if (Key is not null) Assert.DoesNotContain(Key, answer.Body, StringComparison.Ordinal);
+            if (answer.Status is 401 or 429 or >= 500) { failed.Add($"{file} ({answer.Status})"); continue; }
+            await File.WriteAllTextAsync(Path.Combine(folder, file + ".json"), answer.Body + "\n", new UTF8Encoding(false));
+        }
+        Assert.True(failed.Count == 0, "Sem resposta: " + string.Join(", ", failed));
+    }
+
+    private static string Folder([CallerFilePath] string source = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "Fixtures", "brapi", "v2"));
+}

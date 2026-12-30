@@ -130,7 +130,7 @@ public sealed partial class MarketProxyService
         }).ToList();
     }
 
-    private static List<ServerCorporateEvent> ParseBrapiCashDividends(string clean, JsonElement divData)
+    internal static List<ServerCorporateEvent> ParseBrapiCashDividends(string clean, JsonElement divData)
     {
         var events = new List<ServerCorporateEvent>();
         if (!divData.TryGetProperty("cashDividends", out var cashDivs) ||

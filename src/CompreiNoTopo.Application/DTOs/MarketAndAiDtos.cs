@@ -106,15 +106,42 @@ public sealed record SourceCollection(string? AnsweredAt = null, string? FailedA
 /// Requests sent to brapi with the key in one UTC day. Quotes is the part spent on prices, profiles and the index.
 public sealed record BrapiSpend(DateOnly Day, int Sent, int Quotes)
 {
-    /// The count with one more request, or null when the day has no room for it.
+    /// What the provider last said about the quota of the month. It outlives the day.
+    public BrapiMonth? Month { get; init; }
+
+    /// The count with one more request, or null when the day has no room for it or the month is too far spent for this use.
     /// A stored day ahead of today comes from an instance with a faster clock: it does not go back.
-    public static BrapiSpend? Next(BrapiSpend? stored, DateOnly today, bool quote, int daily, int quoteDaily)
+    public static BrapiSpend? Next(BrapiSpend? stored, DateOnly today, bool quote, int daily, int quoteDaily,
+        BrapiUse? use = null, BrapiMonth? seen = null, DateTimeOffset now = default)
     {
         var day = stored is not null && stored.Day >= today ? stored : new(today, 0, 0);
-        return day.Sent >= daily || quote && day.Quotes >= quoteDaily ? null
-            : day with { Sent = day.Sent + 1, Quotes = day.Quotes + (quote ? 1 : 0) };
+        var month = BrapiMonth.Latest(stored?.Month, seen);
+        return day.Sent >= daily || quote && day.Quotes >= quoteDaily || use is { } asked && month?.Allows(asked, now) == false ? null
+            : day with { Sent = day.Sent + 1, Quotes = day.Quotes + (quote ? 1 : 0), Month = month };
     }
 }
+
+/// What a request to brapi is for. Detail is everything the app can show later: funds, statements, options and news.
+public enum BrapiUse { Quote, History, Events, Profile, Detail }
+
+/// The quota of the month as one answer of the provider gave it, at the instant At.
+public sealed record BrapiMonth(long Remaining, long Limit, DateTimeOffset At, DateTimeOffset? Reset = null)
+{
+    public static BrapiMonth? Latest(BrapiMonth? a, BrapiMonth? b) => a is null || b?.At > a.At ? b : a;
+
+    /// Below a tenth of the month, details stop. Below three hundredths, only prices and dividends are left.
+    /// After the renewal the count is not known, and nothing is refused for it.
+    public bool Allows(BrapiUse use, DateTimeOffset now) => now >= Reset || use switch
+    {
+        BrapiUse.Quote or BrapiUse.Events => true,
+        BrapiUse.Detail => Remaining * 10 >= Limit,
+        _ => Remaining * 100 >= Limit * 3
+    };
+}
+
+/// The use of the brapi key. Null means not known, never zero. PausedUntil is of the process that answers.
+public sealed record BrapiUsage(bool Configured, string? Day, int? Sent, int DailyLimit, long? MonthRemaining, long? MonthLimit,
+    string? MonthReset, string? PausedUntil);
 
 /// Closes of one instrument by day, in the currency of the source. Without any close, the symbol is not priced.
 public sealed record DailyCloses(string Symbol, string Currency, string Source, IReadOnlyDictionary<DateOnly, double> Closes);

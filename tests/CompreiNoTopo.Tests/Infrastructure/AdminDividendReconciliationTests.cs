@@ -408,6 +408,30 @@ public sealed class AdminDividendHttpTests
         Assert.Equal(0, repo.SnapshotWrites);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SystemStatusShowsTheUseOfBrapiWithoutTheKey(bool unknown)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var repo = new InMemorySharedMarketRepository
+        {
+            Spend = new(today, 41, 7) { Month = new(498_000, 500_000, DateTimeOffset.UtcNow) },
+            SpendFails = unknown
+        };
+        await using var host = CreateFactory(repo: repo);
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", MintToken("admin@test.com", true));
+        using var body = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/api/v1/admin/system/status"));
+        var brapi = body.RootElement.GetProperty("brapi");
+        Assert.Equal(["configured", "day", "sent", "dailyLimit", "monthRemaining", "monthLimit", "monthReset", "pausedUntil"],
+            brapi.EnumerateObject().Select(p => p.Name));
+        // Not knowing is not zero.
+        Assert.Equal(unknown ? "null" : "41", brapi.GetProperty("sent").GetRawText());
+        Assert.Equal(unknown ? "null" : "498000", brapi.GetProperty("monthRemaining").GetRawText());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, brapi.GetProperty("pausedUntil").ValueKind);
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(
         FakeDividendMarketProbe? probes = null,
         InMemorySharedMarketRepository? repo = null)

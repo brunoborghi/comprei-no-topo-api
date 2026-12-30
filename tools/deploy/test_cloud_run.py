@@ -54,6 +54,16 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(result, dict(self.env, MANUAL="keep"))
         self.assertNotIn("MARKET_SYNC_SECRET", deploy.secrets(self.env))
 
+    def test_brapi_settings_reach_the_service_and_are_checked(self):
+        chosen = {"BRAPI_DAILY_BUDGET": "12000", "BRAPI_QUOTE_DAILY_BUDGET": "6000", "BRAPI_RECONCILE_BUDGET": "200",
+                  "BRAPI_BATCH_SIZE": "20", "BRAPI_MAX_CONCURRENCY": "8", "BRAPI_MONTHLY_QUOTA": "500000",
+                  "MARKET_B3_PRIMARY": "yahoo"}
+        result = deploy.settings({"env": []}, dict(self.env, **chosen))
+        self.assertEqual({key: result[key] for key in chosen}, chosen)
+        for key, value in [("BRAPI_DAILY_BUDGET", "12.000"), ("BRAPI_BATCH_SIZE", "-1"), ("MARKET_B3_PRIMARY", "Yahoo")]:
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, key):
+                deploy.settings({"env": []}, dict(self.env, **{key: value}))
+
     def test_quoted_list_and_absent_origin_block_deploy(self):
         for key, value in [("ADMIN_EMAILS", '"a@example.test"'),
                            ("CORS_ALLOWED_ORIGINS", "https://other.example.test")]:

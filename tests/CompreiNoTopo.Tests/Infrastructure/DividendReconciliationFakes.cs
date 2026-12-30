@@ -162,13 +162,17 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     public int SpendCalls { get; private set; }
     public bool SpendFails { get; set; }
 
-    public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct)
+    public Task<BrapiSpend?> GetBrapiSpendAsync(CancellationToken ct) =>
+        SpendFails ? throw new InvalidOperationException("Contador indisponível.") : Task.FromResult(Spend);
+
+    public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct,
+        BrapiUse? use = null, BrapiMonth? seen = null)
     {
         lock (_docs)
         {
             SpendCalls++;
             if (SpendFails) throw new InvalidOperationException("Contador indisponível.");
-            var next = BrapiSpend.Next(Spend, today, quote, daily, quoteDaily);
+            var next = BrapiSpend.Next(Spend, today, quote, daily, quoteDaily, use, seen, DateTimeOffset.UtcNow);
             Spend = next ?? Spend;
             return Task.FromResult(next is not null);
         }
