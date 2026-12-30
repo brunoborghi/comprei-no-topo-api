@@ -45,6 +45,33 @@ public sealed class CorporateDividendCanonicalizerTests
         Assert.Single(two, e => e.Source == "yahoo");
     }
 
+    private static HistoricalDividendEvent[] Pair(int month, double total, double paid) =>
+    [
+        new(new DateOnly(2025, month, 13), total, "BRL", Source: "yahoo", EventId: $"feed-{month}"),
+        new(new DateOnly(2025, month, 12), paid, "BRL", false, new DateOnly(2025, month, 28), "brapi", EventId: $"paid-{month}")
+    ];
+
+    [Fact]
+    public void FeedTotalOnAnotherUnitBaseLeavesNoRemainder()
+    {
+        // The settled source pays the same share of every total: the two count the unit differently
+        // (a split, a bonus, a change of class). Nothing is missing.
+        var rebased = CorporateDividendCanonicalizer.WithoutSettled(
+            [.. Pair(3, 0.8697, 0.6261), .. Pair(6, 1.1344, 0.8166), .. Pair(9, 0.3040, 0.2189)]);
+        Assert.Equal(3, rebased.Count);
+        Assert.DoesNotContain(rebased, e => e.Source == "yahoo");
+
+        // The share changes when the unit does: each stretch still repeats.
+        var twoBases = CorporateDividendCanonicalizer.WithoutSettled(
+            [.. Pair(2, 1, 0.5), .. Pair(4, 0.8, 0.4), .. Pair(8, 1, 0.75), .. Pair(10, 0.4, 0.3)]);
+        Assert.DoesNotContain(twoBases, e => e.Source == "yahoo");
+
+        // Shares that do not repeat are installments still to come.
+        var missing = CorporateDividendCanonicalizer.WithoutSettled(
+            [.. Pair(3, 1, 0.6), .. Pair(6, 1, 1), .. Pair(9, 1, 0.45)]);
+        Assert.Equal([0.4, 0.55], missing.Where(e => e.Source == "yahoo").Select(e => Math.Round(e.AmountPerShare, 10)));
+    }
+
     private static HistoricalDividendEvent Twin(int? payMonth, string part = "1") =>
         new(new DateOnly(2026, 2, 12), 0.5, "BRL", false, payMonth is { } m ? new DateOnly(2026, m, 10) : null, "brapi",
             EventId: "twin", Installment: part);

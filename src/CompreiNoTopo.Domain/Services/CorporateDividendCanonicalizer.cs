@@ -107,11 +107,15 @@ public static class CorporateDividendCanonicalizer
     /// A feed that never tells when it pays publishes one total per distribution, dated around the
     /// official ex-date. What another source already settled is taken out of that total. Apply it
     /// once, on the list that is about to be read: a second pass would take the remainder too.
+    /// A remainder is an installment still to come only when its share of the total is its own.
+    /// The same share settled in another distribution means the two sources count the unit
+    /// differently (a split, a bonus, a change of class): the total is that same money.
     /// </summary>
     public static List<HistoricalDividendEvent> WithoutSettled(IReadOnlyList<HistoricalDividendEvent> events)
     {
         var taken = new HashSet<HistoricalDividendEvent>(ReferenceEqualityComparer.Instance);
         var result = new List<HistoricalDividendEvent>(events.Count);
+        var partial = new List<(HistoricalDividendEvent Event, double Paid)>();
         foreach (var ev in events.OrderBy(e => e.PaymentDate == null).ThenBy(e => e.ExDate))
         {
             if (ev.PaymentDate != null || ev.AmountPerShare <= 0) { result.Add(ev); continue; }
@@ -123,7 +127,13 @@ public static class CorporateDividendCanonicalizer
             if (settled.Length == 0) { result.Add(ev); continue; }
             foreach (var o in settled) taken.Add(o);
             var paid = settled.Sum(o => o.AmountPerShare);
-            if (paid < ev.AmountPerShare * 0.98) result.Add(ev with { AmountPerShare = ev.AmountPerShare - paid });
+            if (paid < ev.AmountPerShare * 0.98) partial.Add((ev, paid));
+        }
+        foreach (var (ev, paid) in partial)
+        {
+            var share = paid / ev.AmountPerShare;
+            if (!partial.Any(o => !ReferenceEquals(o.Event, ev) && Math.Abs(o.Paid / o.Event.AmountPerShare - share) <= 0.01))
+                result.Add(ev with { AmountPerShare = ev.AmountPerShare - paid });
         }
         return result.OrderBy(e => e.ExDate).ThenBy(e => e.PaymentDate ?? e.ExDate).ToList();
     }
