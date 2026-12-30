@@ -216,17 +216,14 @@ public sealed class FundamentalsReadingsHttpTests
     }
 
     [Theory]
-    [InlineData("/api/v1/market/screener?market=acoes")]
-    [InlineData("/api/market/screener?market=fiis")]
-    public Task TheScreenerIsNotFilledYet(string route) => NotFilledYet(route);
-
-    [Theory]
     [InlineData("/api/v1/market")]
     [InlineData("/api/market")]
     public async Task TheScreenerReachesTheReaderInPercentagePoints(string prefix)
     {
         var readers = new Readers();
         using var host = Filled(readers);
+        using var anonymous = host.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(prefix + "/screener?market=acoes")).StatusCode);
         using var client = Client(host);
         var page = await Body(await client.GetAsync(prefix +
             "/screener?market=ACOES&search=%20pet%3Cr%3E&sector=Energia&sortBy=roepct&sortOrder=asc&page=2&limit=500&roePctMin=15&plMax=12.5&PLMIN=-3"), HttpStatusCode.OK);

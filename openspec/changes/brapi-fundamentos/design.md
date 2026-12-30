@@ -145,6 +145,17 @@ Dono: `Infra/Market/Brapi/BrapiScreenerReader.cs`.
 
 Testes: filtro `roePctMin=15` envia `returnOnEquityMin=0.15`; chave desconhecida devolve `400`; mesma consulta em 15 min não chama a BRAPI; indicador restrito não vaza.
 
+### Como ficou (30/12/2026)
+
+- **O que vai à BRAPI.** Só os limites. O leitor pede todas as páginas do que passa por eles (`limit=200`, por `symbol`), e classe, setor, texto, ordem e página são resolvidos na API. Com uma página da BRAPI por página do app, o total contaria ativos retirados aqui e a ordem por um indicador restrito mostraria a posição dele.
+- **Guardado.** 15 min por mercado e limites, em cache próprio de 200 combinações, para não disputar as 512 entradas do cache comum. Mudar página, ordem, setor ou texto não consome cota. Pedidos simultâneos iguais dividem as chamadas.
+- **Cota.** Uma chamada por 200 linhas. Pelo catálogo público de 30/12/2026 (331 FIIs; 759 linhas de ações, das quais 389 fracionárias): 2 por consulta de FIIs e de 2 a 4 por consulta de ações sem limites; com limites, em geral 1. O número real depende de o buscador devolver ou não os fracionários.
+- **Do catálogo guardado:** classe, nome, setor da B3 e situação ativa. A linha da BRAPI só vale para o ativo que ainda não está no catálogo. **Da BRAPI:** preço, variação e indicadores.
+- **Setor de FII.** Nenhum dos 331 FIIs do catálogo tem setor da B3. `sector` e `sectors[]` de FII são o segmento da CVM, que vem em `fund.segment`. O desvio 7 continua valendo para ações.
+- **`sectors[]`** traz os setores do que passa pelos limites, antes do setor e do texto escolhidos.
+- **Falha.** Uma página sem resposta derruba a leitura inteira: `404 not_available`, com o motivo no log, e nada é guardado.
+- **Fundos Listados fora do buscador.** O contrato só aceita `acoes` e `fiis`, e `market=etfs` é `400` por teste da Onda 0. FI-Infra, Fiagro, FIP e FIDC exigem um valor novo de `market`, o que é mudança de contrato e pede decisão. `funds/screener` aceita `fiinfra`, `fiagro`, `fip` e `fidc` em `assetType`, então o leitor comporta a classe.
+
 ## Onda 4 · Exposição real
 
 Dono: `App/UseCases/Portfolio/PortfolioExposure.cs`, `Infra/Market/Brapi/BrapiHoldingsReader.cs`.
