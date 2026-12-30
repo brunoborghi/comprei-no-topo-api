@@ -4,12 +4,14 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
 public sealed class IfmStatementSource : IStatementSource
 {
+    // One plan, one asset: the profile is how the plan is invested, not another holding.
+    // A profile switch changes the number of units and the ledger says so in one row.
     public PlanSource Plan { get; } = new("ifm", "Previdência / Outros", new Dictionary<string, string>
     {
         ["B3"] = "PREV-IFM-B3",
-        ["B3 Agressivo"] = "PREV-IFM-B3-AGR",
-        ["B3 Moderado"] = "PREV-IFM-B3-MOD",
-        ["B3 Conservador"] = "PREV-IFM-B3-CONS"
+        ["B3 Agressivo"] = "PREV-IFM-B3",
+        ["B3 Moderado"] = "PREV-IFM-B3",
+        ["B3 Conservador"] = "PREV-IFM-B3"
     });
 
     public PlanStatement Parse(IReadOnlyList<StatementWord> words) => IfmStatementParser.Parse(words);
