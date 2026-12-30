@@ -17,6 +17,11 @@ public sealed partial class MarketProxyService
     {
         var result = new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase);
 
+        var due = new List<string>();
+        foreach (var asked in tickers.Select(t => t.Trim().ToUpperInvariant()).Distinct(StringComparer.Ordinal))
+            if (IsSafeSymbol(asked) && !IsNonExchangeTicker(asked) && BrapiLeads(MarketData.Quote, asked)) due.Add(asked);
+        foreach (var (asked, quote) in await BrapiQuotesAsync(due, ct)) result[asked] = quote;
+
         await Parallel.ForEachAsync(tickers.Distinct(StringComparer.OrdinalIgnoreCase), new ParallelOptions
         {
             MaxDegreeOfParallelism = 6,
@@ -25,6 +30,7 @@ public sealed partial class MarketProxyService
         {
             var clean = rawTicker.Trim().ToUpperInvariant();
             if (!IsSafeSymbol(clean) || IsNonExchangeTicker(clean)) return;
+            lock (result) if (result.ContainsKey(clean)) return;
 
             var cacheKey = $"quote:{clean}";
             if (_cache.TryGetValue(cacheKey, out LiveQuoteEntry? cached) && cached is not null)
@@ -33,8 +39,9 @@ public sealed partial class MarketProxyService
                 return;
             }
 
+            var brapiLeads = BrapiLeads(MarketData.Quote, clean);
             var isIfix = clean is "IFIX" or "^IFIX" or "IFIX.SA";
-            foreach (var yahooSym in ToYahooCandidates(clean))
+            foreach (var yahooSym in FeedCandidates(clean, brapiLeads))
             {
                 using var doc = await FetchYahooChartAsync(yahooSym, "5d", "1d", includeEvents: false, token);
                 if (doc is null) continue;
@@ -65,6 +72,13 @@ public sealed partial class MarketProxyService
                 entry = Stamp(entry, meta, res0) with { Sparkline = QuoteSparkline(res0) };
                 _cache.Store(cacheKey, entry, TimeSpan.FromSeconds(12));
                 lock (result) result[clean] = entry;
+                return;
+            }
+
+            if (brapiLeads)
+            {
+                if (await LastPriceAsync(clean, token) is { } last)
+                    lock (result) result[clean] = last;
                 return;
             }
 
@@ -129,10 +143,11 @@ public sealed partial class MarketProxyService
         {
             // A coin has no other daily source and no split: its history goes back to the purchase.
             var range = symbol.EndsWith("-USD", StringComparison.Ordinal) ? "5y" : "1y";
-            var series = await GetCandlesAsync(symbol, range, "1d", ct);
+            var series = await ReadCandlesAsync(symbol, range, "1d", MarketData.Candles, false, ct);
             ct.ThrowIfCancellationRequested();
             if (series is { Bars.Count: > 0, IsIntraday: false, Interval: "1d" } &&
-                series.ResolvedSymbol == symbol &&
+                (symbol.EndsWith(".SA", StringComparison.Ordinal)
+                    ? BrapiSymbols.Canonical(series.ResolvedSymbol) == BrapiSymbols.Canonical(symbol) : series.ResolvedSymbol == symbol) &&
                 series.Currency == (symbol.EndsWith(".SA", StringComparison.Ordinal) ? "BRL" : "USD") &&
                 series.Bars.Any(b => b.Close > 0 && double.IsFinite(b.Close)))
             {
@@ -148,10 +163,16 @@ public sealed partial class MarketProxyService
         return previous;
     }
 
-    public async Task<CandleResponsePayload?> GetCandlesAsync(
+    public Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct) =>
+        ReadCandlesAsync(symbol, range, interval, MarketData.Candles, true, ct);
+
+    /// Data tells what the series is for, which decides the source asked first. Priced asks for the current price too.
+    private async Task<CandleResponsePayload?> ReadCandlesAsync(
         string symbol,
         string range,
         string interval,
+        MarketData data,
+        bool priced,
         CancellationToken ct)
     {
         var clean = symbol.Trim().ToUpperInvariant();
@@ -161,8 +182,11 @@ public sealed partial class MarketProxyService
             return cached;
         }
 
+        var brapiLeads = BrapiLeads(data, clean);
+        if (brapiLeads && await BrapiCandlesAsync(clean, range, interval, priced, ct) is { } brapi) return brapi;
+
         var isIfix = clean is "IFIX" or "^IFIX" or "IFIX.SA";
-        foreach (var yahooSym in ToYahooCandidates(clean))
+        foreach (var yahooSym in FeedCandidates(clean, brapiLeads))
         {
             using var doc = await FetchYahooChartAsync(yahooSym, range, interval, includeEvents: false, ct);
             if (doc is null || !TryGetChartResult0(doc.RootElement, out var res0)) continue;
@@ -242,6 +266,8 @@ public sealed partial class MarketProxyService
             _cache.Store(cacheKey, payload, ttl);
             return payload;
         }
+
+        if (brapiLeads) return LastCandles(clean, range, interval);
 
         if (isIfix)
         {

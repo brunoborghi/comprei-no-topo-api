@@ -65,6 +65,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly B3OfficialMarketDataService? _b3OfficialService;
     private readonly BrapiClient _brapi;
     private readonly BrapiCatalog _tickers;
+    private readonly TimeProvider _clock;
 
     /// Which source is asked first for the data of B3.
     internal MarketSourcePolicy Sources { get; }
@@ -76,7 +77,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null,
         Func<string?>? brapiToken = null, Func<string?>? brapiBudget = null,
         Func<string?>? brapiDailyBudget = null, Func<string?>? brapiQuoteBudget = null,
-        BrapiClient? brapi = null, MarketSourcePolicy? sources = null, BrapiCatalog? tickers = null)
+        BrapiClient? brapi = null, MarketSourcePolicy? sources = null, BrapiCatalog? tickers = null, TimeProvider? clock = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
@@ -86,6 +87,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         _brapi = brapi ?? new(httpClientFactory, new(cache, sharedMarketRepository, brapiDailyBudget, brapiQuoteBudget, brapiBudget), brapiToken);
         Sources = sources ?? new();
         _tickers = tickers ?? new(_brapi, sharedMarketRepository);
+        _clock = clock ?? TimeProvider.System;
     }
 
     public bool IsBrapiTokenConfigured => _brapi.Configured;

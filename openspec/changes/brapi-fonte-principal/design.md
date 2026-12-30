@@ -92,6 +92,7 @@ Dono: `Infra/Market/MarketProxyService.cs` (cotação e velas) e `MarketProxySer
 - `ResolvedSymbol` da série da BRAPI é o ticker canônico.
 - Índices `^BVSP`, `IFIX`, `IDIV`, `SMLL`: BRAPI. Os índices de código B3 fora o `^BVSP` só têm fechamento diário; são servidos como o IFIX já é hoje (`MarketProxyService.Brapi.cs` L299-374), sem estimar máxima nem mínima. A recusa de IFIX abaixo de 500 continua.
 - Sem a chave, cotação e velas da B3 vão direto ao Yahoo. A lista fixa de quatro tickers de teste sai.
+- Desvio na entrega: o caminho novo não consulta essa lista, mas ela fica no caminho antigo (`MARKET_B3_PRIMARY=yahoo`, perfil e proventos) até a Onda 3, porque `BrapiCeilingTests` a afirma e o trecho de perfil é da 1C.
 
 Testes: lote de 45 tickers faz 3 chamadas; ticker ausente na resposta vai ao Yahoo; `429` liga a pausa e a resposta vem do Yahoo com `Source = yahoo`; cotação com `regularMarketTime` de 40 minutos atrás é `Operational = false`; `MARKET_B3_PRIMARY=yahoo` restaura a ordem antiga.
 
