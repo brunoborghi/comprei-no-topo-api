@@ -92,9 +92,14 @@ else
     // Modularized Minimal API Endpoints (/api/v1/* + legacy /api/* aliases)
     app.MapSystemAndAuthEndpoints();
     app.MapMarketAndIntelligenceEndpoints();
+    app.MapFinancialsEndpoints();
+    app.MapFiiEndpoints();
+    app.MapScreenerEndpoints();
     app.MapPortfolioEndpoints();
+    app.MapPortfolioExposureEndpoints();
     app.MapAiEndpoints();
     app.MapAdminEndpoints();
+    app.MapFundamentalsComparisonEndpoints();
 }
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "5080";
