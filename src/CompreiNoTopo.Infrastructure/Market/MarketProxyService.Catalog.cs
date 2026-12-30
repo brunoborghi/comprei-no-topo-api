@@ -188,9 +188,10 @@ public sealed partial class MarketProxyService
         var wantGlobal = string.IsNullOrEmpty(mf) || mf is "todos" or "eua" or "etfs" or "cripto";
         var brapiType = mf switch { "acoes" => "stock", "fiis" => "fund", "bdrs" => "bdr", _ => "" };
 
-        var brapiTask = wantB3
-            ? FetchBrapiCatalogAsync(query, brapiType, null, 12, 1, ct)
-            : Task.FromResult<(List<SearchResultItem>, int, List<string>)>(([], 0, []));
+        var stored = Sources.BrapiFirst(MarketData.Catalog);
+        var brapiTask = !wantB3 ? Task.FromResult<List<SearchResultItem>>([])
+            : stored ? SearchCatalogAsync(query, mf, ct) : ListedAsync();
+        async Task<List<SearchResultItem>> ListedAsync() => (await FetchBrapiCatalogAsync(query, brapiType, null, 12, 1, ct)).Items;
         var yahooTask = wantGlobal
             ? SearchYahooSymbolsAsync(query, ct)
             : Task.FromResult<List<SearchResultItem>>([]);
@@ -198,8 +199,8 @@ public sealed partial class MarketProxyService
         await Task.WhenAll(brapiTask, yahooTask);
 
         var merged = new Dictionary<string, SearchResultItem>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in (await brapiTask).Item1) merged[MarketTrace.Key(item)] = item;
-        foreach (var item in (await yahooTask)) merged.TryAdd(MarketTrace.Key(item), item);
+        foreach (var item in await brapiTask) merged[MarketTrace.Key(item)] = item;
+        foreach (var item in stored ? await AsListedAsync(await yahooTask, ct) : await yahooTask) merged.TryAdd(MarketTrace.Key(item), item);
 
         var qUpper = query.Trim().ToUpperInvariant();
         foreach (var preset in GlobalDiscoveryPresets)
@@ -279,6 +280,8 @@ public sealed partial class MarketProxyService
             };
         }
 
+        if (Sources.BrapiFirst(MarketData.Catalog))
+            return await StoredCatalogAsync(mf, search, sector, limitNum, pageNum, cursor, ct);
         if (_catalogMode() != "legacy")
             return await CatalogWindow(mf is "fiis" or "etfs" or "acoes" or "bdrs" ? mf : "todos", search, sector, limitNum, pageNum, cursor, ct);
         pageNum = Math.Min(pageNum, 25);

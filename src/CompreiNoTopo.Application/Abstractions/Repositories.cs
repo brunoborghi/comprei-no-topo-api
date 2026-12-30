@@ -171,6 +171,10 @@ public interface ISharedMarketRepository
     Task SaveSnapshotAsync(SharedMarketSnapshot snapshot, CancellationToken ct);
     Task UpsertCatalogEntryAsync(SharedCatalogEntry entry, CancellationToken ct);
     Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct);
+    /// The last list saved with the name, or null. A list whose parts are not all there is not returned. Throws when the read fails.
+    Task<SharedList?> GetSharedListAsync(string name, CancellationToken ct);
+    /// Replaces the whole list at once.
+    Task SaveSharedListAsync(string name, SharedList list, CancellationToken ct);
     Task<List<ServerCorporateEvent>?> GetCachedCorporateEventsAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
     Task SaveCachedCorporateEventsAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events, CancellationToken ct);
     Task<CorporateEventsCacheDocument?> GetCorporateEventsCacheDocumentAsync(string ticker, CancellationToken ct);

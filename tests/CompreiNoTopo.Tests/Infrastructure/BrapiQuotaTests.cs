@@ -42,7 +42,7 @@ public class BrapiQuotaTests
     }
 
     private static MarketProxyService Market(Net net, MemoryCache cache, string? key = Key) =>
-        new(net, cache, brapiToken: () => key);
+        new(net, cache, brapiToken: () => key, sources: new(() => "yahoo"));
 
     [Fact]
     public async Task IndexQuoteComesFromTheFeedWithoutSpendingTheProvider()

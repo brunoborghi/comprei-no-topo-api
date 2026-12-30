@@ -74,6 +74,14 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         return Task.CompletedTask;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SharedList> _lists = new(StringComparer.Ordinal);
+    public Task<SharedList?> GetSharedListAsync(string name, CancellationToken ct) => Task.FromResult(_lists.GetValueOrDefault(name));
+    public Task SaveSharedListAsync(string name, SharedList list, CancellationToken ct)
+    {
+        _lists[name] = list;
+        return Task.CompletedTask;
+    }
+
     public List<SharedCatalogEntry> CatalogWrites { get; } = [];
     public Task UpsertCatalogEntryAsync(SharedCatalogEntry entry, CancellationToken ct)
     {

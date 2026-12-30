@@ -27,7 +27,7 @@ public class CatalogWindowTests
     public async Task ContradictoryContinuationKeepsDataAndAllowsRetry()
     {
         var origin = new Origin((_, n) => new { totalCount = 1, hasNextPage = n == 1, stocks = new[] { Fund(1) } });
-        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()));
+        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()), sources: new(() => "yahoo"));
         var result = await Read(service, 1);
         Assert.Equal("partial", result.GetProperty("status").GetString());
         Assert.False(result.GetProperty("hasMore").GetBoolean());
@@ -41,7 +41,7 @@ public class CatalogWindowTests
     {
         string? mode = null;
         var origin = new Origin((p, n) => new { totalCount = 2, stocks = n == 1 ? new[] { Fund(2), Fund(1) } : new[] { Fund(4), Fund(5) } });
-        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()), catalogMode: () => mode);
+        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()), catalogMode: () => mode, sources: new(() => "yahoo"));
         var first = await Read(service, 1);
         Assert.Equal("X00111", first.GetProperty("items")[0].GetProperty("symbol").GetString());
         mode = "legacy";
@@ -57,7 +57,7 @@ public class CatalogWindowTests
     public async Task CacheIsolationAndLimits()
     {
         var origin = new Origin((p, n) => new { totalCount = 2, stocks = new[] { Fund(p) } });
-        MarketProxyService Fresh() => new(origin, new MemoryCache(new MemoryCacheOptions()));
+        MarketProxyService Fresh() => new(origin, new MemoryCache(new MemoryCacheOptions()), sources: new(() => "yahoo"));
         var service = Fresh();
         var pages = await Task.WhenAll(Enumerable.Range(1, 8).Select(_ => Read(service, 1, size: 1)));
         Assert.Equal(1, origin.Calls);
@@ -76,7 +76,7 @@ public class CatalogWindowTests
             stocks = Enumerable.Range(1 + 60 * (p - 1), p == 12 ? 43 : 60)
             .Select(i => i == 121 ? Fund(1) : Fund(i, p == 2 ? "etf" : i == 122 ? "other" : "fii")).ToArray()
         });
-        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()));
+        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()), sources: new(() => "yahoo"));
         string? cursor = null;
         HashSet<string> ids = [];
         for (int p = 1; p <= 12; p++)
@@ -107,7 +107,7 @@ public class CatalogWindowTests
     public async Task Page26AndEmptySource()
     {
         var origin = new Origin((p, _) => new { currentPage = p, hasNextPage = p < 26, stocks = p == 2 ? Array.Empty<object>() : new[] { Fund(p, p == 26 ? "fii" : "etf") } });
-        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()));
+        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()), sources: new(() => "yahoo"));
         string? cursor = null;
         for (int p = 1; p <= 26; p++)
         {
@@ -128,7 +128,7 @@ public class CatalogWindowTests
             if (n == 2 && failure == "offline") throw new HttpRequestException();
             return new { currentPage = n == 2 && failure == "wrongPage" ? 1 : p, totalCount = 2, stocks = new[] { Fund(n == 2 && failure == "repeat" ? 1 : p) } };
         });
-        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()));
+        var service = new MarketProxyService(origin, new MemoryCache(new MemoryCacheOptions()), sources: new(() => "yahoo"));
         var first = await Read(service, 1, size: 1);
         var cursor = first.GetProperty("nextCursor").GetString();
         Assert.Equal("expired", (await Read(service, 2, cursor, "changed", 1)).GetProperty("status").GetString());

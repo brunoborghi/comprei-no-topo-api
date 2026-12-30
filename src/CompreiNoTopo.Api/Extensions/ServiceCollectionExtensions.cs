@@ -132,6 +132,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<BrapiBudget>();
         services.AddSingleton<BrapiClient>();
         services.AddSingleton<IBrapiUsageReader>(sp => sp.GetRequiredService<BrapiClient>());
+        services.AddSingleton<BrapiCatalog>();
+        services.AddSingleton<ITickerRenameReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton(_ => new MarketSourcePolicy(() => Environment.GetEnvironmentVariable("MARKET_B3_PRIMARY")));
         services.AddSingleton<MarketProxyService>();
         services.AddSingleton<IBenchmarkHistory, BenchmarkHistory>();

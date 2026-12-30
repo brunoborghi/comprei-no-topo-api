@@ -25,6 +25,9 @@ public sealed partial class MarketProxyService
             return cached;
         }
 
+        if (IsBrazilianExchangeTicker(clean) && Sources.BrapiFirst(MarketData.Profile))
+            return await B3ProfileAsync(clean, fieldPolicy, ct) is { } listed ? _cache.Store(cacheKey, listed, TimeSpan.FromMinutes(10)) : null;
+
         var yahooTask = FetchYahooEventsAndMetaAsync(clean, "5y", ct);
         var brapiTask = BrapiProfileAsync(clean, ct);
         var catTask = IsBrazilianExchangeTicker(clean)
@@ -62,29 +65,7 @@ public sealed partial class MarketProxyService
             exchange: (meta.HasValue ? GetString(meta.Value, "exchangeName") : null) ?? listHit?.Exchange);
 
         var events = await GetCorporateEventsAsync(clean, "5y", ct);
-        var now = DateTimeOffset.UtcNow;
-        var oneYearAgo = now.AddDays(-365);
-        double div12mSum = 0;
-        var byYear = new Dictionary<int, double>();
-
-        foreach (var ev in events)
-        {
-            if (ev.Kind is "dividend" or "jcp" && ev.AmountPerShare is > 0 &&
-                DateTimeOffset.TryParseExact(ev.ExDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt))
-            {
-                if (dt >= oneYearAgo && dt <= now) div12mSum += ev.AmountPerShare.Value;
-                if (dt.Year >= 2020)
-                {
-                    byYear[dt.Year] = byYear.GetValueOrDefault(dt.Year) + ev.AmountPerShare.Value;
-                }
-            }
-        }
-
-        var cy = DateTime.UtcNow.Year;
-        var annualDps5y = Enumerable.Range(cy - 4, 5)
-            .Select(y => Math.Round(byYear.GetValueOrDefault(y), 4))
-            .ToList();
-        double? dy12m = div12mSum > 0 ? Math.Round((div12mSum / price.Value) * 100d, 2) : null;
+        var (dy12m, annualDps5y) = Distributions(events, price.Value);
 
         JsonElement? keyStats = brapiEl.HasValue && brapiEl.Value.TryGetProperty("defaultKeyStatistics", out var ks) ? ks : null;
         JsonElement? finData = brapiEl.HasValue && brapiEl.Value.TryGetProperty("financialData", out var fd) ? fd : null;
@@ -152,6 +133,34 @@ public sealed partial class MarketProxyService
 
         _cache.Store(cacheKey, profile, TimeSpan.FromMinutes(10));
         return profile;
+    }
+
+    /// What was paid per share in the last twelve months over the price, and in each of the last five years.
+    private static (double? Dy12m, List<double> Annual) Distributions(IEnumerable<ServerCorporateEvent> events, double price)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var oneYearAgo = now.AddDays(-365);
+        double div12mSum = 0;
+        var byYear = new Dictionary<int, double>();
+
+        foreach (var ev in events)
+        {
+            if (ev.Kind is "dividend" or "jcp" && ev.AmountPerShare is > 0 &&
+                DateTimeOffset.TryParseExact(ev.ExDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt))
+            {
+                if (dt >= oneYearAgo && dt <= now) div12mSum += ev.AmountPerShare.Value;
+                if (dt.Year >= 2020)
+                {
+                    byYear[dt.Year] = byYear.GetValueOrDefault(dt.Year) + ev.AmountPerShare.Value;
+                }
+            }
+        }
+
+        var cy = DateTime.UtcNow.Year;
+        var annualDps5y = Enumerable.Range(cy - 4, 5)
+            .Select(y => Math.Round(byYear.GetValueOrDefault(y), 4))
+            .ToList();
+        return (div12mSum > 0 ? Math.Round((div12mSum / price) * 100d, 2) : null, annualDps5y);
     }
 
     private static bool TryGetChartResult0(JsonElement root, out JsonElement res0)
