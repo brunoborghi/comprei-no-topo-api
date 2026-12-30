@@ -33,7 +33,7 @@ public static class TwrMarketRefresh
         DateOnly From(string symbol, bool whole) => whole && !released.Contains(symbol) &&
             DateOnly.TryParseExact(since[symbol], "yyyy-MM-dd", out var first) && first <= cutoff ? first : cutoff.AddDays(1);
         var symbols = rows.Where(r =>
-                r.Currency == "BRL" && r.AssetClass is "Ações BR" or "FIIs" or "ETFs" or "BDRs" ||
+                r.Currency == "BRL" && r.AssetClass is "Ações BR" or "FIIs" or "ETFs" or "BDRs" or PortfolioConstants.ListedFunds ||
                 r.Currency == "USD" && r.AssetClass is "Stocks EUA" or "ETFs" || r.AssetClass == "Cripto")
             // A coin is quoted in dollars, whatever currency paid for it.
             .Select(r => (Symbol: r.Ticker?.Trim().ToUpperInvariant() ?? "",

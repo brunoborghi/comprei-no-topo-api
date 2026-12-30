@@ -120,7 +120,7 @@ Testes: FII pedido em `/stocks/dividends` nunca acontece; lote misto vira três 
 Dono: `MarketProxyService.Catalog.cs`, `CatalogWindow.cs`, a parte de perfil de `MarketProxyService.Brapi.cs` (`KeptProfile`, `FetchBrapiDetailedQuoteAsync`) e a parte de logos de `NewsAndLogoService.cs` e `LogoPolicy.cs`.
 
 - Catálogo: `/api/v2/tickers?limit=2000`, paginado até o fim, uma vez por dia, gravado em `market/shared/catalog`. Não conta cota. `GET /catalog` e `GET /search` leem do que está guardado; EUA e cripto continuam em presets e Yahoo search.
-- Classe: `subType` decide. `stock` e `unit` = Ações BR; `fii` = FIIs; `etf` = ETFs; `bdr` = BDRs; `fi-infra`, `fi-agro`, `fip`, `fidc` ficam com `AssetClass` de fundo listado e `Trace` com o subtipo. A lista `KnownB3Etfs` sai.
+- Classe: `subType` decide. `stock` e `unit` = Ações BR; `fii` = FIIs; `etf` = ETFs; `bdr` = BDRs; `fi-infra`, `fi-agro`, `fip`, `fidc` = Fundos Listados, com o subtipo em `quoteType`. Classe nova da carteira (`PortfolioConstants.ListedFunds`), tratada como ETF em exibição, cotação e rentabilidade; o imposto não tem regra para ela e não a apura. Posições existentes não migram. A lista `KnownB3Etfs` sai.
 - Setor: `b3Classification.sector`; `sectors` de `facets`. `isin`, `logoUrl` e `isActive` entram no documento do catálogo.
 - Fracionário: continua fora do catálogo; a cotação usa o próprio ticker, como S4 confirmou. O histórico do fracionário vem sem preço bruto, então o fechamento bruto não sai dele.
 - Troca de código: `/api/v2/tickers/renames` uma vez por dia; o que não estiver em `Domain/Services/TickerSuccessions.cs` vai para `GET /api/v1/admin/system/status` como aviso. O código não muda sozinho.

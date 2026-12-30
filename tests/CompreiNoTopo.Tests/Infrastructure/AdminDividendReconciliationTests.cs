@@ -432,6 +432,23 @@ public sealed class AdminDividendHttpTests
         Assert.Equal(System.Text.Json.JsonValueKind.Null, brapi.GetProperty("pausedUntil").ValueKind);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SystemStatusWarnsOfAChangeOfCodeTheLedgerDoesNotKnow(bool collected)
+    {
+        var repo = new InMemorySharedMarketRepository();
+        if (collected) await repo.SaveSharedListAsync("renames", new(new(2026, 12, 30, 12, 0, 0, TimeSpan.Zero),
+            ["[{\"OldSymbol\":\"OLDA3\",\"NewSymbol\":\"NEWA3\",\"EffectiveDate\":\"2026-02-03\",\"ConversionRatio\":null}]"]), default);
+        await using var host = CreateFactory(repo: repo);
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", MintToken("admin@test.com", true));
+        using var body = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/api/v1/admin/system/status"));
+        Assert.Equal(collected
+            ? "{\"checkedAt\":\"2026-12-30T12:00:00.0000000Z\",\"pending\":[{\"oldSymbol\":\"OLDA3\",\"newSymbol\":\"NEWA3\",\"effectiveDate\":\"2026-02-03\",\"conversionRatio\":null}]}"
+            : "{\"checkedAt\":null,\"pending\":null}", body.RootElement.GetProperty("tickerRenames").GetRawText());
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(
         FakeDividendMarketProbe? probes = null,
         InMemorySharedMarketRepository? repo = null)

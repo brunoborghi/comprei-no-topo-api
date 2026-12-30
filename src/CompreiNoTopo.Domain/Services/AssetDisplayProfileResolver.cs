@@ -56,7 +56,7 @@ public static class AssetDisplayProfileResolver
                 HasLiveChart: true,
                 Tabs: ["valuation", "multiples", "dividends_statement"]),
 
-            "ETFs" => new AssetDisplayProfile(
+            "ETFs" or PortfolioConstants.ListedFunds => new AssetDisplayProfile(
                 ProfileKind: "etf",
                 HasUnitPrice: true,
                 HasQuantity: true,

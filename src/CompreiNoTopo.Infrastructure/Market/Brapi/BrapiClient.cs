@@ -91,8 +91,9 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
     // Routes the provider does not count. All but the last are public and go without the key.
 
     /// Every page, or a failure: half a catalog must not pass for the whole.
+    /// By symbol: the default order, by volume, moves rows between two pages while the exchange is open.
     public Task<BrapiReply<IReadOnlyList<BrapiTicker>>> TickersAsync(CancellationToken ct) =>
-        PagesAsync<BrapiTicker>("tickers", "results", [], TickerPage, false, null, ct);
+        PagesAsync<BrapiTicker>("tickers", "results", [("sortBy", "symbol"), ("sortOrder", "asc")], TickerPage, false, null, ct);
 
     public Task<BrapiReply<IReadOnlyList<BrapiRename>>> RenamesAsync(DateOnly? from, CancellationToken ct) =>
         GetAsync("tickers/renames", [("startDate", Day(from))], false, null,

@@ -2,7 +2,7 @@ namespace CompreiNoTopo.Application.UseCases.Market;
 
 public enum MarketOrigin { B3, Other }
 
-public enum MarketData { Quote, Candles, Dividends, QuantityEvents, MonthlyClose }
+public enum MarketData { Quote, Candles, Dividends, QuantityEvents, MonthlyClose, Catalog, Profile }
 
 /// Stored is the last value kept, with its own date.
 public enum MarketSource { Brapi, Yahoo, B3, Cvm, Cotahist, Stored }
@@ -12,7 +12,7 @@ public enum MarketSource { Brapi, Yahoo, B3, Cvm, Cotahist, Stored }
 public sealed class MarketSourcePolicy(Func<string?>? setting = null)
 {
     /// The kinds whose default is already brapi. Each delivery that moves a source adds its own here.
-    private static readonly HashSet<MarketData> Moved = [MarketData.Quote, MarketData.Candles];
+    private static readonly HashSet<MarketData> Moved = [MarketData.Quote, MarketData.Candles, MarketData.Catalog, MarketData.Profile];
 
     /// True when the B3 data of this kind asks brapi before the other sources.
     public bool BrapiFirst(MarketData data) => setting?.Invoke()?.Trim().ToLowerInvariant() switch
@@ -42,6 +42,11 @@ public sealed class MarketSourcePolicy(Func<string?>? setting = null)
             MarketData.MonthlyClose => brapi
                 ? [MarketSource.Cotahist, MarketSource.Brapi]
                 : [MarketSource.Cotahist, MarketSource.Yahoo],
+            // One source with two lists: the setting chooses between the whole one, stored, and the older one, asked each time.
+            MarketData.Catalog => brapi ? [MarketSource.Brapi, MarketSource.Stored] : [MarketSource.Brapi],
+            MarketData.Profile => brapi
+                ? [MarketSource.Brapi, MarketSource.Yahoo, MarketSource.Stored]
+                : [MarketSource.Yahoo, MarketSource.Brapi, MarketSource.Stored],
             _ => throw new ArgumentOutOfRangeException(nameof(data))
         };
     }

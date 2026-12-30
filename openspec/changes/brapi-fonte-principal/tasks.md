@@ -37,10 +37,10 @@ Depende de `pendencias-da-carteira` Onda 2 publicada.
 
 ### 1C · Catálogo, busca, perfil e logos
 
-- [ ] 1C.1 Testes do catálogo por `/api/v2/tickers`, classe por `subType` e busca sobre o catálogo guardado.
-- [ ] 1C.2 Testes do perfil pelos três endpoints, unidades e `OfficialIndicators.Restricted`.
-- [ ] 1C.3 Código; aviso de troca de código em `system/status`; logos por `logoUrl`.
-- [ ] 1C.4 Aceite comum.
+- [x] 1C.1 Testes do catálogo por `/api/v2/tickers`, classe por `subType` e busca sobre o catálogo guardado.
+- [x] 1C.2 Testes do perfil pelos três endpoints, unidades e `OfficialIndicators.Restricted`.
+- [x] 1C.3 Código; aviso de troca de código em `system/status`; logos por `logoUrl`.
+- [x] 1C.4 Aceite comum.
 
 ## 2. Onda 2 · Fechamentos, índices, Tesouro e calendário (depois de 1A e 1B)
 

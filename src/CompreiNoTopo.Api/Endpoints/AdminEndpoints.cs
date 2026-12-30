@@ -66,6 +66,7 @@ public static class AdminEndpoints
             IPortfolioReader portfolioRepo,
             ISharedMarketRepository sharedRepo,
             IBrapiUsageReader brapi,
+            ITickerRenameReader renames,
             CancellationToken ct) =>
         {
             IReadOnlyList<SharedMarketSnapshot> snapshots = [];
@@ -76,7 +77,8 @@ public static class AdminEndpoints
 
             return Results.Ok(new SystemStatusResponse(
                 "comprei-no-topo-api-dotnet10", "3.0.0", portfolioRepo.IsConfigured, snapshots.Count, snapshots,
-                ddm.GetDumpStatus(), ai.GetStatus(), await brapi.ReadUsageAsync(ct), DateTimeOffset.UtcNow.ToString("O")));
+                ddm.GetDumpStatus(), ai.GetStatus(), await brapi.ReadUsageAsync(ct), await renames.ReadRenamesAsync(ct),
+                DateTimeOffset.UtcNow.ToString("O")));
         }).Produces<SystemStatusResponse>();
 
         adminGroup.MapGet("/market/dividends/{ticker}/sources", async (

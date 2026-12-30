@@ -26,15 +26,15 @@ public sealed partial class MarketProxyService
     private readonly Func<string?> _catalogMode;
     private readonly object _catalogLock = new();
 
-    private static (string Class, string Quote)? CatalogKind(string symbol, string? type, string? sub, string name)
+    private static (string Class, string Quote)? CatalogKind(string? type, string? sub, string name)
     {
         var subtype = sub?.Trim().ToLowerInvariant();
         var kind = type?.Trim().ToLowerInvariant();
-        if (kind is "stock" or "bdr" && (subtype is "etf" or "fii" || KnownB3Etfs.Contains(symbol))) return null;
+        if (kind is "stock" or "bdr" && subtype is "etf" or "fii") return null;
         if (kind == "bdr") return ("BDRs", "BDR");
         if (kind == "stock") return ("Ações BR", "EQUITY");
         if (kind is not ("fund" or "etf" or "fii")) return null;
-        var etf = kind == "etf" || subtype == "etf" || KnownB3Etfs.Contains(symbol) || Regex.IsMatch(name, @"\bETF\b", RegexOptions.IgnoreCase);
+        var etf = kind == "etf" || subtype == "etf" || Regex.IsMatch(name, @"\bETF\b", RegexOptions.IgnoreCase);
         var fii = kind == "fii" || subtype == "fii" || Regex.IsMatch(name, @"\b(FII|FUNDO DE INVESTIMENTO IMOBILI[ÁA]RIO)\b", RegexOptions.IgnoreCase);
         if (etf == fii || subtype is not (null or "" or "fii" or "etf" or "fund")) return null;
         return fii ? ("FIIs", "FII") : ("ETFs", "ETF");
@@ -71,7 +71,7 @@ public sealed partial class MarketProxyService
             var symbol = GetString(stock, "stock")?.Trim().ToUpperInvariant() ?? "";
             symbols.Add(symbol);
             var name = GetString(stock, "name")?.Trim() ?? symbol;
-            var kind = CatalogKind(symbol, GetString(stock, "type") ?? type, GetString(stock, "subType"), name);
+            var kind = CatalogKind(GetString(stock, "type") ?? type, GetString(stock, "subType"), name);
             if (!IsSafeSymbol(symbol) || kind == null) { unknown++; continue; }
             if (FractionalB3Regex().IsMatch(symbol)) continue;
             var (cls, quote) = kind.Value;
