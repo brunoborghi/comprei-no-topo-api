@@ -279,9 +279,6 @@ public sealed class FundamentalsReadingsHttpTests
     }
 
     [Fact]
-    public Task TheComparisonIsNotFilledYet() => NotFilledYet("/api/v1/admin/market/fundamentals/compare", admin: true);
-
-    [Fact]
     public async Task TheComparisonIsPrivateAndByIndicator()
     {
         using var host = Filled(new Readers());
