@@ -10,6 +10,10 @@ public sealed class OfficialDividendCacheSyncService(
     MarketProxyService marketProxy,
     ILogger<OfficialDividendCacheSyncService>? logger = null) : IOfficialDividendCacheSyncService
 {
+    /// The stored history keeps the events of every source since the oldest one, close to 300 for an old
+    /// company. The cap only stops a runaway merge from reaching the size limit of the document.
+    public const int HistoryCap = 1000;
+
     public async Task<bool> HasAdminChoiceAsync(string ticker, CancellationToken ct)
     {
         var document = await sharedRepo.GetCorporateEventsCacheDocumentAsync(ticker, ct);
@@ -36,9 +40,9 @@ public sealed class OfficialDividendCacheSyncService(
             }
 
             var b3Events = probe.Events;
-            if (adminChoice && MarketProxyService.CashEventsLackPaymentDate(b3Events)) return false;
+            if (adminChoice && MarketProxyService.CashEventsLackPaymentDate(b3Events)) return Refuse("missing_payment_date");
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, b3Events);
-            if (merged.Count > 250) return false;
+            if (merged.Count > HistoryCap) return Refuse("history_cap");
             if (existing.SequenceEqual(merged)) return true;
             await sharedRepo.PublishOfficialEventsAsync(ticker, merged, document?.Revision,
                 adminChoice ? new CorporateEventsCacheWriteMeta(null, null, null) : null, ct, publication);
@@ -48,7 +52,7 @@ public sealed class OfficialDividendCacheSyncService(
 
         if (adminChoice)
         {
-            return false;
+            return Refuse("admin_choice");
         }
 
         if (existing.Count == 0 || MarketProxyService.CashEventsLackPaymentDate(existing))
@@ -60,7 +64,8 @@ public sealed class OfficialDividendCacheSyncService(
                 bypassCache: true,
                 includeOfficialDividends: false, publish: false);
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, warmed);
-            if (merged.Count > 250 || warmed.Count == 0) return false;
+            if (warmed.Count == 0) return Refuse("empty_collection");
+            if (merged.Count > HistoryCap) return Refuse("history_cap");
             if (merged.Count > 0)
             {
                 await sharedRepo.PublishOfficialEventsAsync(ticker, merged, document?.Revision, null, ct, publication);
@@ -71,5 +76,12 @@ public sealed class OfficialDividendCacheSyncService(
         }
 
         return true;
+    }
+
+    // The step stays pending. The reason goes to the log without the ticker.
+    private bool Refuse(string reason)
+    {
+        logger?.LogWarning("Publicação de proventos recusada. {Reason}", reason);
+        return false;
     }
 }
