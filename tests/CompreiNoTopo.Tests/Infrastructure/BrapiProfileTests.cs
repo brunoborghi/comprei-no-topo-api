@@ -140,7 +140,7 @@ public sealed class BrapiProfileTests : IDisposable
     [InlineData("fii", "FIIs")]
     [InlineData("etf", "ETFs")]
     [InlineData("bdr", "BDRs")]
-    [InlineData("fi-infra", "Previdência / Outros")]
+    [InlineData("fi-infra", "Fundos Listados")]
     public async Task NothingIsSpentOnWhatTheProviderHasOnlyForCompanies(string subType, string assetClass)
     {
         var net = Company("TEST11", subType);

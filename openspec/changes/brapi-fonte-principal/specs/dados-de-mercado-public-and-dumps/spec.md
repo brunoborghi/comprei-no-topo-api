@@ -8,7 +8,8 @@ A API SHALL montar o catálogo de ativos da B3 a partir da lista de tickers da B
 #### Scenario: Fundo imobiliário e fundo de infraestrutura
 - **GIVEN** dois tickers terminados em 11, um FII e um FI-Infra
 - **WHEN** o catálogo é lido
-- **THEN** o primeiro tem a classe de FII e o segundo não
+- **THEN** o primeiro sai com a classe `FIIs`
+- **AND** o segundo sai com a classe `Fundos Listados` e o subtipo `FI-INFRA` em `quoteType`
 
 #### Scenario: BRAPI fora do ar
 - **GIVEN** o catálogo guardado no dia anterior e a BRAPI indisponível

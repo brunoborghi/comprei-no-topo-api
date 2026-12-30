@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Market;
+using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Infrastructure.Market;
 
@@ -10,15 +11,14 @@ namespace CompreiNoTopo.Infrastructure.Market;
 public sealed partial class MarketProxyService
 {
     /// The class and the kind of one listed instrument. Null when it is not one the product shows.
-    /// The contract has no class for the listed funds that are not real estate ones: they go to the last class,
-    /// for which the app does not choose by itself, and the kind tells the subtype.
+    /// The listed funds that are neither real estate ones nor ETFs share a class, and the kind tells the subtype.
     internal static (string Class, string Quote)? ListedKind(string? subType) => subType switch
     {
         "stock" or "unit" => ("Ações BR", "EQUITY"),
         "fii" => ("FIIs", "FII"),
         "etf" => ("ETFs", "ETF"),
         "bdr" => ("BDRs", "BDR"),
-        "fi-infra" or "fi-agro" or "fip" or "fidc" => ("Previdência / Outros", subType.ToUpperInvariant()),
+        "fi-infra" or "fi-agro" or "fip" or "fidc" => (PortfolioConstants.ListedFunds, subType.ToUpperInvariant()),
         _ => null
     };
 

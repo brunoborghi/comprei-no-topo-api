@@ -117,10 +117,10 @@ public sealed class BrapiCatalogTests : IDisposable
     [InlineData("fii", "FIIs", "fiis", "FII")]
     [InlineData("etf", "ETFs", "etfs", "ETF")]
     [InlineData("bdr", "BDRs", "bdrs", "BDR")]
-    [InlineData("fi-infra", "Previdência / Outros", null, "FI-INFRA")]
-    [InlineData("fi-agro", "Previdência / Outros", null, "FI-AGRO")]
-    [InlineData("fip", "Previdência / Outros", null, "FIP")]
-    [InlineData("fidc", "Previdência / Outros", null, "FIDC")]
+    [InlineData("fi-infra", "Fundos Listados", null, "FI-INFRA")]
+    [InlineData("fi-agro", "Fundos Listados", null, "FI-AGRO")]
+    [InlineData("fip", "Fundos Listados", null, "FIP")]
+    [InlineData("fidc", "Fundos Listados", null, "FIDC")]
     public async Task TheSubtypeDecidesTheClassAndNotTheCode(string subType, string expected, string? market, string quoteType)
     {
         // The same ending for every kind: a code that ends in 11 says nothing.
