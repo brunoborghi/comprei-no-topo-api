@@ -79,4 +79,4 @@ jobs:
             -X POST "${API_URL}/api/v1/admin/market/sync-official" \
             -H "Content-Type: application/json" \
             "${edge[@]}" -H "Authorization: Bearer $token" \
-            -d "$PAYLOAD" | jq -e 'if .synced == true then . else error("Partições pendentes: " + (.pending | tostring)) end'
+            -d "$PAYLOAD" | jq -e '., (if .synced == true then empty else error("Partições pendentes: " + (.pending | tostring)) end)'
