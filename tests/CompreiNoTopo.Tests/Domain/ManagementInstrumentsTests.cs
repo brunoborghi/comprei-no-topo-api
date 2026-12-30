@@ -20,7 +20,7 @@ public class ManagementInstrumentsTests
         bool incomeUnavailable = false) => new(AsOfDate: end,
         MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>> { ["ABC3"] = prices },
         CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>> { ["ABC3"] = [] },
-        IncomeUnavailable: incomeUnavailable, RawCloseBasis: raw);
+        IncomeUnavailable: incomeUnavailable ? new HashSet<string> { "ABC3" } : null, RawCloseBasis: raw);
 
     private static ReturnReport Build(PortfolioTransaction[] rows, PortfolioAsset[] assets, DateOnly end,
         ConsolidationMarketContext market) =>

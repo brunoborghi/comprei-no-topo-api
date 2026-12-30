@@ -68,8 +68,9 @@ public class DailyTwrContractTests
         var marked = Series(rows, Market() with { BankMarks = [mark] });
         Assert.Empty(Blockers(marked));
         Assert.Equal(1500m, marked.Months[^1].ClosingBalanceBrl);
-        Assert.True(marked.Months[^1].Estimates.ContainsKey("bank_statement"));
-        Assert.False(Flagged(accrued, "bank_statement"));
+        Assert.True(marked.Months[^1].Evidence.ContainsKey("bank_statement"));
+        Assert.False(Flagged(marked, "bank_statement"));
+        Assert.All(accrued.Months, m => Assert.Empty(m.Evidence));
         // Up to the day before the statement the curve is what it was.
         Assert.Equal(accrued.Months[^2].ClosingBalanceBrl, marked.Months[^2].ClosingBalanceBrl);
         // A statement of another paper or of another owner says nothing here.
@@ -152,7 +153,8 @@ public class DailyTwrContractTests
         Assert.True(estimated.Months[^1].Estimates.ContainsKey("estimated_ipca"));
         Assert.False(estimated.Months[0].Estimates.ContainsKey("estimated_ipca"));
 
-        var late = Market() with { HistoricalDailyCdiPct = Cdi.Where(p => p.Key <= End.AddDays(-3)).ToDictionary() };
+        // The last published rate is from Thursday: Friday is missing. The current day, Monday, does not count.
+        var late = Market() with { HistoricalDailyCdiPct = Cdi.Where(p => p.Key <= End.AddDays(-4)).ToDictionary() };
         var carried = Series([Row("LF-A", Start, 1000, new("cdi_plus", 2))], late);
         Assert.True(carried.Months[^1].Estimates.ContainsKey("carried_cdi"));
         Assert.NotEmpty(carried.Months[^1].MissingCdiDates);

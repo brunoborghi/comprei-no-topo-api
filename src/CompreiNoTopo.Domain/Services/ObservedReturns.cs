@@ -237,8 +237,19 @@ public static class ObservedReturns
                 asset?.Pricing?.History.Where(r => r.Method == "manual" && r.ManualBrl >= 0 && r.ProductId == asset.CustomProductId) ?? [];
 
             var firstSplit = context?.CorporateSplitsByTicker?.GetValueOrDefault(key)?.Min(x => (DateOnly?)x.ExDate);
+            // The same events the income book reads: a feed total that another source settled is not one more.
+            var book = income.IncomeBook?.Rights.Where(r => r.Ticker == key).ToList() ?? [];
+            var ledger = group.ToList();
+            // Whoever sold on the ex-date still had the position when it opened.
+            bool Held(DateOnly ex) => PortfolioProfitabilityEngine.ComputeQuantityUpToDate(ledger, ex) > 1e-8 ||
+                PortfolioProfitabilityEngine.ComputeQuantityUpToDate(ledger, ex.AddDays(-1)) > 1e-8;
+            bool Dated(HistoricalDividendEvent e) => book.Any(r => r.PaymentDateSource != null && r.Installment == e.Installment &&
+                r.ExDate == e.ExDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) &&
+                (string.IsNullOrWhiteSpace(e.EventId) ? r.UnitNative == e.AmountPerShare : r.EventId == e.EventId));
             var unverifiedEvent = context?.CorporateDividendsByTicker?.TryGetValue(key, out var corporate) == true &&
-                corporate.Any(e => e.RecordDate == null && e.ExDate <= end);
+                CorporateDividendCanonicalizer.WithoutSettled(CorporateDividendCanonicalizer.Canonicalize(corporate, cls, key))
+                    .Any(e => e.RecordDate == null && e.ExDate <= end && Held(e.ExDate) && !Dated(e));
+            var incomplete = context?.IncomeUnavailable?.Contains(key) == true;
             var curve = group.Select(t => t.YieldCurve).Where(c => c != null).Distinct().ToArray();
             // Some products carry the contract only on the asset record.
             var assetCurve = curve.Length == 0 && money && positions.GetValueOrDefault(key)?.YieldCurve != null;
@@ -252,12 +263,11 @@ public static class ObservedReturns
             positions.TryGetValue(key, out var position);
             var paper = cls == "Renda Fixa" ? FixedIncomeYieldEngine.Contract(context?.Products, first.OwnerId,
                 position?.CustomProductId ?? group.Select(t => t.CustomProductId).FirstOrDefault(id => id != null), key) : null;
-            var eventsKnown = !listed || cls == "Cripto" || context is { IncomeUnavailable: false } &&
-                context.CorporateDividendsByTicker?.ContainsKey(key) == true;
-            var unresolved = income.IncomeBook?.Rights.Any(r => r.Ticker == key && r.Status is "review" or "missing_payment" or "missing_fx") == true;
+            var eventsKnown = !listed || cls == "Cripto" || !incomplete &&
+                context?.CorporateDividendsByTicker?.ContainsKey(key) == true;
+            var unresolved = book.Any(r => r.Status is "review" or "missing_payment" or "missing_fx");
             var rightsByMonth = income.IncomeBook?.Rights.Where(r => r.Ticker == key && r.PaymentDate is { Length: >= 7 }).ToLookup(r => r.PaymentDate![..7]);
-            var fxBasis = false;
-            var estimatedIncome = income.IncomeBook?.Rights.Where(r => r.Ticker == key && r.EstimatedTax && r.Status == "paid")
+            var estimatedIncome = book.Where(r => r is { EstimatedTax: true, WithholdingNative: > 0, Status: "paid" })
                 .Select(r => r.PaymentDate?[..7]).ToHashSet();
             // Without the declaration the basis of the closes is unknown and the legacy rule applies.
             var plan = basis != null
@@ -292,7 +302,6 @@ public static class ObservedReturns
                             if (amount > 0 && PtaxSale(trade, context?.DailyPtaxSales) is { } quote)
                             {
                                 amount = decimal.Round(amount.Value * quote.Rate, 2, MidpointRounding.AwayFromZero);
-                                fxBasis = true;
                                 fxRows.Add(FormattableString.Invariant($"{t.Date}|{quote.Day:yyyy-MM-dd}|{quote.Rate}"));
                             }
                             else amount = null;
@@ -441,7 +450,7 @@ public static class ObservedReturns
                 if (money && source == "curve" && position != null) capital = (decimal)position.InvestedBrl;
                 if (money && source == "manual" && position != null) capital = (decimal)position.InvestedBrl;
                 var covered = !listed || cls == "Cripto" || (context?.IncomeMonths == null ? eventsKnown :
-                    context.IncomeMonths.TryGetValue(key, out var months) && months.Contains(ym) && !context.IncomeUnavailable);
+                    context.IncomeMonths.TryGetValue(key, out var months) && months.Contains(ym) && !incomplete);
                 var proof = context?.EstimatedMonths?.GetValueOrDefault((key, ym));
                 var verifiedClose = proof != null && (source is "close" or "b3_documented" or "closed") && balance == quantity * proof.Close;
                 var priorProof = context?.EstimatedMonths?.GetValueOrDefault((key, month.AddMonths(-1).ToString("yyyy-MM", CultureInfo.InvariantCulture)));
@@ -463,12 +472,11 @@ public static class ObservedReturns
                 if (cls == "Renda Fixa" && source == "contract_curve" && gap == null && !rows.Any() &&
                     balance == 0 && capital == 0 && paid == 0 && inputs.LastOrDefault() is { Balance: 0, Capital: 0 })
                     source = "closed";
-                var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxBasis ? "ptax" : restated ? "split_adjusted" : source == "supplemental_close_fx" ? "market" : estimatedIncome?.Contains(ym) == true ? "tax" :
+                var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxRows.Count > 0 ? "ptax" : restated ? "split_adjusted" : source == "supplemental_close_fx" ? "market" : estimatedIncome.Contains(ym) ? "tax" :
                     source == "contract_curve" && indexEstimated ? "estimated_ipca" :
                     source == "contract_curve" && assetCurve ? "asset_curve" : source is "contract_curve" or "curve" ? "curve" : null;
                 inputs.Add(new(ym, balance, capital, flow, weighted, unknownIncome ? null : paid, partialOpening ? null : benchmarks[ym], gap, source,
                     estimate, fxRows.Count == 0 ? null : string.Join(";", fxRows)));
-                if (quantity == 0) fxBasis = false;
             }
             series.Add(Link("instrument", key, inputs, previous?.Instruments.Find(s => s.Key == key)));
             if (trades.Count > 0) anchors[key] = trades;

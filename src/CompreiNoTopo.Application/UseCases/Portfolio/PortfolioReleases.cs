@@ -131,6 +131,6 @@ public sealed class PortfolioReleases
             var list = new List<HistoricalDividendEvent>();
             if (Supplement(ticker, list)) map[ticker] = list;
         }
-        return map.Count == 0 ? context : context with { CorporateDividendsByTicker = map, IncomeUnavailable = true };
+        return map.Count == 0 ? context : context with { CorporateDividendsByTicker = map, IncomeUnavailable = map.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase) };
     }
 }

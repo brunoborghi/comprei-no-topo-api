@@ -77,6 +77,29 @@ Os mapas `estimates` MUST conter apenas códigos de aproximação. Dia sem preg�
 - **WHEN** o retorno diário é calculado
 - **THEN** `bank_statement` aparece em `evidence`, e não em `estimates`
 
+#### Scenario: Proventos conhecidos
+- **GIVEN** um mês em que os ativos em carteira têm coleta de proventos sem falha e nenhum direito não resolvido
+- **WHEN** o retorno diário é calculado
+- **THEN** o mês não traz `known_payments_only`
+
+#### Scenario: Última PTAX
+- **GIVEN** uma série da PTAX carregada até a véspera e nenhuma conversão recente na carteira
+- **WHEN** o retorno diário é calculado
+- **THEN** `lastPtaxDate` é a véspera
+
+### Requirement: Cobertura de proventos por ativo
+A falta de cobertura de proventos MUST bloquear só o ativo afetado. A data de registro MUST ser exigida só de evento com data ex dentro de um período com posição, e MUST NOT ser exigida quando a data de pagamento veio de evidência ou do arquivo importado.
+
+#### Scenario: Coleta em falha de um ativo
+- **GIVEN** dois ativos em carteira e a coleta de proventos em falha em um deles
+- **WHEN** as séries de retorno são calculadas
+- **THEN** só o ativo afetado traz `income_coverage`
+
+#### Scenario: Evento fora do período com posição
+- **GIVEN** um evento sem data de registro com data ex anterior à primeira compra
+- **WHEN** as séries de retorno são calculadas
+- **THEN** o evento não bloqueia o ativo
+
 ### Requirement: Comparação de proventos com tolerância
 A comparação entre o arquivo importado e o livro MUST casar pagamentos do mesmo ativo dentro de 5 dias corridos e com tolerância de valor do maior entre R$ 0,05 e 2% em reais, e de 5% em dólar.
 

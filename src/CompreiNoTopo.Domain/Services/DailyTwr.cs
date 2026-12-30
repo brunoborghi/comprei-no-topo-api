@@ -7,13 +7,15 @@ namespace CompreiNoTopo.Domain.Services;
 public sealed record DailyTwrMonth(string Month, decimal? ReturnPct, decimal? LinkedPct, decimal? DietzPct,
     bool Provisional, Dictionary<string, int> Estimates, Dictionary<string, int> Blockers)
 {
-    public string Quality => ReturnPct.HasValue ? "estimated" : "unavailable";
+    public string Quality => !ReturnPct.HasValue ? "unavailable" : Estimates.Count == 0 && Blockers.Count == 0 ? "verified" : "estimated";
     // End-of-day position value after external flows. Cash distributions are
     // included in performance, never reinvested in the closing holdings.
     public decimal? ClosingBalanceBrl { get; init; }
     public decimal? PerformanceBalanceBrl { get; init; }
     public double? IpcaPct { get; init; }
     public decimal? DietzLinkedPct { get; init; }
+    // Marks backed by a document: a proof or a bank statement. They never lower the quality.
+    public Dictionary<string, int> Evidence { get; init; } = [];
     public DateOnly[] MissingCdiDates { get; init; } = [];
     public PaymentComparison? PaymentComparison { get; init; }
 }
@@ -26,6 +28,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
     [NeutralName] public string FixedIncomeSource => RdbSource;
     public bool ManagementOnly => true;
     public DateOnly? LastQuoteDate { get; init; }
+    // End of the loaded series, not the rate of the last purchase.
     public DateOnly? LastPtaxDate { get; init; }
     public DateOnly? LastCdiDate { get; init; }
     public DateOnly? ReferencePaymentsThrough { get; init; }
@@ -41,6 +44,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
         // Plan contributions still waiting for the month's quote, at face value.
         public decimal Cash;
         public DateOnly? LastPrice;
+        // Sessions of its own market since that price.
+        public int Stale;
         // Fixed income chosen by its contract, not by its name: it accrues on these terms.
         public YieldCurveConfig? Curve;
         // The contract the position was entered under. An income row may not repeat it.
@@ -96,11 +101,21 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
         bool Session(string key, DateOnly day) => coins.Contains(key) ||
             (foreign.Contains(key) ? day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
                 : FixedIncomeYieldEngine.IsBusinessDay(day));
+        // The month a right still waits in, and the tickers whose income nobody collected in full.
+        var waiting = (income.IncomeBook?.Rights ?? []).Concat(income.IncomeBook?.Unresolved ?? [])
+            .Where(r => r.Status is "missing_payment" or "missing_fx" or "review")
+            .Select(r => (Month: ManagementIncome.Placed(r)?[..7], Symbol: r.Ticker.Trim().ToUpperInvariant())).ToHashSet();
+        var uncollected = Symbols(t => PortfolioConstants.NormalizeAssetClass(t.AssetClass) is not
+            ("Renda Fixa" or "Tesouro" or "Previdência / Outros" or "Cripto"));
+        uncollected.RemoveWhere(k => market.IncomeUnavailable?.Contains(k) != true && market.SplitFeedFailed?.Contains(k) != true &&
+            (market.CorporateDividendsByTicker?.ContainsKey(k) == true || market.SplitCoverageFrom?.ContainsKey(k) == true));
         var wealth = new List<WealthDay>();
         decimal index = 1;
         var months = new List<DailyTwrMonth>();
         var first = trades.Min(g => g.Key);
-        DateOnly? quoteDate = null, fxDate = null;
+        DateOnly? quoteDate = null;
+        var fxDate = market.DailyPtaxSales?.Where(p => p.Key <= end && double.IsFinite(p.Value) && p.Value > 0)
+            .Max(p => (DateOnly?)p.Key);
         var cdiDate = market.HistoricalDailyCdiPct?.Where(p => p.Key <= end && double.IsFinite(p.Value))
             .Max(p => (DateOnly?)p.Key);
         decimal previous = 0;
@@ -111,12 +126,16 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
         {
             var last = start.AddMonths(1).AddDays(-1);
             var through = last > end ? end : last;
-            var estimates = new Dictionary<string, int> { ["known_payments_only"] = 1 };
+            var estimates = new Dictionary<string, int>();
+            var evidence = new Dictionary<string, int>();
+            var held = new HashSet<string>();
+            var accruing = new HashSet<string>();
             if (reference != null && start <= reference.Through && through >= reference.From)
                 estimates["investidor10_payments"] = 1;
             var blockers = new Dictionary<string, int>();
             var missingDates = new SortedSet<DateOnly>();
             void Flag(string key) => estimates[key] = estimates.GetValueOrDefault(key) + 1;
+            void Document(string key) => evidence[key] = evidence.GetValueOrDefault(key) + 1;
             void Block(string key)
             {
                 blockers[key] = blockers.GetValueOrDefault(key) + 1;
@@ -130,6 +149,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             for (var day = start < first ? first : start; day <= through; day = day.AddDays(1))
             {
                 var iso = day.ToString("yyyy-MM-dd", inv);
+                // The close and the CDI of the current day are still to come. Their absence is not a gap yet.
+                var past = day < end;
                 if (conflicts.Contains(iso)) Block("income_conflict");
                 decimal buys = 0, sales = 0, conversions = 0;
                 // Plan flows settle at the day's closing quote: they do not share in the day's return.
@@ -155,6 +176,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     var key = t.Ticker?.Trim().ToUpperInvariant();
                     if (string.IsNullOrEmpty(key)) { Block("missing_symbol"); continue; }
                     if (!positions.TryGetValue(key, out var h)) positions[key] = h = new();
+                    held.Add(key);
                     var q = Math.Abs((decimal)(t.Quantity ?? 0));
                     if (t.Type is "Desdobramento" or "Bonificação" or "Bonificacao" or "Grupamento")
                     {
@@ -189,7 +211,6 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         { Block("missing_fx"); continue; }
                         amount = decimal.Round(amount * fx.Rate, 2, MidpointRounding.AwayFromZero);
                         Flag("ptax");
-                        if (fxDate == null || fx.Day > fxDate) fxDate = fx.Day;
                     }
                     else if (t.Currency is not ("BRL" or "USD")) { Block("unsupported_currency"); continue; }
                     var fee = Math.Abs((decimal)t.FeesBrl);
@@ -247,7 +268,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         }
                         h.Value = h.Value * (h.Units - q) / h.Units;
                         h.Units -= q;
-                        if (h.Units == 0) h.LastPrice = null;
+                        if (h.Units == 0) (h.LastPrice, h.Stale) = (null, 0);
                     }
                 }
                 if (Math.Abs(conversions) > 0.01m) Block("unpaired_conversion");
@@ -268,6 +289,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 decimal close = 0;
                 foreach (var (key, h) in positions)
                 {
+                    if (h.Units > 0) held.Add(key);
                     if (h.Rate > 0)
                     {
                         decimal declared = 0;
@@ -280,8 +302,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                             rate = 0;
                             if (h.Value > 0 && FixedIncomeYieldEngine.IsBusinessDay(day))
                             {
-                                missingDates.Add(day);
-                                Flag("missing_cdi");
+                                if (past) { missingDates.Add(day); Flag("missing_cdi"); }
                                 // Only bridge a short publication delay in the management series.
                                 if (!snapshot && cdiDate is { } published &&
                                     day.DayNumber - published.DayNumber is > 0 and <= 7)
@@ -289,9 +310,9 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                                     if (bankSymbols.Contains(key))
                                     {
                                         rate = (Math.Pow(1 + market.CdiAnnualPct * (double)h.Rate / 10000, 1d / 252) - 1) * 10000 / (double)h.Rate;
-                                        Flag("estimated_cdi");
+                                        if (past) Flag("estimated_cdi");
                                     }
-                                    else { rate = market.HistoricalDailyCdiPct![published]; Flag("carried_cdi"); }
+                                    else { rate = market.HistoricalDailyCdiPct![published]; if (past) Flag("carried_cdi"); }
                                 }
                             }
                         }
@@ -306,10 +327,10 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         {
                             h.Value = (decimal)mark.Gross;
                             adjusted = true;
-                            Flag("bank_statement");
+                            Document("bank_statement");
                         }
                         h.Buy = h.Sell = 0;
-                        Flag("rdb_gross_cdi");
+                        if (accruing.Add(key)) Flag("rdb_gross_cdi");
                     }
                     else if (h.Curve is { } terms)
                     {
@@ -326,10 +347,9 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                             if (follows && !published)
                             {
                                 cdi = 0;
-                                missingDates.Add(day);
-                                Flag("missing_cdi");
+                                if (past) { missingDates.Add(day); Flag("missing_cdi"); }
                                 if (cdiDate is { } latest && day.DayNumber - latest.DayNumber is > 0 and <= 7)
-                                { cdi = market.HistoricalDailyCdiPct![latest]; Flag("carried_cdi"); }
+                                { cdi = market.HistoricalDailyCdiPct![latest]; if (past) Flag("carried_cdi"); }
                             }
                             var spread = Math.Pow(1 + terms.RateValue / 100, 1d / 252);
                             if (terms.CurveType == "pct_cdi") growth = 1 + cdi / 100 * terms.RateValue / 100;
@@ -353,7 +373,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         {
                             h.Value = (decimal)stated.Gross;
                             adjusted = true;
-                            Flag("bank_statement");
+                            Document("bank_statement");
                         }
                     }
                     else if (h.Units <= 0 && h.Cash == 0)
@@ -374,17 +394,21 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                     {
                         h.Value = h.Units * price;
                         h.LastPrice = day;
+                        h.Stale = 0;
                         quoteDate = day;
                     }
                     else
                     {
-                        Flag(h.LastPrice == null ? "ledger_cost" : "carried_price");
+                        var session = Session(key, day);
                         if (h.LastPrice == null) (h.CostUnits, h.Cost) = (h.Units, h.Value);
-                        rough |= h.LastPrice == null || Session(key, day);
-                        if (h.LastPrice is { } lastPrice && day.DayNumber - lastPrice.DayNumber > 7)
+                        else if (session) h.Stale++;
+                        // A week is five sessions.
+                        var old = h.LastPrice != null && h.Stale > 5;
+                        rough |= h.LastPrice == null || session || old;
+                        if (session && past)
                         {
-                            rough = true;
-                            Flag("price_older_than_week");
+                            Flag(h.LastPrice == null ? "ledger_cost" : "carried_price");
+                            if (old) Flag("price_older_than_week");
                         }
                     }
                     // Reconcile the end snapshot separately. A change of price
@@ -427,6 +451,10 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 weighted += (entries * (through.Day - day.Day + 1) - sales * (through.Day - day.Day)
                     + (closingBuys - closingSales) * (through.Day - day.Day)) / through.Day;
             }
+            // One for each ticker with income still to be known in the month.
+            var name = start.ToString("yyyy-MM", inv);
+            var unknown = waiting.Where(r => r.Month == name).Select(r => r.Symbol).Union(held.Where(uncollected.Contains)).Count();
+            if (unknown > 0) estimates["known_payments_only"] = unknown;
             if (!exposed) blockers["no_exposure"] = 1;
             if (invalid || !exposed) linked = null;
             linked *= factor;
@@ -439,7 +467,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             }
             decimal? dietz = invalid || opening + weighted <= 0 ? null : (previous - opening - flow + receipts) * 100 / (opening + weighted);
             dietzLinked *= 1 + dietz / 100;
-            months.Add(new(start.ToString("yyyy-MM", inv), invalid || !exposed ? null : (factor - 1) * 100, (linked - 1) * 100,
+            months.Add(new(name, invalid || !exposed ? null : (factor - 1) * 100, (linked - 1) * 100,
                 dietz, through < last, estimates, blockers)
             {
                 PerformanceBalanceBrl = invalid || !exposed ? null : previous,
@@ -450,7 +478,8 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         double.IsFinite(ipca) && ipca > -100 ? ipca : null,
                 DietzLinkedPct = (dietzLinked - 1) * 100,
                 MissingCdiDates = missingDates.ToArray(),
-                PaymentComparison = comparisons?.GetValueOrDefault(start.ToString("yyyy-MM", inv))
+                Evidence = evidence,
+                PaymentComparison = comparisons?.GetValueOrDefault(name)
             });
         }
         return new(source, months)

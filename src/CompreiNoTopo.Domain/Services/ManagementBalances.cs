@@ -63,7 +63,7 @@ public static class ManagementBalances
                 else if (input.Gap is not ("missing_close" or "split_basis"))
                     return new(null, null);
 
-                if (input.Source == "closed" && quantity == 0) return new(0, "closed_position");
+                if (input.Source == "closed" && quantity == 0) return new(0, null);
                 if (trades.Length == 0 || quantity < 0) return new(null, null);
                 var first = trades[0];
                 var cls = PortfolioConstants.NormalizeAssetClass(first.AssetClass);

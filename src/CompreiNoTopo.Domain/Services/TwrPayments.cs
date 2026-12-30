@@ -42,29 +42,72 @@ public sealed record TwrPayments(string OwnerId, DateOnly From, DateOnly Through
         return official with { Entries = selected };
     }
 
+    private sealed record Cash(DateOnly Day, double Net, bool Usd, bool Counted);
+    private const int Window = 5;
+
+    // Only the book knows that the money was in dollars, at the exchange rate of another day.
+    private static bool SameValue(Cash file, Cash book) =>
+        Math.Abs(file.Net - book.Net) <= Math.Max(0.05, Math.Abs(book.Net) * (book.Usd ? 0.05 : 0.02)) + 1e-8;
+
     // Compare cash by payment date, not entitlement date. Split installments
     // and different source IDs do not imply additional cash.
     internal Dictionary<string, PaymentComparison> Compare(DividendsConsolidatedSummary book, DateOnly end)
     {
-        var cutoff = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var rows = Entries.Select(e => (Entry: e, Reference: true))
-            .Concat(book.Entries.Where(e => e.Status == "Pago" && Covered(e.Date) &&
-                CoveredSymbols?.Contains(e.Ticker) != false).Distinct()
-                .Select(e => (Entry: e, Reference: false)))
-            .Where(x => string.CompareOrdinal(x.Entry.Date, cutoff) <= 0);
-        return rows.GroupBy(x => x.Entry.Date[..7]).ToDictionary(m => m.Key, m =>
+        static string Symbol(ConsolidatedDividendEntry e) => e.Ticker.Trim().ToUpperInvariant();
+        static Cash Read(ConsolidatedDividendEntry e, bool counted) => new(DateOnly.ParseExact(e.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+            e.NetTotalBrl, string.Equals(e.Currency, "USD", StringComparison.OrdinalIgnoreCase), counted);
+        var file = Entries.Select(e => (Key: Symbol(e), Cash: Read(e, true))).Where(x => x.Cash.Day <= end).ToLookup(x => x.Key, x => x.Cash);
+        // A payment just outside the window of the file may match one inside it. Alone it is not a difference.
+        var ledger = book.Entries.Where(e => e.Status == "Pago" && CoveredSymbols?.Contains(e.Ticker) != false).Distinct()
+            .Select(e => (Key: Symbol(e), Cash: Read(e, Covered(e.Date))))
+            .Where(x => x.Cash.Day <= end && x.Cash.Day.DayNumber >= From.DayNumber - Window && x.Cash.Day.DayNumber <= Through.DayNumber + Window)
+            .ToLookup(x => x.Key, x => x.Cash);
+        var months = new Dictionary<string, PaymentComparison>();
+        void Count(DateOnly day, int matched = 0, int fileOnly = 0, int bookOnly = 0, int different = 0)
         {
-            int matched = 0, referenceOnly = 0, bookOnly = 0, different = 0;
-            foreach (var group in m.GroupBy(x => (x.Entry.Date, x.Entry.Ticker.Trim().ToUpperInvariant())))
+            var month = day.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            var old = months.GetValueOrDefault(month) ?? new(0, 0, 0, 0);
+            months[month] = new(old.Matched + matched, old.ReferenceOnly + fileOnly, old.BookOnly + bookOnly, old.DifferentAmount + different);
+        }
+        foreach (var key in file.Select(g => g.Key).Union(ledger.Select(g => g.Key)))
+        {
+            var open = file[key].ToList();
+            var known = ledger[key].ToList();
+            static List<Cash> ByDay(IEnumerable<Cash> rows) => rows.GroupBy(c => c.Day)
+                .Select(g => new Cash(g.Key, g.Sum(c => c.Net), g.Any(c => c.Usd), g.All(c => c.Counted))).ToList();
+            // The same day and the same total, in however many credits.
+            foreach (var day in ByDay(open))
+                if (ByDay(known).Find(b => b.Day == day.Day) is { } same && SameValue(day, same))
+                {
+                    Count(day.Day, matched: 1);
+                    open.RemoveAll(c => c.Day == day.Day);
+                    known.RemoveAll(c => c.Day == day.Day);
+                }
+            // The value goes first, so two payments of one week are not crossed. Then the nearest.
+            void Pair(bool sameValue)
             {
-                if (!group.Any(x => x.Reference)) bookOnly++;
-                else if (group.All(x => x.Reference)) referenceOnly++;
-                else if (Math.Abs(group.Sum(x => (x.Reference ? 1 : -1) * x.Entry.NetTotalBrl)) <= 0.01000001)
-                    matched++;
-                else different++;
+                var pairs = open.SelectMany((f, i) => known.Select((b, j) => (F: f, B: b, I: i, J: j, Days: Math.Abs(f.Day.DayNumber - b.Day.DayNumber))))
+                    .Where(p => p.Days <= Window && (sameValue ? SameValue(p.F, p.B) : p.B.Counted))
+                    .OrderBy(p => p.Days).ThenBy(p => Math.Abs(p.F.Net - p.B.Net)).ThenBy(p => p.F.Day).ThenBy(p => p.B.Day).ToArray();
+                HashSet<int> files = [], books = [];
+                foreach (var p in pairs)
+                {
+                    if (files.Contains(p.I) || books.Contains(p.J)) continue;
+                    files.Add(p.I);
+                    books.Add(p.J);
+                    Count(p.F.Day, matched: sameValue ? 1 : 0, different: sameValue ? 0 : 1);
+                }
+                open = open.Where((_, i) => !files.Contains(i)).ToList();
+                known = known.Where((_, j) => !books.Contains(j)).ToList();
             }
-            return new PaymentComparison(matched, referenceOnly, bookOnly, different);
-        });
+            Pair(true);
+            (open, known) = (ByDay(open), ByDay(known));
+            Pair(true);
+            Pair(false);
+            foreach (var f in open) Count(f.Day, fileOnly: 1);
+            foreach (var b in known.Where(b => b.Counted)) Count(b.Day, bookOnly: 1);
+        }
+        return months;
     }
 
     private bool Covered(string date)
