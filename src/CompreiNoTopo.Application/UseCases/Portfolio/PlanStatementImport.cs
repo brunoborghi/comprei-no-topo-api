@@ -67,6 +67,7 @@ public static class PlanStatementImport
             var old = blocks.Count == 2 ? blocks.FirstOrDefault(b => b.Profile == current) : null;
             var added = new List<AddTransactionRequest>();
             var staged = new Dictionary<string, Position>();
+            (string Day, decimal Quote)? switched = null;
 
             if (blocked) { }
             else if (previous is { } p && p.AddMonths(1) != group.Key)
@@ -96,6 +97,12 @@ public static class PlanStatementImport
                 var transferred = new decimal[2];
                 var owner = old ?? fresh;
                 var before = source ?? target;
+                // Both profiles in one ticker: the switch is a change in the number of units, not a sale and a purchase.
+                var merged = old != null && string.Equals(plan.Ticker(old.Profile), plan.Ticker(fresh.Profile), StringComparison.OrdinalIgnoreCase);
+                // The ticker still carries the old profile's quote on the closing day, so the month's
+                // contribution enters at it. The switch, a day later, leaves the units the statement shows.
+                var entry = merged ? old!.Quote : fresh.Quote;
+                decimal bought = 0;
                 if (before.Quote > 0 && Math.Abs((owner.Quote / before.Quote - 1) * 100 - owner.QuotePct) > 0.011m)
                     Fail("quote_mismatch", $"{owner.Profile}: rentabilidade da cota difere da variação entre cotas.");
                 for (var o = 0; o < 2; o++)
@@ -121,13 +128,26 @@ public static class PlanStatementImport
                     next.Balance[o] = row.Balance;
                     if (Math.Abs(next.Units[o] * fresh.Quote - row.Balance) > Allowance(row.Balance))
                         Fail("units_mismatch", $"{name}: cotas acumuladas × cota difere do saldo.");
+                    if (row.Movement > 0) bought += Units(row.Movement, entry);
                     if (row.Movement > 0)
                         added.Add(new(day, "Fluxo externo", "Aporte", plan.Ticker(fresh.Profile), plan.AssetClass,
-                            (double)Units(row.Movement, fresh.Quote), (double)fresh.Quote, (double)row.Movement,
+                            (double)Units(row.Movement, entry), (double)entry, (double)row.Movement,
                             Notes: $"Contribuição {name}, competência {ym}",
                             ExternalId: $"{plan.Key}:{statement.PlanId}:{ym}:{plan.Ticker(fresh.Profile)}:{name}"));
                 }
-                if (old != null && found.Count == 0)
+                if (merged && found.Count == 0)
+                {
+                    var after = close.AddDays(1).ToString("yyyy-MM-dd", Inv);
+                    var change = next.Units.Sum() - (source!.Units.Sum() + bought);
+                    if (change != 0)
+                        added.Add(new(after, "Evento corporativo", change < 0 ? "Grupamento" : "Desdobramento", plan.Ticker(fresh.Profile),
+                            plan.AssetClass, (double)Math.Abs(change), null, 0,
+                            Notes: $"Troca de perfil de {old!.Profile} para {fresh.Profile}, competência {ym}",
+                            ExternalId: $"{plan.Key}:{statement.PlanId}:{ym}:troca"));
+                    staged[old!.Profile] = new Position { Quote = old.Quote };
+                    switched = (after, fresh.Quote);
+                }
+                else if (old != null && found.Count == 0)
                 {
                     // Dated the next day: a conversion cannot share a day with another
                     // row of the same ticker, and this month's contribution is one.
@@ -150,7 +170,10 @@ public static class PlanStatementImport
                 current = fresh!.Profile;
                 previous = group.Key;
                 rows.AddRange(added.OrderBy(r => r.Date, StringComparer.Ordinal));
-                quotes.AddRange(blocks.Select(b => new StatementQuote(plan.Ticker(b.Profile)!, day, b.Quote)));
+                // After a switch inside one ticker the new profile's quote starts with the new units.
+                quotes.AddRange(switched is { } start
+                    ? [new(plan.Ticker(old!.Profile)!, day, old.Quote), new(plan.Ticker(fresh.Profile)!, start.Day, start.Quote)]
+                    : blocks.Select(b => new StatementQuote(plan.Ticker(b.Profile)!, day, b.Quote)));
             }
             var shown = fresh ?? blocks[0];
             months.Add(new(ym, shown.Profile, plan.Ticker(shown.Profile), shown.Quote, shown.Total.Balance,
@@ -209,6 +232,14 @@ public static class PlanStatementImport
                     ExternalId: $"{own}{g.Key}{PendingSuffix}")));
             removed.AddRange(legacy);
         }
+        // Rows of this plan that this statement would not write again were written under another
+        // layout, such as one asset per profile. Next to the new rows they would count the plan twice.
+        var written = rows.Select(r => r.ExternalId!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var stale = closed == null ? 0 : recorded.Count(t => t.ExternalId is { } id &&
+            id.StartsWith(own, StringComparison.OrdinalIgnoreCase) && !id.EndsWith(PendingSuffix, StringComparison.Ordinal) &&
+            id.Length >= own.Length + 7 && string.CompareOrdinal(id.Substring(own.Length, 7), closed.Month) <= 0 && !written.Contains(id));
+        if (stale > 0)
+            issues.Add(new("", "stale_rows", $"{stale} lançamento(s) do plano gravados em outro formato. Desfaça a migração antes de gravar."));
         var byId = recorded.Where(t => t.ExternalId != null).ToLookup(t => t.ExternalId!, StringComparer.OrdinalIgnoreCase);
         var decided = rows.Select(r =>
         {

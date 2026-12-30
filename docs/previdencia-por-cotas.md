@@ -699,3 +699,25 @@ A troca só grava se todas valerem:
 | Metas e alertas | Nenhum alerta, nenhuma meta no ativo e nenhuma meta por classe. O nome de exibição do ativo é o próprio ticker |
 
 **Base de código.** As fases 1 e 2 foram escritas primeiro sobre a branch `codex/gerencial-24` (24/12), 119 commits atrás da `main`, e depois portadas para a `main` (seção 4.8). O formato de documentos diários (`DailyLedger`) e os comandos versionados só existem na `main`; a operação de troca da seção 9.3 precisa ser desenhada contra o repositório de lá, junto com o armazenamento das cotas.
+
+## 10. Um plano, um ativo (30/12/2026)
+
+Substitui D2 e D3 para o IFM. A primeira migração em produção gravou um ativo por perfil, e o plano apareceu dividido: a lista de ativos mostrava só o perfil atual, com as movimentações e a rentabilidade desde a última troca. Os dados estavam certos e a apresentação não servia.
+
+**Decisão.** Todos os perfis do IFM usam o ticker `PREV-IFM-B3`. O perfil é a forma como o plano está aplicado, não outra posição.
+
+**Troca de perfil.** O dinheiro não muda e a quantidade de cotas muda. O extrato gera:
+
+- as contribuições da competência da troca no dia do fechamento, pela cota do perfil antigo, que é a cota do ticker nesse dia;
+- uma linha `Grupamento` ou `Desdobramento` no dia 1 do mês seguinte, com a diferença de cotas, total zero e identificador `ifm:{cnpb}:{aaaa-mm}:troca`. Depois dela a quantidade é a que o extrato mostra;
+- a cota do perfil antigo no dia do fechamento e a do novo no dia 1 seguinte.
+
+A quantidade da contribuição do mês da troca fica na unidade do perfil antigo. O valor em reais é o do extrato.
+
+**Retorno.** O retorno diário e o mensal são calculados pelo saldo e atravessam a troca sem ajuste. A rentabilidade do ativo é a razão entre as cotas multiplicada pela razão das quantidades em cada troca (`PlanQuotes.UnitScale`). Um ativo avaliado por cota do plano não recebe a lacuna `split_basis`: cota e quantidade vêm juntas do extrato.
+
+**Livro gravado no formato antigo.** A prévia traz `stale_rows` e não grava enquanto existir lançamento do plano que o extrato não escreveria de novo. O caminho é desfazer a migração (`/statements/migrations/{id}/revert`) e migrar outra vez. As cotas gravadas para os tickers por perfil ficam sem uso e não avaliam nada.
+
+**Outras fontes.** Uma fonte que mapeie perfis para tickers diferentes continua gerando o par de `Conversão`.
+
+**Limites.** A linha da troca aparece na lista com o tipo de evento corporativo e a nota "Troca de perfil". O app não foi alterado nem testado com esse livro.
