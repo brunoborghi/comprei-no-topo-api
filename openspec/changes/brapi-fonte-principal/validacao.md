@@ -1,5 +1,23 @@
 # Validação: BRAPI como fonte principal da B3 (API)
 
+## Onda 1A · Velas no intervalo pedido
+
+Regressão vista em produção em 30/12/2026: no período 1M, o app mostrava "Série incompatível com a consulta" para ativo da B3. O app pede `range=1mo` com `interval=1h`; a API respondia `interval=1d`, da BRAPI, e `LoadMarketCandles` recusa a série com intervalo diferente do pedido. A falha era do plano. Pelo código, os índices só com fechamento tinham o mesmo problema em 1D, 5D e 1M.
+
+Profundidade da BRAPI, por `referencia-brapi.md` (documentação, não sondagem): no plano Pro, 7 dias para todos os intervalos de 1m a 90m, `1h` incluído; um mês só no Business. Índice da B3 fora o `^BVSP` não tem intraday. As respostas gravadas são todas `5d` em `1d` e não provam o intraday.
+
+| Período do app | Pedido | Ação, FII e `^BVSP` | IFIX, IDIV e SMLL |
+|---|---|---|---|
+| 1D | `1d` / `5m` | BRAPI | Yahoo |
+| 5D | `5d` / `15m` | BRAPI | Yahoo |
+| 1M | `1mo` / `1h` | Yahoo | Yahoo |
+| 3M, 6M, 1A | `3mo`, `6mo`, `1y` / `1d` | BRAPI | BRAPI |
+| 5A | `5y` / `1wk` | BRAPI | BRAPI |
+
+Consulta direta ao Yahoo em 30/12/2026, com PETR4, `^BVSP`, IFIX, IDIV e SMLL: `1d/5m`, `5d/15m` e `1mo/1h` vieram com o intervalo pedido e as velas do período (141 em `1mo/1h`). No diário, os três índices só com fechamento vieram com uma vela: para eles o Yahoo não é reserva útil de 3M em diante.
+
+Falta conferir: a BRAPI com chave em `5m` e `15m`, e em `1wk` para índice só com fechamento; e os sete períodos no app depois da publicação.
+
 ## Onda 1T · Regra de 2026 para os Fundos Listados
 
 Consulta em 30/12/2026, para pessoa física residente no Brasil. Resultado: a tabela de `design.md` coincide com o texto vigente encontrado. Nenhuma alíquota foi ajustada.

@@ -23,6 +23,17 @@ A API SHALL consultar a BRAPI antes de qualquer outra fonte para cotação, vela
 - **THEN** a resposta vem da fonte seguinte ou do último valor guardado, com a data original
 - **AND** nenhum valor vira zero
 
+#### Scenario: Velas no intervalo pedido
+- **GIVEN** um ativo da B3 e um intervalo intradiário que a BRAPI não guarda para o período, como um mês em velas de 1 hora
+- **WHEN** o app pede as velas
+- **THEN** a fonte seguinte é consultada com o mesmo período e o mesmo intervalo
+- **AND** a resposta traz o `range` e o `interval` pedidos e informa em `clock.source` a fonte que respondeu
+
+#### Scenario: Nenhuma fonte tem o intervalo pedido
+- **GIVEN** um intervalo intradiário que a BRAPI não guarda e a fonte seguinte indisponível
+- **WHEN** o app pede as velas
+- **THEN** a série vem diária, com `interval` igual a `1d` e `isIntraday` falso
+
 #### Scenario: Ordem anterior por configuração
 - **GIVEN** `MARKET_B3_PRIMARY` com o valor `yahoo`
 - **WHEN** chega um pedido de cotação da B3

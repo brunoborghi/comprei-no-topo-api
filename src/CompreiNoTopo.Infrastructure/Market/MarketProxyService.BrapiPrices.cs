@@ -224,15 +224,16 @@ public sealed partial class MarketProxyService
     }
 
     /// The provider has seven days of intraday, and none for an index that only closes.
-    private string BrapiInterval(string canonical, string range, string interval)
+    private bool BrapiHasInterval(string canonical, string range, string interval)
     {
-        if (!IntradayIntervals.Contains(interval)) return interval;
+        if (!IntradayIntervals.Contains(interval)) return true;
         var today = TimeZoneInfo.ConvertTime(_clock.GetUtcNow(), SaoPaulo);
-        return !CloseOnlyIndexes.Contains(canonical) && (range is "1d" or "5d" || range == "ytd" && today.DayOfYear <= 7) ? interval : "1d";
+        return !CloseOnlyIndexes.Contains(canonical) && (range is "1d" or "5d" || range == "ytd" && today.DayOfYear <= 7);
     }
 
     private static string CandlesKey(string clean, string range, string interval) => $"brapi:candles:{clean}|{range}|{interval}";
 
+    /// Daily when the provider does not have the interval asked: the app refuses that series, so the feed is asked before.
     /// Without the price the series is not kept: it would be served to who needs it.
     private async Task<CandleResponsePayload?> BrapiCandlesAsync(string clean, string range, string interval, bool priced, CancellationToken ct)
     {
@@ -241,7 +242,7 @@ public sealed partial class MarketProxyService
         if (CurrentAnswer<CandleResponsePayload>(key) is { } kept)
             return kept.Value is null ? null : kept.Value with { Clock = Aged(kept.Value.Clock) };
         var canonical = BrapiSymbols.Canonical(clean);
-        var used = BrapiInterval(canonical, range, interval);
+        var used = BrapiHasInterval(canonical, range, interval) ? interval : "1d";
         var historyTask = _brapi.HistoryAsync([canonical], range, used, used == "1d", ct);
         var pricesTask = priced ? ReadBrapiPricesAsync([canonical], ct) : Task.FromResult(new Dictionary<string, BrapiKept<BrapiQuote>>());
         await Task.WhenAll(historyTask, pricesTask);
