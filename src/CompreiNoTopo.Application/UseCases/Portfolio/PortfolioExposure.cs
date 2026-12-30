@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Market;
@@ -11,7 +10,7 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 /// The weight of the portfolio by company, sector and country, with the funds opened. The account is made here:
 /// of the holder, only the code of each fund reaches the reader of compositions.
 /// The slices by sector and by country add up to the coverage. What could not be opened is in neither.
-public sealed partial class PortfolioExposure(QueryPortfolioOverview overview, IFundHoldingsReader holdings, IListedSectorReader sectors,
+public sealed class PortfolioExposure(QueryPortfolioOverview overview, IFundHoldingsReader holdings, IListedSectorReader sectors,
     IListedFundKindReader kinds, TimeProvider? clock = null) : IPortfolioExposure
 {
     /// What the composition tells does not add up to the whole of the fund.
@@ -27,8 +26,9 @@ public sealed partial class PortfolioExposure(QueryPortfolioOverview overview, I
     private static readonly TimeZoneInfo SaoPaulo = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-    [GeneratedRegex(@"^[A-Z][A-Z0-9]{3}\d{1,2}$")]
-    private static partial Regex ExchangeCode();
+    /// Four characters of the company and one or two digits of the paper.
+    private static bool IsExchangeCode(string code) => code.Length is 5 or 6 && char.IsAsciiLetterUpper(code[0]) &&
+        code[1..4].All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c)) && code[4..].All(char.IsAsciiDigit);
 
     private enum Nature { Company, Fund, Other }
 
@@ -120,8 +120,8 @@ public sealed partial class PortfolioExposure(QueryPortfolioOverview overview, I
         var symbol = BrapiSymbols.Canonical(asset.Ticker);
         var traded = asset.Currency != "USD" && assetClass is "Ações BR" or "FIIs" or "ETFs" or "BDRs" or PortfolioConstants.ListedFunds;
         // The fractional market trades the same share.
-        if (traded && symbol.EndsWith('F') && ExchangeCode().IsMatch(symbol[..^1])) symbol = symbol[..^1];
-        var listed = traded && asset.Currency != "USD" && ExchangeCode().IsMatch(symbol);
+        if (traded && symbol.EndsWith('F') && IsExchangeCode(symbol[..^1])) symbol = symbol[..^1];
+        var listed = traded && asset.Currency != "USD" && IsExchangeCode(symbol);
         var (nature, known) = (listed ? await kinds.ReadKindAsync(symbol, ct) : null) switch
         {
             "etf" or "fi-infra" or "fi-agro" or "fip" or "fidc" => (Nature.Fund, assetClass),
@@ -157,7 +157,7 @@ public sealed partial class PortfolioExposure(QueryPortfolioOverview overview, I
     /// may be equal to them and is of someone else. Those made of digits repeat from one country to the other.
     private static string? CompanyKey(string? symbol, string? name, bool foreign, string? country) =>
         string.IsNullOrWhiteSpace(symbol) ? string.IsNullOrWhiteSpace(name) ? null : "name:" + name.Trim().ToUpperInvariant()
-        : !foreign && ExchangeCode().IsMatch(symbol) ? "b3:" + symbol[..4]
+        : !foreign && IsExchangeCode(symbol) ? "b3:" + symbol[..4]
         : "code:" + symbol + (char.IsAsciiDigit(symbol[0]) ? ":" + country : null);
 
     private static double Rounded(double value) => Math.Round(value, 4);
