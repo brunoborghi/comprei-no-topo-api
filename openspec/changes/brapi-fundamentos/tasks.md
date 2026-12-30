@@ -20,9 +20,9 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 2. Onda 2 · FII
 
-- [ ] 2.1 Testes de `design.md` Onda 2.
-- [ ] 2.2 `BrapiFiiReader`.
-- [ ] 2.3 Aceite comum.
+- [x] 2.1 Testes de `design.md` Onda 2.
+- [x] 2.2 `BrapiFiiReader`.
+- [x] 2.3 Aceite comum.
 
 ## 3. Onda 3 · Buscador
 
