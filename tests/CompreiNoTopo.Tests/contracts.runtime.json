@@ -8080,6 +8080,7 @@
         "dumps",
         "ai",
         "brapi",
+        "tickerRenames",
         "checkedAt"
       ],
       "type": "object",
@@ -8113,6 +8114,9 @@
         "ai": {},
         "brapi": {
           "$ref": "#/components/schemas/BrapiUsage"
+        },
+        "tickerRenames": {
+          "$ref": "#/components/schemas/TickerRenameNotice"
         },
         "checkedAt": {
           "type": "string"
@@ -8605,6 +8609,62 @@
               "$ref": "#/components/schemas/OfficialIndicators"
             }
           ]
+        }
+      }
+    },
+    "TickerRename": {
+      "required": [
+        "oldSymbol",
+        "newSymbol",
+        "effectiveDate",
+        "conversionRatio"
+      ],
+      "type": "object",
+      "properties": {
+        "oldSymbol": {
+          "type": "string"
+        },
+        "newSymbol": {
+          "type": "string"
+        },
+        "effectiveDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "conversionRatio": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "TickerRenameNotice": {
+      "required": [
+        "checkedAt",
+        "pending"
+      ],
+      "type": "object",
+      "properties": {
+        "checkedAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "pending": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/TickerRename"
+          }
         }
       }
     },
