@@ -45,3 +45,8 @@ As séries do Ibovespa, IFIX, IDIV e SMLL SHALL vir da BRAPI, com as fontes ante
 - **WHEN** o app pede a série diária
 - **THEN** a série vem pelo fechamento de cada dia
 - **AND** nenhuma máxima ou mínima diferente do fechamento é devolvida
+
+#### Scenario: Índice só com fechamento em período intradiário
+- **GIVEN** o IFIX, que a BRAPI publica só com o fechamento do dia
+- **WHEN** o app pede cinco dias em velas de 15 minutos
+- **THEN** a série vem da fonte anterior, com o intervalo pedido
