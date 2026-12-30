@@ -21,7 +21,7 @@ Aceite comum: o bloco "Validação" de `design.md`.
 
 - [x] 1A.1 Testes de `/quotes` em lote, reserva Yahoo, guarda de 120 s e regra dos 30 minutos.
 - [x] 1A.2 Testes de `/candles` com `includeRaw`, queda de intraday antigo para diário e índices sem OHLC.
-- [ ] 1A.3 Código; padrão de cotação e velas da B3 para `brapi`; sai a lista de quatro tickers sem chave.
+- [x] 1A.3 Código; padrão de cotação e velas da B3 para `brapi`; sai a lista de quatro tickers sem chave.
 - [ ] 1A.4 Aceite comum. Em produção: `Source = brapi` para um ticker de teste e consumo do dia abaixo de 6.000.
 
 ### 1B · Proventos e eventos de quantidade
@@ -54,7 +54,7 @@ Depende de `pendencias-da-carteira` Onda 2 publicada.
 
 ## 3. Onda 3 · Limpeza (sozinha, depois de tudo publicado)
 
-- [ ] 3.1 Remover o caminho do plano gratuito e as chamadas antigas (D "Onda 3").
+- [ ] 3.1 Remover o caminho do plano gratuito, a lista de quatro tickers sem chave (`FreeBrapiTickers`) e as chamadas antigas (D "Onda 3").
 - [ ] 3.2 Reescrever as expectativas de `BrapiCeilingTests.cs` (tetos 30 e 5, perfil semanal), `BrapiDailyAnswerTests.cs` (uma resposta por dia) e `BrapiQuotaTests.cs` (Yahoo primeiro no índice, formato aprendido, lista sem chave). Nenhum outro teste existente muda de expectativa.
 - [ ] 3.3 Remover `ParseBrapiCashDividends` e maisretorno se as condições de `design.md` valerem; senão, registrar o motivo.
 - [ ] 3.4 `validacao.md` com o consumo real do ciclo.

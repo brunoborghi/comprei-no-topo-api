@@ -27,9 +27,10 @@ public sealed class MarketSourcePolicyTests
         Assert.Equal(brapi, Order("brapi"));
         Assert.Equal(brapi, Order(" BRAPI "));
         Assert.Equal(yahoo, Order("yahoo"));
-        // Nothing moves before a delivery moves it, and a typing mistake does not either.
-        foreach (var unset in new[] { null, "", "brappi" }) Assert.Equal(yahoo, Order(unset));
-        Assert.Equal(yahoo, new MarketSourcePolicy().Order(MarketOrigin.B3, data));
+        // Only prices and candles have moved. Nothing else moves before its delivery, and a typing mistake does not move it either.
+        var unsetOrder = data is MarketData.Quote or MarketData.Candles ? brapi : yahoo;
+        foreach (var unset in new[] { null, "", "brappi" }) Assert.Equal(unsetOrder, Order(unset));
+        Assert.Equal(unsetOrder, new MarketSourcePolicy().Order(MarketOrigin.B3, data));
         Assert.Equal([Yahoo], new MarketSourcePolicy(() => "brapi").Order(MarketOrigin.Other, data));
     }
 
