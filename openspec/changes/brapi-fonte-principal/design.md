@@ -143,6 +143,12 @@ A classe guarda só `Fundos Listados`. O tipo vem do `subType` do catálogo guar
 | `fip`, `fidc` | Depende do tipo do fundo, que a BRAPI não informa | Fora do cálculo, linha marcada "a conferir", sem imposto estimado |
 | Fora do catálogo | Desconhecida | Igual a FIP e FIDC |
 
+Leitura do tipo, conforme a 1C deixou:
+- O catálogo fica em blocos JSON nos documentos `_tickers-N` de `market/shared/catalog`; não há documento por ticker. A leitura é por `BrapiCatalog.ReadAsync` e `Find(ticker)`, que estão na Infrastructure. A apuração está na Application: criar uma porta de leitura (interface na Application, implementação na Infrastructure) que devolve o `subType` de um ticker, e nada mais.
+- Fracionário não está no catálogo: buscar pelo ticker canônico de `BrapiSymbols`, sem o `F`.
+- Só existe a última coleta. Fundo que saiu da lista da BRAPI não tem tipo e cai em "a conferir", inclusive em venda antiga. Não guardar cópia do tipo nesta onda.
+- Catálogo ainda não coletado ou ilegível: todo ativo de `Fundos Listados` fica "a conferir"; a apuração das demais classes não falha.
+
 Regras de implementação:
 - "A conferir" usa o mesmo mecanismo que a apuração já tem para dado que falta (`Missing`, valor `null` e o texto "a conferir"). Nunca vira zero.
 - O ganho isento de FI-Infra aparece no mesmo campo do ganho isento de ações, sem somar às vendas que contam para o limite de R$ 20 mil.
