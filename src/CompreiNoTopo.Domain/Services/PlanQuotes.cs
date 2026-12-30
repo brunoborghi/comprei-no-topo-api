@@ -28,6 +28,31 @@ public static class PlanQuotes
         return best;
     }
 
+    // A profile switch keeps the money and changes how many units it is, so the quote moves the
+    // other way. Units after over units before, across every such row: the quote ratio times
+    // this is a return again.
+    public static decimal UnitScale(IEnumerable<Entities.PortfolioTransaction> rows)
+    {
+        decimal units = 0, scale = 1;
+        foreach (var t in rows.Where(t => t.Status is not ("Cancelado" or "Cancelada"))
+            .OrderBy(t => t.Date, StringComparer.Ordinal).ThenBy(t => PortfolioConsolidationEngine.GetSameDaySortRank(t.Type)))
+        {
+            var quantity = Math.Abs((decimal)(t.Quantity ?? 0));
+            var factor = (decimal)(t.EventFactor ?? 0);
+            var next = t.Type switch
+            {
+                "Compra" or "Aporte" => units + quantity,
+                "Venda" or "Retirada" => Math.Max(0, units - quantity),
+                "Desdobramento" => factor > 0 ? units * factor : units + quantity,
+                "Grupamento" => factor > 0 ? units * (factor > 1 ? 1 / factor : factor) : units - quantity,
+                _ => units
+            };
+            if (t.Type is "Desdobramento" or "Grupamento" && units > 0 && next > 0) scale *= next / units;
+            units = next;
+        }
+        return scale;
+    }
+
     // Contributions whose month has no published quote yet. They count at face value.
     public static bool Pending(Entities.PortfolioTransaction t) =>
         t.Type is "Compra" or "Aporte" && t.Group != "Conversão" && t.Quantity is not > 0;
