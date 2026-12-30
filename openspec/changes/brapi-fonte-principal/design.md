@@ -88,9 +88,11 @@ Dono: `Infra/Market/MarketProxyService.cs` (cotação e velas) e `MarketProxySer
 - Campos: `Price` = `regularMarketPrice`; `ChangePct` = `regularMarketChangePercent`; `Clock.PreviousClose` = `regularMarketPreviousClose`; `Clock.TradedAt` = `regularMarketTime`; `Clock.Session` pelo calendário de D2.4 quando houver, senão pela regra atual.
 - Guarda em memória: 120 s com o pregão aberto, 30 min fora. A regra "mais de 30 minutos não é `Operational`" continua.
 - `Sparkline`: 5 fechamentos de `/stocks/historical?range=5d&interval=1d`, guardados 1 h, no mesmo lote.
-- `GET /candles` da B3: `/api/v2/stocks/historical` com `includeRaw=true` no diário. `Bars` usa o preço bruto no intraday e o ajustado no diário, como hoje com o Yahoo. Intraday com início há mais de 7 dias cai para `1d` e marca `IsIntraday = false`, como já é feito com o IFIX.
+- `GET /candles` da B3: `/api/v2/stocks/historical` com `includeRaw=true` no diário. `Bars` usa o preço bruto no intraday e o ajustado no diário, como hoje com o Yahoo. O `interval` da resposta é o pedido, porque o app recusa a série com `symbol`, `range` ou `interval` diferentes.
+- Intraday que a BRAPI não tem vai ao Yahoo com o intervalo pedido, e `Clock.Source` = `yahoo`. São dois casos: início há mais de 7 dias (limite do plano Pro para 1m a 90m, `referencia-brapi.md`) e índice só com fechamento. A BRAPI não é consultada nesses pedidos. Só se o Yahoo também falhar a série cai para `1d`, com `Interval = 1d` e `IsIntraday = false`.
+- Correção de 30/12/2026: a primeira entrega rebaixava para `1d` sem consultar o Yahoo, e o app publicado mostrava "Série incompatível com a consulta" no 1M. Ver `validacao.md`.
 - `ResolvedSymbol` da série da BRAPI é o ticker canônico.
-- Índices `^BVSP`, `IFIX`, `IDIV`, `SMLL`: BRAPI. Os índices de código B3 fora o `^BVSP` só têm fechamento diário; são servidos como o IFIX já é hoje (`MarketProxyService.Brapi.cs` L299-374), sem estimar máxima nem mínima. A recusa de IFIX abaixo de 500 continua.
+- Índices `^BVSP`, `IFIX`, `IDIV`, `SMLL`: BRAPI. Os índices de código B3 fora o `^BVSP` só têm fechamento diário; no diário são servidos como o IFIX já é hoje (`MarketProxyService.Brapi.cs` L299-374), sem estimar máxima nem mínima; no intraday, pelo Yahoo. A recusa de IFIX abaixo de 500 continua.
 - Sem a chave, cotação e velas da B3 vão direto ao Yahoo. A lista fixa de quatro tickers de teste sai.
 - Desvio na entrega: o caminho novo não consulta essa lista, mas ela fica no caminho antigo (`MARKET_B3_PRIMARY=yahoo`, perfil e proventos) até a Onda 3, porque `BrapiCeilingTests` a afirma e o trecho de perfil é da 1C.
 

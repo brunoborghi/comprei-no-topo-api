@@ -20,8 +20,9 @@ Aceite comum: o bloco "Validação" de `design.md`.
 ### 1A · Cotações e velas
 
 - [x] 1A.1 Testes de `/quotes` em lote, reserva Yahoo, guarda de 120 s e regra dos 30 minutos.
-- [x] 1A.2 Testes de `/candles` com `includeRaw`, queda de intraday antigo para diário e índices sem OHLC.
+- [x] 1A.2 Testes de `/candles` com `includeRaw`, queda de intraday antigo para diário (corrigida em 1A.5) e índices sem OHLC.
 - [x] 1A.3 Código; padrão de cotação e velas da B3 para `brapi`; sai a lista de quatro tickers sem chave.
+- [x] 1A.5 Correção: `/candles` devolve o intervalo pedido, com o Yahoo onde a BRAPI não tem o intraday. Teste com cada par de período e intervalo do app.
 - [ ] 1A.4 Aceite comum. Em produção: `Source = brapi` para um ticker de teste e consumo do dia abaixo de 6.000.
 
 ### 1B · Proventos e eventos de quantidade
