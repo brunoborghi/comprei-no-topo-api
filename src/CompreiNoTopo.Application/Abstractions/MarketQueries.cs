@@ -62,3 +62,9 @@ public class AnalysisUnavailableException(int statusCode, string message) : Exce
 {
     public int StatusCode { get; } = statusCode;
 }
+
+public interface IBrapiUsageReader
+{
+    /// Never throws for the store: a count that cannot be read comes as null.
+    Task<BrapiUsage> ReadUsageAsync(CancellationToken ct);
+}

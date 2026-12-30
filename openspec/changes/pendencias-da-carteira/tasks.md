@@ -10,7 +10,7 @@ Aceite comum da API: `dotnet format CompreiNoTopo.sln --verify-no-changes --no-r
 - [x] 1.2 Testes de D1.1 e parcelas por data de pagamento no canonicalizador; identificador do calendário com a data de pagamento.
 - [x] 1.3 Testes de D1.2 e versão de reposição no documento de histórico, com expiração escalonada; rótulo sem acento.
 - [x] 1.4 Testes de D1.3: uma consulta ao brapi por ativo por dia, orçamento por reconciliação, falha por fonte, pausa no `429`, formato por ticker e `RecordDate` a partir de `lastDatePrior`.
-- [ ] 1.4a Quando a cota permitir: ler a resposta do brapi para a ação com bonificação e fechar o item 2 de `diagnostico.md`.
+- [x] 1.4a Quando a cota permitir: ler a resposta do brapi para a ação com bonificação e fechar o item 2 de `diagnostico.md`.
 - [x] 1.5 Testes de D1.4 e data de pagamento por evidência e por arquivo importado, com os códigos `payment_date_evidence` e `reference_payment_date`.
 - [x] 1.6 D1.5: `incomeBook.rightsTotal` e `incomeBook.unresolved`; `fire.income.unresolved` pelo histórico inteiro.
 - [x] 1.7 Testes de D1.6 e preço diário de Tesouro e de cripto no retorno diário.

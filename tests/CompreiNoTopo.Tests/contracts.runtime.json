@@ -1829,7 +1829,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatusResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2262,6 +2269,77 @@
           "items": {
             "$ref": "#/components/schemas/IndexHistory"
           }
+        }
+      }
+    },
+    "BrapiUsage": {
+      "required": [
+        "configured",
+        "day",
+        "sent",
+        "dailyLimit",
+        "monthRemaining",
+        "monthLimit",
+        "monthReset",
+        "pausedUntil"
+      ],
+      "type": "object",
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "day": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "sent": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "dailyLimit": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "monthRemaining": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "monthLimit": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "monthReset": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "pausedUntil": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       }
     },
@@ -3123,6 +3201,123 @@
               "$ref": "#/components/schemas/IncomeBook"
             }
           ]
+        }
+      }
+    },
+    "DumpDatasetMeta": {
+      "required": [
+        "key",
+        "label",
+        "description",
+        "expectedFilePrefix",
+        "loaded",
+        "fileName",
+        "ingestedAt",
+        "recordCount",
+        "tickersIndexed",
+        "bytesStored"
+      ],
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "expectedFilePrefix": {
+          "type": "string"
+        },
+        "loaded": {
+          "type": "boolean"
+        },
+        "fileName": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "ingestedAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "recordCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "tickersIndexed": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "bytesStored": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        }
+      }
+    },
+    "DumpStatusSummary": {
+      "required": [
+        "dadosDeMercadoConfigured",
+        "loadedCount",
+        "totalSupported",
+        "totalRecordsIndexed",
+        "updatedAt",
+        "datasets"
+      ],
+      "type": "object",
+      "properties": {
+        "dadosDeMercadoConfigured": {
+          "type": "boolean"
+        },
+        "loadedCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "totalSupported": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "totalRecordsIndexed": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DumpDatasetMeta"
+          }
         }
       }
     },
@@ -7443,6 +7638,45 @@
         }
       }
     },
+    "SharedMarketSnapshot": {
+      "required": [
+        "snapshotKey",
+        "source",
+        "summary",
+        "recordCount",
+        "updatedBy",
+        "updatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "snapshotKey": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "object"
+        },
+        "recordCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "updatedBy": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      }
+    },
     "StatementClose": {
       "required": [
         "day",
@@ -7833,6 +8067,55 @@
             "string"
           ],
           "format": "double"
+        }
+      }
+    },
+    "SystemStatusResponse": {
+      "required": [
+        "service",
+        "version",
+        "firestoreConfigured",
+        "sharedSnapshotsCount",
+        "sharedSnapshots",
+        "dumps",
+        "ai",
+        "brapi",
+        "checkedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "service": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "firestoreConfigured": {
+          "type": "boolean"
+        },
+        "sharedSnapshotsCount": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "sharedSnapshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SharedMarketSnapshot"
+          }
+        },
+        "dumps": {
+          "$ref": "#/components/schemas/DumpStatusSummary"
+        },
+        "ai": {},
+        "brapi": {
+          "$ref": "#/components/schemas/BrapiUsage"
+        },
+        "checkedAt": {
+          "type": "string"
         }
       }
     },

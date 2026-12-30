@@ -14,6 +14,7 @@ using CompreiNoTopo.Infrastructure.Ai;
 using CompreiNoTopo.Infrastructure.Auth;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
@@ -128,6 +129,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, AccessResultHandler>();
         services.AddSingleton<B3OfficialMarketDataService>();
         services.AddSingleton<CvmFiiDividendsService>();
+        services.AddSingleton<BrapiBudget>();
+        services.AddSingleton<BrapiClient>();
+        services.AddSingleton<IBrapiUsageReader>(sp => sp.GetRequiredService<BrapiClient>());
+        services.AddSingleton(_ => new MarketSourcePolicy(() => Environment.GetEnvironmentVariable("MARKET_B3_PRIMARY")));
         services.AddSingleton<MarketProxyService>();
         services.AddSingleton<IBenchmarkHistory, BenchmarkHistory>();
         services.AddSingleton<IDividendMarketProbe, DividendMarketProbe>();
@@ -218,6 +223,13 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
         }).AddUpstreamResilience(8);
 
+        // A request with the key is repeated by the client that counts it, never in here.
+        services.AddHttpClient(BrapiClient.Upstream, client =>
+        {
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
+            client.MaxResponseContentBufferSize = 16_000_000;
+        }).AddUpstreamResilience(10);
+
         services.AddHttpClient("B3OfficialUpstream", client =>
         {
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/3.0)");
@@ -255,7 +267,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<JobProviderLimits>();
         services.AddTransient<JobProviderHandler>();
         foreach (var name in new[] { "OfficialDisclosures", "MarketPages", "Fundamentus", "B3InvestorFlow",
-            "MarketUpstream", "B3OfficialUpstream", "DadosDeMercadoUpstream" })
+            "MarketUpstream", BrapiClient.Upstream, "B3OfficialUpstream", "DadosDeMercadoUpstream" })
             services.AddHttpClient(name).AddHttpMessageHandler<JobProviderHandler>();
 
         services.AddCompreiNoTopoAuth(oauthService);

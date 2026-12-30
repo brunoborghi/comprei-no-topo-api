@@ -21,7 +21,7 @@ Não são pontos de perda: o dicionário de fusão da coleta, `CanonicalizeServe
 
 **Consequência para o design:** a correção sai do identificador e vai para o canonicalizador. Mudar o identificador do brapi deixaria órfãos os ajustes manuais e os vínculos já gravados.
 
-## 2. Bonificação (P2): causa provável, não provada
+## 2. Bonificação (P2): causa mantida como provável; formato e regra descartados
 
 A reposição do valor pago na época entrou na API pelo PR `fix/proventos-valor-nominal`, publicado horas antes da leitura de produção que originou esta change. Há três caminhos que reproduzem o sintoma, todos reproduzidos em teste:
 
@@ -31,7 +31,12 @@ A reposição do valor pago na época entrou na API pelo PR `fix/proventos-valor
 
 A reposição não é aplicada duas vezes e nunca roda sobre eventos salvos. A posição vendida antes da bonificação é tratada corretamente: a quantidade é a da data de registro.
 
-**O que falta para decidir:** a resposta bruta do brapi para a ação afetada. Não foi possível obtê-la (item 3).
+**Fechamento em 30/12/2026.** A resposta foi lida para uma ação de teste do fornecedor com nove bonificações (ITUB4), não para a ação afetada. A API nova traz também o valor pago na época (`rawRate`), e os dois lados foram comparados (S5 de `brapi-fonte-principal/sondagem.md`):
+
+- O caminho 2 está descartado para essa ação: todos os rótulos de bonificação e desdobramento vieram sem acento e com fator numérico.
+- A regra atual acerta: nos 307 proventos com data de registro a partir de 30/06/2008, o valor reposto é igual ao `rawRate`, salvo arredondamento.
+- Antes de junho de 2008 a regra repõe a mais (1,25 ou 2,5 vezes): o fornecedor não divide o valor pelas bonificações de 2007 e 2008, e a regra multiplica por elas. A correção é da Onda 1B de `brapi-fonte-principal`, que passa a usar o `rawRate`.
+- Resta o caminho 1, histórico salvo antes da correção, por eliminação do caminho 2. O caminho 3, falha na coleta, não pode ser descartado por esta leitura.
 
 ## 3. Brapi ausente (P3): provado
 
@@ -61,6 +66,6 @@ Descartado: perda do brapi para o feed na canonicalização (a ordem é B3, brap
 | Item | Resultado |
 |---|---|
 | P1 | Confirmado, com o ponto de perda identificado |
-| P2 | Sintoma confirmado; causa provável é histórico salvo antes da correção. Falta a resposta do brapi |
+| P2 | Sintoma confirmado; causa provável é histórico salvo antes da correção. A resposta do brapi para uma ação de teste descartou o formato do rótulo |
 | P3 | Confirmado: cota do plano gratuito esgotada |
 | P5 | Confirmado por leitura |

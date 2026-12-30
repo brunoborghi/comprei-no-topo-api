@@ -88,6 +88,13 @@ jobs:
           FIREBASE_WEB_API_KEY: ${{ vars.FIREBASE_WEB_API_KEY }}
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
           CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+          BRAPI_DAILY_BUDGET: ${{ vars.BRAPI_DAILY_BUDGET }}
+          BRAPI_QUOTE_DAILY_BUDGET: ${{ vars.BRAPI_QUOTE_DAILY_BUDGET }}
+          BRAPI_RECONCILE_BUDGET: ${{ vars.BRAPI_RECONCILE_BUDGET }}
+          BRAPI_BATCH_SIZE: ${{ vars.BRAPI_BATCH_SIZE }}
+          BRAPI_MAX_CONCURRENCY: ${{ vars.BRAPI_MAX_CONCURRENCY }}
+          BRAPI_MONTHLY_QUOTA: ${{ vars.BRAPI_MONTHLY_QUOTA }}
+          MARKET_B3_PRIMARY: ${{ vars.MARKET_B3_PRIMARY }}
         run: |
           set -euo pipefail
           source_dir=$(mktemp -d "$RUNNER_TEMP/cnt-source.XXXXXXXX")

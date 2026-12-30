@@ -309,26 +309,58 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         }
     }
 
-    public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct)
+    // One document, restarted each day. Only what is known about the month goes on.
+    private static DocumentReference BrapiUsage(FirestoreDb db) =>
+        db.Collection("market").Document("shared").Collection("usage").Document("brapi");
+
+    public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct,
+        BrapiUse? use = null, BrapiMonth? seen = null)
     {
         var db = factory.GetRequiredDb();
-        // One document, restarted each day.
-        var docRef = db.Collection("market").Document("shared").Collection("usage").Document("brapi");
+        var docRef = BrapiUsage(db);
         return db.RunContendedAsync(async tx =>
         {
             var current = await tx.GetSnapshotAsync(docRef, ct);
-            var stored = current.Exists && current.TryGetValue<string>("day", out var raw) &&
-                DateOnly.TryParseExact(raw, "yyyy-MM-dd", out var day)
-                ? new BrapiSpend(day, current.GetValue<int>("sent"), current.GetValue<int>("quotes")) : null;
-            if (BrapiSpend.Next(stored, today, quote, daily, quoteDaily) is not { } next) return false;
-            tx.Set(docRef, new Dictionary<string, object>
-            {
-                ["day"] = next.Day.ToString("yyyy-MM-dd"),
-                ["sent"] = next.Sent,
-                ["quotes"] = next.Quotes
-            });
+            var stored = ParseBrapiSpend(current.Exists ? current.ToDictionary() : null);
+            if (BrapiSpend.Next(stored, today, quote, daily, quoteDaily, use, seen, DateTimeOffset.UtcNow) is not { } next) return false;
+            tx.Set(docRef, BrapiSpendPayload(next));
             return true;
         }, cancellationToken: ct);
+    }
+
+    public async Task<BrapiSpend?> GetBrapiSpendAsync(CancellationToken ct)
+    {
+        var current = await BrapiUsage(factory.GetRequiredDb()).GetSnapshotAsync(ct);
+        return ParseBrapiSpend(current.Exists ? current.ToDictionary() : null);
+    }
+
+    internal static Dictionary<string, object> BrapiSpendPayload(BrapiSpend spend)
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["day"] = spend.Day.ToString("yyyy-MM-dd"),
+            ["sent"] = spend.Sent,
+            ["quotes"] = spend.Quotes
+        };
+        if (spend.Month is not { } month) return payload;
+        payload["monthRemaining"] = month.Remaining;
+        payload["monthLimit"] = month.Limit;
+        payload["monthAt"] = month.At.UtcDateTime.ToString("O");
+        if (month.Reset is { } reset) payload["monthReset"] = reset.UtcDateTime.ToString("O");
+        return payload;
+    }
+
+    internal static BrapiSpend? ParseBrapiSpend(IReadOnlyDictionary<string, object>? data)
+    {
+        if (data is null || !DateOnly.TryParseExact(data.GetValueOrDefault("day") as string, "yyyy-MM-dd", out var day)) return null;
+        DateTimeOffset? Instant(string name) => DateTimeOffset.TryParse(data.GetValueOrDefault(name) as string,
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+        long? Number(string name) => data.GetValueOrDefault(name) switch { long l => l, int i => i, _ => null };
+        return new(day, (int)Number("sent").GetValueOrDefault(), (int)Number("quotes").GetValueOrDefault())
+        {
+            Month = Number("monthRemaining") is { } remaining && Number("monthLimit") is { } limit && Instant("monthAt") is { } at
+                ? new(remaining, limit, at, Instant("monthReset")) : null
+        };
     }
 
     internal static Dictionary<string, object> SourcesPayload(string clean,

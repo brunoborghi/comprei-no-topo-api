@@ -35,7 +35,7 @@ O estudo completo está em `estudo.md`; a referência dos endpoints, em `referen
 
 ## Riscos
 
-- **Cota.** Não está provado se um lote de 20 tickers conta como 1 requisição. A sondagem responde antes de qualquer troca de fonte; se contar 20, os tetos de `design.md` D0.3 são revistos antes da Onda 1.
+- **Cota.** Um lote de 20 tickers conta como 1 requisição, medido na sondagem (S1). Os tetos de `design.md` D0.3 ficam como estão.
 - **Rentabilidade homologada.** Trocar a fonte do fechamento pode mexer em retorno já conferido. A Onda 2 compara BRAPI e COTAHIST mês a mês e só troca a ordem com divergência menor que 0,5% em todos os ativos em carteira; o resto fica no COTAHIST e vira relatório.
 - **Testes do plano gratuito.** `BrapiCeilingTests`, `BrapiDailyAnswerTests` e `BrapiQuotaTests` afirmam os padrões 30, 5 e 10 e "Yahoo primeiro". Esta mudança autoriza reescrever essas expectativas, e só essas, listadas em `tasks.md`.
 - **Repositório público.** Nenhum ticker, saldo ou valor do titular em código, teste, log, commit ou PR. As respostas gravadas da sondagem usam só os tickers de teste da BRAPI.

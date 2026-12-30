@@ -16,90 +16,15 @@ public sealed partial class MarketProxyService
     private static readonly TimeSpan BrapiIndexTtl = TimeSpan.FromMinutes(30);
     private const string BrapiTierKey = "brapi:tier";
 
-    private static string BrapiPauseKey(bool authorized) => authorized ? "brapi:paused:token" : "brapi:paused:open";
+    internal bool BrapiPaused(bool authorized) => _brapi.Budget.Paused(authorized);
 
-    internal bool BrapiPaused(bool authorized) => _cache.TryGetValue(BrapiPauseKey(authorized), out _);
-
-    /// Every request to the provider goes through here. The key travels only in the header,
-    /// and a refusal for quota silences the provider until the time it gave.
+    /// The older routes keep the client they always had, which never repeats a request with the key.
     /// Null means that nothing was sent. Quote tells that the request draws from the share of prices.
-    private async Task<HttpResponseMessage?> SendBrapiAsync(string url, bool authorized, CancellationToken ct, bool quote = false)
-    {
-        if (BrapiPaused(authorized)) return null;
-        var key = authorized ? _brapiToken() : null;
-        if (key is not null && !await SpendBrapiAsync(quote, ct)) return null;
-        var client = _httpClientFactory.CreateClient("MarketUpstream");
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        if (key is not null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        var resp = await client.SendAsync(req, ct);
-        if (resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
-        {
-            var wait = resp.Headers.RetryAfter?.Delta ?? resp.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow ?? TimeSpan.FromMinutes(15);
-            if (wait < TimeSpan.FromMinutes(1)) wait = TimeSpan.FromMinutes(1);
-            if (wait > TimeSpan.FromHours(24)) wait = TimeSpan.FromHours(24);
-            _cache.Store(BrapiPauseKey(authorized), true, wait);
-        }
-        return resp;
-    }
-
-    /// The free plan gives 1,000 requests in 30 days, for every use of the key together.
-    private const int DefaultBrapiDailyBudget = 30;
-    private const int DefaultBrapiQuoteBudget = 5;
-    private const string BrapiClosedAllKey = "brapi:closed:all";
-    private const string BrapiClosedQuotesKey = "brapi:closed:quotes";
-    private const string BrapiCountDownKey = "brapi:count:down";
-
-    private readonly SemaphoreSlim _brapiSpending = new(1, 1);
-    private BrapiSpend? _localSpend;
-
-    private static int Limit(string? raw, int fallback) =>
-        int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var limit) ? limit : fallback;
+    private Task<HttpResponseMessage?> SendBrapiAsync(string url, bool authorized, CancellationToken ct, bool quote = false) =>
+        _brapi.SendAsync(url, authorized, quote ? BrapiUse.Quote : BrapiUse.Events, ct, "MarketUpstream");
 
     /// True when this process already knows that no request with the key can leave now.
-    private bool BrapiClosed(bool quote)
-    {
-        bool Today(string key) => _cache.TryGetValue(key, out DateOnly day) && day == DateOnly.FromDateTime(DateTime.UtcNow);
-        return BrapiPaused(true) || _cache.TryGetValue(BrapiCountDownKey, out _) || Today(BrapiClosedAllKey) || quote && Today(BrapiClosedQuotesKey);
-    }
-
-    /// Counts the request before it leaves, in the store every instance shares. Without the count there is
-    /// no request. One at a time, so that this process does not compete with itself for the document. Never throws.
-    private async Task<bool> SpendBrapiAsync(bool quote, CancellationToken ct)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(3));
-        var entered = false;
-        try
-        {
-            await _brapiSpending.WaitAsync(limit.Token);
-            entered = true;
-            if (BrapiClosed(quote)) return false;
-            var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            var daily = Limit(_brapiDailyBudget(), DefaultBrapiDailyBudget);
-            var quoteDaily = Limit(_brapiQuoteBudget(), DefaultBrapiQuoteBudget);
-            bool counted;
-            if (_sharedMarketRepository is { IsConfigured: true })
-                counted = await _sharedMarketRepository.TrySpendBrapiAsync(today, quote, daily, quoteDaily, limit.Token);
-            else
-            {
-                var next = BrapiSpend.Next(_localSpend, today, quote, daily, quoteDaily);
-                counted = next is not null;
-                _localSpend = next ?? _localSpend;
-            }
-            // A price refused may only mean that its share is over.
-            if (!counted) _cache.Store(quote ? BrapiClosedQuotesKey : BrapiClosedAllKey, today, TimeSpan.FromHours(24));
-            return counted;
-        }
-        catch (Exception)
-        {
-            if (entered && !ct.IsCancellationRequested) _cache.Store(BrapiCountDownKey, true, TimeSpan.FromMinutes(1));
-            return false;
-        }
-        finally
-        {
-            if (entered) _brapiSpending.Release();
-        }
-    }
+    private bool BrapiClosed(bool quote) => _brapi.Budget.Closed(quote ? BrapiUse.Quote : BrapiUse.Events);
 
     private const string BrapiQuoteSource = "brapiQuote";
     private const string BrapiProfileSource = "brapiProfile";
@@ -378,12 +303,11 @@ public sealed partial class MarketProxyService
     {
         var sent = false;
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
-        var token = _brapiToken();
-        if (string.IsNullOrWhiteSpace(token) && !FreeBrapiTickers.Contains(clean)) return (false, null);
+        if (!IsBrapiTokenConfigured && !FreeBrapiTickers.Contains(clean)) return (false, null);
         if (!IsBrazilianExchangeTicker(clean) || ct.IsCancellationRequested) return (false, null);
 
         // Dividends are never asked here: they have one request a day of their own, below.
-        (bool Fundamental, string? Modules)[] shapes = !string.IsNullOrWhiteSpace(token)
+        (bool Fundamental, string? Modules)[] shapes = IsBrapiTokenConfigured
             ?
             [
                 (true, "summaryProfile,defaultKeyStatistics,financialData"),
@@ -433,12 +357,6 @@ public sealed partial class MarketProxyService
     }
 
     private const string BrapiSource = "brapi";
-
-    /// The free plan gives 1,000 requests in 30 days, about 33 a day. Ten per reconcile leave room for
-    /// three full reconciles a day and a tenth of the quota for quotes, profiles and probes.
-    private const int DefaultBrapiBudget = 10;
-
-    private int BrapiBudget => Limit(_brapiBudget(), DefaultBrapiBudget);
 
     /// What is known about the dividends of one ticker. Asked tells that this read made the request.
     private sealed record BrapiCollection(SourceCollection State, string? Data, bool Asked = false);
@@ -563,7 +481,7 @@ public sealed partial class MarketProxyService
         IReadOnlyList<string> tickers, IReadOnlySet<string>? held, CancellationToken ct)
     {
         var stored = new System.Collections.Concurrent.ConcurrentDictionary<string, CorporateEventsCacheDocument>(StringComparer.Ordinal);
-        var budget = BrapiBudget;
+        var budget = _brapi.Budget.Reconcile;
         if (budget == 0 || BrapiClosed(quote: false)) return ([], stored);
         var open = tickers.Where(t => BrapiCovers(t) && !BrapiAskedToday(KnownBrapi(t, null).State)).ToList();
         if (_sharedMarketRepository is not null)

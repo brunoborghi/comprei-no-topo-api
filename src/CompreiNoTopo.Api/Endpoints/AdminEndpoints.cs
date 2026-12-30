@@ -65,6 +65,7 @@ public static class AdminEndpoints
             IInvestorAnalysis ai,
             IPortfolioReader portfolioRepo,
             ISharedMarketRepository sharedRepo,
+            IBrapiUsageReader brapi,
             CancellationToken ct) =>
         {
             IReadOnlyList<SharedMarketSnapshot> snapshots = [];
@@ -73,18 +74,10 @@ public static class AdminEndpoints
                 try { snapshots = await sharedRepo.ListSnapshotsAsync(ct); } catch { /* ignore */ }
             }
 
-            return Results.Ok(new
-            {
-                service = "comprei-no-topo-api-dotnet10",
-                version = "3.0.0",
-                firestoreConfigured = portfolioRepo.IsConfigured,
-                sharedSnapshotsCount = snapshots.Count,
-                sharedSnapshots = snapshots,
-                dumps = ddm.GetDumpStatus(),
-                ai = ai.GetStatus(),
-                checkedAt = DateTimeOffset.UtcNow.ToString("O")
-            });
-        });
+            return Results.Ok(new SystemStatusResponse(
+                "comprei-no-topo-api-dotnet10", "3.0.0", portfolioRepo.IsConfigured, snapshots.Count, snapshots,
+                ddm.GetDumpStatus(), ai.GetStatus(), await brapi.ReadUsageAsync(ct), DateTimeOffset.UtcNow.ToString("O")));
+        }).Produces<SystemStatusResponse>();
 
         adminGroup.MapGet("/market/dividends/{ticker}/sources", async (
             string ticker, HttpContext context,

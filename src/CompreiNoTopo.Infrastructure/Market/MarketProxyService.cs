@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Services;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace CompreiNoTopo.Infrastructure.Market;
@@ -70,10 +71,10 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly IMemoryCache _cache;
     private readonly ISharedMarketRepository? _sharedMarketRepository;
     private readonly B3OfficialMarketDataService? _b3OfficialService;
-    private readonly Func<string?> _brapiToken;
-    private readonly Func<string?> _brapiBudget;
-    private readonly Func<string?> _brapiDailyBudget;
-    private readonly Func<string?> _brapiQuoteBudget;
+    private readonly BrapiClient _brapi;
+
+    /// Which source is asked first for the data of B3.
+    internal MarketSourcePolicy Sources { get; }
 
     public MarketProxyService(
         IHttpClientFactory httpClientFactory,
@@ -81,20 +82,19 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         ISharedMarketRepository? sharedMarketRepository = null,
         B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null,
         Func<string?>? brapiToken = null, Func<string?>? brapiBudget = null,
-        Func<string?>? brapiDailyBudget = null, Func<string?>? brapiQuoteBudget = null)
+        Func<string?>? brapiDailyBudget = null, Func<string?>? brapiQuoteBudget = null,
+        BrapiClient? brapi = null, MarketSourcePolicy? sources = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _sharedMarketRepository = sharedMarketRepository;
         _b3OfficialService = b3OfficialService;
         _catalogMode = catalogMode ?? (() => Environment.GetEnvironmentVariable("MARKET_CATALOG_MODE"));
-        _brapiToken = brapiToken ?? GetBrapiToken;
-        _brapiBudget = brapiBudget ?? (() => Environment.GetEnvironmentVariable("BRAPI_RECONCILE_BUDGET"));
-        _brapiDailyBudget = brapiDailyBudget ?? (() => Environment.GetEnvironmentVariable("BRAPI_DAILY_BUDGET"));
-        _brapiQuoteBudget = brapiQuoteBudget ?? (() => Environment.GetEnvironmentVariable("BRAPI_QUOTE_DAILY_BUDGET"));
+        _brapi = brapi ?? new(httpClientFactory, new(cache, sharedMarketRepository, brapiDailyBudget, brapiQuoteBudget, brapiBudget), brapiToken);
+        Sources = sources ?? new();
     }
 
-    public bool IsBrapiTokenConfigured => !string.IsNullOrWhiteSpace(_brapiToken());
+    public bool IsBrapiTokenConfigured => _brapi.Configured;
 
     public static string? GetBrapiToken() => NormalizeBrapiToken(Environment.GetEnvironmentVariable("BRAPI_TOKEN"));
 

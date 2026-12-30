@@ -67,7 +67,9 @@ public static class TwrMarketRefresh
                     var series = await provider.GetDailyHistoryAsync(exchangeSymbol, budget.Token)
                         .WaitAsync(budget.Token);
                     if (series is not { Interval: "1d", IsIntraday: false } || series.Currency != currency ||
-                        series.ResolvedSymbol != exchangeSymbol) return;
+                        // A share of B3 has one name in each source. Anything else has to be the exact symbol asked.
+                        (!coin && currency == "BRL" ? BrapiSymbols.Canonical(series.ResolvedSymbol) != symbol
+                            : series.ResolvedSymbol != exchangeSymbol)) return;
                     foreach (var bar in series.Bars)
                     {
                         if (!double.IsFinite(bar.Close) || bar.Close <= 0 || bar.Close >= (double)decimal.MaxValue ||
