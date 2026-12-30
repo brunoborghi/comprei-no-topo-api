@@ -11,7 +11,7 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 public sealed class EditTransactionUseCase(IPortfolioReader reader, IPortfolioCommitter committer,
     IOperationReceipts receipts, ITreasuryPriceProvider? treasuryProvider = null,
     ILiveQuoteProvider? liveQuoteProvider = null, TimeProvider? clock = null, PortfolioReleases? releases = null,
-    StatementSources? sources = null)
+    StatementSources? sources = null, IMarketEvidenceReader? evidence = null)
 {
     public const string Action = "edit";
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
@@ -46,7 +46,7 @@ public sealed class EditTransactionUseCase(IPortfolioReader reader, IPortfolioCo
         TransactionChange.Require(snapshot, original, edited, sources);
 
         var rows = TransactionChange.Apply(snapshot.Transactions, original, edited);
-        var (assets, summary) = await AddTransactionUseCase.RecalculateAsync(snapshot, rows, time, treasuryProvider, liveQuoteProvider, _releases, ct);
+        var (assets, summary) = await AddTransactionUseCase.RecalculateAsync(snapshot, rows, time, treasuryProvider, liveQuoteProvider, evidence, _releases, ct);
         var receipt = attempt.Confirm(edited.Id, checked(snapshot.Coverage!.Revision + 1), assets.Count);
         await committer.AmendAsync(snapshot, edited, assets, summary, receipt, ct);
         return (true, null, new(edited, assets.Count, time.Timestamp, receipt));

@@ -185,11 +185,6 @@ public sealed class FundamentalsReadingsHttpTests
     }
 
     [Theory]
-    [InlineData("/api/v1/market/fii/TEST11")]
-    [InlineData("/api/market/fii/TEST11")]
-    public Task TheFundIsNotFilledYet(string route) => NotFilledYet(route);
-
-    [Theory]
     [InlineData("/api/v1/market")]
     [InlineData("/api/market")]
     public async Task TheFundKeepsTheFormOfTheContract(string prefix)

@@ -148,6 +148,14 @@ Dono: `Infra/Market/Brapi/BrapiFiiReader.cs`.
 
 Testes: fundo de tijolo com vacância e imóveis ordenados por peso; fundo de papel sem vacância; histórico mensal em ordem crescente; data de referência presente em cada bloco.
 
+Como ficou (30/12/2026):
+
+- O tipo vem do catálogo guardado (`subType`). Outro tipo, inclusive `fi-infra` e `fi-agro`, recebe `not_applicable` sem gastar cota. Ticker sem tipo no catálogo é perguntado à BRAPI; se ela não o conhece, a resposta é `not_available`, porque ninguém disse que ele é de outra classe.
+- Cada um dos cinco blocos guarda a própria hora de coleta. Bloco que falhou é servido como estava, ou vem ausente com `not_available` em `reasons`, e é pedido de novo, sozinho, depois de 5 minutos. Falha em `fii/properties` não vira `no_properties`.
+- `fetchedAt` é a coleta mais antiga entre indicadores e histórico. Imóveis e alocação podem ter até 7 dias a mais e se datam por `referenceDate`.
+- `sharePct` da alocação é sobre a soma das classes com valor declarado (desvio 6).
+- `vacancyHistory` cobre os mesmos 60 meses do histórico. Imóvel sem nome vem como "Imóvel confidencial" ou "Imóvel sem nome".
+
 ## Onda 3 · Buscador
 
 Dono: `Infra/Market/Brapi/BrapiScreenerReader.cs`.

@@ -17,5 +17,6 @@ public interface ITransactionPageReader
 
 public interface IMarketEvidenceReader
 {
-    Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct);
+    /// <summary>Only what the collection already stored: no source is asked. Events before the given day are left out.</summary>
+    Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct, DateOnly? since = null);
 }
