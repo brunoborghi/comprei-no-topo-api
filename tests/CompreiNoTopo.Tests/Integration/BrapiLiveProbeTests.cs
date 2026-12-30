@@ -71,7 +71,14 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("fii-portfolio.HGLG11", "v2/fii/portfolio?symbols=HGLG11"),
         ("stocks-screener.PETR4", "v2/stocks/screener?search=PETR4&limit=1"),
         ("funds-screener.HGLG11", "v2/funds/screener?assetType=fii&search=HGLG11&limit=1"),
-        ("funds-holdings.HGLG11", "v2/funds/holdings?symbols=HGLG11&view=lookthrough&limit=5")
+        ("funds-holdings.HGLG11", "v2/funds/holdings?symbols=HGLG11&view=lookthrough&limit=5"),
+        ("funds-holdings.BOVA11", "v2/funds/holdings?symbols=BOVA11&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.WRLD11", "v2/funds/holdings?symbols=WRLD11&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.WRLD11.last", "v2/funds/holdings?symbols=WRLD11&view=lookthrough&limit=500&page=20"),
+        ("funds-holdings.XFIX11", "v2/funds/holdings?symbols=XFIX11&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.BIVB39", "v2/funds/holdings?symbols=BIVB39&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.KDIF11", "v2/funds/holdings?symbols=KDIF11&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.desconhecido", "v2/funds/holdings?symbols=ZZZZ11&view=lookthrough&limit=500&page=1")
     ];
 
     private readonly record struct Answer(int Status, string Body, int? Remaining, int? Limit, string? Reset);

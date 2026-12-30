@@ -155,6 +155,18 @@ Dono: `App/UseCases/Portfolio/PortfolioExposure.cs`, `Infra/Market/Brapi/BrapiHo
 - `coveragePct`: parte da carteira com composição conhecida. Renda fixa, Tesouro, previdência, cripto e FII entram como a própria classe, fora de `companies`.
 - Fundo sem composição: `covered = false` e `reasons` com `holdings_unavailable`.
 
+Como ficou:
+
+- **Cobertura.** Os setores e os países somam `coveragePct`. O que não abriu fica fora dos dois: fundo sem composição, fundo que a fonte deixou fechado dentro de outro, posição confidencial e linha sem classe ou sem peso.
+- **Motivos novos em `reasons`.** `holdings_partial`: o que abriu fica a mais de 1 ponto de 100%. `holdings_stale`: data de referência com mais de 180 dias, ou ausente. `positions_unpriced`: posição sem valor, fora do total. A forma da resposta não muda.
+- **Soma acima de 100%.** A composição é reduzida ao peso do fundo.
+- **Empresa.** Os papéis da B3 com os mesmos quatro primeiros caracteres são uma empresa. BDR e a ação estrangeira correspondente ficam separados: a fonte não os liga.
+- **Quem é fundo.** O catálogo da B3 decide antes da classe do livro. BDR de final 39 é de ETF e é consultado. Fundo de outra bolsa não é consultado e aparece sem composição.
+- **Setor.** O do catálogo da B3; sem ele, o da BRAPI traduzido; sem os dois, `Sem classificação`. Porta `IListedSectorReader`, com uma linha de registro.
+- **Fundo desconhecido da fonte:** nova consulta em 7 dias. Falha: 5 minutos, com a última composição guardada em uso.
+- **Fundo grande.** Até 25 páginas de 500. Linha abaixo de 0,01% do fundo mantém peso, setor e país e perde o nome.
+- **`asOf` e `fetchedAt`** são da leitura publicada da carteira. A data de cada composição está em `funds[].referenceDate`.
+
 Testes com carteira sintética: ação direta mais ETF que a contém somam; fundo sem composição reduz a cobertura; nenhuma requisição à BRAPI carrega peso ou valor.
 
 ## Onda 5 · Indicadores e relatório da raspagem
