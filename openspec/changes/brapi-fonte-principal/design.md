@@ -60,7 +60,7 @@ Pasta nova `Infra/Market/Brapi/`:
 
 ### D0.4 Identidade do símbolo
 
-`BrapiSymbols` é a única conversão: `PETR4` ⇄ `PETR4` (BRAPI) ⇄ `PETR4.SA` (Yahoo); `^BVSP` nos dois; `IFIX` (BRAPI) ⇄ `IFIX.SA` (Yahoo).
+`BrapiSymbols` é a única conversão: `PETR4` ⇄ `PETR4` (BRAPI) ⇄ `PETR4.SA` (Yahoo); `^BVSP` nos dois; `IFIX` (BRAPI) ⇄ `IFIX.SA` (Yahoo). A BRAPI responde `IFIX.SA` a um pedido de `IFIX`, inclusive em `requestedSymbol`: casar pedido e resposta sempre por `Canonical`.
 
 `Infra/.../TwrMarketRefresh.cs` L66-70 aceita hoje só série cujo `ResolvedSymbol` é `{ticker}.SA`. Passa a comparar o ticker canônico de `BrapiSymbols`, para aceitar a série de qualquer fonte. Teste: série da BRAPI com `ResolvedSymbol = "PETR4"` é aceita; série de outro ativo continua recusada.
 
@@ -121,7 +121,7 @@ Dono: `MarketProxyService.Catalog.cs`, `CatalogWindow.cs`, a parte de perfil de 
 - Catálogo: `/api/v2/tickers?limit=2000`, paginado até o fim, uma vez por dia, gravado em `market/shared/catalog`. Não conta cota. `GET /catalog` e `GET /search` leem do que está guardado; EUA e cripto continuam em presets e Yahoo search.
 - Classe: `subType` decide. `stock` e `unit` = Ações BR; `fii` = FIIs; `etf` = ETFs; `bdr` = BDRs; `fi-infra`, `fi-agro`, `fip`, `fidc` ficam com `AssetClass` de fundo listado e `Trace` com o subtipo. A lista `KnownB3Etfs` sai.
 - Setor: `b3Classification.sector`; `sectors` de `facets`. `isin`, `logoUrl` e `isActive` entram no documento do catálogo.
-- Fracionário: continua fora do catálogo; se S4 confirmar que a BRAPI aceita, a cotação do fracionário usa o próprio ticker.
+- Fracionário: continua fora do catálogo; a cotação usa o próprio ticker, como S4 confirmou. O histórico do fracionário vem sem preço bruto, então o fechamento bruto não sai dele.
 - Troca de código: `/api/v2/tickers/renames` uma vez por dia; o que não estiver em `Domain/Services/TickerSuccessions.cs` vai para `GET /api/v1/admin/system/status` como aviso. O código não muda sozinho.
 - Perfil: `/stocks/profile`, `/stocks/statistics` e `/stocks/financial-data`, guardados 24 h em `sources.brapiProfile`. Preenche `Name`, `Sector`, e `Fundamentals`: `Pl` = `trailingPE`; `Pvp` = `priceToBook`; `Lpa` = `earningsPerShare`; `Vpa` = `bookValue`; `ValorMercadoBi` = `marketCap` / 1e9; `RoePct` = `returnOnEquity` × 100; `DividendYieldPct` = `dividendYield` × 100. `OfficialIndicators.Restricted` continua filtrando.
 - `Dy12m`, `AnnualDps5y` e `Events` do perfil passam a vir dos eventos de 1B guardados; a faixa de 52 semanas e a `Sparkline`, das velas de 1A. O Yahoo de 5 anos vira reserva.

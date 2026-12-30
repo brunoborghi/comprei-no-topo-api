@@ -6,8 +6,8 @@ Aceite comum: o bloco "Validação" de `design.md`.
 
 ## 0. Onda 0 · Fundação (sozinha)
 
-- [x] 0.1 D0.1: `BrapiLiveProbeTests`, respostas gravadas em `Tests/Fixtures/brapi/v2/` e `sondagem.md` com S1 a S12. Marcar a tarefa 1.4a de `pendencias-da-carteira`. Feito sem a chave: os pontos em aberto de `sondagem.md` pedem uma rodada com `BRAPI_TOKEN` antes da Onda 1.
-- [x] 0.2 Se S1 contar 20 por lote: rever os tetos de D0.3 em `design.md` e a tabela 6 de `estudo.md` antes de seguir. Nenhum sinal de contagem por ticker na sondagem sem chave; falta confirmar com 20 tickers na cota do mês.
+- [x] 0.1 D0.1: `BrapiLiveProbeTests`, respostas gravadas em `Tests/Fixtures/brapi/v2/` e `sondagem.md` com S1 a S12. Marcar a tarefa 1.4a de `pendencias-da-carteira`. A rodada com chave foi feita; faltam as linhas S1, S3 e S8 do console, em `sondagem.md`.
+- [ ] 0.2 Se S1 contar 20 por lote: rever os tetos de D0.3 em `design.md` e a tabela 6 de `estudo.md` antes de seguir. Aberta até a leitura de S1 com 20 tickers na cota do mês.
 - [x] 0.3 Testes e código de D0.2: `BrapiClient`, `BrapiModels`, `BrapiBatcher`, `BrapiSymbols`, cliente nomeado `BrapiUpstream`.
 - [x] 0.4 Testes e código de D0.3: `BrapiBudget`, classes de uso, corte por cota restante, variáveis nos dois scripts de deploy.
 - [x] 0.5 Testes e código de D0.4: `TwrMarketRefresh` aceita a série pelo ticker canônico.
