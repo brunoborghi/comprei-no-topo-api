@@ -77,7 +77,7 @@ public class QuoteSparklineTests
             } } }
         });
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var market = new MarketProxyService(upstream, cache);
+        var market = new MarketProxyService(upstream, cache, sources: new(() => "yahoo"));
         var quote = (await market.GetQuotesAsync(["IFIX"], default))["IFIX"];
         Assert.Equal(new double[] { 2900, 2950 }, quote.Sparkline);
         // The feed is asked first (two symbols, neither answers with a chart), then the provider once.

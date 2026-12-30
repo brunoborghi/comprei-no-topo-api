@@ -195,7 +195,7 @@ public sealed partial class MarketProxyService
 
                 using var perTickerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 perTickerCts.CancelAfter(TimeSpan.FromSeconds(4));
-                var candles = await GetCandlesAsync(ticker, "10y", "1mo", perTickerCts.Token);
+                var candles = await ReadCandlesAsync(ticker, "10y", "1mo", MarketData.MonthlyClose, true, perTickerCts.Token);
                 if (candles is { Bars.Count: > 0 })
                 {
                     var monthly = new Dictionary<string, double>(StringComparer.Ordinal);

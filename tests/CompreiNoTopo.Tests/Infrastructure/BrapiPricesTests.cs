@@ -1,0 +1,424 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Market;
+using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using Microsoft.Extensions.Caching.Memory;
+using Xunit;
+
+namespace CompreiNoTopo.Tests.Infrastructure;
+
+// Prices and candles of B3 with brapi asked first, Yahoo next and the last value kept after both.
+public sealed class BrapiPricesTests : IDisposable
+{
+    // A Wednesday, 11h30 in São Paulo.
+    private static readonly DateTimeOffset Trading = new(2026, 12, 16, 14, 30, 0, TimeSpan.Zero);
+    private readonly List<MemoryCache> _caches = [];
+
+    public void Dispose() => _caches.ForEach(c => c.Dispose());
+
+    private sealed class Clock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Net(Clock clock) : HttpMessageHandler
+    {
+        private readonly List<Uri> _asked = [];
+        public HashSet<string> Unknown { get; } = [];
+        public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+        public bool YahooDown { get; set; }
+        public double TradeAge { get; set; } = 16;
+        public double? Price { get; set; } = 10;
+        public string Bars { get; set; } = "[" + Bar(3, 12) + "," + Bar(2, 11) + "," + Bar(1, 10) + "]";
+        /// What the provider writes for a symbol, when it is not the one asked.
+        public Func<string, string> Requested { get; set; } = s => s;
+        public Func<string, string> Resolved { get; set; } = s => s;
+
+        public static string Bar(long time, double close) => string.Create(CultureInfo.InvariantCulture,
+            $"{{\"date\":{time},\"open\":{close - 1},\"high\":{close + 1},\"low\":{close - 2},\"close\":{close},\"volume\":5,\"adjustedClose\":{close / 2},\"rawClose\":{close * 2}}}");
+
+        public Uri[] Brapi { get { lock (_asked) return [.. _asked.Where(u => u.Host == "brapi.dev")]; } }
+        public Uri[] Quotes => [.. Brapi.Where(u => u.AbsolutePath == "/api/v2/stocks/quote")];
+        public Uri[] History => [.. Brapi.Where(u => u.AbsolutePath == "/api/v2/stocks/historical")];
+        public string[] Yahoo { get { lock (_asked) return [.. _asked.Where(u => u.Host != "brapi.dev").Select(u => Uri.UnescapeDataString(u.Segments[^1]))]; } }
+        public string[] Order { get { lock (_asked) return [.. _asked.Select(u => u.Host == "brapi.dev" ? "brapi" : "yahoo")]; } }
+        public static string[] Symbols(Uri uri) => Uri.UnescapeDataString(uri.Query).Split("symbols=")[1].Split('&')[0].Split(',');
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            lock (_asked) _asked.Add(uri);
+            if (uri.Host != "brapi.dev")
+                return Task.FromResult(YahooDown ? new(HttpStatusCode.BadGateway) : Json("{\"chart\":{\"result\":[{\"meta\":{\"currency\":\"BRL\"," +
+                    "\"symbol\":\"" + Uri.UnescapeDataString(uri.Segments[^1]) + "\",\"previousClose\":20,\"regularMarketPrice\":22}," +
+                    "\"timestamp\":[1,2],\"indicators\":{\"quote\":[{\"open\":[20,21],\"high\":[22,23],\"low\":[19,20],\"close\":[21,22],\"volume\":[1,1]}]}}]}}"));
+            if (Status != HttpStatusCode.OK) return Task.FromResult(Json("{\"error\":true}", Status));
+            if (!uri.AbsolutePath.StartsWith("/api/v2/stocks/", StringComparison.Ordinal)) return Task.FromResult(Json("{\"results\":[{\"regularMarketPrice\":7}]}"));
+            var quote = uri.AbsolutePath.EndsWith("/quote", StringComparison.Ordinal);
+            var data = quote
+                ? JsonSerializer.Serialize(new
+                {
+                    longName = "Nome",
+                    currency = "BRL",
+                    regularMarketPrice = Price,
+                    regularMarketChangePercent = 1.234,
+                    regularMarketPreviousClose = 9.5,
+                    regularMarketDayHigh = 10.5,
+                    regularMarketDayLow = 9.1,
+                    regularMarketTime = clock.Now.AddMinutes(-TradeAge)
+                })
+                : "{\"usedInterval\":\"1d\",\"historicalDataPrice\":" + Bars + "}";
+            return Task.FromResult(Json("{\"results\":[" + string.Join(',', Symbols(uri).Where(s => !Unknown.Contains(s)).Select(s =>
+                $"{{\"requestedSymbol\":\"{Requested(s)}\",\"symbol\":\"{Resolved(s)}\",\"changed\":false,\"data\":{data}}}")) + "]}"));
+        }
+
+        private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) =>
+            new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+
+    private MarketProxyService Market(Net net, Clock clock, string? primary = "brapi", string? key = "test-key",
+        InMemorySharedMarketRepository? repo = null)
+    {
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        _caches.Add(cache);
+        return new(new StubHttpClientFactory(net), cache, repo, brapiToken: () => key,
+            sources: new MarketSourcePolicy(() => primary), clock: clock);
+    }
+
+    private static string[] Tickers(int count) =>
+        [.. Enumerable.Range(0, count).Select(i => $"T{(char)('A' + i / 26)}S{(char)('A' + i % 26)}3")];
+
+    // Quotes
+
+    [Fact]
+    public async Task FortyFiveTickersMakeThreeRequestsOfPricesAndThreeOfTheSeries()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var repo = new InMemorySharedMarketRepository();
+        var quotes = await Market(net, clock, repo: repo).GetQuotesAsync(Tickers(45), default);
+        Assert.Equal(45, quotes.Count);
+        Assert.All(quotes.Values, q => Assert.Equal("brapi", q.Source));
+        Assert.Equal([5, 20, 20], net.Quotes.Select(u => Net.Symbols(u).Length).Order());
+        Assert.Equal(3, net.History.Length);
+        Assert.All(net.History, u => Assert.Contains("range=5d&interval=1d", u.Query, StringComparison.Ordinal));
+        Assert.Empty(net.Yahoo);
+        Assert.Equal((6, 3), (repo.Spend!.Sent, repo.Spend.Quotes));
+    }
+
+    [Fact]
+    public async Task TheFieldsOfTheQuoteAreTheOnesOfTheProvider()
+    {
+        var clock = new Clock(Trading);
+        var quote = (await Market(new Net(clock), clock).GetQuotesAsync(["petr4.sa"], default))["PETR4.SA"];
+        Assert.Equal(("PETR4.SA", 10d, 1.23, "BRL"), (quote.Ticker, quote.Price, quote.ChangePct, quote.Currency));
+        Assert.Equal(9.5, quote.Clock!.PreviousClose);
+        Assert.Equal(Trading.AddMinutes(-16), DateTimeOffset.Parse(quote.Clock.TradedAt!, CultureInfo.InvariantCulture));
+        Assert.Equal(("brapi", "REGULAR", true), (quote.Clock.Source, quote.Clock.Session, quote.Clock.Operational));
+        Assert.Equal(new double[] { 10, 11, 12 }, quote.Sparkline);
+    }
+
+    [Fact]
+    public async Task OnlyTheTickerThatIsMissingGoesToYahooAndIsNotInsistedOn()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { Unknown = { "VALE3" } };
+        var market = Market(net, clock);
+        for (var poll = 0; poll < 2; poll++)
+        {
+            var quotes = await market.GetQuotesAsync(["PETR4", "VALE3"], default);
+            Assert.Equal(("brapi", "yahoo"), (quotes["PETR4"].Source, quotes["VALE3"].Source));
+            Assert.Equal(22, quotes["VALE3"].Price);
+            _caches[0].Remove("quote:VALE3"); // the short cache of the feed expiring between polls
+        }
+        Assert.All(net.Yahoo, s => Assert.Equal("VALE3.SA", s));
+        Assert.Single(net.Quotes);
+    }
+
+    [Fact]
+    public async Task ARefusalPausesTheProviderAndYahooAnswers()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { Status = HttpStatusCode.TooManyRequests };
+        var market = Market(net, clock);
+        Assert.Equal("yahoo", (await market.GetQuotesAsync(["PETR4"], default))["PETR4"].Source);
+        Assert.True(market.BrapiPaused(true));
+        var sent = net.Brapi.Length;
+        Assert.Equal("yahoo", (await market.GetQuotesAsync(["VALE3"], default))["VALE3"].Source);
+        Assert.Equal("yahoo", (await market.GetCandlesAsync("VALE3", "1y", "1d", default))!.Clock!.Source);
+        Assert.Equal(sent, net.Brapi.Length);
+    }
+
+    [Theory]
+    [InlineData(29, true)]
+    [InlineData(40, false)]
+    public async Task APriceOlderThanThirtyMinutesIsNotOperational(double age, bool operational)
+    {
+        var clock = new Clock(Trading);
+        var quote = (await Market(new Net(clock) { TradeAge = age }, clock).GetQuotesAsync(["PETR4"], default))["PETR4"];
+        Assert.Equal(operational, quote.Clock!.Operational);
+    }
+
+    [Fact]
+    public async Task APriceStopsBeingOperationalWhileItIsKept()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { TradeAge = 29 };
+        var market = Market(net, clock);
+        Assert.True((await market.GetQuotesAsync(["PETR4"], default))["PETR4"].Clock!.Operational);
+        clock.Now += TimeSpan.FromSeconds(90);
+        Assert.False((await market.GetQuotesAsync(["PETR4"], default))["PETR4"].Clock!.Operational);
+        Assert.Single(net.Quotes);
+    }
+
+    [Theory]
+    [InlineData("2026-12-16T14:30:00Z", 119, 1)]
+    [InlineData("2026-12-16T14:30:00Z", 121, 2)]
+    [InlineData("2026-12-16T22:00:00Z", 1799, 1)]
+    [InlineData("2026-12-16T22:00:00Z", 1801, 2)]
+    [InlineData("2026-12-19T14:30:00Z", 1799, 1)] // a Saturday
+    [InlineData("2026-12-16T12:50:00Z", 660, 2)] // the session opened meanwhile
+    public async Task APriceIsKeptTwoMinutesInTheSessionAndThirtyOutsideIt(string at, int seconds, int asked)
+    {
+        var clock = new Clock(DateTimeOffset.Parse(at, CultureInfo.InvariantCulture));
+        var net = new Net(clock);
+        var market = Market(net, clock);
+        await market.GetQuotesAsync(["PETR4"], default);
+        await market.GetCandlesAsync("PETR4", "1y", "1d", default);
+        clock.Now += TimeSpan.FromSeconds(seconds);
+        await market.GetQuotesAsync(["PETR4"], default);
+        await market.GetCandlesAsync("PETR4", "1y", "1d", default);
+        Assert.Equal(asked, net.Quotes.Length);
+        Assert.Equal(asked, net.History.Count(u => u.Query.Contains("range=1y", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("2026-12-16T22:00:00Z", "CLOSED")]
+    [InlineData("2026-12-16T12:00:00Z", "PRE")]
+    [InlineData("2026-12-19T14:30:00Z", "CLOSED")]
+    [InlineData("2026-12-16T13:05:00Z", "unknown")] // the price is from before the opening, as on a holiday
+    public async Task OutsideTheSessionNoPriceIsOperational(string at, string session)
+    {
+        var clock = new Clock(DateTimeOffset.Parse(at, CultureInfo.InvariantCulture));
+        var quote = (await Market(new Net(clock), clock).GetQuotesAsync(["PETR4"], default))["PETR4"];
+        Assert.Equal((session, false), (quote.Clock!.Session, quote.Clock.Operational));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0d)]
+    public async Task APriceThatIsAbsentIsNeverZero(double? price)
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { Price = price, YahooDown = true };
+        Assert.Empty(await Market(net, clock).GetQuotesAsync(["PETR4"], default));
+        net.YahooDown = false;
+        Assert.Equal("yahoo", (await Market(net, clock).GetQuotesAsync(["PETR4"], default))["PETR4"].Source);
+    }
+
+    [Fact]
+    public async Task WithoutAnySourceTheLastPriceIsServedWithItsDateEvenByANewProcess()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var repo = new InMemorySharedMarketRepository();
+        var market = Market(net, clock, repo: repo);
+        var first = (await market.GetQuotesAsync(["PETR4"], default))["PETR4"];
+        net.Status = HttpStatusCode.BadGateway;
+        net.YahooDown = true;
+        clock.Now += TimeSpan.FromHours(1);
+        foreach (var process in new[] { market, Market(net, clock, repo: repo) })
+        {
+            var last = (await process.GetQuotesAsync(["PETR4"], default))["PETR4"];
+            Assert.Equal((10d, "brapi", first.UpdatedAt), (last.Price, last.Source, last.UpdatedAt));
+            Assert.False(last.Clock!.Operational);
+        }
+        Assert.Empty(await market.GetQuotesAsync(["VALE3"], default));
+    }
+
+    [Fact]
+    public async Task ARowOfAnotherAssetIsNotUsed()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { Resolved = _ => "VALE3" };
+        var market = Market(net, clock);
+        Assert.Equal("yahoo", (await market.GetQuotesAsync(["PETR4"], default))["PETR4"].Source);
+        Assert.Equal("yahoo", (await market.GetCandlesAsync("PETR4", "1y", "1d", default))!.Clock!.Source);
+    }
+
+    [Fact]
+    public async Task WhatIsNotOfB3NeverGoesToTheProvider()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var market = Market(net, clock);
+        await market.GetQuotesAsync(["AAPL", "BTC", "USDBRL=X", "^GSPC"], default);
+        await market.GetCandlesAsync("AAPL", "1y", "1d", default);
+        Assert.Empty(net.Brapi);
+    }
+
+    [Theory]
+    [InlineData("yahoo", "test-key")]
+    [InlineData("brapi", null)]
+    public async Task YahooIsFirstByConfigurationAndWithoutTheKey(string primary, string? key)
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var market = Market(net, clock, primary, key);
+        Assert.Equal("yahoo", (await market.GetQuotesAsync(["PETR4"], default))["PETR4"].Source);
+        Assert.Equal("yahoo", (await market.GetCandlesAsync("PETR4", "1y", "1d", default))!.Clock!.Source);
+        Assert.Empty(net.Brapi);
+
+        // Only the older order has the provider after the feed.
+        net.YahooDown = true;
+        await market.GetQuotesAsync(["VALE3"], default);
+        Assert.Equal(primary == "yahoo", net.Order.Contains("brapi"));
+    }
+
+    // Candles
+
+    [Fact]
+    public async Task DailyCandlesAskForTheRawPriceAndUseTheScaleOfTheFeed()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var series = (await Market(net, clock).GetCandlesAsync("PETR4.SA", "1y", "1d", default))!;
+        Assert.Contains("range=1y&interval=1d&includeRaw=true", Assert.Single(net.History).Query, StringComparison.Ordinal);
+        Assert.Equal(("PETR4.SA", "PETR4", "Nome", "BRL"), (series.Symbol, series.ResolvedSymbol, series.Name, series.Currency));
+        // In time order, adjusted by splits and not by dividends.
+        Assert.Equal([new(1, 9, 11, 8, 10, 5), new(2, 10, 12, 9, 11, 5), new(3, 11, 13, 10, 12, 5)], series.Bars);
+        Assert.Equal((10d, 9.5, 1.23), (series.RegularMarketPrice, series.PreviousClose, series.ChangePct));
+        Assert.Equal((10.5, 9.1, 20d), (series.DayHigh, series.DayLow, series.SeriesChangePct));
+        Assert.Equal(("brapi", true), (series.Clock!.Source, series.Clock.Operational));
+        Assert.Empty(net.Yahoo);
+    }
+
+    [Theory]
+    [InlineData("1d", "5m", "5m")]
+    [InlineData("5d", "15m", "15m")]
+    [InlineData("1mo", "60m", "1d")]
+    [InlineData("ytd", "1h", "1d")]
+    [InlineData("1y", "1wk", "1wk")]
+    public async Task IntradayThatStartsMoreThanSevenDaysAgoBecomesDaily(string range, string interval, string used)
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var series = (await Market(net, clock).GetCandlesAsync("PETR4", range, interval, default))!;
+        var query = Assert.Single(net.History).Query;
+        Assert.Contains("interval=" + used, query, StringComparison.Ordinal);
+        Assert.Equal(used == "1d", query.Contains("includeRaw", StringComparison.Ordinal));
+        Assert.Equal((used, used is "5m" or "15m"), (series.Interval, series.IsIntraday));
+    }
+
+    [Fact]
+    public async Task TheYearToDateIsStillIntradayInItsFirstWeek()
+    {
+        var clock = new Clock(new(2026, 1, 6, 14, 30, 0, TimeSpan.Zero));
+        Assert.True((await Market(new Net(clock), clock).GetCandlesAsync("PETR4", "ytd", "1h", default))!.IsIntraday);
+    }
+
+    [Theory]
+    [InlineData("IFIX")]
+    [InlineData("^IFIX")]
+    [InlineData("IDIV")]
+    [InlineData("SMLL")]
+    public async Task AnIndexWithOnlyTheCloseIsServedWithoutAnEstimatedHighOrLow(string index)
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock)
+        {
+            Price = 3600,
+            Requested = s => s + ".SA",
+            Resolved = s => s + ".SA",
+            Bars = "[{\"date\":2,\"open\":null,\"high\":null,\"low\":null,\"close\":3639.01,\"volume\":null},{\"date\":1,\"close\":3607.95}]"
+        };
+        var market = Market(net, clock);
+        var series = (await market.GetCandlesAsync(index, "5d", "5m", default))!;
+        Assert.Equal([new(1, 3607.95, 3607.95, 3607.95, 3607.95, 0), new(2, 3639.01, 3639.01, 3639.01, 3639.01, 0)], series.Bars);
+        Assert.Equal(("1d", false, BrapiSymbols.Canonical(index)), (series.Interval, series.IsIntraday, series.ResolvedSymbol));
+        Assert.Equal("brapi", (await market.GetQuotesAsync([index], default))[index].Source);
+        Assert.Empty(net.Yahoo);
+    }
+
+    [Fact]
+    public async Task TheMainIndexKeepsItsNameAndItsIntraday()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var series = (await Market(net, clock).GetCandlesAsync("^BVSP", "1d", "5m", default))!;
+        Assert.Equal(("^BVSP", true, "brapi"), (series.ResolvedSymbol, series.IsIntraday, series.Clock!.Source));
+        Assert.Equal(["^BVSP"], Net.Symbols(Assert.Single(net.History)));
+    }
+
+    [Fact]
+    public async Task TheFundIndexBelowFiveHundredIsRefused()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { YahooDown = true };
+        var market = Market(net, clock);
+        Assert.Empty(await market.GetQuotesAsync(["IFIX"], default));
+        Assert.Null(await market.GetCandlesAsync("IFIX", "1y", "1d", default));
+    }
+
+    [Fact]
+    public async Task AnIndexIsAskedToYahooOnlyByItsNameInB3()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { Unknown = { "SMLL", "IDIV" } };
+        var market = Market(net, clock);
+        // The bare codes are other assets, listed abroad.
+        await market.GetQuotesAsync(["SMLL"], default);
+        await market.GetCandlesAsync("IDIV", "1y", "1d", default);
+        Assert.Equal(["SMLL.SA", "IDIV.SA"], net.Yahoo);
+    }
+
+    [Fact]
+    public async Task WithoutAnySourceTheLastCandlesAreServedWithTheirDate()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var market = Market(net, clock);
+        var first = (await market.GetCandlesAsync("PETR4", "1y", "1d", default))!;
+        net.Status = HttpStatusCode.BadGateway;
+        net.YahooDown = true;
+        clock.Now += TimeSpan.FromMinutes(20);
+        var last = (await market.GetCandlesAsync("PETR4", "1y", "1d", default))!;
+        Assert.Equal((first.FetchedAt, 3, false), (last.FetchedAt, last.Bars.Count, last.Clock!.Operational));
+        Assert.Null(await market.GetCandlesAsync("PETR4", "5y", "1d", default));
+    }
+
+    [Fact]
+    public async Task TheDailyHistoryOfALedgerTickerIsAcceptedWithoutAskingForThePrice()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        var market = Market(net, clock);
+        Assert.Equal("PETR4", (await market.GetDailyHistoryAsync("PETR4.SA", default))!.ResolvedSymbol);
+        Assert.Empty(net.Quotes);
+        // The chart is not served without the price because of it.
+        Assert.Equal(10, (await market.GetCandlesAsync("PETR4.SA", "1y", "1d", default))!.RegularMarketPrice);
+    }
+
+    [Fact]
+    public async Task TheMonthlyCloseStaysWithTheFeedUntilItIsCompared()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock);
+        await Market(net, clock, primary: null).GetMonthlyClosesBatchAsync(["PETR4"], default);
+        Assert.Empty(net.Brapi);
+    }
+
+    [Fact]
+    public async Task TheDefaultOfPricesAndCandlesIsTheProvider()
+    {
+        var clock = new Clock(Trading);
+        var market = Market(new Net(clock), clock, primary: null);
+        Assert.Equal("brapi", (await market.GetQuotesAsync(["PETR4"], default))["PETR4"].Source);
+        Assert.Equal("brapi", (await market.GetCandlesAsync("PETR4", "1y", "1d", default))!.Clock!.Source);
+    }
+}
