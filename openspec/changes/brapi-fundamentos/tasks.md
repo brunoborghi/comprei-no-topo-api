@@ -20,9 +20,9 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 2. Onda 2 · FII
 
-- [ ] 2.1 Testes de `design.md` Onda 2.
-- [ ] 2.2 `BrapiFiiReader`.
-- [ ] 2.3 Aceite comum.
+- [x] 2.1 Testes de `design.md` Onda 2.
+- [x] 2.2 `BrapiFiiReader`.
+- [x] 2.3 Aceite comum.
 
 ## 3. Onda 3 · Buscador
 
@@ -38,10 +38,10 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 5. Onda 5 · Indicadores e relatório da raspagem
 
-- [ ] 5.1 Testes do passo BRAPI no job e da ordem em `/fundamentals/{ticker}`.
-- [ ] 5.2 Testes da gravação de diferenças e de `fundamentals/compare`.
-- [ ] 5.3 Código.
-- [ ] 5.4 Aceite comum. Anotar em `validacao.md` a data de início dos 14 dias.
+- [x] 5.1 Testes do passo BRAPI no job e da ordem em `/fundamentals/{ticker}`.
+- [x] 5.2 Testes da gravação de diferenças e de `fundamentals/compare`.
+- [x] 5.3 Código.
+- [ ] 5.4 Aceite comum. Anotar em `validacao.md` a data de início dos 14 dias. Aceite comum verde em 30/12/2026; a data depende da publicação da API e do executor.
 
 ## 6. Onda 6 · Desligar a raspagem (sozinha, 14 dias depois da Onda 5)
 

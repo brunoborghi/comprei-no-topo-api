@@ -20,7 +20,7 @@ public sealed class LedgerReader(IPortfolioReader portfolios, ITransactionPageRe
 public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasuryPriceProvider treasury,
     PortfolioReleases? releases = null) : IMarketEvidenceReader
 {
-    public async Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct)
+    public async Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct, DateOnly? since = null)
     {
         var tickers = data.Transactions.Where(t => !string.IsNullOrWhiteSpace(t.Ticker) &&
             PortfolioConstants.NormalizeAssetClass(t.AssetClass) is not ("Renda Fixa" or "Tesouro" or "Previdência / Outros"))
@@ -50,7 +50,9 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                     DateOnly? payment = DateOnly.TryParseExact(ev.PaymentDate, "yyyy-MM-dd", out var date) ? date : null;
                     if (ev.AmountPerShare is not > 0 || payment == null && !string.IsNullOrEmpty(ev.PaymentDate))
                     { missing[ticker] = true; continue; }
-                    list.Add(new(DateOnly.ParseExact(ev.ExDate, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    var ex = DateOnly.ParseExact(ev.ExDate, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    if (ex < since) continue;
+                    list.Add(new(ex,
                         ev.AmountPerShare.Value, ev.Currency, kind == "jcp", payment, ev.Source, ev.Label,
                         ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate));
                 }

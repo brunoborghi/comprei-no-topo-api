@@ -5,6 +5,7 @@ using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Google.Cloud.Firestore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
@@ -26,11 +27,11 @@ public sealed class OfficialDividendSyncTests
     }
 
     private static OfficialDividendCacheSyncService Sync(ISharedMarketRepository repo, MemoryCache cache,
-        Responses b3, Responses alternate)
+        Responses b3, Responses alternate, ILogger<OfficialDividendCacheSyncService>? logger = null)
     {
         var source = new B3OfficialMarketDataService(new StubHttpClientFactory(b3), cache);
         var proxy = new MarketProxyService(new StubHttpClientFactory(alternate), cache, repo, source);
-        return new OfficialDividendCacheSyncService(repo, source, proxy);
+        return new OfficialDividendCacheSyncService(repo, source, proxy, logger);
     }
 
     [Theory]
@@ -137,5 +138,65 @@ public sealed class OfficialDividendSyncTests
         Assert.Equal("jcp", item.Kind);
         Assert.Equal("2026-10-07", item.PaymentDate);
         Assert.Empty(alternate.Requests);
+    }
+
+    private sealed class Warnings : ILogger<OfficialDividendCacheSyncService>
+    {
+        public List<string> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> format) =>
+            Lines.Add(format(state, error));
+    }
+
+    private const string FreshPayment = """
+        {"code":"PETR","cashDividends":[
+          {"isinCode":"BRPETRACNPR6","rate":"0,50","lastDatePrior":"22/09/2026","paymentDate":"07/10/2026"}]}
+        """;
+
+    private static InMemorySharedMarketRepository History(int size, string? choice = null)
+    {
+        var first = new DateOnly(1996, 1, 1);
+        var repo = new InMemorySharedMarketRepository();
+        repo.Seed(new CorporateEventsCacheDocument("PETR4", Enumerable.Range(0, size).Select(i =>
+        {
+            var day = first.AddDays(i * 10).ToString("yyyy-MM-dd");
+            return new ServerCorporateEvent("e" + i, "PETR4", "dividend", day, day, 0.1 + i / 1000d, null, null, null, "BRL", "brapi", "Dividendo");
+        }).ToList(), "old", choice, null, null));
+        return repo;
+    }
+
+    [Theory]
+    [InlineData(250)]
+    [InlineData(294)]
+    [InlineData(OfficialDividendCacheSyncService.HistoryCap - 1)]
+    public async Task LongHistoryStillReceivesTheOfficialPayment(int size)
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var source = new Responses(FreshPayment);
+        using var alternate = new Responses();
+        var repo = History(size);
+        Assert.True(await Sync(repo, cache, source, alternate).SyncTickerAsync("PETR4", default));
+        var saved = repo.Peek("PETR4")!.Events;
+        Assert.Equal(size + 1, saved.Count);
+        Assert.Equal("2026-10-07", Assert.Single(saved, e => e.Source == "b3").PaymentDate);
+    }
+
+    [Theory]
+    [InlineData(OfficialDividendCacheSyncService.HistoryCap, null, FreshPayment, "history_cap")]
+    [InlineData(1, "b3", """{"code":"PETR","cashDividends":[{"isinCode":"BRPETRACNPR6","rate":"0,50","lastDatePrior":"22/09/2026"}]}""", "missing_payment_date")]
+    public async Task RefusedPublicationKeepsTheHistoryAndSaysWhy(int size, string? choice, string body, string reason)
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var source = new Responses(body);
+        using var alternate = new Responses();
+        var repo = History(size, choice);
+        var before = repo.Peek("PETR4");
+        var log = new Warnings();
+        Assert.False(await Sync(repo, cache, source, alternate, log).SyncTickerAsync("PETR4", default));
+        Assert.Same(before, repo.Peek("PETR4"));
+        var line = Assert.Single(log.Lines);
+        Assert.Contains(reason, line);
+        Assert.DoesNotContain("PETR", line);
     }
 }

@@ -45,6 +45,7 @@ public partial class PortfolioOperationTests
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<CompreiNoTopo.Infrastructure.Auth.IAccountStatus, ActiveAccount>();
+                services.AddSingleton<ISharedMarketRepository>(new InMemorySharedMarketRepository());
                 configure(services);
                 services.ConfigureHttpClientDefaults(client =>
                     client.ConfigurePrimaryHttpMessageHandler(() => new OfflineHandler()));

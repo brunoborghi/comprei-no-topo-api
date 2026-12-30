@@ -148,6 +148,14 @@ Dono: `Infra/Market/Brapi/BrapiFiiReader.cs`.
 
 Testes: fundo de tijolo com vacância e imóveis ordenados por peso; fundo de papel sem vacância; histórico mensal em ordem crescente; data de referência presente em cada bloco.
 
+Como ficou (30/12/2026):
+
+- O tipo vem do catálogo guardado (`subType`). Outro tipo, inclusive `fi-infra` e `fi-agro`, recebe `not_applicable` sem gastar cota. Ticker sem tipo no catálogo é perguntado à BRAPI; se ela não o conhece, a resposta é `not_available`, porque ninguém disse que ele é de outra classe.
+- Cada um dos cinco blocos guarda a própria hora de coleta. Bloco que falhou é servido como estava, ou vem ausente com `not_available` em `reasons`, e é pedido de novo, sozinho, depois de 5 minutos. Falha em `fii/properties` não vira `no_properties`.
+- `fetchedAt` é a coleta mais antiga entre indicadores e histórico. Imóveis e alocação podem ter até 7 dias a mais e se datam por `referenceDate`.
+- `sharePct` da alocação é sobre a soma das classes com valor declarado (desvio 6).
+- `vacancyHistory` cobre os mesmos 60 meses do histórico. Imóvel sem nome vem como "Imóvel confidencial" ou "Imóvel sem nome".
+
 ## Onda 3 · Buscador
 
 Dono: `Infra/Market/Brapi/BrapiScreenerReader.cs`.
@@ -190,6 +198,24 @@ Dono: `Infra/Jobs/FundamentalsWorker.cs`, `Infra/Jobs/PortfolioFundamentalsWorke
 - `FundamentusRow`: `pl`, `pvp`, `roePct`, `dividendYieldPct`, `evEbitda`, `roicPct`, `lpa`, `vpa` da BRAPI; `vacancyPct` de `fii/properties`; `ffoYieldPct` ausente.
 - Ordem em `/fundamentals/{ticker}` para ações e FIIs da B3: BRAPI; depois o cálculo CVM e B3. O cálculo próprio continua rodando e preenche `Checks`: diferença relativa acima de 5% marca o indicador como divergente, sem trocar o valor.
 - Por 14 dias a raspagem continua rodando, sem alimentar a resposta, e cada coleta grava a diferença por indicador em `marketFundamentals/_compare`. `fundamentals/compare` lê daí.
+
+Como ficou na entrega, com os desvios:
+
+- **Ordem por indicador.** `pl`, `pvp`, `roePct`, `dividendYieldPct`, `evEbitda`, `lpa` e `vpa`: buscadores da BRAPI, depois CVM e B3. `roicPct`: `financial-data`, depois CVM e B3. `vacancyPct`: `fii/properties`, depois o relatório do gestor em `appsettings.json`. `ffoYieldPct`: ausente. O cálculo próprio ocupa o lugar de um valor que falta na BRAPI ou de uma coleta com mais de um dia. `source` traz as fontes que de fato saíram, como `brapi` ou `brapi+CVM+B3`, e `checks[].selected` a de cada indicador.
+- **Nada raspado na resposta.** `sources[]` traz só a BRAPI. O cálculo próprio usa o Investidor10 em parte do DY e do EV/EBITDA; esses valores saem da resposta de `/fundamentals/{ticker}`.
+- **Indicador restrito.** O valor da BRAPI também é retido, inclusive em `sources[]`. A exceção conferida continua valendo só para o número do cálculo próprio.
+- **Diferença.** Relativa ao maior dos dois em módulo. Até 0,01 conta como zero. Vale para `checks` e para o relatório, e também para percentuais.
+- **Complemento por posição.** ROIC e vacância ficam em `marketFundamentals/brapi-complements`, com validade de 7 dias, e são pedidos uma vez por janela de seis horas, só para os ativos que o buscador trouxe: um código de outra rota faz a BRAPI recusar o lote inteiro. Com a classe fechada pela cota, o pedido é adiado com aviso, sem contar como falha.
+- **Diferenças por dia.** Um documento por dia em `marketFundamentals/_compare/days/{dia}`. Um documento só passaria do limite do Firestore em 14 dias. A leitura traz até 46 documentos. A Onda 6 apaga a coleção.
+- **Só a mesma coleta.** O par exige as duas leituras com até uma hora entre elas. O preço muda os múltiplos, e uma página lida horas antes mediria o mercado.
+- **Zero na página.** Múltiplo, retorno, LPA e VPA iguais a zero são tratados como ausentes, porque o Fundamentus escreve assim o que não tem. DY e vacância zero são valores.
+- **Posição atualizada.** `missing` passa a contar a posição sem dado da BRAPI nem do cálculo próprio. Antes, ter só a página raspada bastava. A resposta de `sync-fundamentals` é `503` quando uma das tabelas falha, a BRAPI incluída, depois de rodar todo o resto.
+
+Fica fora desta onda, porque os arquivos não são dela, e precisa ser resolvido antes da Onda 6:
+
+- `GET /portfolio/fundamentals` (`OfficialMarketCollector`) ainda responde pelo cálculo próprio, com DY e EV/EBITDA completados pelo Investidor10.
+- `GET /profile/{ticker}` (`QueryAssetProfile`) prefere o cálculo próprio à BRAPI quando os dois existem. É a rota que o app usa.
+- O CNPJ que liga a ação à CVM vem do Investidor10, fora os onze tickers fixados no código. `stocks/profile` traz o CNPJ, e o modelo do cliente ainda não o lê.
 
 ## Onda 6 · Desligar a raspagem (sozinha, depois do relatório)
 
