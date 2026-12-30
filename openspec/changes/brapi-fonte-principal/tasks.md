@@ -1,0 +1,62 @@
+# Tarefas: BRAPI como fonte principal da B3 (API)
+
+Ler `estudo.md`, `proposal.md` e `design.md` desta pasta antes de começar. As tarefas do app estão na mudança de mesmo nome em `comprei-no-topo-app`. Cada onda é um PR. Nenhum ticker, saldo ou valor do titular entra em arquivo versionado.
+
+Aceite comum: o bloco "Validação" de `design.md`.
+
+## 0. Onda 0 · Fundação (sozinha)
+
+- [ ] 0.1 D0.1: `BrapiLiveProbeTests`, respostas gravadas em `Tests/Fixtures/brapi/v2/` e `sondagem.md` com S1 a S12. Marcar a tarefa 1.4a de `pendencias-da-carteira`.
+- [ ] 0.2 Se S1 contar 20 por lote: rever os tetos de D0.3 em `design.md` e a tabela 6 de `estudo.md` antes de seguir.
+- [ ] 0.3 Testes e código de D0.2: `BrapiClient`, `BrapiModels`, `BrapiBatcher`, `BrapiSymbols`, cliente nomeado `BrapiUpstream`.
+- [ ] 0.4 Testes e código de D0.3: `BrapiBudget`, classes de uso, corte por cota restante, variáveis nos dois scripts de deploy.
+- [ ] 0.5 Testes e código de D0.4: `TwrMarketRefresh` aceita a série pelo ticker canônico.
+- [ ] 0.6 Testes e código de D0.5: `MarketSourcePolicy` e `MARKET_B3_PRIMARY`, padrão `yahoo`.
+- [ ] 0.7 `system/status` com o consumo da BRAPI; captura do contrato e `openapi.yaml` no app.
+- [ ] 0.8 Aceite comum. Publicar e conferir em produção que nada mudou de fonte.
+
+## 1. Onda 1 · Troca de fonte (três PRs em paralelo, depois da Onda 0)
+
+### 1A · Cotações e velas
+
+- [ ] 1A.1 Testes de `/quotes` em lote, reserva Yahoo, guarda de 120 s e regra dos 30 minutos.
+- [ ] 1A.2 Testes de `/candles` com `includeRaw`, queda de intraday antigo para diário e índices sem OHLC.
+- [ ] 1A.3 Código; padrão de cotação e velas da B3 para `brapi`; sai a lista de quatro tickers sem chave.
+- [ ] 1A.4 Aceite comum. Em produção: `Source = brapi` para um ticker de teste e consumo do dia abaixo de 6.000.
+
+### 1B · Proventos e eventos de quantidade
+
+Depende de `pendencias-da-carteira` Onda 2 publicada.
+
+- [ ] 1B.1 Testes de roteamento por tipo e lote misto.
+- [ ] 1B.2 Testes de `rawRate`, `RestatementRule = 2` e identificador estável sobre as respostas gravadas.
+- [ ] 1B.3 Testes de `split` e `bonus` a partir de `stockDividends`; amortização fora da renda.
+- [ ] 1B.4 Testes de precedência, janela conciliada intacta e `sources.divergences`.
+- [ ] 1B.5 Código; passo BRAPI em `sync-official`; padrão de proventos e eventos para `brapi`.
+- [ ] 1B.6 Aceite comum. Em produção, com o pedido do titular: reconciliação e contagem de eventos por fonte antes e depois em `validacao.md`, sem valores do titular.
+
+### 1C · Catálogo, busca, perfil e logos
+
+- [ ] 1C.1 Testes do catálogo por `/api/v2/tickers`, classe por `subType` e busca sobre o catálogo guardado.
+- [ ] 1C.2 Testes do perfil pelos três endpoints, unidades e `OfficialIndicators.Restricted`.
+- [ ] 1C.3 Código; aviso de troca de código em `system/status`; logos por `logoUrl`.
+- [ ] 1C.4 Aceite comum.
+
+## 2. Onda 2 · Fechamentos, índices, Tesouro e calendário (depois de 1A e 1B)
+
+- [ ] 2.1 Testes e código de D2.1: `dailyCloses` de ações com bruto e ajustado; sai o corte de `TwrMarketRefresh` para a B3.
+- [ ] 2.2 Testes e código de D2.2: `brapiClose` ao lado do COTAHIST e `closes/compare`.
+- [ ] 2.3 Testes e código de D2.3, D2.4 e D2.5.
+- [ ] 2.4 Testes e código de D2.6: `divergences` e `source_divergence`.
+- [ ] 2.5 Contrato: captura e `openapi.yaml` no app, no mesmo ciclo.
+- [ ] 2.6 Aceite comum.
+- [ ] 2.7 Catorze dias depois: ler `closes/compare`, trocar a ordem do fechamento mensal para os tickers sem divergência e registrar o resultado em `validacao.md`.
+
+## 3. Onda 3 · Limpeza (sozinha, depois de tudo publicado)
+
+- [ ] 3.1 Remover o caminho do plano gratuito e as chamadas antigas (D "Onda 3").
+- [ ] 3.2 Reescrever as expectativas de `BrapiCeilingTests.cs` (tetos 30 e 5, perfil semanal), `BrapiDailyAnswerTests.cs` (uma resposta por dia) e `BrapiQuotaTests.cs` (Yahoo primeiro no índice, formato aprendido, lista sem chave). Nenhum outro teste existente muda de expectativa.
+- [ ] 3.3 Remover `ParseBrapiCashDividends` e maisretorno se as condições de `design.md` valerem; senão, registrar o motivo.
+- [ ] 3.4 `validacao.md` com o consumo real do ciclo.
+- [ ] 3.5 Atualizar `AGENTS.md` e `docs/` onde descrevem a ordem das fontes.
+- [ ] 3.6 Aceite comum.

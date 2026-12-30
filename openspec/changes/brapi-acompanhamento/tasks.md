@@ -1,0 +1,45 @@
+# Tarefas: Acompanhamento pela BRAPI (API)
+
+Ler `proposal.md` e `design.md` desta pasta e `openspec/changes/brapi-fonte-principal/estudo.md` antes de começar. As tarefas do app estão na mudança de mesmo nome em `comprei-no-topo-app`. Cada onda é um PR. Nenhum ticker, saldo ou valor do titular entra em arquivo versionado.
+
+Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
+
+## 0. Onda 0 · Contrato e rotas vazias (sozinha, depois de `brapi-fundamentos` Onda 0)
+
+- [ ] 0.1 Métodos e modelos do cliente BRAPI listados em `design.md`, com teste sobre as respostas gravadas na sondagem.
+- [ ] 0.2 DTOs, arquivos de rotas, classes vazias, registro e o workflow desligado.
+- [ ] 0.3 Conferir em `firestore-contract.json` do app os valores de `AlertRuleType` e como cada regra de valor usa `targetValue`; ajustar a tabela de regras de `design.md` se diferirem.
+- [ ] 0.4 `tools/firestore/named.rules` e `tools/firestore/rules.test.cjs` para `notices`, `devices` e as regras novas de `priceAlerts`.
+- [ ] 0.5 `access.csv`, captura do contrato e `openapi.yaml` no app.
+- [ ] 0.6 Aceite comum.
+
+## 1. Onda 1 · Notícias (em paralelo com 2 a 4)
+
+- [ ] 1.1 Testes de `design.md` Onda 1.
+- [ ] 1.2 `BrapiNewsReader` e a ordem das fontes em `NewsAndLogoService`.
+- [ ] 1.3 Aceite comum.
+
+## 2. Onda 2 · Agenda, administradores e acionistas
+
+Depende de `brapi-fonte-principal` 1B para as subscrições; sem ela, a categoria fica vazia.
+
+- [ ] 2.1 Testes de `design.md` Onda 2.
+- [ ] 2.2 Resultados e subscrições em `MarketCalendarService`; `BrapiOwnershipReader`.
+- [ ] 2.3 Aceite comum.
+
+## 3. Onda 3 · Alertas no servidor
+
+Depende de `brapi-fonte-principal` 1A e da permissão de FCM dada pelo titular.
+
+- [ ] 3.1 Testes de `design.md` Onda 3.
+- [ ] 3.2 `AlertsWorker`, `PushSender` e a rota de avaliação.
+- [ ] 3.3 Ligar a agenda em `evaluate-alerts.yml`.
+- [ ] 3.4 Aceite comum.
+- [ ] 3.5 Depois de publicado, com o pedido do titular: alerta de teste e registro em `validacao.md`.
+- [ ] 3.6 Uma semana depois: medir o atraso do agendador; acima de 15 minutos, abrir a tarefa de Cloud Scheduler.
+
+## 4. Onda 4 · Opções e curva de juros
+
+- [ ] 4.1 Testes de `design.md` Onda 4.
+- [ ] 4.2 `BrapiOptionsReader` e `YieldCurves`.
+- [ ] 4.3 Aceite comum.

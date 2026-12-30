@@ -1,0 +1,178 @@
+# Design: BRAPI como fonte principal da B3 (API)
+
+Ler `estudo.md` e `referencia-brapi.md` antes. Prefixos de caminho: `Infra/` = `src/CompreiNoTopo.Infrastructure/`, `Api/` = `src/CompreiNoTopo.Api/`, `App/` = `src/CompreiNoTopo.Application/`, `Tests/` = `tests/CompreiNoTopo.Tests/`.
+
+## Regras gerais
+
+- Teste de aceite antes do código, no molde dos testes vizinhos (`HttpMessageHandler` privado que roteia por host e devolve JSON).
+- Nenhum ticker, saldo ou valor do titular em código, teste, log, commit ou PR. Os testes usam `PETR4`, `VALE3`, `ITUB4`, `MGLU3`, `MXRF11`, `HGLG11` e livros sintéticos.
+- Diferenciar zero, ausente e estimado. Campo que a BRAPI devolve nulo fica nulo.
+- A chave só vai no cabeçalho `Authorization: Bearer`. Nunca em query, log ou resposta gravada.
+- Toda requisição com a chave passa por `SendBrapiAsync` (contador, pausa, teto). Rotas sem cota (`/api/v2/tickers*`, `/api/v2/market/*`, `*/available`, `/api/v2/user/usage`) passam pelo mesmo cliente, sem contar.
+- Não alterar expectativa de teste existente, exceto as listadas em `tasks.md` 3.2.
+- Cada onda é um PR. As ondas 1A, 1B e 1C não mudam `Tests/contracts.runtime.json`, `Api/Security/access.csv` nem `Api/Extensions/ServiceCollectionExtensions.cs`: o que precisarem desses arquivos entra na Onda 0.
+- Erro da BRAPI nunca é engolido: `catch` registra fonte, rota e status, e a resposta diz qual fonte serviu.
+
+## Onda 0 · Fundação (sozinha)
+
+### D0.1 Sondagem com a chave Pro
+
+Teste de integração `Tests/Integration/BrapiLiveProbeTests.cs`, categoria `Integration`, que só roda com `BRAPI_TOKEN` no ambiente. Chama, para os tickers de teste, cada endpoint da tabela 3 de `estudo.md` e grava a resposta em `Tests/Fixtures/brapi/v2/<rota>.<ticker>.json`. Responde os pontos S1 a S12 de `estudo.md` em `sondagem.md`, nesta pasta, um por linha: confirmado, descartado ou em aberto, com o campo que provou.
+
+- S1 se mede lendo `RateLimit-Remaining` antes e depois de um lote de 20.
+- S5 usa uma ação de teste com bonificação no histórico. Compara `rawRate` com o valor que `ParseBrapiCashDividends` reconstitui hoje. Fecha a tarefa 1.4a de `pendencias-da-carteira`.
+- A chave em produção é conferida por `GET /api/v1/admin/system/status`, sem imprimir o valor.
+
+Critério de saída: nenhum ponto de S1 a S5 e S8 em aberto. Se S1 contar 20 por lote, rever D0.3 antes de seguir.
+
+### D0.2 Cliente tipado
+
+Pasta nova `Infra/Market/Brapi/`:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `BrapiClient.cs` | Um método por endpoint v2 usado. Recebe `IHttpClientFactory`, usa o cliente nomeado `BrapiUpstream` |
+| `BrapiModels.cs` | Registros de resposta, só com os campos lidos |
+| `BrapiBatcher.cs` | Parte uma lista de símbolos em lotes de `BRAPI_BATCH_SIZE` (padrão 20) e junta as respostas |
+| `BrapiBudget.cs` | Teto, contador e corte por cota restante (D0.3). Recebe o que hoje está em `SpendBrapiAsync` |
+| `BrapiSymbols.cs` | Conversão entre ticker canônico, símbolo BRAPI e símbolo Yahoo (D0.4) |
+
+`BrapiUpstream` em `ServiceCollectionExtensions.cs`: tempo total 10 s, 1 repetição só em `500`, `503` e tempo esgotado, nunca em `429`. `SpendsQuota` continua impedindo repetição automática de `429`. Dentro de job vale `JobProviderHandler` (2 chamadas por host).
+
+`MarketProxyService` passa a receber `BrapiClient` no construtor. As costuras de teste (`brapiToken`, `brapiDailyBudget`, `brapiQuoteBudget`) continuam.
+
+### D0.3 Orçamento
+
+| Variável | Padrão | Antes |
+|---|---|---|
+| `BRAPI_DAILY_BUDGET` | 12000 | 30 |
+| `BRAPI_QUOTE_DAILY_BUDGET` | 6000 | 5 |
+| `BRAPI_RECONCILE_BUDGET` | 200 | 10 |
+| `BRAPI_BATCH_SIZE` | 20 | 1 |
+| `BRAPI_MAX_CONCURRENCY` | 8 | não havia |
+| `BRAPI_MONTHLY_QUOTA` | 500000 | não havia |
+
+- O contador de `market/shared/usage/brapi` ganha `monthRemaining` e `monthLimit`, lidos de `RateLimit-Remaining` e `RateLimit-Limit` de cada resposta, e `monthReset`.
+- Classes de uso: `quote`, `history`, `events`, `profile`, `detail` (FII, demonstrações, opções, notícias). Com `monthRemaining` abaixo de 10% de `monthLimit`, `detail` é recusado. Abaixo de 3%, só `quote` e `events`.
+- Recusa por teto devolve o que está guardado, com a data original, como hoje.
+- As seis variáveis entram em `KEYS` de `tools/deploy/cloud_run.py` e em `PUBLIC_SETTINGS` de `tools/deploy/render_worker.py`, com teste em `tools/deploy`.
+- `GET /api/v1/admin/system/status` passa a mostrar `sent`, `monthRemaining`, `monthLimit` e a pausa. Campo novo, capturado no contrato desta onda.
+
+### D0.4 Identidade do símbolo
+
+`BrapiSymbols` é a única conversão: `PETR4` ⇄ `PETR4` (BRAPI) ⇄ `PETR4.SA` (Yahoo); `^BVSP` nos dois; `IFIX` (BRAPI) ⇄ `IFIX.SA` (Yahoo).
+
+`Infra/.../TwrMarketRefresh.cs` L66-70 aceita hoje só série cujo `ResolvedSymbol` é `{ticker}.SA`. Passa a comparar o ticker canônico de `BrapiSymbols`, para aceitar a série de qualquer fonte. Teste: série da BRAPI com `ResolvedSymbol = "PETR4"` é aceita; série de outro ativo continua recusada.
+
+### D0.5 Ordem das fontes
+
+`App/UseCases/Market/MarketSourcePolicy.cs`: tabela de (mercado do ativo, tipo de dado) para a lista ordenada de fontes.
+
+| Mercado | Dado | `brapi` (padrão) | `yahoo` (retorno) |
+|---|---|---|---|
+| B3 | cotação, velas | BRAPI, Yahoo, guardado | Yahoo, BRAPI, guardado |
+| B3 | proventos novos | BRAPI, B3, Yahoo, CVM | B3, BRAPI, Yahoo, CVM |
+| B3 | eventos de quantidade | BRAPI, Yahoo | Yahoo, BRAPI |
+| B3 | fechamento mensal | COTAHIST, BRAPI até a Onda 2 | COTAHIST, Yahoo |
+| EUA, cripto, índices de fora, câmbio | tudo | sem mudança | sem mudança |
+
+`MARKET_B3_PRIMARY` (`brapi` ou `yahoo`) escolhe a coluna. Na Onda 0 o padrão é `yahoo`: o comportamento não muda. Cada onda 1 troca o padrão do seu dado para `brapi`. A variável entra nos dois scripts de deploy.
+
+## Onda 1 · Troca de fonte (três trilhas em paralelo)
+
+### Onda 1A · Cotações e velas
+
+Dono: `Infra/Market/MarketProxyService.cs` (cotação e velas) e `MarketProxyService.Brapi.cs` (cotação e índice).
+
+- `GET /quotes`: tickers da B3 vão em lotes de 20 a `/api/v2/stocks/quote`. O que a BRAPI não devolver vai ao Yahoo; depois, ao último valor guardado. `Source` = `brapi`.
+- Campos: `Price` = `regularMarketPrice`; `ChangePct` = `regularMarketChangePercent`; `Clock.PreviousClose` = `regularMarketPreviousClose`; `Clock.TradedAt` = `regularMarketTime`; `Clock.Session` pelo calendário de D2.4 quando houver, senão pela regra atual.
+- Guarda em memória: 120 s com o pregão aberto, 30 min fora. A regra "mais de 30 minutos não é `Operational`" continua.
+- `Sparkline`: 5 fechamentos de `/stocks/historical?range=5d&interval=1d`, guardados 1 h, no mesmo lote.
+- `GET /candles` da B3: `/api/v2/stocks/historical` com `includeRaw=true` no diário. `Bars` usa o preço bruto no intraday e o ajustado no diário, como hoje com o Yahoo. Intraday com início há mais de 7 dias cai para `1d` e marca `IsIntraday = false`, como já é feito com o IFIX.
+- `ResolvedSymbol` da série da BRAPI é o ticker canônico.
+- Índices `^BVSP`, `IFIX`, `IDIV`, `SMLL`: BRAPI. Os índices de código B3 fora o `^BVSP` só têm fechamento diário; são servidos como o IFIX já é hoje (`MarketProxyService.Brapi.cs` L299-374), sem estimar máxima nem mínima. A recusa de IFIX abaixo de 500 continua.
+- Sem a chave, cotação e velas da B3 vão direto ao Yahoo. A lista fixa de quatro tickers de teste sai.
+
+Testes: lote de 45 tickers faz 3 chamadas; ticker ausente na resposta vai ao Yahoo; `429` liga a pausa e a resposta vem do Yahoo com `Source = yahoo`; cotação com `regularMarketTime` de 40 minutos atrás é `Operational = false`; `MARKET_B3_PRIMARY=yahoo` restaura a ordem antiga.
+
+### Onda 1B · Proventos e eventos de quantidade
+
+Dono: `MarketProxyService.Dividends.cs`, o canonicalizador de eventos e `B3OfficialMarketDataService.cs` (só a ordem do merge). Começa depois de `pendencias-da-carteira` Onda 2.
+
+- Roteamento por tipo, lido do catálogo (1C) ou, sem ele, de `/api/v2/tickers/coverage`: ação, unit e BDR em `/stocks/dividends?includeRaw=true`; FII em `/fii/dividends`; ETF, FI-Infra e Fiagro em `/funds/dividends`. Lotes de 20.
+- Valor do evento: `rawRate`. `RestatementRule` passa a 2 ("valor da época vindo da fonte"). Documento com regra 1 é reposto na expiração escalonada de D1.2 de `pendencias-da-carteira`. `ParseBrapiCashDividends` fica só para ler documento antigo, até a Onda 3.
+- **O identificador não muda.** Teste com as respostas gravadas na sondagem: o identificador calculado com `rawRate` é igual ao calculado pela regra 1 para todos os eventos das ações de teste. Se algum diferir, o evento guarda o identificador antigo em `aliases` e os ajustes manuais continuam apontando para ele.
+- `label`: `DIVIDENDO` = `dividend`; `JCP` = `jcp`; `RENDIMENTO` = `dividend` com `Label` original; `AMORTIZAÇÃO` fica fora da renda e do DY, e é emitida com `Kind = amortization` só no documento compartilhado, sem ir ao livro nesta mudança.
+- `lastDatePrior` = `RecordDate`; `exDate` = `ExDate`; `paymentDate` = `PaymentDate`. `paymentDateIsDeadline = true` marca a data como estimada (`payment_date_deadline`). `approvedOn` = `Announcement`.
+- JCP: bruto ou líquido conforme S2. Se líquido, o evento leva o valor bruto calculado pela alíquota vigente na data e o código `gross_from_net`.
+- FII com `remarks` indicando data preenchida pelo relatório mensal: a data é aproximada, como a da CVM, e o evento da B3 para a mesma competência vence.
+- `stockDividends`: `DESDOBRAMENTO`, `GRUPAMENTO`, `BONIFICAÇÃO` viram eventos `split` e `bonus`, com `Numerator` e `Denominator` de `completeFactor` (reserva: `factor`). O Yahoo passa a reserva desses eventos.
+- `subscriptions` é guardado no documento compartilhado (`sources.brapiSubscriptions`) e não é emitido. A agenda usa em `brapi-acompanhamento`.
+- Precedência em duplicata: BRAPI, B3, Yahoo, CVM, com a tolerância atual (5 dias, 2%).
+- **Janela conciliada.** Onde há escolha administrativa ou conciliação, nada é regravado. A diferença entre o evento guardado e o da BRAPI (valor acima de 2%, pagamento acima de 5 dias, evento que só um lado tem) é guardada em `sources.divergences[]` do documento do ticker.
+- `sync-official` ganha o passo BRAPI para os tickers em carteira, antes do passo B3.
+
+Testes: FII pedido em `/stocks/dividends` nunca acontece; lote misto vira três chamadas; bonificação emite `bonus` com fator certo e não divide proventos anteriores; identificador estável; janela conciliada intacta com divergência registrada; `paymentDateIsDeadline` marca estimativa; amortização fora do DY.
+
+### Onda 1C · Catálogo, busca, perfil e logos
+
+Dono: `MarketProxyService.Catalog.cs`, `CatalogWindow.cs`, a parte de perfil de `MarketProxyService.Brapi.cs` (`KeptProfile`, `FetchBrapiDetailedQuoteAsync`) e a parte de logos de `NewsAndLogoService.cs` e `LogoPolicy.cs`.
+
+- Catálogo: `/api/v2/tickers?limit=2000`, paginado até o fim, uma vez por dia, gravado em `market/shared/catalog`. Não conta cota. `GET /catalog` e `GET /search` leem do que está guardado; EUA e cripto continuam em presets e Yahoo search.
+- Classe: `subType` decide. `stock` e `unit` = Ações BR; `fii` = FIIs; `etf` = ETFs; `bdr` = BDRs; `fi-infra`, `fi-agro`, `fip`, `fidc` ficam com `AssetClass` de fundo listado e `Trace` com o subtipo. A lista `KnownB3Etfs` sai.
+- Setor: `b3Classification.sector`; `sectors` de `facets`. `isin`, `logoUrl` e `isActive` entram no documento do catálogo.
+- Fracionário: continua fora do catálogo; se S4 confirmar que a BRAPI aceita, a cotação do fracionário usa o próprio ticker.
+- Troca de código: `/api/v2/tickers/renames` uma vez por dia; o que não estiver em `Domain/Services/TickerSuccessions.cs` vai para `GET /api/v1/admin/system/status` como aviso. O código não muda sozinho.
+- Perfil: `/stocks/profile`, `/stocks/statistics` e `/stocks/financial-data`, guardados 24 h em `sources.brapiProfile`. Preenche `Name`, `Sector`, e `Fundamentals`: `Pl` = `trailingPE`; `Pvp` = `priceToBook`; `Lpa` = `earningsPerShare`; `Vpa` = `bookValue`; `ValorMercadoBi` = `marketCap` / 1e9; `RoePct` = `returnOnEquity` × 100; `DividendYieldPct` = `dividendYield` × 100. `OfficialIndicators.Restricted` continua filtrando.
+- `Dy12m`, `AnnualDps5y` e `Events` do perfil passam a vir dos eventos de 1B guardados; a faixa de 52 semanas e a `Sparkline`, das velas de 1A. O Yahoo de 5 anos vira reserva.
+- Logos: `logoUrl` do catálogo primeiro; o host entra na lista permitida de `LogoPolicy` conforme S9.
+
+Testes: catálogo de 2.300 itens em 2 páginas sem contar cota; FII e FI-Infra com classes diferentes; perfil com `returnOnEquity = 0.18` devolve `RoePct = 18`; indicador restrito continua oculto; busca sem a BRAPI devolve o catálogo guardado.
+
+## Onda 2 · Fechamentos, índices, Tesouro e calendário (depois de 1A e 1B)
+
+Dono: `TwrMarketRefresh.cs`, `Infra/Jobs/BenchmarkHistory.cs`, `Intelligence/IfixHistory.cs`, `OfficialMarketCollector.cs`, `DadosDeMercadoService.Treasury.cs`, `FirestoreSharedMarketRepository.cs`.
+
+### D2.1 Fechamento diário guardado
+
+`dailyCloses` (hoje só Tesouro) passa a guardar, por ticker da B3 em carteira, `date`, `rawClose`, `adjustedClose` e `source`, dos últimos 10 anos, com atualização diária no job `sync-official`. O retorno diário e `wealth-daily` leem daí antes de pedir à rede. Com `rawClose` guardado, o corte de `TwrMarketRefresh` L31-34 (não preencher antes da liberação de preço porque a vela é ajustada) sai para os ativos da B3.
+
+### D2.2 Fechamento mensal
+
+Por 14 dias, o job grava em `monthlyCloses` o valor do COTAHIST e, ao lado, o `rawClose` da BRAPI do último pregão do mês (`brapiClose`). Relatório em `GET /api/v1/admin/market/closes/compare`: meses com diferença acima de 0,5%. Depois, a ordem vira BRAPI, COTAHIST para os tickers sem divergência; os demais ficam no COTAHIST. O COTAHIST continua sendo baixado, como conferência.
+
+### D2.3 Índices de comparação
+
+IFIX mensal e diário: BRAPI, com maisretorno de reserva. `^BVSP`: BRAPI, com Yahoo de reserva. `GET /api/v1/portfolio/benchmarks` ganha `IDIV` e `SMLL`.
+
+### D2.4 Calendário e pregão
+
+`/api/v2/market/calendar` (ano corrente e seguinte) guardado 24 h; é a fonte de "dia de pregão" da API, no lugar das regras por padrão de ticker, para ativos da B3. D2.1 de `pendencias-da-carteira` passa a ler daqui.
+
+### D2.5 Tesouro de reserva
+
+`BuildReferenceTreasury()` sai. Sem Tesouro Transparente e sem valor guardado de até 2 dias, `GET /treasury` usa `/api/v2/treasury/indicators`, com `provenance = brapi`. Sem nenhuma das duas, a rota devolve vazio com o motivo, nunca a tabela fixa.
+
+### D2.6 Divergência de proventos visível
+
+`GET /api/v1/admin/market/dividends/{ticker}/sources` passa a devolver `divergences[]` de 1B. A pendência `source_divergence` entra na leitura da carteira para o ticker afetado.
+
+Contrato desta onda: `closes/compare`, `IDIV` e `SMLL`, `provenance = brapi`, `divergences`, `source_divergence`. Captura em `Tests/contracts.runtime.json` e atualização de `openapi.yaml` no app, no mesmo ciclo.
+
+## Onda 3 · Limpeza (sozinha, por último)
+
+- Sai o caminho do plano gratuito: degraus de formato (`fundamental=true`, formato aprendido por 24 h), "uma cotação por dia", "perfil a cada 7 dias", chamadas a `/api/quote/{ticker}` e `/api/quote/list`.
+- `ParseBrapiCashDividends` sai quando nenhum documento tiver `RestatementRule = 1`.
+- maisretorno sai se D2.3 ficar 30 dias sem usar a reserva.
+- Expectativas de teste reescritas: só as de `tasks.md` 3.2.
+- `validacao.md`: consumo real do ciclo por classe, lido de `/api/v2/user/usage`, contra a tabela 6 de `estudo.md`.
+
+## Retorno
+
+`MARKET_B3_PRIMARY=yahoo` no Cloud Run devolve a ordem antiga de cotação, velas, proventos novos e eventos, sem deploy de código. Fechamento mensal volta por `Market__PauseOfficialPublication`, que já existe.
+
+## Validação
+
+Aceite comum: `node tools/architecture/check.cjs`, `dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore`, `dotnet build CompreiNoTopo.sln -c Release --no-restore` sem avisos, `dotnet test CompreiNoTopo.sln -c Release --no-build --filter 'Category!=Integration'` 100% verde, `python3 -m unittest discover -s tools/deploy -v` e `openspec validate --all --strict`.
+
+Depois de cada onda 1 publicada: `Source` das respostas de `/quotes`, `/candles` e `/events` para um ticker de teste é `brapi`, e o consumo do dia fica abaixo do teto.
