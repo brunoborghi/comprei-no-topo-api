@@ -133,6 +133,11 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<BrapiClient>();
         services.AddSingleton<IBrapiUsageReader>(sp => sp.GetRequiredService<BrapiClient>());
         services.AddSingleton<BrapiCatalog>();
+        services.AddSingleton<IFinancialStatementsReader, BrapiFinancialsReader>();
+        services.AddSingleton<IRealEstateFundReader, BrapiFiiReader>();
+        services.AddSingleton<IScreenerReader, BrapiScreenerReader>();
+        services.AddSingleton<IFundHoldingsReader, BrapiHoldingsReader>();
+        services.AddSingleton<IFundamentalsComparisonReader, FundamentalsComparisonReader>();
         services.AddSingleton<ITickerRenameReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton<IListedFundKindReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton(_ => new MarketSourcePolicy(() => Environment.GetEnvironmentVariable("MARKET_B3_PRIMARY")));
@@ -193,6 +198,7 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<IPortfolioAlerts>(_ => new NamedPortfolioAlerts());
         services.AddSingleton<IPortfolioOverview>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddScoped<QueryPortfolioOverview>();
+        services.AddScoped<IPortfolioExposure, PortfolioExposure>();
         services.AddScoped<GetPortfolioUseCase>();
         services.AddScoped(sp => new ProjectIncomeEvidence(
             () => sp.GetRequiredService<PortfolioReleases>().Archive,

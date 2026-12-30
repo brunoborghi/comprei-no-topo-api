@@ -37,6 +37,15 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("stocks-income-statement.PETR4", "v2/stocks/income-statement?symbols=PETR4"),
         ("stocks-balance-sheet.PETR4", "v2/stocks/balance-sheet?symbols=PETR4"),
         ("stocks-cash-flow.PETR4", "v2/stocks/cash-flow?symbols=PETR4"),
+        ("stocks-income-statement.ITUB4", "v2/stocks/income-statement?symbols=ITUB4"),
+        ("stocks-balance-sheet.ITUB4", "v2/stocks/balance-sheet?symbols=ITUB4"),
+        ("stocks-income-statement.PETR4.quarterly", "v2/stocks/income-statement?symbols=PETR4&period=quarterly&startDate=2024-01-01"),
+        ("stocks-balance-sheet.PETR4.quarterly", "v2/stocks/balance-sheet?symbols=PETR4&period=quarterly&startDate=2024-01-01"),
+        ("stocks-cash-flow.PETR4.quarterly", "v2/stocks/cash-flow?symbols=PETR4&period=quarterly&startDate=2024-01-01"),
+        ("stocks-financial-data.PETR4.history", "v2/stocks/financial-data?symbols=PETR4&mode=history&period=annual"),
+        ("fii-indicators-history.MXRF11", "v2/fii/indicators/history?symbols=MXRF11&startDate=2026-01-01"),
+        ("fii-properties.MXRF11", "v2/fii/properties?symbols=MXRF11"),
+        ("fii-properties-history.HGLG11", "v2/fii/properties/history?symbols=HGLG11&startDate=2024-01-01"),
         ("treasury-indicators.selic-2031", "v2/treasury/indicators?symbols=tesouro-selic-01032031"),
         ("treasury-history.selic-2031", "v2/treasury/indicators/history?symbols=tesouro-selic-01032031&startDate=2000-01-01"),
         ("options-expirations.PETR4", "v2/options/expirations?underlying=PETR4"),
@@ -59,7 +68,10 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("stocks-historical.IFIX", "v2/stocks/historical?symbols=IFIX&range=5d&interval=1d"),
         ("macro.selic-cdi", "v2/macro?symbols=selic,cdi&limit=3"),
         ("fii-properties.HGLG11", "v2/fii/properties?symbols=HGLG11"),
-        ("fii-portfolio.HGLG11", "v2/fii/portfolio?symbols=HGLG11")
+        ("fii-portfolio.HGLG11", "v2/fii/portfolio?symbols=HGLG11"),
+        ("stocks-screener.PETR4", "v2/stocks/screener?search=PETR4&limit=1"),
+        ("funds-screener.HGLG11", "v2/funds/screener?assetType=fii&search=HGLG11&limit=1"),
+        ("funds-holdings.HGLG11", "v2/funds/holdings?symbols=HGLG11&view=lookthrough&limit=5")
     ];
 
     private readonly record struct Answer(int Status, string Body, int? Remaining, int? Limit, string? Reset);

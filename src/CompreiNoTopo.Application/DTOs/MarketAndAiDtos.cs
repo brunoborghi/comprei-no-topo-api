@@ -411,17 +411,28 @@ public sealed record CvmRatios(
     double? NetDebtToEbitda,
     double? CurrentLiquidity,
     double? CagrRevenue5yPct,
-    double? CagrNetIncome5yPct);
+    double? CagrNetIncome5yPct)
+{
+    /// End of the period the ratios are of.
+    public string? AsOf { get; init; }
+}
 
 public sealed record CvmIncomeRow(
     int Year,
     string Period,
-    double RevenueBn,
+    double? RevenueBn,
     double? GrossProfitBn,
     double? EbitdaBn,
     double? EbitBn,
-    double NetIncomeBn,
-    double? NetMarginPct);
+    double? NetIncomeBn,
+    double? NetMarginPct)
+{
+    public string? EndDate { get; init; }
+    /// First delivery to CVM. Null before 2011.
+    public string? FilingDate { get; init; }
+    public string? Consolidation { get; init; }
+    public double? EpsBrl { get; init; }
+}
 
 public sealed record CvmBalanceRow(
     int Year,
@@ -429,14 +440,24 @@ public sealed record CvmBalanceRow(
     double? CashAndEquivalentsBn,
     double? GrossDebtBn,
     double? NetDebtBn,
-    double? EquityBn);
+    double? EquityBn)
+{
+    public string? EndDate { get; init; }
+    public string? FilingDate { get; init; }
+    public string? Consolidation { get; init; }
+}
 
 public sealed record CvmCashFlowRow(
     int Year,
-    double OperatingCfBn,
-    double InvestingCfBn,
-    double FinancingCfBn,
-    double FreeCashFlowBn);
+    double? OperatingCfBn,
+    double? InvestingCfBn,
+    double? FinancingCfBn,
+    double? FreeCashFlowBn)
+{
+    public string? EndDate { get; init; }
+    public string? FilingDate { get; init; }
+    public string? Consolidation { get; init; }
+}
 
 public sealed record CvmDocumentItem(
     string Id,
@@ -461,6 +482,11 @@ public sealed record CvmFinancialsPayload(
     public int? FiscalYear { get; init; }
     public Dictionary<string, string>? Reasons { get; init; }
     public Dictionary<int, double?>? Revisions { get; init; }
+    /// annual or quarterly. A quarter is isolated, not accumulated in the year.
+    public string? Period { get; init; }
+    public string? FetchedAt { get; init; }
+    /// End of the latest period.
+    public string? ReferenceDate { get; init; }
 }
 
 

@@ -22,7 +22,8 @@ API em **.NET 10 (ASP.NET Core Minimal APIs)** para o app Flutter. A [captura de
 - `GET /api/market/catalog` — Catálogo completo B3 + presets globais com paginação e setores
 - `GET /api/market/profile/{ticker}` — Perfil fundamentalista completo on-demand + sparkline + eventos
 - `GET /api/market/events` — Proventos (dividendos/JCP) e desdobramentos/grupamentos em lote
-- `GET /api/market/macro`, `GET /api/market/treasury`, `GET /api/market/investor-flow`, `GET /api/market/financials/{ticker}` — Fontes oficiais (BCB, Tesouro Transparente, B3) e arquivos históricos locais (CVM 10a, ETTJ)
+- `GET /api/market/macro`, `GET /api/market/treasury`, `GET /api/market/investor-flow` — Fontes oficiais (BCB, Tesouro Transparente, B3) e arquivos históricos locais (ETTJ)
+- `GET /api/market/financials/{ticker}`, `GET /api/market/fii/{ticker}`, `GET /api/market/screener`, `GET /api/v1/portfolio/exposure` — Contrato publicado; respondem `404` com `reason` até as ondas de [brapi-fundamentos](openspec/changes/brapi-fundamentos/design.md)
 - `GET /api/market/dumps/status` e `GET /api/v1/intelligence/dumps/status` — Estado dos arquivos históricos. Os [comandos encerrados na E03](docs/E03.md) retornam 410 após autorização.
 - `GET /api/market/news` — Feed de notícias (Google News BR RSS + Yahoo Finance) com classificação por carteira
 - `GET /api/market/logo/{ticker}` — Proxy seguro de logos (CoinCap/Brapi/FMP/Google S2) com sanitizador SVG e cache 24h

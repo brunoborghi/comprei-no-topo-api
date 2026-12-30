@@ -6,10 +6,11 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 0. Onda 0 · Contrato e rotas vazias (sozinha, depois de `brapi-fonte-principal` Onda 0)
 
-- [ ] 0.1 Métodos e modelos do cliente BRAPI listados em `design.md`, com teste de leitura sobre as respostas gravadas na sondagem.
-- [ ] 0.2 DTOs, arquivos de rotas, classes leitoras vazias e registro.
-- [ ] 0.3 `access.csv`, captura do contrato e `openapi.yaml` no app.
-- [ ] 0.4 Aceite comum. As rotas novas respondem `404` com `not_available`.
+- [x] 0.1 Métodos e modelos do cliente BRAPI listados em `design.md`, com teste de leitura sobre as respostas gravadas na sondagem.
+- [x] 0.2 DTOs, arquivos de rotas, classes leitoras vazias e registro.
+- [x] 0.3 `access.csv` e captura do contrato.
+- [x] 0.4 Aceite comum. As rotas novas respondem `404` com `not_available`.
+- [ ] 0.5 `openapi.yaml`, captura e SHA-256 no app (tarefa 0.1 da mudança de lá).
 
 ## 1. Onda 1 · Resultados (em paralelo com 2 a 5)
 

@@ -78,10 +78,87 @@ public sealed record BrapiProfile(string? Name, string? Sector, BrapiSector? B3C
 
 /// DividendYield is a fraction of one.
 public sealed record BrapiStatistics(double? TrailingPE, double? PriceToBook, double? EarningsPerShare, double? BookValue,
-    double? MarketCap, double? DividendYield);
+    double? MarketCap, double? DividendYield, double? EnterpriseToEbitda);
 
-/// ReturnOnEquity is a fraction of one.
-public sealed record BrapiFinancialData(double? ReturnOnEquity);
+/// Of the last twelve months. Returns and margins are fractions of one. A bank has no ReturnOnInvestedCapital and no debt ratio.
+public sealed record BrapiFinancialData(string? EndDate, double? ReturnOnEquity, double? ReturnOnInvestedCapital, double? ProfitMargins,
+    double? EbitdaMargins, double? NetDebtToEbitda, double? CurrentRatio);
+
+// Statements, newest first, in reais. A quarter is isolated. FilingDate is null before 2011.
+
+/// The company does not file the earnings per share of the last quarter alone: they are null there.
+public sealed record BrapiIncomeStatement(string? Type, string? EndDate, string? FilingDate, string? ConsolidationType, double? TotalRevenue,
+    double? GrossProfit, double? Ebit, double? CleanEbitda, double? NetIncome, double? NetIncomeApplicableToCommonShares,
+    double? BasicEarningsPerCommonShare, double? BasicEarningsPerPreferredShare, double? BasicEarningsPerShare, double? EarningsPerShare);
+
+/// ShareholdersEquity has the minority interest in it. TotalStockholderEquity was null in every row recorded.
+/// The two loans already have the debentures and the leases in them.
+public sealed record BrapiBalanceSheet(string? Type, string? EndDate, string? FilingDate, string? ConsolidationType, double? TotalAssets,
+    double? Cash, double? ShortTermInvestments, double? LoansAndFinancing, double? LongTermLoansAndFinancing, double? ShareholdersEquity,
+    double? ControllerShareholdersEquity, double? TotalStockholderEquity);
+
+/// FreeCashFlow is the operating flow plus the one of investment.
+public sealed record BrapiCashFlow(string? Type, string? EndDate, string? FilingDate, string? ConsolidationType, double? OperatingCashFlow,
+    double? InvestmentCashFlow, double? FinancingCashFlow, double? FreeCashFlow);
+
+// Real estate funds. Every rate and share is a fraction of one.
+
+public sealed record BrapiFiiIndicators(string Symbol, string? Name, string? Cnpj, string? SegmentType, string? SegmentoAtuacao, string? TipoGestao,
+    string? AsOfDate, double? Price, double? NavPerShare, double? PriceToNav, double? DividendYield12m, double? DividendYield1m,
+    double? TotalInvestors, double? Equity);
+
+public sealed record BrapiFiiMonth(string Symbol, string? ReferenceDate, double? Price, double? NavPerShare, double? PriceToNav,
+    double? DividendYield12m, double? DividendYield1m, double? TotalInvestors, double? Equity);
+
+public sealed record BrapiPropertySummary(double? Count, double? TotalArea, double? VacancyRate, double? AverageVacancyRate, double? PropertiesWithVacancy);
+
+public sealed record BrapiProperty(string? Name, string? PropertyClass, double? Area, double? VacancyRate, double? DelinquencyRate,
+    double? RevenueShare, bool? Confidential);
+
+/// By share of the revenue, the largest first.
+public sealed record BrapiFiiProperties(string? Symbol, string? ReferenceDate, BrapiPropertySummary? Summary, IReadOnlyList<BrapiProperty>? Properties);
+
+public sealed record BrapiFiiPropertiesQuarter(string? Symbol, string? ReferenceDate, BrapiPropertySummary? Summary);
+
+/// In reais. The properties of the fund come counted and without a value.
+public sealed record BrapiFiiAllocation(string? AssetClass, double? Count, double? Value);
+
+public sealed record BrapiFiiPortfolio(string? Symbol, string? ReferenceDate, IReadOnlyList<BrapiFiiAllocation>? Allocations);
+
+// Screeners
+
+/// One page of a screener. SortBy and the keys of Limits are the names of the provider, as in returnOnEquity and returnOnEquityMin,
+/// and the limits are in its units: fractions, but for changePercent. Sector is part of the name of a sector,
+/// or for a fund the exact name of its segment.
+public sealed record BrapiScreen(string? Search, string? Sector, string SortBy, bool Descending, int Page, int Limit,
+    IReadOnlyDictionary<string, double> Limits);
+
+public sealed record BrapiScreenPage<T>(IReadOnlyList<T> Results, BrapiPagination Pagination);
+
+public sealed record BrapiScreenedStock(string Symbol, string? Name, string? SubType, string? Sector, BrapiSector? B3Classification,
+    BrapiTickerQuote? Quote, BrapiStockMetrics? Metrics);
+
+public sealed record BrapiStockMetrics(double? TrailingPE, double? PriceToBook, double? EnterpriseToEbitda, double? EarningsPerShare,
+    double? BookValuePerShare, double? NetMargin, double? DividendYield, double? ReturnOnEquity, double? EbitdaMargin,
+    double? NetDebtToEbitda, double? RevenueGrowth);
+
+public sealed record BrapiScreenedFund(string Symbol, string? Name, string? SubType, BrapiTickerQuote? Quote, BrapiFundRecord? Fund,
+    BrapiFundMetrics? Metrics);
+
+public sealed record BrapiFundRecord(string? Cnpj, string? Type, string? SegmentType, string? Segment);
+
+public sealed record BrapiFundMetrics(double? AverageDailyTradedValue, double? DividendYield, double? LastDividend, double? NavPerShare,
+    double? PriceToNav, double? Equity, double? TotalInvestors, double? PriceChange12m);
+
+// Composition of a fund. The weights are in percentage points.
+
+public sealed record BrapiFundComposition(string? Symbol, string? Name, string? AssetType, string? ReferenceDate, BrapiCompositionSummary? Summary,
+    IReadOnlyList<BrapiHolding>? Holdings, BrapiPagination? Pagination);
+
+/// ResolvedPercent is how much of the fund could be opened.
+public sealed record BrapiCompositionSummary(double? HoldingsCount, double? ConfidentialWeightPercent, double? ResolvedPercent);
+
+public sealed record BrapiHolding(string? Symbol, string? Name, string? AssetClass, string? Country, string? Sector, double? WeightPercent);
 
 /// Type is national_holiday, exchange_holiday or partial_session.
 public sealed record BrapiHoliday(string Date, string? Name, string? Type, string? SessionStart);
