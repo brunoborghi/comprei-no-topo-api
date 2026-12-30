@@ -139,7 +139,7 @@ public sealed partial class PortfolioReadWorkload
     private sealed class NoMarket : IMarketEvidenceReader
     {
         public Task<ConsolidationMarketContext> ReadMarketAsync(CompreiNoTopo.Domain.Entities.PortfolioSnapshot data,
-            CancellationToken ct) => throw new InvalidOperationException("Movimentos não consultam o mercado.");
+            CancellationToken ct, DateOnly? since = null) => throw new InvalidOperationException("Movimentos não consultam o mercado.");
     }
 
     private static async Task MeasurePortfolio(bool combine, bool projected = false, bool paged = false, bool commands = false,

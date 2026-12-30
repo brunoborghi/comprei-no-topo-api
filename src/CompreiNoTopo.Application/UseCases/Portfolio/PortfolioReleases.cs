@@ -121,16 +121,26 @@ public sealed class PortfolioReleases
             .Where(e => e.Kind != "Amortizacao" && e.Status is "estimated" or "position_review")
             .Select(e => new PaymentEvidence(e.Ticker, e.EligibilityDay, e.Pay, (double)e.Rate, e.Currency)).ToArray();
 
-    public ConsolidationMarketContext ForMutation(IEnumerable<PortfolioTransaction> transactions, ConsolidationMarketContext context)
+    /// The events already collected, when given, come first. The release alone answers only for the tickers without them.
+    public ConsolidationMarketContext ForMutation(IEnumerable<PortfolioTransaction> transactions, ConsolidationMarketContext context,
+        ConsolidationMarketContext? collected = null)
     {
         context = Attach(transactions, context);
-        if (Versions.Dividends == null) return context;
-        var map = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var ticker in transactions.Select(x => x.Ticker).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        var map = new Dictionary<string, List<HistoricalDividendEvent>>(collected?.CorporateDividendsByTicker ??
+            new Dictionary<string, List<HistoricalDividendEvent>>(), StringComparer.OrdinalIgnoreCase);
+        var unavailable = new HashSet<string>(collected?.IncomeUnavailable ?? new HashSet<string>(), StringComparer.OrdinalIgnoreCase);
+        foreach (var ticker in transactions.Select(x => x.Ticker?.Trim()).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var list = new List<HistoricalDividendEvent>();
-            if (Supplement(ticker, list)) map[ticker] = list;
+            if (map.ContainsKey(ticker) || !Supplement(ticker, list)) continue;
+            map[ticker] = list;
+            unavailable.Add(ticker);
         }
-        return map.Count == 0 ? context : context with { CorporateDividendsByTicker = map, IncomeUnavailable = map.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase) };
+        return map.Count == 0 && collected == null ? context : context with
+        {
+            CorporateDividendsByTicker = map,
+            IncomeUnavailable = unavailable,
+            IncomeOverrides = collected?.IncomeOverrides
+        };
     }
 }

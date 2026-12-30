@@ -27,6 +27,7 @@ public partial class PortfolioOperationTests
         Host(services =>
         {
             if (accounts != null) services.AddSingleton(accounts);
+            services.AddSingleton<ISharedMarketRepository>(new InMemorySharedMarketRepository());
             services.AddSingleton<IPortfolioReader>(repo);
             services.AddSingleton<IPortfolioCommitter>(repo);
             services.AddSingleton<IPortfolioProjection>(repo);

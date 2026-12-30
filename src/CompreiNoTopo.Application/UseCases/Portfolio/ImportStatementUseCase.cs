@@ -17,7 +17,7 @@ public sealed record StatementRevertResult(bool Ok, int Restored, int Removed, O
 // block it, unless the caller asks to migrate: then they leave in the same revision and a copy is kept.
 public sealed class ImportStatementUseCase(IPortfolioReader reader, IPlanLedger ledger, IOperationReceipts receipts,
     IStatementReader statements, StatementSources sources, ITreasuryPriceProvider? treasury = null, ILiveQuoteProvider? liveQuoteProvider = null,
-    TimeProvider? clock = null, PortfolioReleases? releases = null)
+    TimeProvider? clock = null, PortfolioReleases? releases = null, IMarketEvidenceReader? evidence = null)
 {
     public const string Action = "plan_statement";
     public const string RevertAction = "plan_revert";
@@ -101,8 +101,7 @@ public sealed class ImportStatementUseCase(IPortfolioReader reader, IPlanLedger 
     private async Task<(List<PortfolioAsset>, PortfolioConsolidatedSummary, ConsolidationMarketContext)> Recalculate(
         PortfolioSnapshot book, List<PortfolioTransaction> all, ConsolidationTime time, CancellationToken ct)
     {
-        var context = PlanQuoteBook.Attach(book, all,
-            _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, all, ct)))!;
+        var context = await ConsolidationContextHelper.ForMutationAsync(book, all, time, treasury, evidence, _releases, ct);
         context = await TwrMarketRefresh.ExtendAtAsync(context, all, liveQuoteProvider, ct, time.Instant);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, book.OwnerId, all,
             book.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);
