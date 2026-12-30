@@ -49,7 +49,8 @@ public class TwrPaymentsTests
         var market = new ConsolidationMarketContext(InvestorPayments: reference,
             DailyBrlPrices: new Dictionary<(string, DateOnly), decimal> { [("A", reference.From)] = 10 });
         var month = DailyTwr.Build([trade], new(2024, 2, 27), market, book)!.Months.Single();
-        Assert.Equal(new PaymentComparison(1, 1, 1, 1), month.PaymentComparison);
+        // A credit one day later is the same payment.
+        Assert.Equal(new PaymentComparison(2, 0, 0, 1), month.PaymentComparison);
         Assert.Equal(15m, month.DietzPct);
     }
 

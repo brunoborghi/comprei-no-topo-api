@@ -42,6 +42,7 @@ public sealed class ReconcilePortfolioUseCase(
 
             if (listedTickers.Count > 0)
             {
+                var incomplete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
                     using var enrichCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -100,7 +101,7 @@ public sealed class ReconcilePortfolioUseCase(
                                 }
                             }
                         }
-                        if (_releases.Supplement(ticker, divs)) marketCtx = marketCtx with { IncomeUnavailable = true };
+                        if (_releases.Supplement(ticker, divs)) incomplete.Add(ticker);
                         if (evList.Count > 0 || divs.Count > 0)
                         {
                             divByTicker[ticker] = CorporateDividendCanonicalizer.Canonicalize(divs, ticker: ticker);
@@ -115,7 +116,7 @@ public sealed class ReconcilePortfolioUseCase(
                         var partial = new List<HistoricalDividendEvent>();
                         if (!_releases.Supplement(ticker, partial)) continue;
                         divByTicker[ticker] = partial;
-                        marketCtx = marketCtx with { IncomeUnavailable = true };
+                        incomplete.Add(ticker);
                     }
 
                     IReadOnlyDictionary<string, double>? resolvedUsdBrl = hasPtax
@@ -124,6 +125,7 @@ public sealed class ReconcilePortfolioUseCase(
                     marketCtx = marketCtx with
                     {
                         CorporateDividendsByTicker = divByTicker,
+                        IncomeUnavailable = incomplete,
                         CorporateSplitsByTicker = splitsByTicker,
                         MonthlyClosesByTicker = (await closesTask),
                         SplitAdjustedCloses = true,
@@ -137,7 +139,7 @@ public sealed class ReconcilePortfolioUseCase(
                 catch
                 {
                     ct.ThrowIfCancellationRequested();
-                    marketCtx = marketCtx with { IncomeUnavailable = true };
+                    marketCtx = marketCtx with { IncomeUnavailable = listedTickers.ToHashSet(StringComparer.OrdinalIgnoreCase) };
                 }
             }
         }

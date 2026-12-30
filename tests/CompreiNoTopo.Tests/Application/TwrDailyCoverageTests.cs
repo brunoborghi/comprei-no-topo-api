@@ -69,9 +69,12 @@ public sealed class TwrDailyCoverageTests
         var estimates = Estimates(result, row, 9);
         Assert.DoesNotContain("ledger_cost", estimates.Keys);
         Assert.DoesNotContain("carried_price", estimates.Keys);
-        // Without a price the label is the one of today.
-        Assert.Equal(2, Estimates(result, row, 11)["carried_price"]);
-        Assert.Equal(4, Estimates(Market, row, 9)["ledger_cost"]);
+        // The weekend has no session, so there is no price to miss. A business day without one carries the last.
+        Assert.DoesNotContain("carried_price", Estimates(result, row, 11).Keys);
+        var gap = result with { DailyBrlPrices = result.DailyBrlPrices.Where(p => p.Key != ("TESOURO-IPCA45", Day(8))).ToDictionary() };
+        Assert.Equal(1, Estimates(gap, row, 9)["carried_price"]);
+        // The current day is still open and does not count.
+        Assert.Equal(3, Estimates(Market, row, 9)["ledger_cost"]);
     }
 
     [Theory]
@@ -81,7 +84,7 @@ public sealed class TwrDailyCoverageTests
     {
         var market = Market;
         Assert.Same(market, await TwrMarketRefresh.ExtendAsync(market, [Buy(ticker, assetClass)], new Coins(), default, new Clock()));
-        Assert.Equal(4, Estimates(market, Buy(ticker, assetClass), 9)["ledger_cost"]);
+        Assert.Equal(3, Estimates(market, Buy(ticker, assetClass), 9)["ledger_cost"]);
     }
 
     [Theory]

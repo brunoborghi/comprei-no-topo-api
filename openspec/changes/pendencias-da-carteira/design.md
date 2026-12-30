@@ -119,26 +119,29 @@ Testes: título do Tesouro com linha diária não gera `ledger_cost` nem `carrie
 ### D2.1 Dia sem pregão e dia corrente
 
 - `carried_price`, `ledger_cost` e `price_older_than_week` só contam dia de pregão do mercado do ativo: dia útil brasileiro para ativos em reais (`FixedIncomeYieldEngine.IsBusinessDay`), segunda a sexta para ativos em dólar, todo dia para cripto. A idade de "mais de uma semana" passa a ser medida em pregões (mais de 5).
-- O dia corrente não conta para nenhum dos três, nem para `missing_cdi`, antes de existir fechamento ou CDI do dia.
+- O dia corrente não conta para nenhum dos três, nem para `missing_cdi`, antes de existir fechamento ou CDI do dia. O mesmo vale para `carried_cdi`, `estimated_cdi` e `missingCdiDates`: só o rótulo muda, a conta do dia continua igual.
+- O feriado da bolsa dos EUA conta como pregão, porque a API não tem esse calendário.
 
 ### D2.2 Comparação de proventos
 
 `TwrPayments` passa a casar por ticker dentro de uma janela de 5 dias corridos, o mais próximo primeiro, cada pagamento uma vez. O valor casa com tolerância do maior entre R$ 0,05 e 2% para reais, e 5% para dólar, por causa do câmbio do dia do crédito. O que casa por data e não por valor é `differentAmount`; o resto, `referenceOnly` ou `bookOnly`.
 
+A ordem é: mesmo dia e mesmo total; depois os pares em que o valor também casa, o mais próximo primeiro; por último os que casam só pela data. Assim, duas parcelas em dias vizinhos não trocam de par. O par que atravessa a virada do mês conta no mês do arquivo. Um pagamento do livro até 5 dias fora do período do arquivo pode formar par, mas não vira `bookOnly`.
+
 ### D2.3 Estimativa é estimativa
 
-- `known_payments_only` só entra no mês que tem, para algum ativo em carteira, direito não resolvido ou coleta de proventos em falha.
+- `known_payments_only` só entra no mês que tem, para algum ativo em carteira, direito não resolvido ou coleta de proventos em falha. A regra vale para o retorno diário. A coleta em falha não diz de que mês é a lacuna, então marca todos os meses com o ativo em carteira.
 - `tax` só entra quando a alíquota estimada é maior que zero.
 - `income_proof`, `bank_statement` e `closed_position` saem de `estimates`. `income_proof` e `bank_statement` passam para um mapa novo, `evidence`, ao lado de `estimates`, com a mesma contagem.
 - `ptax` só rotula o mês da compra convertida, no retorno diário e no resumo gerencial.
 - `rdb_gross_cdi` conta um por RDB por mês, não por dia.
 - Mês do retorno diário sem nenhuma estimativa e sem bloqueio é `verified`. Instrumento e classe já seguem essa regra.
-- `lastPtaxDate` passa a ser a última data da série da PTAX carregada.
+- `lastPtaxDate` passa a ser a última data da série da PTAX carregada, até o fim da série de retorno.
 
 ### D2.4 `income_coverage`
 
 - A data de registro só é exigida de evento com data ex dentro de um período com posição no ativo.
-- `IncomeUnavailable` deixa de ser da carteira: vira o conjunto dos tickers afetados.
+- `IncomeUnavailable` deixa de ser da carteira: vira o conjunto dos tickers afetados. O ticker que o arquivo de proventos completou continua no conjunto, como antes.
 - Direito com data de pagamento por D1.4 não bloqueia.
 
 Com D1.3 e D1.4, uma ação da B3 com brapi e uma ação dos EUA com evidência passam a poder limpar o bloqueio.

@@ -45,7 +45,8 @@ public sealed record ConsolidationMarketContext(
     IReadOnlyDictionary<string, List<HistoricalSplitEvent>>? CorporateSplitsByTicker = null,
     IReadOnlyList<CorporateEventOverride>? IncomeOverrides = null,
     string FxSource = "sgs1.monthly",
-    bool IncomeUnavailable = false, bool RawCloseBasis = false,
+    // Tickers whose income history nobody can call complete. The others keep their own coverage.
+    IReadOnlySet<string>? IncomeUnavailable = null, bool RawCloseBasis = false,
     IReadOnlySet<string>? RawCloseTickers = null,
     IReadOnlyDictionary<string, IReadOnlySet<string>>? IncomeMonths = null,
     IReadOnlyDictionary<DateOnly, double>? DailyPtaxSales = null,

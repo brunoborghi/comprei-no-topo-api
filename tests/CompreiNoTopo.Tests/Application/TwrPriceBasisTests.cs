@@ -66,16 +66,18 @@ public sealed class TwrPriceBasisTests
     }
 
     [Theory]
-    [InlineData(Bond, "Tesouro")]
-    [InlineData("BTC", "Cripto")]
-    public async Task TheGainFromBeforeTheFirstPriceIsInTheBalanceAndNotInTheReturnOfThatDay(string ticker, string assetClass)
+    // The days at cost are sessions of the asset: business days for the bond, every day for the coin.
+    [InlineData(Bond, "Tesouro", 19, 10)]
+    [InlineData("BTC", "Cripto", 28, 14)]
+    public async Task TheGainFromBeforeTheFirstPriceIsInTheBalanceAndNotInTheReturnOfThatDay(string ticker, string assetClass,
+        int november, int december)
     {
         var first = new DateOnly(2025, 12, 15);
         var months = (await Build(first, Buy(ticker, assetClass))).Months;
 
         // November is still at the ledger cost, and says so.
         Assert.Equal((0m, 2000m), (months[0].ReturnPct, months[0].ClosingBalanceBrl));
-        Assert.Equal(28, months[0].Estimates["ledger_cost"]);
+        Assert.Equal(november, months[0].Estimates["ledger_cost"]);
         Assert.DoesNotContain("price_basis", months[0].Estimates.Keys);
 
         // Only the days after the first price: the 210 of each unit from before it are not a return.
@@ -83,7 +85,7 @@ public sealed class TwrPriceBasisTests
         Assert.Equal(1210, Unit(first));
         Assert.Equal((close / 1210 - 1) * 100, months[1].ReturnPct!.Value, 10);
         Assert.Equal(1, months[1].Estimates["price_basis"]);
-        Assert.Equal(14, months[1].Estimates["ledger_cost"]);
+        Assert.Equal(december, months[1].Estimates["ledger_cost"]);
         Assert.Equal((Unit(End) / 1210 - 1) * 100, months[2].LinkedPct!.Value, 10);
         Assert.DoesNotContain("price_basis", months[2].Estimates.Keys);
 

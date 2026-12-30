@@ -9,16 +9,26 @@ public sealed record ManagementMonth(string Month, decimal? ReturnPct, decimal? 
     decimal? CommonPortfolioPct, decimal? CommonCdiPct, string LinkedQuality)
 {
     [NeutralName] public int DeferredFixedIncome => DeferredRdb;
+    // Marks backed by a document: a proof or a bank statement. They never lower the quality.
+    public Dictionary<string, int> Evidence { get; init; } = [];
 }
 
 /// Cumulative management return of one held instrument. A blocker leaves the rate empty.
 public sealed record ManagementInstrument(string Key, decimal? LinkedPct, string LinkedQuality,
-    string? From, int Months, Dictionary<string, int> Estimates, string? Blocker, string? BlockerMonth);
+    string? From, int Months, Dictionary<string, int> Estimates, string? Blocker, string? BlockerMonth)
+{
+    // Marks backed by a document: a proof or a bank statement. They never lower the quality.
+    public Dictionary<string, int> Evidence { get; init; } = [];
+}
 
 /// Cumulative management return of an asset class. A blocked month is skipped, counted and
 /// leaves the class partial: the chain resumes once both ends of a month are known again.
 public sealed record ManagementClass(string Key, decimal? LinkedPct, string LinkedQuality, string? From,
-    int Months, int BlockedMonths, Dictionary<string, int> Estimates, string? Blocker, string? BlockerMonth);
+    int Months, int BlockedMonths, Dictionary<string, int> Estimates, string? Blocker, string? BlockerMonth)
+{
+    // Marks backed by a document: a proof or a bank statement. They never lower the quality.
+    public Dictionary<string, int> Evidence { get; init; } = [];
+}
 
 /// Separate analytical series. Neither fiscal projections nor observed portfolio returns consume it.
 public sealed record ManagementScope(List<ManagementMonth> Months)
@@ -30,6 +40,9 @@ public sealed record ManagementScope(List<ManagementMonth> Months)
     [NeutralName] public string NeutralScope => NeutralNames.Of(Scope);
     public bool ManagementOnly => true;
 
+    // A proof found is not an approximation: it goes to Evidence, not to Estimates.
+    internal static bool Documented(string? reason) => reason == "income_proof";
+
     internal static bool Deferred(string? key) =>
         string.Equals(key, "RDB", StringComparison.OrdinalIgnoreCase) ||
         key?.StartsWith("RDB-", StringComparison.OrdinalIgnoreCase) == true;
@@ -39,12 +52,15 @@ public sealed record ManagementScope(List<ManagementMonth> Months)
         public int Included, DeferredCount;
         public decimal? Balance = 0, Flow = 0, Weighted = 0, Income = 0;
         public Dictionary<string, int> Estimates { get; } = new();
+        public Dictionary<string, int> Evidence { get; } = new();
         public Dictionary<string, int> Blockers { get; } = new();
         public bool EstimatedClose;
         public void Block(string reason) => Blockers[reason] = Blockers.GetValueOrDefault(reason) + 1;
         public void Estimate(string? reason)
         {
-            if (reason != null) Estimates[reason] = Estimates.GetValueOrDefault(reason) + 1;
+            if (reason == null) return;
+            var counts = Documented(reason) ? Evidence : Estimates;
+            counts[reason] = counts.GetValueOrDefault(reason) + 1;
         }
     }
 
@@ -119,7 +135,8 @@ public sealed record ManagementScope(List<ManagementMonth> Months)
             if (p.Gap != null && b.Blockers.Count == 0) b.Block(p.Gap);
             return new ManagementMonth(p.Input.Month, p.ReturnPct, p.LinkedPct, p.Quality,
                 p.Input.Month == partialMonth, b.Included, b.DeferredCount, b.Estimates, b.Blockers,
-                p.CommonPortfolioPct, p.CommonCdiPct, p.LinkedQuality);
+                p.CommonPortfolioPct, p.CommonCdiPct, p.LinkedQuality)
+            { Evidence = b.Evidence };
         }).ToList());
     }
 }

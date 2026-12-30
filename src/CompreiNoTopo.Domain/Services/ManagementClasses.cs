@@ -17,6 +17,7 @@ public static class ManagementClasses
                      .OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var estimates = new Dictionary<string, int>();
+            var evidence = new Dictionary<string, int>();
             decimal? linked = null;
             string? from = null, blocker = null, blockerMonth = null;
             int counted = 0, blocked = 0;
@@ -59,11 +60,15 @@ public static class ManagementClasses
                 counted++;
                 from ??= month.Key;
                 foreach (var label in rows.SelectMany(r => r.Labels))
-                    estimates[label!] = estimates.GetValueOrDefault(label!) + 1;
+                {
+                    var counts = ManagementScope.Documented(label) ? evidence : estimates;
+                    counts[label!] = counts.GetValueOrDefault(label!) + 1;
+                }
             }
             if (counted + blocked == 0) continue;
             result.Add(new(group.Key, linked, counted == 0 ? "unavailable" : blocked > 0 ? "partial" :
-                estimates.Count > 0 ? "estimated" : "verified", from, counted, blocked, estimates, blocker, blockerMonth));
+                estimates.Count > 0 ? "estimated" : "verified", from, counted, blocked, estimates, blocker, blockerMonth)
+            { Evidence = evidence });
         }
         return result;
     }

@@ -218,8 +218,9 @@ public class DailyTwrTests
         var month = series.Months.Last();
         Assert.Equal(End.AddDays(-1), series.LastCdiDate);
         Assert.Null(series.LastQuoteDate);
-        Assert.Equal(6, month.MissingCdiDates.Length);
-        Assert.Equal(12, month.Estimates["missing_cdi"]);
+        // The current day is not published yet and is not missing.
+        Assert.Equal(5, month.MissingCdiDates.Length);
+        Assert.Equal(10, month.Estimates["missing_cdi"]);
         Assert.Equal(10, month.Estimates["carried_cdi"]);
         Assert.Equal(5.10100501m, month.ReturnPct!.Value, 8);
         Assert.Equal(End, DailyTwr.Build([Buy], End, Market, Empty)!.LastQuoteDate);
