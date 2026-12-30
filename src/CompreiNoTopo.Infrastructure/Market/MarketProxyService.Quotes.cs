@@ -183,7 +183,8 @@ public sealed partial class MarketProxyService
         }
 
         var brapiLeads = BrapiLeads(data, clean);
-        if (brapiLeads && await BrapiCandlesAsync(clean, range, interval, priced, ct) is { } brapi) return brapi;
+        var brapiHasInterval = brapiLeads && BrapiHasInterval(BrapiSymbols.Canonical(clean), range, interval);
+        if (brapiHasInterval && await BrapiCandlesAsync(clean, range, interval, priced, ct) is { } brapi) return brapi;
 
         var isIfix = clean is "IFIX" or "^IFIX" or "IFIX.SA";
         foreach (var yahooSym in FeedCandidates(clean, brapiLeads))
@@ -267,7 +268,8 @@ public sealed partial class MarketProxyService
             return payload;
         }
 
-        if (brapiLeads) return LastCandles(clean, range, interval);
+        if (brapiLeads)
+            return (brapiHasInterval ? null : await BrapiCandlesAsync(clean, range, interval, priced, ct)) ?? LastCandles(clean, range, interval);
 
         if (isIfix)
         {

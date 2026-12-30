@@ -243,18 +243,6 @@ public static class MarketAndIntelligenceEndpoints
         group.MapGet("/investor-flow", async (string? range, IMarketIntelligence ddm, CancellationToken ct) =>
             Results.Ok(await ddm.GetInvestorFlowAsync(range ?? "12m", ct)));
 
-        group.MapGet("/financials/{ticker}", async (string ticker, IMarketIntelligence ddm, CancellationToken ct) =>
-        {
-            var clean = (ticker ?? string.Empty).Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
-            if (!MarketSymbols.IsValidB3Ticker(clean))
-                return Results.BadRequest(new { error = "Ticker B3 inválido para consulta CVM." });
-
-            var payload = await ddm.GetCvmFinancialsAsync(clean, ct);
-            return payload is null
-                ? Results.NotFound(new { error = $"Demonstrativos CVM de 10 anos ainda não ingeridos para {clean}." })
-                : Results.Ok(payload);
-        });
-
         group.MapGet("/dumps/status", (IMarketIntelligence ddm) =>
             Results.Ok(ddm.GetDumpStatus()));
     }

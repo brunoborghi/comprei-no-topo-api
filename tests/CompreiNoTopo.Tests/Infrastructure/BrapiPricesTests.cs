@@ -32,6 +32,8 @@ public sealed class BrapiPricesTests : IDisposable
         public HashSet<string> Unknown { get; } = [];
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         public bool YahooDown { get; set; }
+        /// The lowest open of the feed. An index of funds below 500 is refused.
+        public int YahooOpen { get; set; } = 20;
         public double TradeAge { get; set; } = 16;
         public double? Price { get; set; } = 10;
         public string Bars { get; set; } = "[" + Bar(3, 12) + "," + Bar(2, 11) + "," + Bar(1, 10) + "]";
@@ -55,8 +57,10 @@ public sealed class BrapiPricesTests : IDisposable
             lock (_asked) _asked.Add(uri);
             if (uri.Host != "brapi.dev")
                 return Task.FromResult(YahooDown ? new(HttpStatusCode.BadGateway) : Json("{\"chart\":{\"result\":[{\"meta\":{\"currency\":\"BRL\"," +
-                    "\"symbol\":\"" + Uri.UnescapeDataString(uri.Segments[^1]) + "\",\"previousClose\":20,\"regularMarketPrice\":22}," +
-                    "\"timestamp\":[1,2],\"indicators\":{\"quote\":[{\"open\":[20,21],\"high\":[22,23],\"low\":[19,20],\"close\":[21,22],\"volume\":[1,1]}]}}]}}"));
+                    "\"symbol\":\"" + Uri.UnescapeDataString(uri.Segments[^1]) + "\",\"previousClose\":" + YahooOpen + ",\"regularMarketPrice\":" + (YahooOpen + 2) + "}," +
+                    "\"timestamp\":[1,2],\"indicators\":{\"quote\":[{\"open\":[" + YahooOpen + "," + (YahooOpen + 1) + "],\"high\":[" +
+                    (YahooOpen + 2) + "," + (YahooOpen + 3) + "],\"low\":[" + (YahooOpen - 1) + "," + YahooOpen + "],\"close\":[" +
+                    (YahooOpen + 1) + "," + (YahooOpen + 2) + "],\"volume\":[1,1]}]}}]}}"));
             if (Status != HttpStatusCode.OK) return Task.FromResult(Json("{\"error\":true}", Status));
             if (!uri.AbsolutePath.StartsWith("/api/v2/stocks/", StringComparison.Ordinal)) return Task.FromResult(Json("{\"results\":[{\"regularMarketPrice\":7}]}"));
             var quote = uri.AbsolutePath.EndsWith("/quote", StringComparison.Ordinal);
@@ -298,21 +302,60 @@ public sealed class BrapiPricesTests : IDisposable
         Assert.Empty(net.Yahoo);
     }
 
+    /// Every pair the app asks for. It refuses a series whose range or interval is not the one it asked.
     [Theory]
-    [InlineData("1d", "5m", "5m")]
-    [InlineData("5d", "15m", "15m")]
-    [InlineData("1mo", "60m", "1d")]
-    [InlineData("ytd", "1h", "1d")]
-    [InlineData("1y", "1wk", "1wk")]
-    public async Task IntradayThatStartsMoreThanSevenDaysAgoBecomesDaily(string range, string interval, string used)
+    [InlineData("PETR4", "1d", "5m", "brapi")]
+    [InlineData("PETR4", "5d", "15m", "brapi")]
+    [InlineData("PETR4", "1mo", "1h", "yahoo")]
+    [InlineData("PETR4", "3mo", "1d", "brapi")]
+    [InlineData("PETR4", "6mo", "1d", "brapi")]
+    [InlineData("PETR4", "1y", "1d", "brapi")]
+    [InlineData("PETR4", "5y", "1wk", "brapi")]
+    [InlineData("PETR4", "5y", "1d", "brapi")]
+    [InlineData("^BVSP", "1d", "5m", "brapi")]
+    [InlineData("^BVSP", "5d", "15m", "brapi")]
+    [InlineData("^BVSP", "1mo", "1h", "yahoo")]
+    [InlineData("^BVSP", "3mo", "1d", "brapi")]
+    [InlineData("^BVSP", "5y", "1wk", "brapi")]
+    [InlineData("IFIX", "1d", "5m", "yahoo")]
+    [InlineData("IFIX", "5d", "15m", "yahoo")]
+    [InlineData("IFIX", "1mo", "1h", "yahoo")]
+    [InlineData("IFIX", "3mo", "1d", "brapi")]
+    [InlineData("IFIX", "6mo", "1d", "brapi")]
+    [InlineData("IFIX", "1y", "1d", "brapi")]
+    [InlineData("IFIX", "5y", "1wk", "brapi")]
+    public async Task TheSeriesHasTheRangeAndTheIntervalTheAppAskedFor(string symbol, string range, string interval, string source)
     {
         var clock = new Clock(Trading);
-        var net = new Net(clock);
-        var series = (await Market(net, clock).GetCandlesAsync("PETR4", range, interval, default))!;
-        var query = Assert.Single(net.History).Query;
-        Assert.Contains("interval=" + used, query, StringComparison.Ordinal);
-        Assert.Equal(used == "1d", query.Contains("includeRaw", StringComparison.Ordinal));
-        Assert.Equal((used, used is "5m" or "15m"), (series.Interval, series.IsIntraday));
+        var net = new Net(clock) { YahooOpen = 3600, Price = 3600, Bars = "[" + Net.Bar(2, 3639) + "," + Net.Bar(1, 3607) + "]" };
+        var series = (await Market(net, clock).GetCandlesAsync(symbol, range, interval, default))!;
+        Assert.Equal((symbol, range, interval), (series.Symbol, series.Range, series.Interval));
+        Assert.Equal((source, interval is "5m" or "15m" or "1h"), (series.Clock!.Source, series.IsIntraday));
+        Assert.Equal(2, series.Bars.Count);
+        // What the provider does not have is not asked to it.
+        Assert.Equal(source == "brapi" ? 1 : 0, net.History.Length);
+        Assert.All(net.History, u => Assert.Contains($"range={range}&interval={interval}", u.Query, StringComparison.Ordinal));
+        Assert.Equal(source == "yahoo", net.Yahoo.Length > 0);
+    }
+
+    [Theory]
+    [InlineData("PETR4", "1mo", "60m")]
+    [InlineData("PETR4", "ytd", "1h")]
+    [InlineData("IFIX", "5d", "15m")]
+    public async Task TheDailySeriesIsOnlyForWhenNoSourceHasTheIntervalAsked(string symbol, string range, string interval)
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { YahooDown = true, YahooOpen = 3600, Price = 3600, Bars = "[" + Net.Bar(2, 3639) + "," + Net.Bar(1, 3607) + "]" };
+        var market = Market(net, clock);
+        var daily = (await market.GetCandlesAsync(symbol, range, interval, default))!;
+        Assert.Equal((range, "1d", false, "brapi"), (daily.Range, daily.Interval, daily.IsIntraday, daily.Clock!.Source));
+        Assert.Equal("yahoo", net.Order[0]);
+        Assert.Contains($"range={range}&interval=1d&includeRaw=true", Assert.Single(net.History).Query, StringComparison.Ordinal);
+
+        // The daily series that is kept does not take the place of the feed when it is back.
+        net.YahooDown = false;
+        var back = (await market.GetCandlesAsync(symbol, range, interval, default))!;
+        Assert.Equal((interval, true, "yahoo"), (back.Interval, back.IsIntraday, back.Clock!.Source));
     }
 
     [Fact]
@@ -338,7 +381,7 @@ public sealed class BrapiPricesTests : IDisposable
             Bars = "[{\"date\":2,\"open\":null,\"high\":null,\"low\":null,\"close\":3639.01,\"volume\":null},{\"date\":1,\"close\":3607.95}]"
         };
         var market = Market(net, clock);
-        var series = (await market.GetCandlesAsync(index, "5d", "5m", default))!;
+        var series = (await market.GetCandlesAsync(index, "5d", "1d", default))!;
         Assert.Equal([new(1, 3607.95, 3607.95, 3607.95, 3607.95, 0), new(2, 3639.01, 3639.01, 3639.01, 3639.01, 0)], series.Bars);
         Assert.Equal(("1d", false, BrapiSymbols.Canonical(index)), (series.Interval, series.IsIntraday, series.ResolvedSymbol));
         Assert.Equal("brapi", (await market.GetQuotesAsync([index], default))[index].Source);

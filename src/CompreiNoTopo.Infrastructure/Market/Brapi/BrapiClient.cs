@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Market;
 using Microsoft.Extensions.Logging;
 
 namespace CompreiNoTopo.Infrastructure.Market.Brapi;
@@ -82,6 +83,72 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
 
     public Task<BrapiBatch<BrapiRow<BrapiFinancialData>>> FinancialDataAsync(IEnumerable<string> symbols, CancellationToken ct) =>
         RowsAsync<BrapiFinancialData>("stocks/financial-data", symbols, [], BrapiUse.Profile, ct);
+
+    // Statements. They are detail, the first use to stop when the quota of the month is near its end.
+
+    public Task<BrapiBatch<BrapiRow<IReadOnlyList<BrapiIncomeStatement>>>> IncomeStatementsAsync(IEnumerable<string> symbols,
+        StatementPeriod period, DateOnly? from, CancellationToken ct) =>
+        PeriodsAsync<BrapiIncomeStatement>("stocks/income-statement", symbols, [], period, from, ct);
+
+    public Task<BrapiBatch<BrapiRow<IReadOnlyList<BrapiBalanceSheet>>>> BalanceSheetsAsync(IEnumerable<string> symbols,
+        StatementPeriod period, DateOnly? from, CancellationToken ct) =>
+        PeriodsAsync<BrapiBalanceSheet>("stocks/balance-sheet", symbols, [], period, from, ct);
+
+    public Task<BrapiBatch<BrapiRow<IReadOnlyList<BrapiCashFlow>>>> CashFlowsAsync(IEnumerable<string> symbols,
+        StatementPeriod period, DateOnly? from, CancellationToken ct) =>
+        PeriodsAsync<BrapiCashFlow>("stocks/cash-flow", symbols, [], period, from, ct);
+
+    public Task<BrapiBatch<BrapiRow<IReadOnlyList<BrapiFinancialData>>>> FinancialHistoryAsync(IEnumerable<string> symbols,
+        StatementPeriod period, DateOnly? from, CancellationToken ct) =>
+        PeriodsAsync<BrapiFinancialData>("stocks/financial-data", symbols, [("mode", "history")], period, from, ct);
+
+    private Task<BrapiBatch<BrapiRow<IReadOnlyList<T>>>> PeriodsAsync<T>(string route, IEnumerable<string> symbols, (string, string?)[] query,
+        StatementPeriod period, DateOnly? from, CancellationToken ct) =>
+        RowsAsync<IReadOnlyList<T>>(route, symbols,
+            [.. query, ("period", period == StatementPeriod.Quarterly ? "quarterly" : "annual"), ("startDate", Day(from))], BrapiUse.Detail, ct);
+
+    // Real estate funds
+
+    public Task<BrapiBatch<BrapiFiiIndicators>> FiiIndicatorsAsync(IEnumerable<string> symbols, CancellationToken ct) =>
+        FundsAsync<BrapiFiiIndicators>("fii/indicators", "fiis", symbols, [], ct);
+
+    /// Without a start the provider answers only the last twelve months. Newest first.
+    public Task<BrapiBatch<BrapiFiiMonth>> FiiIndicatorsHistoryAsync(IEnumerable<string> symbols, DateOnly from, CancellationToken ct) =>
+        FundsAsync<BrapiFiiMonth>("fii/indicators/history", "history", symbols, [("startDate", Day(from))], ct);
+
+    public Task<BrapiBatch<BrapiFiiProperties>> FiiPropertiesAsync(IEnumerable<string> symbols, CancellationToken ct) =>
+        FundsAsync<BrapiFiiProperties>("fii/properties", "fiis", symbols, [], ct);
+
+    public Task<BrapiBatch<BrapiFiiPropertiesQuarter>> FiiPropertiesHistoryAsync(IEnumerable<string> symbols, DateOnly from, CancellationToken ct) =>
+        FundsAsync<BrapiFiiPropertiesQuarter>("fii/properties/history", "history", symbols, [("startDate", Day(from))], ct);
+
+    public Task<BrapiBatch<BrapiFiiPortfolio>> FiiPortfolioAsync(IEnumerable<string> symbols, CancellationToken ct) =>
+        FundsAsync<BrapiFiiPortfolio>("fii/portfolio", "fiis", symbols, [("include", "allocations")], ct);
+
+    private Task<BrapiBatch<T>> FundsAsync<T>(string route, string list, IEnumerable<string> symbols, (string, string?)[] query, CancellationToken ct) =>
+        BrapiBatcher.RunAsync(symbols, batch => GetAsync(route, [("symbols", List(batch)), .. query], true, BrapiUse.Detail,
+            root => Read<IReadOnlyList<T>>(root, list), ct, []));
+
+    // The whole market by indicator, one page at a time
+
+    public Task<BrapiReply<BrapiScreenPage<BrapiScreenedStock>>> ScreenStocksAsync(BrapiScreen screen, CancellationToken ct) =>
+        ScreenAsync<BrapiScreenedStock>("stocks/screener", [], "sector", screen, ct);
+
+    public Task<BrapiReply<BrapiScreenPage<BrapiScreenedFund>>> ScreenFundsAsync(BrapiScreen screen, CancellationToken ct) =>
+        ScreenAsync<BrapiScreenedFund>("funds/screener", [("assetType", "fii")], "segment", screen, ct);
+
+    private Task<BrapiReply<BrapiScreenPage<T>>> ScreenAsync<T>(string route, (string, string?)[] query, string sector, BrapiScreen screen,
+        CancellationToken ct) =>
+        GetAsync(route, [.. query, ("search", Text(screen.Search)), (sector, Text(screen.Sector)), ("sortBy", screen.SortBy),
+            ("sortOrder", screen.Descending ? "desc" : "asc"), ("page", $"{screen.Page}"), ("limit", $"{screen.Limit}"),
+            .. screen.Limits.Select(l => (l.Key, (string?)Uri.EscapeDataString(l.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture))))],
+            true, BrapiUse.Profile, root => new BrapiScreenPage<T>(Read<IReadOnlyList<T>>(root, "results"), Read<BrapiPagination>(root, "pagination")), ct);
+
+    /// Down to the last level the provider opens. Only the code of the fund leaves: never a weight or an amount.
+    /// Empty when the provider does not know the fund.
+    public Task<BrapiReply<IReadOnlyList<BrapiFundComposition>>> FundHoldingsAsync(string symbol, int page, CancellationToken ct) =>
+        GetAsync("funds/holdings", [("symbols", List([BrapiSymbols.ToBrapi(symbol)])), ("view", "lookthrough"), ("limit", "500"), ("page", $"{page}")],
+            true, BrapiUse.Detail, root => Read<IReadOnlyList<BrapiFundComposition>>(root, "funds"), ct, []);
 
     public Task<BrapiBatch<BrapiTreasury>> TreasuryAsync(IEnumerable<string> bonds, CancellationToken ct) =>
         // The names of the bonds are in lower case, unlike every ticker.
@@ -189,6 +256,8 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
         root.GetProperty(name).Deserialize<T>(Json) ?? throw new JsonException($"{name} nulo");
 
     private static string List(string[] symbols) => string.Join(',', symbols.Select(Uri.EscapeDataString));
+
+    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : Uri.EscapeDataString(value.Trim());
 
     private static string? Day(DateOnly? day) => day?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 }
