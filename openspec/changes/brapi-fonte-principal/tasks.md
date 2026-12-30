@@ -6,13 +6,13 @@ Aceite comum: o bloco "Validação" de `design.md`.
 
 ## 0. Onda 0 · Fundação (sozinha)
 
-- [ ] 0.1 D0.1: `BrapiLiveProbeTests`, respostas gravadas em `Tests/Fixtures/brapi/v2/` e `sondagem.md` com S1 a S12. Marcar a tarefa 1.4a de `pendencias-da-carteira`.
-- [ ] 0.2 Se S1 contar 20 por lote: rever os tetos de D0.3 em `design.md` e a tabela 6 de `estudo.md` antes de seguir.
-- [ ] 0.3 Testes e código de D0.2: `BrapiClient`, `BrapiModels`, `BrapiBatcher`, `BrapiSymbols`, cliente nomeado `BrapiUpstream`.
-- [ ] 0.4 Testes e código de D0.3: `BrapiBudget`, classes de uso, corte por cota restante, variáveis nos dois scripts de deploy.
-- [ ] 0.5 Testes e código de D0.4: `TwrMarketRefresh` aceita a série pelo ticker canônico.
-- [ ] 0.6 Testes e código de D0.5: `MarketSourcePolicy` e `MARKET_B3_PRIMARY`, padrão `yahoo`.
-- [ ] 0.7 `system/status` com o consumo da BRAPI; captura do contrato e `openapi.yaml` no app.
+- [x] 0.1 D0.1: `BrapiLiveProbeTests`, respostas gravadas em `Tests/Fixtures/brapi/v2/` e `sondagem.md` com S1 a S12. Marcar a tarefa 1.4a de `pendencias-da-carteira`. Feito sem a chave: os pontos em aberto de `sondagem.md` pedem uma rodada com `BRAPI_TOKEN` antes da Onda 1.
+- [x] 0.2 Se S1 contar 20 por lote: rever os tetos de D0.3 em `design.md` e a tabela 6 de `estudo.md` antes de seguir. Nenhum sinal de contagem por ticker na sondagem sem chave; falta confirmar com 20 tickers na cota do mês.
+- [x] 0.3 Testes e código de D0.2: `BrapiClient`, `BrapiModels`, `BrapiBatcher`, `BrapiSymbols`, cliente nomeado `BrapiUpstream`.
+- [x] 0.4 Testes e código de D0.3: `BrapiBudget`, classes de uso, corte por cota restante, variáveis nos dois scripts de deploy.
+- [x] 0.5 Testes e código de D0.4: `TwrMarketRefresh` aceita a série pelo ticker canônico.
+- [x] 0.6 Testes e código de D0.5: `MarketSourcePolicy` e `MARKET_B3_PRIMARY`, padrão `yahoo`.
+- [x] 0.7 `system/status` com o consumo da BRAPI; captura do contrato. O `openapi.yaml` fica na mudança do app.
 - [ ] 0.8 Aceite comum. Publicar e conferir em produção que nada mudou de fonte.
 
 ## 1. Onda 1 · Troca de fonte (três PRs em paralelo, depois da Onda 0)

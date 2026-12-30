@@ -35,9 +35,9 @@ Pasta nova `Infra/Market/Brapi/`:
 | `BrapiModels.cs` | Registros de resposta, só com os campos lidos |
 | `BrapiBatcher.cs` | Parte uma lista de símbolos em lotes de `BRAPI_BATCH_SIZE` (padrão 20) e junta as respostas |
 | `BrapiBudget.cs` | Teto, contador e corte por cota restante (D0.3). Recebe o que hoje está em `SpendBrapiAsync` |
-| `BrapiSymbols.cs` | Conversão entre ticker canônico, símbolo BRAPI e símbolo Yahoo (D0.4) |
+| `BrapiSymbols.cs` | Conversão entre ticker canônico, símbolo BRAPI e símbolo Yahoo (D0.4). Fica em `Application/UseCases/Market`, porque `TwrMarketRefresh` é da Application e não pode referenciar a Infrastructure |
 
-`BrapiUpstream` em `ServiceCollectionExtensions.cs`: tempo total 10 s, 1 repetição só em `500`, `503` e tempo esgotado, nunca em `429`. `SpendsQuota` continua impedindo repetição automática de `429`. Dentro de job vale `JobProviderHandler` (2 chamadas por host).
+`BrapiUpstream` em `ServiceCollectionExtensions.cs`: tempo total 10 s, 1 repetição só em `500`, `503` e tempo esgotado, nunca em `429`. A repetição fica em `BrapiClient`, não na política do host, para cada tentativa entrar na contagem da cota. `SpendsQuota` continua impedindo repetição automática de `429`. Dentro de job vale `JobProviderHandler` (2 chamadas por host).
 
 `MarketProxyService` passa a receber `BrapiClient` no construtor. As costuras de teste (`brapiToken`, `brapiDailyBudget`, `brapiQuoteBudget`) continuam.
 
