@@ -50,7 +50,7 @@ public sealed class BrapiDailyAnswerTests : IDisposable
     {
         var cache = new MemoryCache(new MemoryCacheOptions());
         _caches.Add(cache);
-        return new(new StubHttpClientFactory(net), cache, repo, brapiToken: () => "test-key", brapiBudget: () => budget);
+        return new(new StubHttpClientFactory(net), cache, repo, brapiToken: () => "test-key", brapiBudget: () => budget, sources: new(() => "yahoo"));
     }
 
     public void Dispose() => _caches.ForEach(c => c.Dispose());

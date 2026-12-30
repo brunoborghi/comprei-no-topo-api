@@ -52,7 +52,7 @@ public sealed class BrapiCeilingTests : IDisposable
         var cache = new MemoryCache(new MemoryCacheOptions());
         _caches.Add(cache);
         return (new(new StubHttpClientFactory(net), cache, repo, brapiToken: () => key,
-            brapiDailyBudget: () => daily, brapiQuoteBudget: () => quotes), cache);
+            brapiDailyBudget: () => daily, brapiQuoteBudget: () => quotes, sources: new(() => "yahoo")), cache);
     }
 
     public void Dispose() => _caches.ForEach(c => c.Dispose());
