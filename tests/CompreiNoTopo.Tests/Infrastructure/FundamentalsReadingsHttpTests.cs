@@ -133,12 +133,6 @@ public sealed class FundamentalsReadingsHttpTests
     });
 
     [Theory]
-    [InlineData("/api/v1/market/financials/TEST3")]
-    [InlineData("/api/market/financials/TEST3?period=quarterly")]
-    [InlineData("/api/v1/intelligence/financials/TEST3")]
-    public Task TheStatementsAreNotFilledYet(string route) => NotFilledYet(route);
-
-    [Theory]
     [InlineData("/api/v1/market")]
     [InlineData("/api/market")]
     [InlineData("/api/v1/intelligence")]

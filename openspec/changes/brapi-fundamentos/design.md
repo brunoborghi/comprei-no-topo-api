@@ -123,6 +123,20 @@ Dono: `Infra/Market/Brapi/BrapiFinancialsReader.cs`, `App/UseCases/Market/Analyz
 
 Testes: ticker de teste devolve 10 exercícios; trimestre isolado, não acumulado; banco com `roicPct` nulo e motivo; segunda leitura no dia não chama a BRAPI; cota abaixo de 10% devolve o guardado.
 
+### Como ficou (30/12/2026)
+
+- **Classe.** Vem do `subType` do catálogo (`BrapiCatalog`). Sem o ticker no catálogo, os finais 3 a 8 e os de BDR são consultados; final 11 pode ser unit ou fundo, e a resposta é `not_available`, sem consulta.
+- **Tudo ou nada.** Se uma das quatro consultas falha, nada é gravado. Sai o guardado, com a data original, mesmo com mais de 7 dias; sem guardado, `not_available`. Nova tentativa em 15 minutos.
+- **Validade.** A lista compartilhada vale 7 dias, então um resultado novo pode levar até 7 dias para aparecer.
+- **Custo.** 4 consultas `Detail` por ticker e período a cada 7 dias (até 8 se todas repetirem). Uma leitura e uma gravação de um documento na lista compartilhada, sem índice novo. Nada roda depois da resposta.
+- **Ordem.** Do período mais antigo para o mais recente, como o app já lê. `incomes[].period` é `Anual` ou `3T25`. `method` é `annual.v1` ou `quarterly.v1`.
+- **Indicadores trimestrais.** `financial-data?mode=history&period=quarterly` já traz os 12 meses encerrados no trimestre (conferido em PETR4). O CAGR só existe na leitura anual.
+- **Banco.** Reconhecido pelo plano de contas: sem `ebit` e sem empréstimos. Além de ROIC e dívida, `currentLiquidity` e `ebitdaMarginPct` ficam nulos com `financial_institution`: o `currentRatio` do ITUB4 é o ativo total sobre o passivo total. O caixa do banco é só `cash`, porque `shortTermInvestments` não existe no plano dele. Seguradora é reconhecida pelo setor do catálogo.
+- **BDR.** As demonstrações vêm da SEC e a BRAPI não documenta a moeda. Como o contrato é em reais, os valores em dinheiro saem nulos, com `reasons.amounts = currency_unverified`. Margens, retornos e CAGR saem normalmente.
+- **Soma.** Caixa e dívida bruta com uma das parcelas nula ficam nulos.
+- **Travas.** `DISABLED_FUNDAMENTALS` e `OfficialIndicators.Restricted` valem na saída (`disabled`, `restricted`). `lpa` esconde `epsBrl`.
+- **Análise por IA.** `AnalyzeAsset` lê de `IFinancialStatementsReader`; o leitor antigo de arquivos não tem dado em produção. A origem `dump` continua aceita.
+
 ## Onda 2 · FII
 
 Dono: `Infra/Market/Brapi/BrapiFiiReader.cs`.
