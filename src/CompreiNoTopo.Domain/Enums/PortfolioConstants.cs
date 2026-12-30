@@ -6,12 +6,16 @@ public static class PortfolioConstants
     public const string RoleAdmin = "admin";
     public const string ResetConfirmPhrase = "ZERAR";
 
+    /// Listed on B3, and neither a real estate fund nor an ETF: FI-Infra, FI-Agro, FIP and FIDC.
+    public const string ListedFunds = "Fundos Listados";
+
     public static readonly IReadOnlySet<string> ValidAssetClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "Ações BR",
         "FIIs",
         "ETFs",
         "BDRs",
+        ListedFunds,
         "Stocks EUA",
         "Cripto",
         "Tesouro",
@@ -56,6 +60,7 @@ public static class PortfolioConstants
             "fiis" or "fii" or "fundos imobiliários" or "fundos imobiliarios" => "FIIs",
             "etfs" or "etf" or "etfs internacionais" or "etf internacional" => "ETFs",
             "bdrs" or "bdr" => "BDRs",
+            "fundos listados" or "fundo listado" => ListedFunds,
             "stocks eua" or "stocks" or "ações eua" or "acoes eua" or "reits" or "reit" => "Stocks EUA",
             "cripto" or "criptomoedas" or "crypto" => "Cripto",
             "tesouro" or "tesouro direto" => "Tesouro",

@@ -57,7 +57,12 @@ public sealed record BrapiFundDividend(string Symbol, string? Label, double? Rat
 public sealed record BrapiSector(string? Sector, string? Subsector, string? Segment);
 
 public sealed record BrapiTicker(string Symbol, string? Isin, string? Name, string? LongName, string? AssetType, string? SubType,
-    string? Sector, BrapiSector? B3Classification, bool? IsActive, string? LogoUrl);
+    string? Sector, BrapiSector? B3Classification, bool? IsActive, string? LogoUrl)
+{
+    public BrapiTickerQuote? Quote { get; init; }
+}
+
+public sealed record BrapiTickerQuote(double? LastPrice, double? ChangePercent, double? Volume, double? MarketCap);
 
 public sealed record BrapiPagination(int Page, int Limit, int TotalItems, int TotalPages, bool HasNextPage);
 

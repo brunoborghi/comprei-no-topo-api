@@ -205,6 +205,54 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         await docRef.SetAsync(payload, SetOptions.MergeAll, ct);
     }
 
+    // Beside the entries of the administrator, whose documents have the name of a ticker.
+    private DocumentReference SharedListPart(FirestoreDb db, string name, int part) => CatalogCollection(db).Document($"_{name}-{part}");
+
+    public async Task<SharedList?> GetSharedListAsync(string name, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var first = await SharedListPart(db, name, 0).GetSnapshotAsync(ct);
+        if (!first.Exists) return null;
+        var parts = new List<Dictionary<string, object>> { first.ToDictionary() };
+        if (parts[0].GetValueOrDefault("parts") is long count and > 1 and < 100)
+            parts.AddRange((await db.GetAllSnapshotsAsync(Enumerable.Range(1, (int)count - 1).Select(i => SharedListPart(db, name, i)), ct))
+                .Where(d => d.Exists).Select(d => d.ToDictionary()));
+        return ParseSharedList(parts);
+    }
+
+    public async Task SaveSharedListAsync(string name, SharedList list, CancellationToken ct)
+    {
+        var db = factory.GetRequiredDb();
+        var batch = db.StartBatch();
+        foreach (var (payload, i) in SharedListPayloads(list).Select((p, i) => (p, i))) batch.Set(SharedListPart(db, name, i), payload);
+        await batch.CommitAsync(ct);
+    }
+
+    internal static List<Dictionary<string, object>> SharedListPayloads(SharedList list) =>
+        [.. list.Parts.Select((rows, part) => new Dictionary<string, object>
+        {
+            ["collectedAt"] = list.CollectedAt.UtcDateTime.ToString("O"),
+            ["part"] = (long)part,
+            ["parts"] = (long)list.Parts.Count,
+            ["rows"] = rows
+        })];
+
+    /// Null unless every part is there and of the same collection: half a list must not pass for the whole.
+    internal static SharedList? ParseSharedList(IReadOnlyList<IReadOnlyDictionary<string, object>> parts)
+    {
+        if (parts.Count == 0 || parts[0].GetValueOrDefault("collectedAt") is not string at || !DateTimeOffset.TryParse(at,
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var collected) || parts[0].GetValueOrDefault("parts") is not long count ||
+            count != parts.Count) return null;
+        var rows = new List<string>();
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (parts[i].GetValueOrDefault("collectedAt") as string != at || parts[i].GetValueOrDefault("part") is not long part || part != i ||
+                parts[i].GetValueOrDefault("rows") is not string text) return null;
+            rows.Add(text);
+        }
+        return new(collected, rows);
+    }
+
     public async Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct)
     {
         var db = factory.GetRequiredDb();

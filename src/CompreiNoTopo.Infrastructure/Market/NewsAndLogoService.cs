@@ -1,4 +1,5 @@
 using CompreiNoTopo.Infrastructure.Caching;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 using CompreiNoTopo.Application;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.Abstractions;
@@ -119,8 +120,11 @@ public sealed partial class NewsAndLogoService : IMarketMedia
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
 
-    public NewsAndLogoService(IHttpClientFactory httpClientFactory, IMemoryCache cache)
+    private readonly BrapiCatalog? _tickers;
+
+    public NewsAndLogoService(IHttpClientFactory httpClientFactory, IMemoryCache cache, BrapiCatalog? tickers = null)
     {
+        _tickers = tickers;
         _httpClientFactory = httpClientFactory;
         _cache = cache;
     }
@@ -219,7 +223,9 @@ public sealed partial class NewsAndLogoService : IMarketMedia
             return cached;
         }
 
-        var candidates = BuildAllowlistedLogoCandidates(ticker);
+        // The address the catalog gives goes first, and through the same checks as the others.
+        var listed = _tickers is null ? null : (await _tickers.PeekAsync(ct))?.Find(ticker)?.LogoUrl;
+        var candidates = BuildAllowlistedLogoCandidates(ticker).Prepend(listed).OfType<string>().Distinct(StringComparer.Ordinal);
         using var client = _httpClientFactory.CreateClient("LogoUpstream");
 
         foreach (var url in candidates)

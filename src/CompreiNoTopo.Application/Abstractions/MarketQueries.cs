@@ -63,6 +63,12 @@ public class AnalysisUnavailableException(int statusCode, string message) : Exce
     public int StatusCode { get; } = statusCode;
 }
 
+public interface ITickerRenameReader
+{
+    /// Reads only what is stored and never asks the provider. Never throws for the store.
+    Task<TickerRenameNotice> ReadRenamesAsync(CancellationToken ct);
+}
+
 public interface IBrapiUsageReader
 {
     /// Never throws for the store: a count that cannot be read comes as null.

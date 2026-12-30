@@ -33,14 +33,6 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
 
     private static readonly IReadOnlySet<string> CryptoBaseTickers = MarketSymbols.CryptoBases;
 
-    private static readonly HashSet<string> KnownB3Etfs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "BOVA11", "IVVB11", "SMAL11", "HASH11", "DIVO11", "IMAB11", "NASD11", "SPXI11", "GOLD11",
-        "B5P211", "XFIX11", "FIXA11", "LFTS11", "QBTC11", "QETH11", "WRLD11", "NDIV11", "IRFM11",
-        "TECK11", "MATB11", "FIND11", "BRAX11", "PIBB11", "SMALL11", "GOVE11", "ECOO11", "EURP11",
-        "XINA11", "ACWI11", "SVAL11", "BOVV11", "BOVB11", "BBSD11", "DEFI11", "WEB311"
-    };
-
     private static readonly HashSet<string> IntradayIntervals = new(StringComparer.OrdinalIgnoreCase)
     {
         "1m", "2m", "5m", "15m", "30m", "60m", "1h"
@@ -72,6 +64,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly ISharedMarketRepository? _sharedMarketRepository;
     private readonly B3OfficialMarketDataService? _b3OfficialService;
     private readonly BrapiClient _brapi;
+    private readonly BrapiCatalog _tickers;
     private readonly TimeProvider _clock;
 
     /// Which source is asked first for the data of B3.
@@ -84,7 +77,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null,
         Func<string?>? brapiToken = null, Func<string?>? brapiBudget = null,
         Func<string?>? brapiDailyBudget = null, Func<string?>? brapiQuoteBudget = null,
-        BrapiClient? brapi = null, MarketSourcePolicy? sources = null, TimeProvider? clock = null)
+        BrapiClient? brapi = null, MarketSourcePolicy? sources = null, BrapiCatalog? tickers = null, TimeProvider? clock = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
@@ -93,6 +86,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         _catalogMode = catalogMode ?? (() => Environment.GetEnvironmentVariable("MARKET_CATALOG_MODE"));
         _brapi = brapi ?? new(httpClientFactory, new(cache, sharedMarketRepository, brapiDailyBudget, brapiQuoteBudget, brapiBudget), brapiToken);
         Sources = sources ?? new();
+        _tickers = tickers ?? new(_brapi, sharedMarketRepository);
         _clock = clock ?? TimeProvider.System;
     }
 
@@ -151,12 +145,13 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         if (string.Equals(brapiType, "bdr", StringComparison.OrdinalIgnoreCase) || BdrTickerRegex().IsMatch(upper))
             return ("BDRs", "BRL");
 
-        if (KnownB3Etfs.Contains(upper) || string.Equals(brapiSubType, "etf", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(brapiSubType, "etf", StringComparison.OrdinalIgnoreCase) ||
+            IsBrazilianExchangeTicker(upper) && string.Equals(quoteType, "ETF", StringComparison.OrdinalIgnoreCase))
             return ("ETFs", "BRL");
 
         if (string.Equals(brapiType, "fund", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(brapiSubType, "fii", StringComparison.OrdinalIgnoreCase) ||
-            (FiiOrEtf11Regex().IsMatch(upper) && !KnownB3Etfs.Contains(upper)))
+            FiiOrEtf11Regex().IsMatch(upper))
             return ("FIIs", "BRL");
 
         if (IsBrazilianExchangeTicker(upper) ||

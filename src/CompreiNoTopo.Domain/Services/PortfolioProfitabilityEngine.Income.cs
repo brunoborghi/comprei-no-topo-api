@@ -42,7 +42,7 @@ public static partial class PortfolioProfitabilityEngine
             }
             if (marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker, out var events) != true)
             {
-                if (assetClass is "Ações BR" or "FIIs" or "Stocks EUA" or "BDRs" or "ETFs") complete = false;
+                if (assetClass is "Ações BR" or "FIIs" or "Stocks EUA" or "BDRs" or "ETFs" or PortfolioConstants.ListedFunds) complete = false;
                 continue;
             }
             var used = new HashSet<string>();

@@ -13,7 +13,7 @@ public sealed record TargetResult(bool Updated, long TargetRevision, Dictionary<
 
 public sealed class UpdateClassTargetsUseCase(IClassTargets repository)
 {
-    public static readonly IReadOnlyList<string> Classes = Array.AsReadOnly(new[] { "Ações BR", "FIIs", "ETFs", "BDRs", "Stocks EUA", "Cripto", "Tesouro", "Renda Fixa", "Previdência / Outros" });
+    public static readonly IReadOnlyList<string> Classes = Array.AsReadOnly(new[] { "Ações BR", "FIIs", "ETFs", "BDRs", PortfolioConstants.ListedFunds, "Stocks EUA", "Cripto", "Tesouro", "Renda Fixa", "Previdência / Outros" });
 
     public static Dictionary<string, double>? Normalize(Dictionary<string, double>? input)
     {
@@ -30,7 +30,8 @@ public sealed class UpdateClassTargetsUseCase(IClassTargets repository)
         if (Math.Abs(residue) > 5) return null;
         var largest = Classes.OrderByDescending(k => units[k]).First();
         units[largest] += residue;
-        return units.ToDictionary(p => p.Key, p => p.Value / 100d, StringComparer.Ordinal);
+        // The newest class only goes to who already sends it.
+        return units.Where(p => p.Key != PortfolioConstants.ListedFunds || input.ContainsKey(p.Key)).ToDictionary(p => p.Key, p => p.Value / 100d, StringComparer.Ordinal);
     }
 
     public async Task<TargetResult> ExecuteAsync(string uid, UpdateTargetsRequest req, long expected, CancellationToken ct)
