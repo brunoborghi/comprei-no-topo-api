@@ -12,7 +12,7 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 public sealed class ImportPortfolioUseCase(
     IPortfolioReader reader, IPortfolioCommitter committer, IOperationReceipts receipts,
     ITreasuryPriceProvider? treasuryProvider = null, ILiveQuoteProvider? liveQuoteProvider = null,
-    TimeProvider? clock = null, PortfolioReleases? releases = null)
+    TimeProvider? clock = null, PortfolioReleases? releases = null, IMarketEvidenceReader? evidence = null)
 {
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
 
@@ -81,8 +81,7 @@ public sealed class ImportPortfolioUseCase(
             return (false, $"{unitized} é mantido em cotas. Use o extrato do plano.", null);
         var allTransactions = snapshot.Transactions.Concat(newItems).ToList();
         var existingByTicker = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
-        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, allTransactions, ct);
-        marketCtx = PlanQuoteBook.Attach(snapshot, allTransactions, _releases.ForMutation(allTransactions, marketCtx))!;
+        var marketCtx = await ConsolidationContextHelper.ForMutationAsync(snapshot, allTransactions, time, treasuryProvider, evidence, _releases, ct);
         marketCtx = await TwrMarketRefresh.ExtendAtAsync(marketCtx, allTransactions, liveQuoteProvider, ct, time.Instant);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, allTransactions, existingByTicker, marketCtx);
         var summary = PortfolioConsolidationEngine.BuildConsolidatedSummary(time,

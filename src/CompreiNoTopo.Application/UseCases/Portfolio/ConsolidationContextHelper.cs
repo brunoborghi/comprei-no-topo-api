@@ -25,6 +25,18 @@ internal static class ConsolidationContextHelper
         basis.ConsolidatedSummary is { Returns: { QualityVersion: 1, Version: "returns.v1" } report } summary &&
         summary.DividendRelease == releases.Versions.Dividends ? report : null;
 
+    // What a write publishes: the book about to hold these rows, with the income already collected.
+    // The reconcile is the one that asks the sources. It reads the events of the last ten years.
+    internal static async Task<ConsolidationMarketContext> ForMutationAsync(PortfolioSnapshot book, List<PortfolioTransaction> rows,
+        ConsolidationTime time, ITreasuryPriceProvider? treasury, IMarketEvidenceReader? evidence, PortfolioReleases releases,
+        CancellationToken ct)
+    {
+        var context = await BuildAsync(treasury, rows, ct);
+        var collected = evidence == null ? null :
+            await evidence.ReadMarketAsync(book with { Transactions = rows }, ct, time.BusinessDate.AddYears(-10));
+        return PlanQuoteBook.Attach(book, rows, releases.ForMutation(rows, context, collected))!;
+    }
+
     public static async Task<ConsolidationMarketContext> BuildAsync(
         ITreasuryPriceProvider? provider,
         IEnumerable<PortfolioTransaction> rows,
