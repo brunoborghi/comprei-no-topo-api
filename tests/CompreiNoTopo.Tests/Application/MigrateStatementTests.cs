@@ -245,9 +245,9 @@ public class MigrateStatementTests
         Assert.DoesNotContain(repo.Assets, a => a.Ticker.StartsWith(Old + "-", StringComparison.Ordinal) && a.BalanceBrl != 0);
 
         // A profile with quotes still stored and no row in plan units takes a row in reais again.
-        Assert.Contains(repo.PlanQuotes, q => q.Ticker == Old + "-AGR");
+        Assert.Contains(repo.PlanQuotes, q => q.Ticker == Old);
         var (added, _, _) = await new AddTransactionUseCase(repo, repo, repo).ExecuteAsync(Uid,
-            new("2026-12-20", "Negociação", "Compra", Old + "-AGR", Class, 1, 50, 50), default);
+            new("2026-12-20", "Negociação", "Compra", Old, Class, 1, 50, 50), default);
         Assert.True(added);
         repo.Transactions.RemoveAll(t => t.TotalBrl == 50);
 
