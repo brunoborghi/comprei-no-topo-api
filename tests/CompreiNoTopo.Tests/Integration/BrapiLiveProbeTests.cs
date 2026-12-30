@@ -129,7 +129,8 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
     {
         Assert.False(string.IsNullOrEmpty(Key), "BRAPI_TOKEN tem caractere inválido.");
         using var http = Client(Key);
-        foreach (var route in new[] { "v2/stocks/screener?", "v2/funds/screener?assetType=fii&" })
+        foreach (var route in new[] { "v2/stocks/screener?", "v2/funds/screener?assetType=fii&",
+            "v2/funds/screener?assetType=fiinfra&", "v2/funds/screener?assetType=fiagro&", "v2/funds/screener?assetType=fip&", "v2/funds/screener?assetType=fidc&" })
         {
             var rows = new List<JsonElement>();
             for (var page = 1; page <= 10; page++)

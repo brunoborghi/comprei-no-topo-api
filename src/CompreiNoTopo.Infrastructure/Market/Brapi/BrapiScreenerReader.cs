@@ -4,6 +4,7 @@ using System.Text;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Market;
+using CompreiNoTopo.Domain.Enums;
 using CompreiNoTopo.Infrastructure.Caching;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -51,6 +52,9 @@ public sealed class BrapiScreenerReader(BrapiClient client, BrapiCatalog catalog
         ["change12mPct"] = new("priceChange12m", 100)
     };
 
+    /// The kinds of the listed funds: the name the provider takes and the one of the catalog.
+    private static readonly (string Asked, string SubType)[] ListedKinds = [("fiinfra", "fi-infra"), ("fiagro", "fi-agro"), ("fip", "fip"), ("fidc", "fidc")];
+
     /// One row of the provider, with the indicators already in the units of the contract. Sector is the segment of a fund.
     private sealed record Row(string Symbol, string? Name, string? SubType, string? Sector, double? Price, double? ChangePct,
         IReadOnlyDictionary<string, double?> Metrics);
@@ -83,9 +87,17 @@ public sealed class BrapiScreenerReader(BrapiClient client, BrapiCatalog catalog
     private static Shown? Show(Row row, ScreenerMarket market, TickerCatalog? catalog)
     {
         var listed = catalog?.Find(row.Symbol);
-        var assetClass = market == ScreenerMarket.Stocks ? "Ações BR" : "FIIs";
-        if (listed?.IsActive == false || (listed?.SubType ?? row.SubType) is { } kind && MarketProxyService.ListedKind(kind)?.Class != assetClass) return null;
-        return new(new(row.Symbol, listed?.Name ?? row.Name ?? row.Symbol, assetClass, listed?.Sector ?? row.Sector, row.Price, row.ChangePct,
+        var assetClass = market switch
+        {
+            ScreenerMarket.Stocks => "Ações BR",
+            ScreenerMarket.RealEstateFunds => "FIIs",
+            _ => PortfolioConstants.ListedFunds
+        };
+        var kind = (listed?.SubType ?? row.SubType) is { } subType ? MarketProxyService.ListedKind(subType) ?? ("", "") : (assetClass, "");
+        if (listed?.IsActive == false || kind.Item1 != assetClass) return null;
+        // No listed fund has a sector of B3: what tells one from another is the kind, as in the catalog.
+        var sector = market == ScreenerMarket.ListedFunds ? kind.Item2 : listed?.Sector ?? row.Sector;
+        return new(new(row.Symbol, listed?.Name ?? row.Name ?? row.Symbol, assetClass, sector, row.Price, row.ChangePct,
             row.Metrics.ToDictionary(m => m.Key, m => OfficialIndicators.Restricted(row.Symbol, m.Key) ? null : m.Value)), listed?.LongName, listed?.SourceSector);
     }
 
@@ -157,9 +169,13 @@ public sealed class BrapiScreenerReader(BrapiClient client, BrapiCatalog catalog
         try
         {
             if (Kept(key) is { } kept) return kept;
-            var rows = market == ScreenerMarket.Stocks
-                ? await PagesAsync(client.ScreenStocksAsync, FromStock, limits, limit.Token)
-                : await PagesAsync(client.ScreenFundsAsync, FromFund, limits, limit.Token);
+            var rows = market switch
+            {
+                ScreenerMarket.Stocks => await PagesAsync(client.ScreenStocksAsync, FromStock, limits, limit.Token),
+                ScreenerMarket.RealEstateFunds => await FundsAsync("fii", "fii"),
+                _ => await Task.WhenAll(ListedKinds.Select(k => FundsAsync(k.Asked, k.SubType))) is var kinds && kinds.All(k => k is not null)
+                    ? [.. kinds.SelectMany(k => k!)] : null
+            };
             if (rows is null) return null;
             var answer = new Answer(_clock.GetUtcNow(), [.. rows.DistinctBy(r => r.Symbol)]);
             _kept.Store(key, answer, Fresh);
@@ -171,6 +187,9 @@ public sealed class BrapiScreenerReader(BrapiClient client, BrapiCatalog catalog
             return null;
         }
         finally { _running.TryRemove(key, out _); }
+
+        Task<List<Row>?> FundsAsync(string asked, string subType) =>
+            PagesAsync<BrapiScreenedFund>((screen, ct) => client.ScreenFundsAsync(screen, ct, asked), f => FromFund(f, subType), limits, limit.Token);
     }
 
     /// By symbol, because the order of the exchange moves rows between two pages while it is open.
@@ -212,10 +231,10 @@ public sealed class BrapiScreenerReader(BrapiClient client, BrapiCatalog catalog
         });
     }
 
-    private static Row? FromFund(BrapiScreenedFund fund)
+    private static Row? FromFund(BrapiScreenedFund fund, string asked)
     {
         var m = fund.Metrics;
-        return Of(fund.Symbol, fund.Name, fund.SubType, fund.Fund?.Segment, fund.Quote, FundKeys, source => source switch
+        return Of(fund.Symbol, fund.Name, Text(fund.SubType) ?? asked, fund.Fund?.Segment, fund.Quote, FundKeys, source => source switch
         {
             "priceToNav" => m?.PriceToNav,
             "dividendYield" => m?.DividendYield,

@@ -35,6 +35,9 @@ public sealed class BrapiScreenerReaderTests : IDisposable
         private readonly List<Uri> _asked = [];
         public object[] Tickers { get; set; } = [];
         public object?[] Rows { get; set; } = [];
+        /// By the assetType asked, when each has its own.
+        public Dictionary<string, object?[]>? Kinds { get; set; }
+        public string? FailsKind { get; set; }
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         /// From this page on the provider fails.
         public int FailsFrom { get; set; } = int.MaxValue;
@@ -51,10 +54,10 @@ public sealed class BrapiScreenerReaderTests : IDisposable
             if (screen && Hold is { } hold) await hold.Task.WaitAsync(ct);
             var query = QueryHelpers.ParseQuery(uri.Query);
             int page = int.Parse(query["page"].ToString()), limit = int.Parse(query["limit"].ToString());
-            if (screen && (Status != HttpStatusCode.OK || page >= FailsFrom))
+            if (screen && (Status != HttpStatusCode.OK || page >= FailsFrom || FailsKind is { } failing && query["assetType"] == failing))
                 return new(Status == HttpStatusCode.OK ? HttpStatusCode.BadGateway : Status) { Content = new StringContent("{}") };
             if (screen && Body is not null) return Json(Body);
-            var rows = screen ? Rows : Tickers;
+            var rows = !screen ? Tickers : Kinds?.GetValueOrDefault(query["assetType"].ToString(), []) ?? Rows;
             return Json(JsonSerializer.Serialize(new
             {
                 results = rows.Skip((page - 1) * limit).Take(limit),
@@ -245,6 +248,44 @@ public sealed class BrapiScreenerReaderTests : IDisposable
             ["change12mPct"] = -7
         }.OrderBy(m => m.Key), fund.Metrics.OrderBy(m => m.Key));
         Assert.Equal(["AAAA11"], Symbols(await Read(reader, Query(ScreenerMarket.RealEstateFunds, sector: "logistica"))));
+    }
+
+    [Fact]
+    public async Task TheListedFundsAreAskedByKindAndTheKindIsTheSector()
+    {
+        _net.Tickers = [Listed("AAAA11", "fi-infra", name: "Infra Teste"), Listed("BBBB11", "fi-agro"), Listed("CCCC11", "fip"), Listed("EEEE11", "fii"), Listed("FFFF11", "etf")];
+        _net.Kinds = new()
+        {
+            ["fiinfra"] = [Fund("AAAA11", traded: 1e6, nav: 0.9), Fund("EEEE11")],
+            ["fiagro"] = [Fund("BBBB11", traded: 3e6), Fund("FFFF11")],
+            ["fip"] = [Fund("CCCC11", traded: 2e6)],
+            // Not in the catalog yet, and without a kind of its own: it is of the kind asked.
+            ["fidc"] = [new { symbol = "DDDD11" }]
+        };
+        var reader = Reader();
+        var all = await Read(reader, Query(ScreenerMarket.ListedFunds, ranges: ("dividendYieldPct", null, null)));
+        Assert.Equal(["BBBB11", "CCCC11", "AAAA11", "DDDD11"], Symbols(all));
+        Assert.All(all.Items, i => Assert.Equal("Fundos Listados", i.AssetClass));
+        Assert.Equal(["FI-AGRO", "FIP", "FI-INFRA", "FIDC"], all.Items.Select(i => i.Sector));
+        Assert.Equal(["FI-AGRO", "FI-INFRA", "FIDC", "FIP"], all.Sectors);
+        Assert.Equal(ScreenerIndicators.RealEstateFunds.Order(), all.Items[0].Metrics.Keys.Order());
+        Assert.True(all.Items[2] is { Name: "Infra Teste" } infra && infra.Metrics["pvp"] == 0.9 && infra.Metrics["dividendYieldPct"] == 9.5);
+        Assert.Equal(["fiagro", "fidc", "fiinfra", "fip"], _net.Screens.Select(s => s.Split("assetType=")[1].Split('&')[0]).Order(StringComparer.Ordinal));
+        Assert.All(_net.Screens, s => Assert.EndsWith("&sortBy=symbol&sortOrder=asc&page=1&limit=200", s));
+        Assert.Equal(["AAAA11"], Symbols(await Read(reader, Query(ScreenerMarket.ListedFunds, sector: "FI-Infra"))));
+        Assert.Equal(4, _net.Screens.Length);
+        // The real estate funds are another question.
+        _net.Kinds["fii"] = [Fund("EEEE11")];
+        Assert.Equal(["EEEE11"], Symbols(await Read(reader, Query(ScreenerMarket.RealEstateFunds))));
+        Assert.Equal(5, _net.Screens.Length);
+    }
+
+    [Fact]
+    public async Task OneKindOfFundWithoutAnswerIsNotAShorterList()
+    {
+        _net.Kinds = new() { ["fiinfra"] = [Fund("AAAA11")] };
+        _net.FailsKind = "fip";
+        Assert.Equal(ReadingReasons.NotAvailable, (await Reader().ReadAsync(Query(ScreenerMarket.ListedFunds), default)).Reason);
     }
 
     [Fact]

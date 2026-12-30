@@ -51,9 +51,9 @@ allocations { referenceDate, items[] { assetClass, valueBn, sharePct } }
 
 `GET /api/v1/market/screener`:
 
-- Parâmetros: `market` (`acoes`, `fiis`), `search`, `sector`, `sortBy`, `sortOrder`, `page`, `limit` (até 60) e `{chave}Min`, `{chave}Max`.
+- Parâmetros: `market` (`acoes`, `fiis`, `fundos-listados`), `search`, `sector`, `sortBy`, `sortOrder`, `page`, `limit` (até 60) e `{chave}Min`, `{chave}Max`.
 - Chaves de ações: `pl`, `pvp`, `dividendYieldPct`, `roePct`, `netMarginPct`, `ebitdaMarginPct`, `netDebtToEbitda`, `evEbitda`, `revenueGrowthPct`, `marketCapBn`.
-- Chaves de FIIs: `pvp`, `dividendYieldPct`, `lastDividend`, `equityBn`, `totalInvestors`, `dailyTradedValueMn`, `change12mPct`.
+- Chaves de FIIs e de Fundos Listados: `pvp`, `dividendYieldPct`, `lastDividend`, `equityBn`, `totalInvestors`, `dailyTradedValueMn`, `change12mPct`.
 - Chave fora da lista: `400` com a lista aceita.
 - Resposta: `items[] { symbol, name, assetClass, sector, price, changePct, metrics{chave: valor} }`, `totalCount`, `page`, `hasMore`, `sectors[]`, `source`, `fetchedAt`.
 
@@ -154,7 +154,7 @@ Testes: filtro `roePctMin=15` envia `returnOnEquityMin=0.15`; chave desconhecida
 - **Setor de FII.** Nenhum dos 331 FIIs do catálogo tem setor da B3. `sector` e `sectors[]` de FII são o segmento da CVM, que vem em `fund.segment`. O desvio 7 continua valendo para ações.
 - **`sectors[]`** traz os setores do que passa pelos limites, antes do setor e do texto escolhidos.
 - **Falha.** Uma página sem resposta derruba a leitura inteira: `404 not_available`, com o motivo no log, e nada é guardado.
-- **Fundos Listados fora do buscador.** O contrato só aceita `acoes` e `fiis`, e `market=etfs` é `400` por teste da Onda 0. FI-Infra, Fiagro, FIP e FIDC exigem um valor novo de `market`, o que é mudança de contrato e pede decisão. `funds/screener` aceita `fiinfra`, `fiagro`, `fip` e `fidc` em `assetType`, então o leitor comporta a classe.
+- **Fundos Listados** (decisão do titular em 30/12/2026, depois da Onda 0): `market=fundos-listados`, com as chaves e a ordem padrão de FII. O leitor chama `funds/screener` uma vez por tipo (`fiinfra`, `fiagro`, `fip`, `fidc`): 4 chamadas por conjunto de limites, porque os 93 fundos cabem em uma página por tipo. Um tipo sem resposta derruba a leitura. Nenhum deles tem setor da B3, então `sector` e `sectors[]` são o tipo, com o nome do catálogo: `FI-INFRA`, `FI-AGRO`, `FIP`, `FIDC`. A captura do contrato não muda, porque `market` é texto nela; muda o `openapi.yaml` do app.
 
 ## Onda 4 · Exposição real
 
