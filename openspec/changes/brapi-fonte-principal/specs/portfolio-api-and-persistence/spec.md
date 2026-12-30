@@ -94,6 +94,28 @@ A API SHALL guardar o fechamento diário bruto e o ajustado dos ativos da B3 em 
 - **WHEN** o retorno diário de um dia anterior ao evento é calculado
 - **THEN** o saldo usa o fechamento bruto daquele dia com a quantidade daquele dia
 
+### Requirement: Imposto dos Fundos Listados
+A apuração de imposto SHALL decidir a regra de um ativo da classe `Fundos Listados` pelo tipo do fundo no catálogo guardado. FI-Infra SHALL ser isento na venda. Fiagro SHALL seguir a regra dos FIIs, no mesmo grupo. FIP, FIDC e fundo fora do catálogo SHALL ficar fora do cálculo, marcados como a conferir, e SHALL NOT receber imposto estimado.
+
+#### Scenario: Venda de FI-Infra com lucro
+- **WHEN** o titular vende com lucro cotas de um fundo cujo tipo no catálogo é `fi-infra`
+- **THEN** o ganho aparece como isento
+- **AND** nenhum imposto é estimado para essa venda
+
+#### Scenario: Venda de Fiagro
+- **WHEN** o titular vende cotas de um fundo cujo tipo no catálogo é `fi-agro`
+- **THEN** o resultado entra no grupo dos FIIs, a 20%
+- **AND** compensa com prejuízo e ganho de FIIs
+
+#### Scenario: Venda de FIP ou FIDC
+- **WHEN** o titular vende cotas de um fundo cujo tipo no catálogo é `fip` ou `fidc`
+- **THEN** a venda aparece marcada como a conferir
+- **AND** o imposto do mês não inclui valor estimado para ela
+
+#### Scenario: As demais classes não mudam
+- **WHEN** a apuração roda sobre uma carteira sem Fundos Listados
+- **THEN** o resultado é igual ao de antes desta mudança
+
 ## MODIFIED Requirements
 
 ### Requirement: Identidade canônica de provento multi-fonte

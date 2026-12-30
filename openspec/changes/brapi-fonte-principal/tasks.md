@@ -42,6 +42,16 @@ Depende de `pendencias-da-carteira` Onda 2 publicada.
 - [ ] 1C.3 Código; aviso de troca de código em `system/status`; logos por `logoUrl`.
 - [ ] 1C.4 Aceite comum.
 
+### 1T · Imposto dos Fundos Listados
+
+Depende da 1C publicada (classe `Fundos Listados` e `subType` no catálogo guardado). Um PR, sozinho em `TaxCalculation.cs`, `TaxRules.cs` e `TaxInputs.cs`. Precisa estar publicado antes de o app liberar o registro da classe nova (onda 1F do app).
+
+- [ ] 1T.1 Testes do tipo do fundo: `subType` do catálogo guardado decide entre `fi-infra`, `fi-agro`, `fip` e `fidc`; ticker fora do catálogo é "a conferir".
+- [ ] 1T.2 Testes das três regras decididas pelo titular: FI-Infra isento, Fiagro no grupo dos FIIs, FIP e FIDC fora do cálculo e marcados "a conferir".
+- [ ] 1T.3 Teste de regressão: `FIIs`, `Ações BR`, `ETFs`, `BDRs` e `Direitos` dão o mesmo resultado de antes, sobre os casos já existentes.
+- [ ] 1T.4 Código; `TaxRules.Edition` passa a `RV-BR-2025-2026.v2`; `tools/firestore/named.rules` aceita `Fundos Listados` em `assetClass`, com teste em `rules.test.cjs`.
+- [ ] 1T.5 Aceite comum. Conferir a regra vigente de 2026 em fonte oficial e registrar em `validacao.md`; se divergir, parar e avisar o titular.
+
 ## 2. Onda 2 · Fechamentos, índices, Tesouro e calendário (depois de 1A e 1B)
 
 - [ ] 2.1 Testes e código de D2.1: `dailyCloses` de ações com bruto e ajustado; sai o corte de `TwrMarketRefresh` para a B3.
