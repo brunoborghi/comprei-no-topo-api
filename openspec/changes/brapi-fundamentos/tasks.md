@@ -14,9 +14,9 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 1. Onda 1 · Resultados (em paralelo com 2 a 5)
 
-- [ ] 1.1 Testes de `design.md` Onda 1.
-- [ ] 1.2 `BrapiFinancialsReader`; `AnalyzeAsset` aceita `brapi`.
-- [ ] 1.3 Aceite comum.
+- [x] 1.1 Testes de `design.md` Onda 1.
+- [x] 1.2 `BrapiFinancialsReader`; `AnalyzeAsset` aceita `brapi`.
+- [x] 1.3 Aceite comum.
 
 ## 2. Onda 2 · FII
 
