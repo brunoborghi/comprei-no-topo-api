@@ -10,7 +10,7 @@ namespace CompreiNoTopo.Infrastructure.Market.Brapi;
 /// The instruments of B3 and the changes of trading code, collected once in each UTC day and kept in the shared store.
 /// The day turns after the close of the exchange. The provider does not count these requests.
 public sealed partial class BrapiCatalog(BrapiClient client, ISharedMarketRepository? repository = null,
-    ILogger<BrapiCatalog>? logger = null, TimeProvider? clock = null) : ITickerRenameReader
+    ILogger<BrapiCatalog>? logger = null, TimeProvider? clock = null) : ITickerRenameReader, IListedFundKindReader
 {
     private const string TickersList = "tickers", RenamesList = "renames";
     private const int RowsPerPart = 1000;
@@ -81,6 +81,8 @@ public sealed partial class BrapiCatalog(BrapiClient client, ISharedMarketReposi
         }
         finally { _gate.Release(); }
     }
+
+    public async Task<string?> ReadKindAsync(string ticker, CancellationToken ct) => (await PeekAsync(ct))?.Find(ticker)?.SubType;
 
     public async Task<TickerRenameNotice> ReadRenamesAsync(CancellationToken ct)
     {

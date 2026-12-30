@@ -3,9 +3,10 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 // Receita Federal: P&R IRPF 2026 (renda variável) and ReVar, sections Dados
 // Gerais, Detalhamento, Pagamento and Análise de Isenção. This policy covers
 // domestic exchange operations by a resident individual, not the annual return.
+// v2: listed funds. Sources in openspec/changes/brapi-fonte-principal/validacao.md.
 internal static class TaxRules
 {
-    public const string Edition = "RV-BR-2025-2026.v1";
+    public const string Edition = "RV-BR-2025-2026.v2";
     public static bool Supports(int year) => year is 2025 or 2026;
     public static decimal Rate(string mode) => mode switch
     {
@@ -36,7 +37,7 @@ internal sealed class TaxCollections
     bool incompleteCredits;
     bool incompleteCarry = true;
 
-    public TaxSettlement Apply(DateOnly d, TaxBalance[] rows, TaxReceipt? receipt)
+    public TaxSettlement Apply(DateOnly d, TaxBalance[] rows, TaxReceipt? receipt, bool unresolved = false)
     {
         if (d.Month == 1)
         {
@@ -50,6 +51,8 @@ internal sealed class TaxCollections
                 incompleteCarry = false;
             }
         }
+        // A sale without a rule may owe tax in the same payment. The other groups are still followed.
+        if (unresolved) incompleteCarry = true;
         var prior = deferred;
         decimal? net = 0, retained = 0, discounted = 0;
         var updated = new Dictionary<string, decimal>();
@@ -87,7 +90,7 @@ internal sealed class TaxCollections
         deferred = total == null ? null : total < TaxRules.DarfMinimum ? total : 0;
         var principal = total - deferred;
         var outstanding = principal - receipt?.Paid;
-        return new(retained, discounted, credits.Values.Sum(), prior, deferred, principal,
-            receipt?.Paid, outstanding, incompleteCarry || outstanding < 0 || total == null);
+        return new(retained, discounted, credits.Values.Sum(), prior, deferred, unresolved ? null : principal,
+            receipt?.Paid, unresolved ? null : outstanding, incompleteCarry || outstanding < 0 || total == null);
     }
 }

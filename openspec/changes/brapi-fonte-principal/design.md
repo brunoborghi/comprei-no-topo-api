@@ -130,6 +130,44 @@ Dono: `MarketProxyService.Catalog.cs`, `CatalogWindow.cs`, a parte de perfil de 
 
 Testes: catálogo de 2.300 itens em 2 páginas sem contar cota; FII e FI-Infra com classes diferentes; perfil com `returnOnEquity = 0.18` devolve `RoePct = 18`; indicador restrito continua oculto; busca sem a BRAPI devolve o catálogo guardado.
 
+### Onda 1T · Imposto dos Fundos Listados
+
+Decisões do titular em 30/12/2026, por questionário. A apuração vive em `src/CompreiNoTopo.Application/UseCases/Portfolio/TaxCalculation.cs`, que hoje escolhe a regra só pela classe: `FIIs` é `fii` (20%), todo o resto é `common` (15%). Sem esta onda, uma venda de `Fundos Listados` cairia em `common`, o que é errado para os quatro tipos.
+
+A classe guarda só `Fundos Listados`. O tipo vem do `subType` do catálogo guardado (`market/shared/catalog`, da 1C), lido pelo ticker canônico na hora do cálculo. A apuração não chama a BRAPI.
+
+| Tipo (`subType`) | Regra | Na apuração |
+|---|---|---|
+| `fi-infra` | Ganho na venda com alíquota zero para pessoa física | Entra como ganho isento, não gera DARF, prejuízo não compensa com nenhum grupo |
+| `fi-agro` | 20%, sem a isenção de R$ 20 mil | Modo `fii`: mesmo grupo, mesmo DARF e mesma compensação de prejuízo dos FIIs |
+| `fip`, `fidc` | Depende do tipo do fundo, que a BRAPI não informa | Fora do cálculo, linha marcada "a conferir", sem imposto estimado |
+| Fora do catálogo | Desconhecida | Igual a FIP e FIDC |
+
+Leitura do tipo, conforme a 1C deixou:
+- O catálogo fica em blocos JSON nos documentos `_tickers-N` de `market/shared/catalog`; não há documento por ticker. A leitura é por `BrapiCatalog.ReadAsync` e `Find(ticker)`, que estão na Infrastructure. A apuração está na Application: criar uma porta de leitura (interface na Application, implementação na Infrastructure) que devolve o `subType` de um ticker, e nada mais.
+- Fracionário não está no catálogo: buscar pelo ticker canônico de `BrapiSymbols`, sem o `F`.
+- Só existe a última coleta. Fundo que saiu da lista da BRAPI não tem tipo e cai em "a conferir", inclusive em venda antiga. Não guardar cópia do tipo nesta onda.
+- Catálogo ainda não coletado ou ilegível: todo ativo de `Fundos Listados` fica "a conferir"; a apuração das demais classes não falha.
+
+Regras de implementação:
+- "A conferir" usa o mesmo mecanismo que a apuração já tem para dado que falta (`Missing`, valor `null` e o texto "a conferir"). Nunca vira zero.
+- O ganho isento de FI-Infra aparece no mesmo campo do ganho isento de ações, sem somar às vendas que contam para o limite de R$ 20 mil.
+- `TaxInputs.Market` passa a aceitar `Fundos Listados`. Nenhum outro modo muda: `stock`, `common`, `day_trade` e `fii` seguem com as alíquotas atuais.
+- Day trade de `fi-agro` segue a regra de day trade de FII que o código já aplica. Day trade de `fi-infra` fica "a conferir".
+- Rendimentos distribuídos não mudam nesta onda: seguem o tratamento que proventos de FII já têm no motor de rentabilidade.
+- Regra de 2026: por decisão do titular, vale o texto anterior à MP 1.303, assumindo que ela perdeu a validade. A conferência em fonte oficial (tarefa 1T.5) é feita no aceite; se a regra vigente for outra, a sessão para e avisa, sem ajustar alíquota por conta própria.
+- Posições antigas gravadas como `FIIs` não são reclassificadas. Um FI-Infra gravado como `FIIs` continua apurado a 20% até o titular editar a classe; a resposta da apuração ganha um aviso quando o catálogo disser que um ativo da classe `FIIs` tem `subType` diferente de `fii`. Campo aditivo; capturar o contrato e descrever para o app.
+
+Como ficou na entrega, com os desvios:
+- A leitura usa `BrapiCatalog.PeekAsync`, não `ReadAsync`: este coleta da BRAPI quando a lista guardada não é do dia, e a apuração não pode chamar a fonte. A porta é `IListedFundKindReader`. O catálogo é lido do banco uma vez por processo e fica em memória; a apuração não acrescenta leitura por ticker.
+- FI-Infra e "a conferir" saem em `assessment.periods[].listedFunds`, lista nova com o mesmo formato de `balances`, nas modalidades `fi_infra` e `review`. O ganho isento está no mesmo campo `exempt`. Não entram em `balances` porque o app publicado quebra com uma modalidade que não conhece, e o IRRF e a perda do grupo comum passariam a depender dessas vendas.
+- No mês com venda "a conferir", os totais do mês, `settlement.principal` e `settlement.outstanding` ficam nulos: a guia é uma só e o app leria zero como "Sem DARF". As modalidades conhecidas seguem calculadas, e os meses seguintes saem como provisórios até a abertura de janeiro ser informada.
+- FI-Infra com custo desconhecido: resultado nulo e aviso, imposto zero, porque a alíquota é zero para qualquer resultado.
+- Fundo gravado em `Fundos Listados` que o catálogo diz ser de outro tipo (`fii`, `etf`): "a conferir".
+- O aviso de classe sai em `assessment.classNotices`.
+- `tools/firestore/named.rules` não valida `assetClass`: a carteira só é gravada pela API e as Rules negam a escrita direta. Nada a mudar ali.
+- A conferência por informes (`TaxReconciliation`) continua sem regra para a classe e a mostra como pendente.
+
 ## Onda 2 · Fechamentos, índices, Tesouro e calendário (depois de 1A e 1B)
 
 Dono: `TwrMarketRefresh.cs`, `Infra/Jobs/BenchmarkHistory.cs`, `Intelligence/IfixHistory.cs`, `OfficialMarketCollector.cs`, `DadosDeMercadoService.Treasury.cs`, `FirestoreSharedMarketRepository.cs`.

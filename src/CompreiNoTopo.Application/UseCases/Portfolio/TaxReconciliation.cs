@@ -80,7 +80,7 @@ public static class TaxReconciliation
     }
 
     public static TaxReport Build(PortfolioSnapshot snapshot, string uid, TaxFile15 file, DateOnly today, string? selection = null, TaxInputs? inputs = null,
-        PortfolioReleases? releases = null)
+        PortfolioReleases? releases = null, IReadOnlyDictionary<string, string?>? fundKinds = null)
     {
         var year = file.Year;
         if (year < 1900 || year > today.Year || year == today.Year && year != 2026 || file.Statements is not { Length: > 0 and <= 2000 } ||
@@ -89,7 +89,7 @@ public static class TaxReconciliation
             file.Entries.Any(e => e == null || Missing(e.Statement) || InvalidText(e.Note, e.Execution, e.Mode, e.Market, e.Nature, e.Payer, e.Transfer, e.FxSource) || e.At == default || string.CompareOrdinal(Day(e), today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) > 0 || !Day(e).StartsWith($"{year}-", StringComparison.Ordinal)) ||
             file.Adjustments.Any(a => a == null || a.Month is < 1 or > 12 || year == today.Year && a.Month > today.Month || Missing(a.Statement, a.Mode, a.Document) || InvalidText(a.Mode, a.Document)))
             throw new InvalidDataException();
-        var legacy = TaxReport.Build(snapshot, uid, year, today, inputs, releases);
+        var legacy = TaxReport.Build(snapshot, uid, year, today, inputs, releases, fundKinds);
         var period = year == today.Year ? "Parcial até " + today.ToString("dd/MM", Br) : "31/12";
         if (file.Revision != legacy.Revision) throw new PortfolioConflictException("A carteira mudou. Atualize a conferência.");
         if (selection == "off") return legacy;
