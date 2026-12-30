@@ -4,6 +4,7 @@ using CompreiNoTopo.Infrastructure.Jobs;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Google.Cloud.Firestore;
 using Microsoft.Extensions.Caching.Memory;
@@ -56,6 +57,17 @@ public class PortfolioFundamentalsTests
                     ? """{"cik":"0001652044","name":"Alphabet","tickers":["GOOG"],"filings":{"recent":{"form":[]}}}"""
                     : """{"cik":1652044,"facts":{}}""")
                 });
+            if (request.RequestUri.Host == "brapi.dev")
+            {
+                // As the source answers now: a position scraped and nothing else is not up to date.
+                var funds = request.RequestUri.AbsolutePath.Contains("funds");
+                var rows = Enumerable.Range(10, 60).Select(i => $"TEST{i}").Append(funds ? "HGLG11" : "PETR4").Select(t =>
+                    $$$"""{"symbol":"{{{t}}}","metrics":{"{{{(funds ? "priceToNav" : "priceToBook")}}}":1.2}}""");
+                var body = request.RequestUri.AbsolutePath.Contains("screener")
+                    ? $$$"""{"results":[{{{string.Join(',', rows)}}}],"pagination":{"page":1,"limit":200,"totalItems":61,"totalPages":1,"hasNextPage":false}}"""
+                    : """{"results":[],"fiis":[]}""";
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent(body) });
+            }
             if (request.RequestUri.Host.Contains("fundamentus"))
             {
                 Interlocked.Increment(ref Tables);
@@ -143,7 +155,8 @@ public class PortfolioFundamentalsTests
         { ["Market:OfficialOwners"] = "owner" }).Build();
         using var cache = new MemoryCache(new MemoryCacheOptions());
         using var pages = new Pages();
-        var tables = new FundamentalsWorker(factory, pages, config, NullLogger<FundamentalsWorker>.Instance);
+        var tables = new FundamentalsWorker(factory, pages, config, NullLogger<FundamentalsWorker>.Instance,
+            new BrapiClient(pages, new(cache), () => "test-key"));
         var market = new MarketEnrichment(tables, factory, pages, cache, config, NullLogger<MarketEnrichment>.Instance);
         var official = new OfficialMarketCollector(factory, new BrazilDisclosures(pages, cache),
             new EdgarDisclosures(pages, config, cache), new B3OfficialMarketDataService(pages, cache),
