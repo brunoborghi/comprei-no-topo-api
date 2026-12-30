@@ -13,7 +13,7 @@ Aceite comum: o bloco "Validação" de `design.md`.
 - [x] 0.5 Testes e código de D0.4: `TwrMarketRefresh` aceita a série pelo ticker canônico.
 - [x] 0.6 Testes e código de D0.5: `MarketSourcePolicy` e `MARKET_B3_PRIMARY`, padrão `yahoo`.
 - [x] 0.7 `system/status` com o consumo da BRAPI; captura do contrato. O `openapi.yaml` fica na mudança do app.
-- [ ] 0.8 Aceite comum. Publicar e conferir em produção que nada mudou de fonte.
+- [x] 0.8 Aceite comum. Publicar e conferir em produção que nada mudou de fonte. Conferido em 30/12/2026: cotações do Yahoo; em `system/status`, chave configurada, teto de 12.000 e nenhuma pausa. `monthRemaining` ainda nulo.
 
 ## 1. Onda 1 · Troca de fonte (três PRs em paralelo, depois da Onda 0)
 
