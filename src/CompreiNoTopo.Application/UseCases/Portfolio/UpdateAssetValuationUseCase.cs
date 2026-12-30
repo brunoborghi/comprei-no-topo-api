@@ -12,7 +12,7 @@ namespace CompreiNoTopo.Application.UseCases.Portfolio;
 public sealed class UpdateAssetValuationUseCase(
     IPortfolioReader reader, IPortfolioProjection projection, IOperationReceipts receipts,
     ITreasuryPriceProvider? treasuryProvider = null, ILiveQuoteProvider? liveQuoteProvider = null,
-    TimeProvider? clock = null, PortfolioReleases? releases = null)
+    TimeProvider? clock = null, PortfolioReleases? releases = null, IMarketEvidenceReader? evidence = null)
 {
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
 
@@ -71,8 +71,7 @@ public sealed class UpdateAssetValuationUseCase(
             Name = string.IsNullOrWhiteSpace(req.Name) ? current.Name : req.Name.Trim()
         };
 
-        var marketCtx = await ConsolidationContextHelper.BuildAsync(treasuryProvider, snapshot.Transactions, ct);
-        marketCtx = PlanQuoteBook.Attach(snapshot, snapshot.Transactions, _releases.ForMutation(snapshot.Transactions, marketCtx))!;
+        var marketCtx = await ConsolidationContextHelper.ForMutationAsync(snapshot, [.. snapshot.Transactions], time, treasuryProvider, evidence, _releases, ct);
         var consolidated = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, snapshot.Transactions, existingByTicker, marketCtx);
         var updated = consolidated.FirstOrDefault(a => a.Ticker.Equals(cleanTicker, StringComparison.OrdinalIgnoreCase));
         if (updated == null || updated.CustomProductId != current.CustomProductId) return new(false, "Contrato divergente ou encerrado.", null);

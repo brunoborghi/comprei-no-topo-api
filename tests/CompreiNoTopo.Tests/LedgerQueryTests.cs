@@ -41,7 +41,7 @@ public class LedgerQueryTests
             return Task.FromResult(snapshot);
         }
 
-        public Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct)
+        public Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct, DateOnly? since = null)
         {
             Assert.Same(snapshot, data);
             ct.ThrowIfCancellationRequested();
