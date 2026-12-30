@@ -1,5 +1,6 @@
 using System.Globalization;
 using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
@@ -9,15 +10,23 @@ public sealed record TaxBalance(string Mode, decimal Sales, decimal? Cost, decim
 public sealed record TaxPeriod(int Month, TaxBalance[] Balances, string[] Warnings)
 {
     public TaxSettlement? Settlement { get; init; }
-    public decimal? Result => Balances.Aggregate((decimal?)0, (sum, row) => sum + row.Result);
-    public decimal? Remaining => Balances.Aggregate((decimal?)0, (sum, row) => sum + row.Remaining);
-    public decimal? Estimate => Balances.Aggregate((decimal?)0, (sum, row) => sum + row.Estimate);
+    // Sales of listed funds that no group of the assessment takes: "fi_infra" is exempt and "review" has no rule.
+    // Kept apart from Balances because clients map the three modes there one by one.
+    public TaxBalance[] ListedFunds { get; init; } = [];
+    public decimal? Result => Total(row => row.Result);
+    public decimal? Remaining => Total(row => row.Remaining);
+    public decimal? Estimate => Total(row => row.Estimate);
+    decimal? Total(Func<TaxBalance, decimal?> value) =>
+        Balances.Concat(ListedFunds).Aggregate((decimal?)0, (sum, row) => sum + value(row));
 }
 public sealed record TaxChoice(string Transaction, string Label, decimal? RecordedFee, bool SameDay);
 public sealed record TaxHolding(string Product, string Ticker, decimal? Opening, decimal? Closing, decimal? Units, decimal? Average);
+// A fund whose class in the ledger is not the one the catalog gives. The class is never changed here.
+public sealed record TaxClassNotice(string Ticker, string AssetClass, string Kind, string Message);
 public sealed record TaxAssessment(TaxPeriod[] Periods, TaxChoice[] Choices, TaxInputs Inputs, int? SuggestedRights, TaxHolding[] Holdings)
 {
     public string Rules => TaxRules.Edition;
+    public TaxClassNotice[] ClassNotices { get; init; } = [];
 }
 
 internal sealed class TaxCalculation
@@ -91,8 +100,30 @@ internal sealed class TaxCalculation
     static string Cash(decimal? value) => value?.ToString("C2", Br) ?? "a conferir";
     static decimal? Amount(double value) => value is >= 0 and <= 1e12 ? Round((decimal)value) : null;
     static decimal Units(PortfolioTransaction t) => t.Quantity is > 0 and <= 1e12 && t.Quantity % 1 == 0 ? (decimal)t.Quantity.Value : 0;
-    static string Mode(PortfolioTransaction t) => t.AssetClass == "FIIs" && !TaxInputs.IsRight(TaxInputs.Symbol(t.Ticker)) ? "fii" : "common";
-    static string Name(string mode) => mode switch { "common" => "Comuns", "fii" => "FIIs", _ => "Day trade" };
+    const string Infrastructure = "fi_infra", Review = "review";
+    readonly IReadOnlyDictionary<string, string?> fundKinds;
+    string Mode(PortfolioTransaction t)
+    {
+        var symbol = TaxInputs.Symbol(t.Ticker);
+        if (t.AssetClass == PortfolioConstants.ListedFunds)
+            return fundKinds.GetValueOrDefault(symbol) switch { "fi-infra" => Infrastructure, "fi-agro" => "fii", _ => Review };
+        return t.AssetClass == "FIIs" && !TaxInputs.IsRight(symbol) ? "fii" : "common";
+    }
+    static string Name(string mode) => mode switch
+    {
+        "common" => "Comuns",
+        "fii" => "FIIs",
+        Infrastructure => "FI-Infra",
+        Review => "Fundos a conferir",
+        _ => "Day trade"
+    };
+    static string KindName(string kind) => kind switch { "fi-infra" => "FI-Infra", "fi-agro" => "Fiagro", _ => kind.ToUpperInvariant() };
+    string Unruled(PortfolioTransaction t) => t.Ticker + (fundKinds.GetValueOrDefault(TaxInputs.Symbol(t.Ticker)) switch
+    {
+        null => " · tipo do fundo não encontrado no catálogo.",
+        ("fip" or "fidc") and var kind => $" · {KindName(kind)} sem regra única na venda.",
+        var kind => $" · o catálogo indica {KindName(kind)}, sem regra nesta classe."
+    }) + " Fora do cálculo, imposto a conferir.";
     Position Holding(PortfolioTransaction tx)
     {
         var symbol = TaxInputs.Symbol(tx.Ticker);
@@ -122,10 +153,12 @@ internal sealed class TaxCalculation
         });
     }
 
-    public TaxCalculation(List<(PortfolioTransaction Tx, DateOnly Day)> history, int year, TaxInputs inputs, DateOnly cut)
+    public TaxCalculation(List<(PortfolioTransaction Tx, DateOnly Day)> history, int year, TaxInputs inputs, DateOnly cut,
+        IReadOnlyDictionary<string, string?>? fundKinds = null)
     {
         this.year = year;
         this.inputs = inputs;
+        this.fundKinds = fundKinds ?? new Dictionary<string, string?>();
         edits = inputs.Executions.ToDictionary(e => e.Transaction);
         var eligibility = new DateOnly(2026, 3, 10);
         var checkRights = cut > eligibility && year == 2026 && !history.Any(x => TaxInputs.Symbol(x.Tx.Ticker) == "VAMO1");
@@ -182,8 +215,9 @@ internal sealed class TaxCalculation
                     if (!validTrades || !sameDay || position.Units != 0 ||
                         legs.Sum(t => t.Type == "Compra" ? Units(t) : -Units(t)) != 0)
                         position.Unknown = true;
-                    if (legs.Any(t => t.Type == "Venda")) Bucket(day, Mode(legs[0])).Missing = true;
-                    if (sameDay && Mode(legs[0]) != "fii") Bucket(day, "day_trade").Missing = true;
+                    var mode = Mode(legs[0]);
+                    if (legs.Any(t => t.Type == "Venda")) Bucket(day, sameDay && mode == Infrastructure ? Review : mode).Missing = true;
+                    if (sameDay && mode == "common") Bucket(day, "day_trade").Missing = true;
                     Warn(day, group.Key.Ticker + (sameDay ? " · confirme a corretora e a sequência de cada execução do dia." :
                         " · confira valor, moeda, evento, quantidade e confirmação no extrato."));
                     continue;
@@ -269,6 +303,7 @@ internal sealed class TaxCalculation
             foreach (var t in ordered)
             {
                 var buy = t.Type == "Compra";
+                var mode = Mode(t);
                 var units = Units(t);
                 var gross = Amount(t.TotalBrl)!.Value;
                 var edit = edits.GetValueOrDefault(t.Id);
@@ -283,12 +318,17 @@ internal sealed class TaxCalculation
                 {
                     var part = Round(gross * dt / units);
                     var cost = Round(fee * dt / units);
-                    var bucket = Bucket(day, Mode(t) == "fii" ? "fii" : "day_trade");
+                    var bucket = Bucket(day, mode switch { "fii" => "fii", Infrastructure or Review => Review, _ => "day_trade" });
                     if (t.AssetClass is "ETFs" or "Direitos")
                     {
                         bucket.Missing = true;
-                        Bucket(day, Mode(t)).Missing = true;
+                        Bucket(day, mode).Missing = true;
                         Warn(day, $"{t.Ticker} · modalidade intradiária especial. Confira a nota.");
+                    }
+                    else if (mode is Infrastructure or Review)
+                    {
+                        bucket.Missing = true;
+                        Warn(day, $"{t.Ticker} · day trade sem regra para este fundo. Imposto a conferir.");
                     }
                     if (buy) { buys -= dt; bucket.Cost += part + cost; }
                     else { sells -= dt; bucket.Gross += part; bucket.Fees += cost; }
@@ -304,12 +344,18 @@ internal sealed class TaxCalculation
                     position.Buy(units, gross + fee, estimate);
                     continue;
                 }
-                var total = Bucket(day, Mode(t));
+                var total = Bucket(day, mode);
                 total.Estimated |= estimate || position.Estimated;
                 total.Gross += gross;
                 total.Fees += fee;
                 var basis = position.Sell(units);
                 notes[t.Id] += $" Custo vendido {Cash(basis)} · resultado {Cash(gross - basis - fee)}.";
+                if (mode == Review)
+                {
+                    total.Missing = true;
+                    Warn(day, Unruled(t));
+                    continue;
+                }
                 if (basis == null || t.AssetClass == "ETFs")
                 {
                     total.Missing = true;
@@ -378,16 +424,47 @@ internal sealed class TaxCalculation
                     Origin = new(Name(mode), null, Month: d.Month, Mode: mode)
                 });
             }
+            var listed = ListedFunds(d);
             var receipt = inputs.Receipts.FirstOrDefault(r => r.Year == d.Year && r.Month == d.Month);
-            var settlement = collections.Apply(d, [.. balances], receipt);
+            var settlement = collections.Apply(d, [.. balances], receipt, listed.Any(b => b.Mode == Review));
             if (d.Year == year)
             {
                 if (settlement.Withheld == null) Warn(d, "Confira o IRRF de cada modalidade nas notas do mês. Informe zero se não houve retenção.");
                 if (settlement.Outstanding < 0) Warn(d, "O principal informado supera o cálculo. Confira o comprovante.");
                 periods.Add(new(d.Month, [.. balances], alerts.TryGetValue((year, d.Month), out var issues) ? [.. issues] : [])
-                { Settlement = settlement });
+                { Settlement = settlement, ListedFunds = listed });
             }
         }
-        return new([.. periods], [.. choices.OrderByDescending(c => c.SameDay).ThenByDescending(c => c.Label)], inputs, suggestedRights, Holdings());
+        var holdings = Holdings();
+        return new([.. periods], [.. choices.OrderByDescending(c => c.SameDay).ThenByDescending(c => c.Label)], inputs, suggestedRights, holdings)
+        {
+            ClassNotices = [.. holdings.Where(h => h.Product == "FIIs").SelectMany(h =>
+                fundKinds.GetValueOrDefault(h.Ticker) is { } kind and not "fii" ? new[] { new TaxClassNotice(h.Ticker, h.Product, kind,
+                    $"{h.Ticker} está em FIIs, mas o catálogo indica {KindName(kind)}. O cálculo segue a regra dos FIIs até você mudar a classe do ativo.") } : [])]
+        };
+    }
+
+    // Nothing here carries over to another month nor meets the losses of the other groups.
+    TaxBalance[] ListedFunds(DateOnly d)
+    {
+        var rows = new List<TaxBalance>();
+        foreach (var mode in new[] { Infrastructure, Review })
+        {
+            if (sums.GetValueOrDefault((d.Year, d.Month, mode)) is not { } item) continue;
+            decimal? cost = item.Missing ? null : Round(item.Cost);
+            var result = item.Gross - cost - item.Fees;
+            // The rate of FI-Infra is zero for any result, so an unknown cost leaves only the result to check.
+            decimal? zero = mode == Infrastructure ? 0 : null;
+            var row = new TaxBalance(mode, item.Gross, cost, item.Fees, result, Math.Max(0, result ?? 0), zero, zero, zero, zero, zero, false, item.Estimated);
+            rows.Add(row);
+            if (d.Year != year) continue;
+            var title = $"{d.Month:00}/{year} · {Name(mode)}";
+            var detail = $"Vendas {Cash(row.Sales)} · " + (mode == Review
+                ? "custo, resultado e imposto a conferir. Fora do cálculo e do total do mês."
+                : $"custo vendido {Cash(cost)} · despesas de venda {Cash(row.Fees)} · resultado {Cash(result)} · ganho isento {Cash(result == null ? null : row.Exempt)}. Sem imposto. O prejuízo não compensa outros ganhos.");
+            if (row.EstimatedFees) detail += " Inclui despesas estimadas.";
+            Results.Add(new(title, "incomplete", detail, title + " — " + detail) { Origin = new(Name(mode), null, Month: d.Month) });
+        }
+        return [.. rows];
     }
 }

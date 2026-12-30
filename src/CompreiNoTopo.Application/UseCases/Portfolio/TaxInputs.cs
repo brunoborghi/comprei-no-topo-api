@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Domain.Entities;
+using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
@@ -15,7 +16,7 @@ public sealed record TaxInputs([property: JsonRequired] long Version, [property:
 {
     public TaxReceipt[] Receipts { get; init; } = [];
     public static readonly TaxInputs Empty = new(0, false, [], [], []);
-    public static bool Market(string product) => product is "Ações BR" or "FIIs" or "ETFs" or "BDRs";
+    public static bool Market(string product) => product is "Ações BR" or "FIIs" or "ETFs" or "BDRs" or PortfolioConstants.ListedFunds;
     public static string Symbol(string? ticker)
     {
         var code = ticker?.Trim().ToUpperInvariant() ?? "";

@@ -69,6 +69,13 @@ public interface ITickerRenameReader
     Task<TickerRenameNotice> ReadRenamesAsync(CancellationToken ct);
 }
 
+public interface IListedFundKindReader
+{
+    /// What the stored catalog says a ticker is ("fii", "fi-infra", "fi-agro", "fip", "fidc"...), without asking the provider.
+    /// Null when the ticker or the catalog is not there.
+    Task<string?> ReadKindAsync(string ticker, CancellationToken ct);
+}
+
 public interface IBrapiUsageReader
 {
     /// Never throws for the store: a count that cannot be read comes as null.

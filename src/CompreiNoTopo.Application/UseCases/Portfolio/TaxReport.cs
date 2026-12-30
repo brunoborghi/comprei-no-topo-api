@@ -54,7 +54,7 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
     }
 
     public static TaxReport Build(PortfolioSnapshot data, string uid, int year, DateOnly today, TaxInputs? inputs = null,
-        PortfolioReleases? releases = null)
+        PortfolioReleases? releases = null, IReadOnlyDictionary<string, string?>? fundKinds = null)
     {
         data.RequireComplete(uid).RequireCurrent(releases);
         if (data.Assets.Any(a => a.OwnerId != uid) || data.CustomProducts.Any(p => p.OwnerId != uid)
@@ -94,7 +94,7 @@ public sealed record TaxReport(int Year, int Exercise, int[] Years, string Versi
                 var date = DateOnly.ParseExact(right.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
                 if (date <= cut && !existingRights.Contains(right.Ticker!)) history.Add((right, date));
             }
-        var calc = supported ? new TaxCalculation(history, year, inputs, cut) : null;
+        var calc = supported ? new TaxCalculation(history, year, inputs, cut, fundKinds) : null;
         var products = data.CustomProducts.ToLookup(p => p.Id);
         var instruments = data.Assets.ToLookup(a => (a.AssetClass, a.Ticker, a.CustomProductId));
         var unsupported = year != 2025 ? "Exercício sem regra homologada para declaração. " : "";

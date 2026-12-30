@@ -158,6 +158,16 @@ Regras de implementação:
 - Regra de 2026: por decisão do titular, vale o texto anterior à MP 1.303, assumindo que ela perdeu a validade. A conferência em fonte oficial (tarefa 1T.5) é feita no aceite; se a regra vigente for outra, a sessão para e avisa, sem ajustar alíquota por conta própria.
 - Posições antigas gravadas como `FIIs` não são reclassificadas. Um FI-Infra gravado como `FIIs` continua apurado a 20% até o titular editar a classe; a resposta da apuração ganha um aviso quando o catálogo disser que um ativo da classe `FIIs` tem `subType` diferente de `fii`. Campo aditivo; capturar o contrato e descrever para o app.
 
+Como ficou na entrega, com os desvios:
+- A leitura usa `BrapiCatalog.PeekAsync`, não `ReadAsync`: este coleta da BRAPI quando a lista guardada não é do dia, e a apuração não pode chamar a fonte. A porta é `IListedFundKindReader`. O catálogo é lido do banco uma vez por processo e fica em memória; a apuração não acrescenta leitura por ticker.
+- FI-Infra e "a conferir" saem em `assessment.periods[].listedFunds`, lista nova com o mesmo formato de `balances`, nas modalidades `fi_infra` e `review`. O ganho isento está no mesmo campo `exempt`. Não entram em `balances` porque o app publicado quebra com uma modalidade que não conhece, e o IRRF e a perda do grupo comum passariam a depender dessas vendas.
+- No mês com venda "a conferir", os totais do mês, `settlement.principal` e `settlement.outstanding` ficam nulos: a guia é uma só e o app leria zero como "Sem DARF". As modalidades conhecidas seguem calculadas, e os meses seguintes saem como provisórios até a abertura de janeiro ser informada.
+- FI-Infra com custo desconhecido: resultado nulo e aviso, imposto zero, porque a alíquota é zero para qualquer resultado.
+- Fundo gravado em `Fundos Listados` que o catálogo diz ser de outro tipo (`fii`, `etf`): "a conferir".
+- O aviso de classe sai em `assessment.classNotices`.
+- `tools/firestore/named.rules` não valida `assetClass`: a carteira só é gravada pela API e as Rules negam a escrita direta. Nada a mudar ali.
+- A conferência por informes (`TaxReconciliation`) continua sem regra para a classe e a mostra como pendente.
+
 ## Onda 2 · Fechamentos, índices, Tesouro e calendário (depois de 1A e 1B)
 
 Dono: `TwrMarketRefresh.cs`, `Infra/Jobs/BenchmarkHistory.cs`, `Intelligence/IfixHistory.cs`, `OfficialMarketCollector.cs`, `DadosDeMercadoService.Treasury.cs`, `FirestoreSharedMarketRepository.cs`.
