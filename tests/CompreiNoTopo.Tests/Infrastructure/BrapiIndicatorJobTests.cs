@@ -216,6 +216,9 @@ public sealed class BrapiIndicatorJobTests
         Assert.Equal((1, 1), await run.Positions.Sweep(ct));
         Assert.True(await run.Market.Find("TEST12", null, ct) is null or { Data.Pl: null });
 
+        // Not in the screener, so not asked: it would take the whole batch down.
+        Assert.Equal(0, job.Sources.Count("financial-data"));
+
         // The next cycle recovers, and the refusal of the complement costs only the complement.
         await job.NextCycle(ct);
         job.Sources.Refused = "financial-data";

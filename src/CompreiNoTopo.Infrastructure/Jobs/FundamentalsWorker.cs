@@ -8,6 +8,7 @@ using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Google.Cloud.Firestore;
+using BrapiUse = CompreiNoTopo.Application.DTOs.BrapiUse;
 
 namespace CompreiNoTopo.Infrastructure.Jobs;
 
@@ -127,11 +128,20 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
         try
         {
             await Peek(complements, ct);
+            await Peek(brapiStocks, ct);
+            await Peek(brapiFunds, ct);
             var window = Period(DateTimeOffset.UtcNow);
-            var missing = positions.Where(p => p.Category is "Ações BR" or "FIIs" &&
+            // Only what the screener has: one ticker of another route makes the provider refuse the whole batch.
+            bool Known(string ticker, string category) => category switch
+            {
+                "Ações BR" => brapiStocks.Current?.Rows.ContainsKey(ticker) == true,
+                "FIIs" => brapiFunds.Current?.Rows.ContainsKey(ticker) == true,
+                _ => false
+            };
+            var missing = positions.Where(p => Known(p.Ticker, p.Category) &&
                 (complements.Current?.Rows.GetValueOrDefault(p.Ticker) is not { } known || Period(known.CollectedAt) != window))
                 .Distinct().OrderBy(p => p.Ticker, StringComparer.Ordinal).ToList();
-            foreach (var (category, use) in new[] { ("Ações BR", CompreiNoTopo.Application.DTOs.BrapiUse.Profile), ("FIIs", CompreiNoTopo.Application.DTOs.BrapiUse.Detail) })
+            foreach (var (category, use) in new[] { ("Ações BR", BrapiUse.Profile), ("FIIs", BrapiUse.Detail) })
                 if (missing.Any(p => p.Category == category) && brapi.Budget.Closed(use))
                 {
                     // Held back by the budget, which is not a failure. The last answer still serves for its days.

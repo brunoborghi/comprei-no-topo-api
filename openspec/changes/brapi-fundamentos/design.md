@@ -172,7 +172,7 @@ Como ficou na entrega, com os desvios:
 - **Nada raspado na resposta.** `sources[]` traz só a BRAPI. O cálculo próprio usa o Investidor10 em parte do DY e do EV/EBITDA; esses valores saem da resposta de `/fundamentals/{ticker}`.
 - **Indicador restrito.** O valor da BRAPI também é retido, inclusive em `sources[]`. A exceção conferida continua valendo só para o número do cálculo próprio.
 - **Diferença.** Relativa ao maior dos dois em módulo. Até 0,01 conta como zero. Vale para `checks` e para o relatório, e também para percentuais.
-- **Complemento por posição.** ROIC e vacância ficam em `marketFundamentals/brapi-complements`, com validade de 7 dias, e são pedidos uma vez por janela de seis horas. Com a classe fechada pela cota, o pedido é adiado com aviso, sem contar como falha.
+- **Complemento por posição.** ROIC e vacância ficam em `marketFundamentals/brapi-complements`, com validade de 7 dias, e são pedidos uma vez por janela de seis horas, só para os ativos que o buscador trouxe: um código de outra rota faz a BRAPI recusar o lote inteiro. Com a classe fechada pela cota, o pedido é adiado com aviso, sem contar como falha.
 - **Diferenças por dia.** Um documento por dia em `marketFundamentals/_compare/days/{dia}`. Um documento só passaria do limite do Firestore em 14 dias. A leitura traz até 46 documentos. A Onda 6 apaga a coleção.
 - **Só a mesma coleta.** O par exige as duas leituras com até uma hora entre elas. O preço muda os múltiplos, e uma página lida horas antes mediria o mercado.
 - **Zero na página.** Múltiplo, retorno, LPA e VPA iguais a zero são tratados como ausentes, porque o Fundamentus escreve assim o que não tem. DY e vacância zero são valores.
