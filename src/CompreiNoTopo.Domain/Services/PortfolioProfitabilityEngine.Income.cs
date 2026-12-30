@@ -20,7 +20,7 @@ public static partial class PortfolioProfitabilityEngine
         var activeByTicker = consolidatedAssets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var entries = new List<ConsolidatedDividendEntry>();
         var rights = new List<IncomeRight>();
-        var complete = marketContext is { IncomeUnavailable: false, CorporateDividendsByTicker: not null };
+        var complete = marketContext is { IncomeUnavailable: null or { Count: 0 }, CorporateDividendsByTicker: not null };
         static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         foreach (var group in allTransactions.Where(t => !string.IsNullOrWhiteSpace(t.Ticker))
                      .GroupBy(t => t.Ticker!.Trim().ToUpperInvariant()))

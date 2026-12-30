@@ -26,8 +26,9 @@ public class NeutralNamesTests
 
     [Fact]
     public void TheRevisionOfTheReturnsIsTheOneFromBeforeTheNeutralNames() =>
-        // Captured on the code that had no neutral names.
-        Assert.StartsWith("6EEA5187BC9D532D91FB6A5A71A682D48B3D5E579", Report().Revision);
+        // The neutral names stay out of the revision. It changed once, with the content: the evidence map, one
+        // rdb_gross_cdi for each month and known_payments_only only where a payment is missing.
+        Assert.StartsWith("9A324F665BA8116310A45B9E6FC3EF184A17D3F0B", Report().Revision);
 
     [Fact]
     public void EachOldNameHasANeutralOneWithTheSameContent()

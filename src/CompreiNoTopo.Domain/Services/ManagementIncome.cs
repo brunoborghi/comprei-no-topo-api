@@ -16,7 +16,7 @@ public sealed class ManagementIncome
     private static DateOnly Day(string date) => DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     // A right without a payment date is placed on its ex-date: the feed that announced it never tells when it pays.
-    private static string? Placed(IncomeRight right) =>
+    internal static string? Placed(IncomeRight right) =>
         right.Status == "missing_payment" ? right.ExDate : right.PaymentDate ?? right.RecordDate;
 
     private bool InScope(string? date) =>

@@ -15,17 +15,17 @@ Aceite comum da API: `dotnet format CompreiNoTopo.sln --verify-no-changes --no-r
 - [x] 1.6 D1.5: `incomeBook.rightsTotal` e `incomeBook.unresolved`; `fire.income.unresolved` pelo histórico inteiro.
 - [x] 1.7 Testes de D1.6 e preço diário de Tesouro e de cripto no retorno diário.
 - [x] 1.8 Contrato: atualizar `openspec/contracts/openapi.yaml` no app com os campos e códigos novos, no mesmo ciclo do PR da API.
-- [ ] 1.9 Aceite comum da API.
+- [x] 1.9 Aceite comum da API. Rodado junto com o da Onda 2, sobre o código das duas.
 - [ ] 1.10 Depois de publicado e com o pedido do titular: reconciliação e contagem de `design.md` (Validação) em `validacao.md`.
 
 ## 2. Onda 2 · Pendências honestas
 
 Depende da Onda 1 publicada.
 
-- [ ] 2.1 Testes de D2.1 e contagem só em dia de pregão do mercado do ativo; dia corrente fora.
-- [ ] 2.2 Testes de D2.2 e comparação de proventos com janela de data e tolerância de valor.
-- [ ] 2.3 Testes de D2.3: `known_payments_only` condicional, `tax` só com alíquota maior que zero, `ptax` só no mês da compra, `rdb_gross_cdi` por mês, mapa `evidence`, mês `verified`, `lastPtaxDate` pelo fim da série.
-- [ ] 2.4 Testes de D2.4 e `income_coverage` por ticker e só no período com posição.
+- [x] 2.1 Testes de D2.1 e contagem só em dia de pregão do mercado do ativo; dia corrente fora.
+- [x] 2.2 Testes de D2.2 e comparação de proventos com janela de data e tolerância de valor.
+- [x] 2.3 Testes de D2.3: `known_payments_only` condicional, `tax` só com alíquota maior que zero, `ptax` só no mês da compra, `rdb_gross_cdi` por mês, mapa `evidence`, mês `verified`, `lastPtaxDate` pelo fim da série.
+- [x] 2.4 Testes de D2.4 e `income_coverage` por ticker e só no período com posição.
 - [ ] 2.5 Contrato: `evidence`, `verified` no retorno diário e a nova leitura de `lastPtaxDate` em `openspec/contracts/openapi.yaml` do app.
-- [ ] 2.6 Aceite comum da API.
+- [x] 2.6 Aceite comum da API. As expectativas que D2.1, D2.2 e D2.3 mudam estão listadas no PR, com o motivo.
 - [ ] 2.12 Depois de publicado e com o pedido do titular: reconciliação e contagem final em `validacao.md` (era parte da 2.11).

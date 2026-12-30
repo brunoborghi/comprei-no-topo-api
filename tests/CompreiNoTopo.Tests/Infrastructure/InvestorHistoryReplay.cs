@@ -153,7 +153,7 @@ public partial class InvestorHistoryReplay
         var sourceMs = watch.ElapsedMilliseconds;
         var ctx = new ConsolidationMarketContext(AsOfDate: Cut, HistoricalDailyCdiPct: cdi, MonthlyUsdBrl: fx,
             TreasuryUnitPrices: pu.LatestPrices, HistoricalMonthlyTreasuryPu: pu.MonthlyHistory, MonthlyClosesByTicker: closes, RawCloseTickers: closes.Keys.ToHashSet(),
-            DailyPtaxSales: dailyPtax, CorporateDividendsByTicker: sources, IncomeMonths: new Dictionary<string, IReadOnlySet<string>>(), IncomeUnavailable: true);
+            DailyPtaxSales: dailyPtax, CorporateDividendsByTicker: sources, IncomeMonths: new Dictionary<string, IReadOnlySet<string>>(), IncomeUnavailable: symbols);
         ctx = releases.Prices(ctx);
         if (Environment.GetEnvironmentVariable("INV14_MONTHLY") == "1")
         {
@@ -176,7 +176,7 @@ public partial class InvestorHistoryReplay
                 }
                 months.Add(entry.Name, verified);
             }
-            ctx = ctx with { IncomeMonths = months, IncomeUnavailable = false };
+            ctx = ctx with { IncomeMonths = months, IncomeUnavailable = null };
         }
         var db = new FirestoreDbBuilder { ProjectId = "demo-cnt-returns", EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly }.Build();
         var repo = new FirestorePortfolioRepository(db, releases: releases);
@@ -395,7 +395,7 @@ public partial class InvestorHistoryReplay
             Assert.Throws<PortfolioConflictException>(() => stale.RequireCurrent(releases));
             var ledger = await new MarketEvidenceReader(new InMemorySharedMarketRepository(), new EmptyMarkets(), releases)
                 .ReadMarketAsync(stored, ct);
-            Assert.True(ledger.IncomeUnavailable);
+            Assert.NotEmpty(ledger.IncomeUnavailable!);
             Assert.NotEmpty(ledger.CorporateDividendsByTicker!);
             Assert.Contains(ledger.CorporateDividendsByTicker!.Values.SelectMany(x => x), x => x.Source == "cvm-ipe");
         }

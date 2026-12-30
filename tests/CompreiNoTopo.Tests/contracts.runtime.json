@@ -3059,6 +3059,17 @@
           ],
           "format": "double"
         },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
         "missingCdiDates": {
           "type": "array",
           "items": {
@@ -5088,6 +5099,17 @@
             "null",
             "string"
           ]
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
         }
       }
     },
@@ -5176,6 +5198,17 @@
             "null",
             "string"
           ]
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
         }
       }
     },
@@ -5289,6 +5322,17 @@
             "string"
           ],
           "format": "int32"
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
         }
       }
     },

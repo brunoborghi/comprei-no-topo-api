@@ -52,9 +52,12 @@ internal static class ManagementInstruments
     private static ManagementInstrument Link(string key, List<ManagementRow> rows, bool inherited = false)
     {
         var estimates = new Dictionary<string, int>();
+        var evidence = new Dictionary<string, int>();
         void Count(string? reason)
         {
-            if (reason != null) estimates[reason] = estimates.GetValueOrDefault(reason) + 1;
+            if (reason == null) return;
+            var counts = ManagementScope.Documented(reason) ? evidence : estimates;
+            counts[reason] = counts.GetValueOrDefault(reason) + 1;
         }
 
         decimal? linked = null;
@@ -69,7 +72,7 @@ internal static class ManagementInstruments
                 continue;
             }
             if (row.Blocker != null)
-                return new(key, null, "unavailable", from, months, estimates, row.Blocker, row.Month);
+                return new(key, null, "unavailable", from, months, estimates, row.Blocker, row.Month) { Evidence = evidence };
             linked = ((1 + (linked ?? 0) / 100m) * (1 + row.RatePct / 100m) - 1) * 100m;
             // The month of a code change has one row under each code.
             if (row.Month != counted) months++;
@@ -79,8 +82,8 @@ internal static class ManagementInstruments
         }
         if (linked != null && inherited) Count("predecessor");
         return linked == null
-            ? new(key, null, "unavailable", null, 0, estimates, "no_exposure", null)
-            : new(key, linked, estimates.Count == 0 ? "verified" : "estimated", from, months, estimates, null, null);
+            ? new(key, null, "unavailable", null, 0, estimates, "no_exposure", null) { Evidence = evidence }
+            : new(key, linked, estimates.Count == 0 ? "verified" : "estimated", from, months, estimates, null, null) { Evidence = evidence };
     }
 
     private static List<ManagementRow> Resolve(ReturnSeries instrument, IReadOnlyList<PortfolioTransaction> rows,
