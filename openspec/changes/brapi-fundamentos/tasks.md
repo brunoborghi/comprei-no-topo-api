@@ -41,7 +41,7 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 - [x] 5.1 Testes do passo BRAPI no job e da ordem em `/fundamentals/{ticker}`.
 - [x] 5.2 Testes da gravação de diferenças e de `fundamentals/compare`.
 - [x] 5.3 Código.
-- [ ] 5.4 Aceite comum. Anotar em `validacao.md` a data de início dos 14 dias.
+- [ ] 5.4 Aceite comum. Anotar em `validacao.md` a data de início dos 14 dias. Aceite comum verde em 30/12/2026; a data depende da publicação da API e do executor.
 
 ## 6. Onda 6 · Desligar a raspagem (sozinha, 14 dias depois da Onda 5)
 
