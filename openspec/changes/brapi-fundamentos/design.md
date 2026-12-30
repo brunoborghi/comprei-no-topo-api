@@ -73,12 +73,49 @@ Só percentuais. Nenhum valor em reais.
 
 `FundamentusRow` e a resposta de `/fundamentals/{ticker}` não mudam de forma. `Source` ganha o valor `brapi`.
 
+### Como ficou (30/12/2026)
+
+As ondas 1 a 5 preenchem estes arquivos, já registrados. Construtor novo não pede mudança no registro.
+
+| Onda | Porta em `App/Abstractions/FundamentalsReadings.cs` | Arquivos de que a onda é dona |
+|---|---|---|
+| 1 | `IFinancialStatementsReader` | `Infra/Market/Brapi/BrapiFinancialsReader.cs`, `App/UseCases/Market/AnalyzeAsset.cs` |
+| 2 | `IRealEstateFundReader` | `Infra/Market/Brapi/BrapiFiiReader.cs` |
+| 3 | `IScreenerReader` | `Infra/Market/Brapi/BrapiScreenerReader.cs` |
+| 4 | `IPortfolioExposure`, `IFundHoldingsReader` | `App/UseCases/Portfolio/PortfolioExposure.cs`, `Infra/Market/Brapi/BrapiHoldingsReader.cs` |
+| 5 | `IFundamentalsComparisonReader` | `Infra/Jobs/FundamentalsComparisonReader.cs`, `Infra/Jobs/FundamentalsWorker.cs`, `Infra/Jobs/PortfolioFundamentalsWorker.cs`, `Infra/Jobs/MarketEnrichment.cs` e a leitura de `/fundamentals/{ticker}` |
+
+- O leitor devolve `SourceReading<T>`: o valor, ou `new(ReadingReasons.…)` com o motivo. A rota já traduz para `200` ou `404 { reason, error }`.
+- A validação do pedido já está nas rotas: período, ticker, mercado, chaves, ordenação e limites do buscador. O leitor recebe `ScreenerQuery` conferida, com os limites em pontos percentuais.
+- Cada onda acrescenta os próprios testes em arquivo novo. Em `FundamentalsReadingsHttpTests`, o teste `…NotFilledYet` de cada rota prova que ela está vazia: a onda que preenche a rota remove só o dela.
+
+### Desvios em relação ao que estava escrito
+
+1. **`/financials` em produção.** O `404` é incondicional: o construtor usado no registro não carrega o arquivo antigo. As duas rotas que já existiam eram `/api/market/financials` e `/api/v1/intelligence/financials`; `/api/v1/market/financials` é nova. As três respondem igual. O `400` e o texto de `error` não mudaram; o `404` ganhou `reason`.
+2. **Campos que passam a aceitar nulo.** `revenueBn`, `netIncomeBn` e os quatro do fluxo de caixa eram obrigatórios. Sem isso, nulo da fonte viraria zero ou a linha sumiria. O app já os lê como opcionais.
+3. **`equityBn` = `shareholdersEquity`.** `totalStockholderEquity` vem nulo em todas as linhas gravadas de PETR4 e ITUB4. `shareholdersEquity` inclui a participação de minoritários; sem ela, `controllerShareholdersEquity`.
+4. **`epsBrl` = `basicEarningsPerCommonShare`.** `earningsPerShare` vem nulo. No quarto trimestre isolado a fonte não publica o valor: fica nulo.
+5. **Fundo de papel pode ter imóveis.** MXRF11 tem `segmentType = papel` e 18 imóveis, sem taxa de vacância. `no_properties` depende da lista de imóveis, não do tipo. Com imóveis e sem taxa, `vacancy` vem com as taxas nulas.
+6. **Alocação sem valor.** Em `fii/portfolio`, a classe `real_estate` traz a contagem e `value` nulo. `valueBn` e `sharePct` ficam nulos nela, e as frações das demais não podem ser lidas como parte do fundo inteiro.
+7. **`sectors[]` do buscador.** A BRAPI não devolve a lista de setores em nenhum dos dois buscadores. Sai do catálogo guardado (`BrapiCatalog`), e o filtro da BRAPI usa o nome do setor em inglês. Para FII não há `sector`: o cliente envia o valor em `segment`, que exige o nome exato.
+8. **Ordenação.** `sortBy` aceita as chaves do mercado e as colunas `symbol`, `name`, `price` e `changePct`. Padrão: `marketCapBn` em ações e `dailyTradedValueMn` em FIIs, decrescente. `limit` acima de 60 vira 60, como no catálogo. O `400` traz `error`, `parameter` e `accepted[]`.
+9. **`exposure` ganhou `fetchedAt`,** pela regra geral. `companies[].symbol` aceita nulo: empresa estrangeira pode vir sem código.
+10. **Comparação.** A resposta é `{ indicators[] }`, cada item com `indicator` e os campos acima.
+11. **Apelidos.** `/fii/{ticker}` e `/screener` também respondem em `/api/market`, o prefixo que o app usa.
+12. **Guarda compartilhada.** `ISharedMarketRepository` já tem `GetSharedListAsync` e `SaveSharedListAsync`, por nome. As ondas usam essas duas, com nomes como `financials-{ticker}-annual`, em vez de coleções próprias. Assim nenhuma onda mexe no repositório, que é compartilhado. O documento fica em `market/shared/catalog/_{nome}-{parte}`.
+13. **Classe de cota.** Demonstrações, FII e composição são `Detail`. Os buscadores são `Profile`, porque alimentam os indicadores.
+14. **Caminho.** `AnalyzeAsset.cs` fica em `App/UseCases/Market/`. Ele exige também `Method = "annual.v1"`.
+
+### Não verificado
+
+`stocks/screener`, `funds/screener` e `funds/holdings` recusam pedido sem chave. Os modelos seguem `openapi.json` da BRAPI, lido em 30/12/2026, e os testes usam resposta sintética. As três entraram em `BrapiLiveProbeTests`, para gravar na próxima rodada com chave. As ondas 3 e 4 conferem a gravação antes de publicar.
+
 ## Onda 1 · Resultados
 
-Dono: `Infra/Market/Brapi/BrapiFinancialsReader.cs`, `App/UseCases/Ai/AnalyzeAsset.cs`.
+Dono: `Infra/Market/Brapi/BrapiFinancialsReader.cs`, `App/UseCases/Market/AnalyzeAsset.cs`.
 
-- Quatro chamadas por ticker e período: `income-statement`, `balance-sheet`, `cash-flow`, `financial-data?mode=history`. Guardado 24 h em memória e 7 dias em `market/shared/financials/{ticker}` (`annual` e `quarterly`).
-- Mapa: `revenueBn` = `totalRevenue`; `grossProfitBn` = `grossProfit`; `ebitBn` = `ebit`; `ebitdaBn` = `cleanEbitda`; `netIncomeBn` = `netIncome`; `totalAssetsBn` = `totalAssets`; `cashAndEquivalentsBn` = `cash` + `shortTermInvestments`; `grossDebtBn` = `loansAndFinancing` + `longTermLoansAndFinancing`; `netDebtBn` = dívida bruta menos caixa; `equityBn` = `totalStockholderEquity`; `operatingCfBn`, `investingCfBn`, `financingCfBn`, `freeCashFlowBn` dos campos de mesmo sentido.
+- Quatro chamadas por ticker e período: `income-statement`, `balance-sheet`, `cash-flow`, `financial-data?mode=history`. Guardado 24 h em memória e 7 dias na lista compartilhada `financials-{ticker}-annual` e `-quarterly`.
+- Mapa: `revenueBn` = `totalRevenue`; `grossProfitBn` = `grossProfit`; `ebitBn` = `ebit`; `ebitdaBn` = `cleanEbitda`; `netIncomeBn` = `netIncome`; `totalAssetsBn` = `totalAssets`; `cashAndEquivalentsBn` = `cash` + `shortTermInvestments`; `grossDebtBn` = `loansAndFinancing` + `longTermLoansAndFinancing`; `netDebtBn` = dívida bruta menos caixa; `equityBn` = `shareholdersEquity`; `epsBrl` = `basicEarningsPerCommonShare`; `operatingCfBn`, `investingCfBn`, `financingCfBn`, `freeCashFlowBn` dos campos de mesmo sentido.
 - `ratios`: `roePct`, `roicPct`, `netMarginPct`, `ebitdaMarginPct`, `netDebtToEbitda`, `currentLiquidity` de `financial-data`. Banco e seguradora: `roicPct` e os de dívida ficam nulos, com o motivo em `reasons`.
 - CAGR de 5 anos: só com seis exercícios positivos seguidos, como a regra atual.
 - Só para ações, units e BDRs da B3. Outras classes: `404` com `reason = not_applicable`.
@@ -90,9 +127,9 @@ Testes: ticker de teste devolve 10 exercícios; trimestre isolado, não acumulad
 
 Dono: `Infra/Market/Brapi/BrapiFiiReader.cs`.
 
-- Chamadas: `fii/indicators`, `fii/indicators/history` (60 meses), `fii/properties`, `fii/properties/history`, `fii/portfolio?include=allocations`. Guardado 24 h; imóveis e alocação, 7 dias, em `market/shared/fii/{ticker}`.
+- Chamadas: `fii/indicators`, `fii/indicators/history` (60 meses), `fii/properties`, `fii/properties/history`, `fii/portfolio?include=allocations`. Guardado 24 h; imóveis e alocação, 7 dias, na lista compartilhada `fii-{ticker}`.
 - Taxas da BRAPI são frações: multiplicar por 100.
-- Fundo de papel sem imóveis: `vacancy` nulo e `reasons` com `no_properties`.
+- Fundo sem imóveis: `vacancy` nulo e `reasons` com `no_properties`. Com imóveis e sem taxa: `vacancy` com as taxas nulas.
 - Ticker que não é FII: `404` com `reason = not_applicable`.
 
 Testes: fundo de tijolo com vacância e imóveis ordenados por peso; fundo de papel sem vacância; histórico mensal em ordem crescente; data de referência presente em cada bloco.
@@ -112,7 +149,7 @@ Testes: filtro `roePctMin=15` envia `returnOnEquityMin=0.15`; chave desconhecida
 
 Dono: `App/UseCases/Portfolio/PortfolioExposure.cs`, `Infra/Market/Brapi/BrapiHoldingsReader.cs`.
 
-- Para cada ETF ou fundo listado em carteira, `funds/holdings?view=lookthrough&limit=500`, guardado 30 dias em `market/shared/holdings/{symbol}`. **Só o código do fundo vai à BRAPI.** `funds/exposure` não é usado, porque exigiria enviar o peso de cada posição.
+- Para cada ETF ou fundo listado em carteira, `funds/holdings?view=lookthrough&limit=500`, guardado 30 dias na lista compartilhada `holdings-{symbol}`. **Só o código do fundo vai à BRAPI.** `funds/exposure` não é usado, porque exigiria enviar o peso de cada posição.
 - Peso de cada posição: saldo em reais sobre o total da carteira, da leitura já publicada.
 - `companies`: peso direto (ação em carteira) mais indireto (peso do fundo × peso da empresa no fundo). `via` lista os fundos.
 - `coveragePct`: parte da carteira com composição conhecida. Renda fixa, Tesouro, previdência, cripto e FII entram como a própria classe, fora de `companies`.
@@ -122,7 +159,7 @@ Testes com carteira sintética: ação direta mais ETF que a contém somam; fund
 
 ## Onda 5 · Indicadores e relatório da raspagem
 
-Dono: `Infra/Jobs/FundamentalsWorker.cs`, `Infra/Jobs/PortfolioFundamentalsWorker.cs`, `Infra/Jobs/MarketEnrichment.cs`, a leitura de `/fundamentals/{ticker}` e a rota de comparação.
+Dono: `Infra/Jobs/FundamentalsWorker.cs`, `Infra/Jobs/PortfolioFundamentalsWorker.cs`, `Infra/Jobs/MarketEnrichment.cs`, a leitura de `/fundamentals/{ticker}` e `Infra/Jobs/FundamentalsComparisonReader.cs`.
 
 - O job `sync-fundamentals` ganha o passo BRAPI antes dos demais: `stocks/screener` e `funds/screener?assetType=fii`, paginados até o fim, gravados em `marketFundamentals/brapi-stocks` e `marketFundamentals/brapi-fiis`. Para as posições em carteira, completa com `financial-data` (ROIC) e, para FIIs, com a vacância da Onda 2.
 - `FundamentusRow`: `pl`, `pvp`, `roePct`, `dividendYieldPct`, `evEbitda`, `roicPct`, `lpa`, `vpa` da BRAPI; `vacancyPct` de `fii/properties`; `ffoYieldPct` ausente.
