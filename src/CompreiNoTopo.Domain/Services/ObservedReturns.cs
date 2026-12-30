@@ -450,7 +450,8 @@ public static class ObservedReturns
                     last.Day == DateTime.DaysInMonth(last.Year, last.Month) &&
                     rightsByMonth != null && proof!.Matches(rightsByMonth[ym], paid);
                 var unknownIncome = (!covered && !corroborated) || unresolved || unverifiedEvent;
-                var ambiguousSplit = plan == null ? (firstSplit <= last || split) && !rawBasis && !verifiedClose
+                // A plan states its quote and its units together, so a change of units leaves no doubt about the basis.
+                var ambiguousSplit = unitized ? false : plan == null ? (firstSplit <= last || split) && !rawBasis && !verifiedClose
                     // A traded price needs no factor, only the ledger entry that changes the quantity.
                     : (basis == CloseBasis.Raw ? plan.Missing?.Any(d => d <= last) == true : !plan.Reconciled || basis == CloseBasis.Unknown) && !verifiedClose;
                 if (ambiguousSplit && source is "close" or "close_fx") balance = null;

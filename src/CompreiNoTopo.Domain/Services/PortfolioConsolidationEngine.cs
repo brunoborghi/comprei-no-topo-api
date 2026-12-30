@@ -534,12 +534,12 @@ public static partial class PortfolioConsolidationEngine
             AssetProfitabilityMetrics profMetrics;
             if (unitized)
             {
-                // Contributions enter at the closing quote, so the quote ratio is the
-                // time-weighted return of this profile since the first contribution.
+                // Contributions enter at the closing quote, so the quote ratio, corrected for the
+                // profile switches, is the time-weighted return since the first contribution.
                 var variationPct = PortfolioProfitabilityEngine.ComputeVariationPct(balanceBrl, effectiveInvested);
                 var entry = earliestTxDate is { } start ? PlanQuotes.Latest(marketContext, acc.Ticker, start) : null;
                 var twrPct = planQuote is { } last && entry is { } initial
-                    ? Math.Round((double)(last.Quote / initial.Quote - 1) * 100.0, 2) : variationPct;
+                    ? Math.Round((double)(last.Quote / initial.Quote * PlanQuotes.UnitScale(assetTxs) - 1) * 100.0, 2) : variationPct;
                 profMetrics = new AssetProfitabilityMetrics(variationPct, twrPct, 0.0,
                     planQuote != null && entry != null ? "plan_quote" : "unavailable");
             }

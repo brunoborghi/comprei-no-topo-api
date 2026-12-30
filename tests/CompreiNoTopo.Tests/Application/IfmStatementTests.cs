@@ -130,11 +130,94 @@ public class IfmStatementTests
         Assert.Contains(preview.Issues, i => i.Code == "unparsed_lines");
     }
 
+    static decimal Change(int month, int from) =>
+        (Path.Last(p => p.Month == month).Quote / Path.Last(p => p.Month == from && (from != 7 || month == 8)).Quote - 1) * 100;
+
+    // The whole plan is one asset. A switch of profile is one row that changes the units,
+    // so the list of movements, the cost and the return since the first contribution stay together.
+    [Fact]
+    public void OnePlanIsOneAssetAndAProfileSwitchOnlyChangesTheUnits()
+    {
+        var blocks = Blocks();
+        var preview = PlanStatementImport.Build(Ifm, IfmStatementParser.Parse(Words(blocks)));
+
+        Assert.True(preview.Writable);
+        Assert.Empty(preview.Issues);
+        Assert.Equal(("2026-11", "PREV-IFM-B3"), (preview.Through, preview.Ticker));
+        Assert.All(preview.Rows, r => Assert.Equal("PREV-IFM-B3", r.Transaction.Ticker));
+        Assert.All(preview.Quotes, q => Assert.Equal("PREV-IFM-B3", q.Ticker));
+        Assert.Equal(8, preview.Quotes.Select(q => q.Day).Distinct().Count());
+        Assert.DoesNotContain(preview.Rows, r => r.Transaction.Group == "Conversão");
+        Assert.Equal(14, preview.Rows.Count(r => r.Transaction.Type == "Aporte"));
+        Assert.Equal(15, preview.Rows.Select(r => r.Transaction.ExternalId).Distinct().Count());
+        // The old profile closes July at its own quote and the new one starts the next day.
+        Assert.Contains(preview.Quotes, q => q is { Day: "2026-07-31", Quote: 47.1504m });
+        Assert.Contains(preview.Quotes, q => q is { Day: "2026-08-01", Quote: 48.4770m });
+        var switched = Assert.Single(preview.Rows, r => r.Transaction.Type is "Grupamento" or "Desdobramento").Transaction;
+        Assert.Equal(("2026-08-01", "Evento corporativo", "Grupamento", 0d), (switched.Date, switched.Group, switched.Type, switched.TotalBrl));
+        Assert.Contains("B3 Agressivo para B3 Conservador", switched.Notes);
+
+        var rows = preview.Rows.Select(Row).ToList();
+        var stored = preview.Quotes.ToDictionary(q => (q.Ticker, DateOnly.ParseExact(q.Day, "yyyy-MM-dd")), q => q.Quote);
+        var end = new DateOnly(2026, 11, 30);
+        var market = new ConsolidationMarketContext(AsOfDate: end, PlanQuotes: PlanQuoteBook.Accept(rows, stored),
+            DailyBrlPrices: new Dictionary<(string, DateOnly), decimal> { [("UNRELATED", end)] = 1 });
+        var assets = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "owner", rows, marketContext: market);
+        var asset = Assert.Single(assets);
+
+        // Units, balance and cost are the statement's own.
+        Assert.Equal((double)preview.Units, asset.Quantity, 4);
+        Assert.Equal((double)blocks[^1].Total.Balance, asset.BalanceBrl, 1);
+        Assert.Equal(7000, asset.InvestedBrl, 2);
+        Assert.Equal("plan_quote", asset.Pricing!.Method);
+        // Since the first contribution, through both profiles: the two quote paths chained.
+        Assert.Equal((double)decimal.Round((47.1504m / 46.4354m * (50.5320m / 48.4770m) - 1) * 100, 2), asset.ProfitabilityPct!.Value, 2);
+
+        var none = new DividendsConsolidatedSummary(0, 0, 0, 0, 0, [], [], []);
+        var daily = DailyTwr.Build(rows.OrderBy(t => t.Date, StringComparer.Ordinal).ToList(), end, market, none)!;
+        Assert.All(daily.Months, m => Assert.Empty(m.Blockers));
+        var months = daily.Months.ToDictionary(m => m.Month, m => m.ReturnPct!.Value);
+        Assert.Equal(0m, months["2026-05"]);
+        Assert.Equal(Change(6, 5), months["2026-06"], 3);
+        // July is the old profile's month and August the new one's. The switch itself earns nothing.
+        Assert.Equal((47.1504m / 46.5766m - 1) * 100, months["2026-07"], 3);
+        Assert.Equal(Change(8, 7), months["2026-08"], 3);
+        Assert.Equal(Change(11, 10), months["2026-11"], 3);
+
+        var points = ObservedReturns.Build(rows, assets, end, market, none).Instruments.Single().Points.ToDictionary(p => p.Input.Month);
+        Assert.All(points.Values, p => Assert.Equal("plan_quote", p.Input.Source));
+        Assert.Equal((47.1504m / 46.5766m - 1) * 100, points["2026-07"].ReturnPct!.Value, 3);
+        Assert.Equal(Change(8, 7), points["2026-08"].ReturnPct!.Value, 3);
+        Assert.Equal((double)blocks[^1].Total.Balance, (double)points["2026-11"].Input.Balance!.Value, 1);
+    }
+
+    [Fact]
+    public void RowsWrittenUnderAnotherLayoutPreventWritingUntilTheyAreUndone()
+    {
+        var statement = new PlanStatement("1995001147", null, Blocks(), 0);
+        PortfolioTransaction Old(string id, string date) => new(id, "owner", date, "Conversão", "Venda", "PREV-IFM-B3-AGR",
+            Ifm.AssetClass, 1, 47, 47, 0, "Confirmado", "", ExternalId: id);
+
+        var blocked = PlanStatementImport.Build(Ifm, statement, [Old("ifm:1995001147:2026-07:troca:saida", "2026-08-01")]);
+        Assert.False(blocked.Writable);
+        Assert.Contains(blocked.Issues, i => i.Code == "stale_rows");
+        // Another plan, a month this statement does not reach and a contribution still waiting are not its rows.
+        Assert.True(PlanStatementImport.Build(Ifm, statement, [Old("ifm:77:2026-07:troca:saida", "2026-08-01"),
+            Old("ifm:1995001147:2026-12:troca:saida", "2027-01-01"), Old("ifm:1995001147:2026-10:pendente", "2026-10-15") with { Type = "Aporte", Group = "Fluxo externo", Quantity = null, UnitPrice = null }]).Issues.All(i => i.Code != "stale_rows"));
+    }
+
+    // A source that keeps one asset per profile still gets a conversion pair.
+    static readonly PlanSource Split = new("ifm", "Previdência / Outros", new Dictionary<string, string>
+    {
+        ["B3 Agressivo"] = "PREV-IFM-B3-AGR",
+        ["B3 Conservador"] = "PREV-IFM-B3-CONS"
+    });
+
     [Fact]
     public void StatementBecomesContributionsQuotesAndOneConversionPair()
     {
         var blocks = Blocks();
-        var preview = PlanStatementImport.Build(Ifm, IfmStatementParser.Parse(Words(blocks)));
+        var preview = PlanStatementImport.Build(Split, IfmStatementParser.Parse(Words(blocks)));
 
         Assert.True(preview.Writable);
         Assert.Empty(preview.Issues);
@@ -192,16 +275,14 @@ public class IfmStatementTests
     public void RowsInReaisOfTheSamePlanPreventWritingAndKeepTheOldValuation()
     {
         var preview = PlanStatementImport.Build(Ifm, new PlanStatement("1995001147", null, Blocks(), 0));
-        var legacy = new PortfolioTransaction("old", "owner", "2026-06-18", "Negociação", "Compra", "PREV-IFM-B3-CONS",
+        var legacy = new PortfolioTransaction("old", "owner", "2026-06-18", "Negociação", "Compra", "PREV-IFM-B3",
             Ifm.AssetClass, 1, 1000, 1000, 0, "Confirmado", "", ExternalId: "inv10:1");
         var blocked = PlanStatementImport.Build(Ifm, new PlanStatement("1995001147", null, Blocks(), 0), [legacy]);
 
         Assert.False(blocked.Writable);
         Assert.Contains(blocked.Issues, i => i.Code == "legacy_rows");
         var stored = preview.Quotes.ToDictionary(q => (q.Ticker, DateOnly.ParseExact(q.Day, "yyyy-MM-dd")), q => q.Quote);
-        var accepted = PlanQuoteBook.Accept([legacy], stored)!;
-        Assert.DoesNotContain(accepted.Keys, k => k.Symbol == "PREV-IFM-B3-CONS");
-        Assert.Contains(accepted.Keys, k => k.Symbol == "PREV-IFM-B3-AGR");
+        Assert.Null(PlanQuoteBook.Accept([legacy], stored));
     }
 
     internal sealed class Reader(IReadOnlyList<StatementWord> words) : IStatementReader
