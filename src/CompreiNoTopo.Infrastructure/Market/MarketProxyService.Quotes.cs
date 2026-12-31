@@ -166,6 +166,26 @@ public sealed partial class MarketProxyService
     public Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct) =>
         ReadCandlesAsync(symbol, range, interval, MarketData.Candles, true, ct);
 
+    /// After the session the feed adds the last price as one more bar, with no volume and four equal prices. It is the
+    /// closing auction, so it closes the bar before it. While the session is open that bar is the current price, and a
+    /// market without a close, as of coins, has no auction: both stay.
+    private static void JoinClosingAuction(List<CandleBar> bars, JsonElement meta)
+    {
+        if (bars.Count < 2 || bars[^1] is not { Volume: 0 } auction || bars[^2] is not { } last ||
+            auction.Open != auction.Close || auction.High != auction.Close || auction.Low != auction.Close ||
+            GetString(meta, "exchangeTimezoneName") is not { Length: > 0 } name || !TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone) ||
+            !meta.TryGetProperty("currentTradingPeriod", out var periods) || periods.ValueKind != JsonValueKind.Object ||
+            !periods.TryGetProperty("regular", out var session) || session.ValueKind != JsonValueKind.Object ||
+            GetNullableDouble(session, "start") is not (> 0 and < 253402300800 and var start) ||
+            GetNullableDouble(session, "end") is not (> 0 and < 253402300800 and var end) || end <= start || end - start > 82800) return;
+        DateTime Local(double seconds) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds((long)seconds), zone).DateTime;
+        // The period may already be the one of the next session, so only its time of day is used.
+        var at = Local(auction.Time);
+        if (Local(last.Time).Date != at.Date || at.TimeOfDay < Local(end).TimeOfDay) return;
+        bars[^2] = last with { Close = auction.Close, High = Math.Max(last.High, auction.Close), Low = Math.Min(last.Low, auction.Close) };
+        bars.RemoveAt(bars.Count - 1);
+    }
+
     /// Data tells what the series is for, which decides the source asked first. Priced asks for the current price too.
     private async Task<CandleResponsePayload?> ReadCandlesAsync(
         string symbol,
@@ -238,6 +258,7 @@ public sealed partial class MarketProxyService
             if (isIfix && bars[^1].Close < 500) continue;
 
             res0.TryGetProperty("meta", out var meta);
+            if (IntradayIntervals.Contains(interval)) JoinClosingAuction(bars, meta);
 
             double? regularMarketPrice = GetNullableDouble(meta, "regularMarketPrice") is > 0 and var rmp
                 ? Math.Round(rmp, 4)
