@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using CompreiNoTopo.Application.DTOs;
 
 namespace CompreiNoTopo.Application.UseCases.Market;
@@ -17,6 +18,9 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
     public DateOnly? PriceDate { get; set; }
     public Dictionary<string, Indicator> Metrics { get; init; } = [];
     public List<string> Issues { get; init; } = [];
+    /// How each indicator of brapi compares with the own calculation. Only in the list of the portfolio: the stored report has none.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, IndicatorCheck>? Checks { get; init; }
     public const string CurrentMethod = "official.v3";
     public string Method { get; init; } = CurrentMethod;
 

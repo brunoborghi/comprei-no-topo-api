@@ -47,16 +47,16 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 5B. Onda 5B · CNPJ e rotas do app sem a raspagem (sozinha, antes da Onda 6)
 
-- [ ] 5B.1 Testes de `design.md` Onda 5B: ordem das fontes do CNPJ, validação, conflito e raspagem desligada.
-- [ ] 5B.2 CNPJ de `stocks/profile` no modelo e no cliente; guarda junto do complemento por posição; `identity` em `fundamentals/compare`.
-- [ ] 5B.3 Testes e código: `/profile/{ticker}` e `/portfolio/fundamentals` com a BRAPI na frente, `checks` por posição e sem o complemento do Investidor10; P/VP e valor patrimonial por cota de FII pela leitura de FII.
-- [ ] 5B.4 Contrato: captura, SHA-256 e `openapi.yaml` no app para `checks` e `identity`, no mesmo ciclo.
-- [ ] 5B.5 Aceite comum. Gravar com a chave a resposta de `stocks/profile` com o CNPJ antes de publicar.
+- [x] 5B.1 Testes de `design.md` Onda 5B: ordem das fontes do CNPJ, validação, conflito e raspagem desligada.
+- [x] 5B.2 CNPJ de `stocks/profile` no modelo e no cliente; guarda junto do complemento por posição; `identity` em `fundamentals/compare`.
+- [x] 5B.3 Testes e código: `/profile/{ticker}` e `/portfolio/fundamentals` com a BRAPI na frente, `checks` por posição e sem o complemento do Investidor10; P/VP e valor patrimonial por cota de FII pela leitura de FII.
+- [ ] 5B.4 Contrato: captura, SHA-256 e `openapi.yaml` no app para `checks` e `identity`, no mesmo ciclo. Captura e SHA-256 desta API feitos em 31/12/2026; falta o app.
+- [ ] 5B.5 Aceite comum. Gravar com a chave a resposta de `stocks/profile` com o CNPJ antes de publicar. A gravação de 30/12/2026 (`stocks-profile.PETR4.json`) já traz `cnpj`, e o teste do cliente a lê. O aceite comum fecha com o CI do PR.
 - [ ] 5B.6 Depois de publicado e do executor atualizado: anotar em `validacao.md` a contagem de `identity` por origem.
 
 ## 6. Onda 6 · Desligar a raspagem (sozinha, 14 dias depois da Onda 5 e depois da 5B)
 
 - [ ] 6.1 Levar `fundamentals/compare` ao titular e registrar a decisão por indicador em `validacao.md`.
-- [ ] 6.2 `DISABLED_MARKET_ADAPTERS` nos scripts de deploy.
+- [ ] 6.2 `DISABLED_MARKET_ADAPTERS` nos scripts de deploy. Antes, criar os valores das três raspagens: a chave ainda não as desliga (ver "Como ficou" da Onda 5B).
 - [ ] 6.3 Sete dias depois: remover o código das três raspagens e a vacância manual.
 - [ ] 6.4 Aceite comum.

@@ -205,6 +205,7 @@ public sealed class BrapiClientTests(WebApplicationFactory<Program> factory) : I
         { TrailingPE: > 0, PriceToBook: > 0, DividendYield: > 0 and < 1 });
         Assert.InRange(Assert.Single((await Answering("stocks-financial-data.PETR4").FinancialDataAsync(["PETR4"], default)).Rows).Data!.ReturnOnEquity!.Value, 0, 1);
         Assert.NotNull(Assert.Single((await Answering("stocks-profile.PETR4").ProfilesAsync(["PETR4"], default)).Rows).Data!.Sector);
+        Assert.Equal("33000167000101", Assert.Single((await Answering("stocks-profile.PETR4").ProfilesAsync(["PETR4"], default)).Rows).Data!.Cnpj);
         Assert.True(Assert.Single((await Answering("treasury-indicators.selic-2031").TreasuryAsync(["tesouro-selic-01032031"], default)).Rows) is
         { Indexer: "selic", BuyPrice: > 0, MaturityDate: "2031-03-01" });
     }
