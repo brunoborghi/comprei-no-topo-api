@@ -37,9 +37,9 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 
 ### 1C · Chaves e limites
 
-- [ ] 1C.1 Testes: cada chave de `chaves` ligada e desligada sem reinício; resposta de cada rota igual à de hoje com a variável equivalente.
-- [ ] 1C.2 Testes dos limites por minuto pela configuração.
-- [ ] 1C.3 Código e aceite comum.
+- [x] 1C.1 Testes: cada chave de `chaves` ligada e desligada sem reinício; resposta de cada rota igual à de hoje com a variável equivalente.
+- [x] 1C.2 Testes dos limites por minuto pela configuração.
+- [x] 1C.3 Código e aceite comum.
 
 ### 1D · IA, listas e conteúdo
 

@@ -236,6 +236,15 @@ Dono: os pontos que leem `Portfolio:Maintenance`, `Portfolio:PauseImports`, `Por
 - `flags.newsEnabled = false`: `/news` devolve a lista vazia com o motivo. `flags.aiEnabled = false`: as rotas de IA respondem como hoje sem chave configurada, e `GET /ai/status` informa desligada pelo administrador.
 - Limitador: as partições leem `limits.rate.*` ao abrir cada janela de um minuto. A fábrica é registrada na Onda 0; esta onda só troca a origem do número.
 
+Conferido no código na Onda 1C:
+
+- Notícias desligadas: `coverage.status` é `disabled` e `coverage.reason` é `disabled_by_admin`. O app trata `unavailable` como fonte fora do ar e oferece tentar de novo.
+- IA desligada: as três rotas de análise respondem `503` com `error`, e `GET /ai/status` mantém os campos de hoje com `configured` falso e `reason` `disabled_by_admin`. O bloco de IA de `GET /admin/system/status` continua dizendo só se há chave.
+- `flags.maintenance` é um aviso entregue ao app. Nenhuma rota da API fecha por ela.
+- O limitador roda antes da autorização e também na sonda, que não lê o banco. Por isso ele usa `ISettings.Known`, a foto em memória sem releitura. Uma mudança feita em outra instância vale a partir do primeiro pedido depois da releitura.
+- Mudar o limite abre uma contagem nova no mesmo minuto.
+- O resultado de Tesouro com a fonte desligada tem guarda própria, para a volta não esperar o prazo.
+
 Testes: ligar `flags.pauseImports` recusa a importação seguinte sem reinício; desligar volta; `limits.rate.aiPerMinute = 1` devolve `429` na segunda chamada do minuto.
 
 ### Onda 1D · IA, listas e conteúdo
