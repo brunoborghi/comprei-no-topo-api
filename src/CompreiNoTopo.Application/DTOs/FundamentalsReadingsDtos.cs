@@ -52,7 +52,8 @@ public sealed record FiiAllocation(string AssetClass, double? ValueBn, double? S
 
 // Screener
 
-public enum ScreenerMarket { Stocks, RealEstateFunds }
+/// ListedFunds are the funds of B3 that are neither real estate ones nor ETFs. They have the indicators of the real estate funds.
+public enum ScreenerMarket { Stocks, RealEstateFunds, ListedFunds }
 
 /// Both ends are included.
 public sealed record ScreenerRange(double? Min, double? Max);

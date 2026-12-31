@@ -205,17 +205,14 @@ public sealed class FundamentalsReadingsHttpTests
     }
 
     [Theory]
-    [InlineData("/api/v1/market/screener?market=acoes")]
-    [InlineData("/api/market/screener?market=fiis")]
-    public Task TheScreenerIsNotFilledYet(string route) => NotFilledYet(route);
-
-    [Theory]
     [InlineData("/api/v1/market")]
     [InlineData("/api/market")]
     public async Task TheScreenerReachesTheReaderInPercentagePoints(string prefix)
     {
         var readers = new Readers();
         using var host = Filled(readers);
+        using var anonymous = host.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(prefix + "/screener?market=acoes")).StatusCode);
         using var client = Client(host);
         var page = await Body(await client.GetAsync(prefix +
             "/screener?market=ACOES&search=%20pet%3Cr%3E&sector=Energia&sortBy=roepct&sortOrder=asc&page=2&limit=500&roePctMin=15&plMax=12.5&PLMIN=-3"), HttpStatusCode.OK);
@@ -243,6 +240,18 @@ public sealed class FundamentalsReadingsHttpTests
         Assert.All(readers.Screens, q => Assert.True(q is { Search: null, Sector: null, Ranges.Count: 0 }));
     }
 
+    [Fact]
+    public async Task TheListedFundsAreAMarketWithTheIndicatorsOfAFund()
+    {
+        var readers = new Readers();
+        using var host = Filled(readers);
+        using var client = Client(host);
+        await Body(await client.GetAsync("/api/v1/market/screener?market=fundos-listados&dividendYieldPctMin=10"), HttpStatusCode.OK);
+        var query = Assert.Single(readers.Screens);
+        Assert.Equal((ScreenerMarket.ListedFunds, "dailyTradedValueMn", new ScreenerRange(10, null)), (query.Market, query.SortBy, query.Ranges["dividendYieldPct"]));
+        await Body(await client.GetAsync("/api/v1/market/screener?market=fundos-listados&plMax=10"), HttpStatusCode.BadRequest);
+    }
+
     [Theory]
     [InlineData("market=acoes&roicPctMin=10", "roicPctMin", "roePct")]
     [InlineData("market=acoes&lastDividendMin=1", "lastDividendMin", "netDebtToEbitda")]
@@ -250,6 +259,7 @@ public sealed class FundamentalsReadingsHttpTests
     [InlineData("market=fiis&sortBy=vacancyPct", "sortBy", "change12mPct")]
     [InlineData("market=acoes&sortOrder=up", "sortOrder", "desc")]
     [InlineData("market=etfs", "market", "fiis")]
+    [InlineData("market=etfs", "market", "fundos-listados")]
     [InlineData("roePctMin=10", "market", "acoes")]
     [InlineData("market=acoes&roePctMin=dez", "roePctMin", null)]
     [InlineData("market=acoes&roePctMin=NaN", "roePctMin", null)]

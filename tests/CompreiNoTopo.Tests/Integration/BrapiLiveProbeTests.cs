@@ -71,6 +71,9 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("fii-portfolio.HGLG11", "v2/fii/portfolio?symbols=HGLG11"),
         ("stocks-screener.PETR4", "v2/stocks/screener?search=PETR4&limit=1"),
         ("funds-screener.HGLG11", "v2/funds/screener?assetType=fii&search=HGLG11&limit=1"),
+        ("stocks-screener.PETR4.limites", "v2/stocks/screener?search=PETR4&sortBy=symbol&sortOrder=asc&page=1&limit=200&marketCapMin=1000000000&trailingPEMax=1000"),
+        ("stocks-screener.PETR4.vazio", "v2/stocks/screener?search=PETR4&sortBy=symbol&sortOrder=asc&page=1&limit=200&returnOnEquityMin=1000"),
+        ("funds-screener.HGLG11.limites", "v2/funds/screener?assetType=fii&search=HGLG11&sortBy=symbol&sortOrder=asc&page=1&limit=200&equityMin=1000000000&dividendYieldMin=0.01"),
         ("funds-holdings.HGLG11", "v2/funds/holdings?symbols=HGLG11&view=lookthrough&limit=5"),
         ("funds-holdings.BOVA11", "v2/funds/holdings?symbols=BOVA11&view=lookthrough&limit=500&page=1"),
         ("funds-holdings.WRLD11", "v2/funds/holdings?symbols=WRLD11&view=lookthrough&limit=500&page=1"),
@@ -125,6 +128,36 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
             output.WriteLine($"S3 {type}: cotação {quote.Status}, histórico {bars.Status}");
         }
         await RecordAsync(http, Keyed);
+    }
+
+    /// The whole of both screeners, as the reader asks for it. Only counts are written: no ticker and no answer is kept.
+    [IntegrationFact("BRAPI_TOKEN", null)]
+    public async Task TheScreenersAnswerEveryPageWithTheFieldsTheReaderNeeds()
+    {
+        Assert.False(string.IsNullOrEmpty(Key), "BRAPI_TOKEN tem caractere inválido.");
+        using var http = Client(Key);
+        foreach (var route in new[] { "v2/stocks/screener?", "v2/funds/screener?assetType=fii&",
+            "v2/funds/screener?assetType=fiinfra&", "v2/funds/screener?assetType=fiagro&", "v2/funds/screener?assetType=fip&", "v2/funds/screener?assetType=fidc&" })
+        {
+            var rows = new List<JsonElement>();
+            for (var page = 1; page <= 10; page++)
+            {
+                var answer = await GetAsync(http, $"{route}sortBy=symbol&sortOrder=asc&page={page}&limit=200");
+                Assert.Equal(200, answer.Status);
+                rows.AddRange(Rows(answer, "results"));
+                using var document = JsonDocument.Parse(answer.Body);
+                var pagination = document.RootElement.GetProperty("pagination");
+                output.WriteLine($"{route} página {page}: {rows.Count} de {pagination.GetProperty("totalItems").GetInt32()}");
+                if (!pagination.GetProperty("hasNextPage").GetBoolean()) break;
+            }
+            string? Text(JsonElement row, string name) => row.TryGetProperty(name, out var value) ? value.GetString() : null;
+            output.WriteLine($"{route} códigos distintos: {rows.Select(r => Text(r, "symbol")).Distinct().Count()}, fracionários: {rows.Count(r => Text(r, "symbol")?.EndsWith('F') == true)}");
+            foreach (var type in rows.GroupBy(r => Text(r, "subType"))) output.WriteLine($"{route} subType {type.Key ?? "nulo"}: {type.Count()}");
+            foreach (var block in new[] { "quote", "metrics" })
+                foreach (var field in rows.Where(r => r.TryGetProperty(block, out var b) && b.ValueKind == JsonValueKind.Object)
+                    .SelectMany(r => r.GetProperty(block).EnumerateObject()).GroupBy(f => f.Name))
+                    output.WriteLine($"{route} {block}.{field.Key}: {field.Count(f => f.Value.ValueKind == JsonValueKind.Number)} com valor de {rows.Count}");
+        }
     }
 
     private static HttpClient Client(string? key)
