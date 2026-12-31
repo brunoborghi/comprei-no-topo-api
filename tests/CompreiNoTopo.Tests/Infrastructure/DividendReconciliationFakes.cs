@@ -89,9 +89,6 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         return Task.CompletedTask;
     }
 
-    public Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct) =>
-        Task.FromResult<SystemConfigSnapshot?>(null);
-
     public Task<List<ServerCorporateEvent>?> GetCachedCorporateEventsAsync(
         string ticker,
         TimeSpan maxAge,
