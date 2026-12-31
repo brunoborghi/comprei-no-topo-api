@@ -80,6 +80,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly IMemoryCache _cache;
     private readonly ISharedMarketRepository? _sharedMarketRepository;
     private readonly B3OfficialMarketDataService? _b3OfficialService;
+    private readonly MarketSessions _sessions;
     private readonly BrapiClient _brapi;
     private readonly BrapiCatalog _tickers;
     private readonly TimeProvider _clock;
@@ -93,6 +94,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         IMemoryCache cache,
         ISharedMarketRepository? sharedMarketRepository = null,
         B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null,
+        ITradingCalendar? calendar = null,
         Func<string?>? brapiToken = null, Func<string?>? brapiBudget = null,
         Func<string?>? brapiDailyBudget = null, Func<string?>? brapiQuoteBudget = null,
         BrapiClient? brapi = null, MarketSourcePolicy? sources = null, BrapiCatalog? tickers = null, TimeProvider? clock = null, ISettings? settings = null)
@@ -101,6 +103,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         _cache = cache;
         _sharedMarketRepository = sharedMarketRepository;
         _b3OfficialService = b3OfficialService;
+        _sessions = new(settings ?? DefaultSettings.Instance, clock ?? TimeProvider.System, calendar);
         _catalogMode = catalogMode ?? (() => Environment.GetEnvironmentVariable("MARKET_CATALOG_MODE"));
         _brapi = brapi ?? new(httpClientFactory, new(cache, sharedMarketRepository, brapiDailyBudget, brapiQuoteBudget, brapiBudget), brapiToken);
         Sources = sources ?? new();

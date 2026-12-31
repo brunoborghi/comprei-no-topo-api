@@ -4,6 +4,7 @@ using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.Settings;
+using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Auth;
 using CompreiNoTopo.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
@@ -34,6 +35,11 @@ public sealed class SettingsHttpTests : IDisposable
         }
     }
 
+    private sealed class Calendar : ITradingCalendar
+    {
+        public Task<TradingSessions> ReadAsync(DateOnly around, CancellationToken ct) => Task.FromResult(TradingSessions.Fallback);
+    }
+
     private WebApplicationFactory<Program> Host(string? source = null)
     {
         var root = new WebApplicationFactory<Program>();
@@ -49,6 +55,7 @@ public sealed class SettingsHttpTests : IDisposable
                 services.AddSingleton<IAiUsageReader, AiUsage>();
                 services.AddSingleton<ISettingsStore>(_store);
                 services.AddSingleton<IBrapiUsageReader, Usage>();
+                services.AddSingleton<ITradingCalendar, Calendar>();
             });
         });
         _open.Add(host);
@@ -98,7 +105,7 @@ public sealed class SettingsHttpTests : IDisposable
         Assert.Equal(SettingsCatalog.All.Select(s => s.Key), body.GetProperty("settings").EnumerateArray().Select(s => s.GetProperty("key").GetString()));
         var item = Item(body, "market.quote.openSeconds");
         Assert.Equal(["audience", "choices", "default", "group", "key", "max", "min", "origin", "type", "updatedAt", "updatedBy", "value"], Fields(item));
-        Assert.Equal("""{"key":"market.quote.openSeconds","group":"tempos","type":"int","value":120,"default":120,"min":60,"max":900,"choices":null,"origin":"default","audience":"server","updatedBy":null,"updatedAt":null}""",
+        Assert.Equal("""{"key":"market.quote.openSeconds","group":"tempos","type":"int","value":300,"default":300,"min":60,"max":900,"choices":null,"origin":"default","audience":"server","updatedBy":null,"updatedAt":null}""",
             item.GetRawText());
         Assert.Equal((0, 3600), (Item(body, "refresh.closedSeconds").GetProperty("min").GetInt32(), Item(body, "refresh.closedSeconds").GetProperty("max").GetInt32()));
         Assert.Equal(["brapi", "yahoo"], Item(body, "market.b3Primary").GetProperty("choices").EnumerateArray().Select(c => c.GetString()));
@@ -210,11 +217,11 @@ public sealed class SettingsHttpTests : IDisposable
     [Fact]
     public async Task WithTheSourceInTheDeployNothingIsReadOrSaved()
     {
-        _store.Set("market.quote.openSeconds", 300m);
+        _store.Set("market.quote.openSeconds", 600m);
         using var client = Client(Host("env"));
         var body = await Read(await client.GetAsync(Config));
         Assert.Equal("env", body.GetProperty("source").GetString());
-        Assert.Equal(120, Item(body, "market.quote.openSeconds").GetProperty("value").GetInt32());
+        Assert.Equal(300, Item(body, "market.quote.openSeconds").GetProperty("value").GetInt32());
         body = await Read(await Put(client, 1, new Dictionary<string, object?> { ["brapi.batchSize"] = 10 }), HttpStatusCode.Conflict);
         Assert.Equal("config_from_deploy", body.GetProperty("code").GetString());
         Assert.NotEmpty(body.GetProperty("error").GetString()!);
@@ -231,6 +238,11 @@ public sealed class SettingsHttpTests : IDisposable
         Assert.Contains("Authorization", response.Headers.Vary);
         var body = await Read(response);
         Assert.Equal(["revision", "serverTime", "sessions", "values"], Fields(body));
+        var sessions = body.GetProperty("sessions");
+        Assert.Equal(["b3", "crypto", "fx", "us"], Fields(sessions));
+        Assert.All(sessions.EnumerateObject(), m => Assert.Equal(["nextChangeAt", "open"], Fields(m.Value)));
+        Assert.Equal("""{"open":true,"nextChangeAt":null}""", sessions.GetProperty("crypto").GetRawText());
+        Assert.True(sessions.GetProperty("b3").GetProperty("nextChangeAt").GetDateTimeOffset() > DateTimeOffset.UtcNow.AddMinutes(-1));
         Assert.Equal(SettingsCatalog.All.Where(s => s.Client).Select(s => s.Key).Order(StringComparer.Ordinal), Fields(body.GetProperty("values")));
         foreach (var hidden in new[] { "brapi.dailyBudget", "ai.primaryModel", "lists.discovery", "flags.bdiEnabled" })
             Assert.False(body.GetProperty("values").TryGetProperty(hidden, out _));

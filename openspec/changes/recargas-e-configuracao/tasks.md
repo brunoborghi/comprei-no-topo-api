@@ -22,11 +22,11 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 
 ### 1A · Cotações, velas e pregão
 
-- [ ] 1A.1 Testes de D1A.1 a D1A.4: guarda por ticker, janela alinhada, pedido em voo compartilhado, lista inteira em `/quotes`.
-- [ ] 1A.2 Testes de D1A.5: os quatro mercados, feriado, tolerância, horário de verão de Nova York, mercado por símbolo.
-- [ ] 1A.3 Testes de D1A.6 e D1A.7: velas diárias guardadas até a abertura; prazos pela configuração.
-- [ ] 1A.4 Código. Trocar os padrões de `market.quote.openSeconds`, `market.candles.intradaySeconds` e `market.candles.dailyOpenSeconds`.
-- [ ] 1A.5 `sessions` em `GET /api/v1/config`.
+- [x] 1A.1 Testes de D1A.1 a D1A.4: guarda por ticker, janela alinhada, pedido em voo compartilhado, lista inteira em `/quotes`.
+- [x] 1A.2 Testes de D1A.5: os quatro mercados, feriado, tolerância, horário de verão de Nova York, mercado por símbolo.
+- [x] 1A.3 Testes de D1A.6 e D1A.7: velas diárias guardadas até a abertura; prazos pela configuração.
+- [x] 1A.4 Código. Trocar os padrões de `market.quote.openSeconds`, `market.candles.intradaySeconds` e `market.candles.dailyOpenSeconds`.
+- [x] 1A.5 `sessions` em `GET /api/v1/config`.
 - [ ] 1A.6 Aceite comum. Em produção: duas leituras de `/quotes` do mesmo ticker de teste dentro da janela somam 1 em `sent.quote`.
 
 ### 1B · Orçamento e consumo

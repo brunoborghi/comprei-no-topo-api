@@ -26,7 +26,7 @@ Ler `levantamento.md` e `proposal.md` antes. As linhas citadas são de 31/12/202
 | `market.quote.openSeconds` | 300 | 120 | 60 | 900 | 1A |
 | `market.quote.closedSeconds` | 1800 | | 300 | 86400 | 1A |
 | `market.candles.intradaySeconds` | 300 | 120 | 60 | 900 | 1A |
-| `market.candles.dailyOpenSeconds` | 1800 | 120 | 300 | 21600 | 1A |
+| `market.candles.dailyOpenSeconds` | 1800 | 120 | 120 | 21600 | 1A |
 | `market.sparklineSeconds` | 3600 | | 900 | 86400 | 1A |
 | `market.yahoo.quoteSeconds` | 12 | | 5 | 300 | 1A |
 | `market.yahoo.candlesSeconds` | 60 | | 12 | 900 | 1A |
@@ -152,7 +152,7 @@ Conferido no código na Onda 0:
 - `Portfolio:Maintenance` não é liga/desliga: escolhe o que a rotina de limpeza faz (`diagnose`, `recover`, `purge`). Fica só no deploy, e a 1C não a troca por `flags.maintenance`.
 - `MARKET_B3_PRIMARY` sem valor não equivale a `brapi`: `MarketSourcePolicy` decide por tipo de dado, e proventos, desdobramentos e fechamento mensal não começam pela BRAPI. A 1C só passa o valor a `MarketSourcePolicy` quando `Find("market.b3Primary").Origin` não é `Default`.
 - `DISABLED_MARKET_ADAPTERS` também aceita `treasury` e `flow`. Entraram na lista para o deploy de hoje continuar valendo.
-- `market.candles.dailyOpenSeconds` tem padrão 120 na Onda 0, abaixo do mínimo de 300. A tela não aceita 120 nessa chave.
+- `market.candles.dailyOpenSeconds` tinha mínimo de 300, acima do padrão de 120 da Onda 0. A 1A baixou o mínimo para 120: a tela consegue voltar ao ritmo antigo.
 - `brapi.dailyBudget`, `brapi.quoteDailyBudget` e `brapi.reconcileBudget` ilegíveis no ambiente valem 30, 5 e 10, como hoje.
 - A validação cruzada olha o resultado da alteração. Com a cota de cotações em 6.000, baixar o teto do dia para 4.000 exige baixar as duas no mesmo `PUT`. O horário de fechamento depois do de abertura também é `cross_check`.
 
@@ -217,6 +217,15 @@ Dono: `MarketProxyService.BrapiPrices.cs`, `Quotes.cs`, `App/UseCases/Market/Que
 - Padrões que mudam nesta onda: `market.quote.openSeconds` 300, `market.candles.intradaySeconds` 300, `market.candles.dailyOpenSeconds` 1800.
 
 Testes: 45 tickers frios fazem 3 chamadas de cotação; segundo pedido na mesma janela faz 0; após o fim da janela, 3; dois pedidos simultâneos fazem 3 no total; 25 tickers com 5 vencidos fazem 1; feriado em `extraClosedDates` deixa `b3.open = false`; `PETR4` às 18h10 de dia útil está aberto e às 18h30 fechado; `^BVSP` é `b3`; `AAPL` segue o horário de Nova York em julho e em dezembro; velas `5y/1d` pedidas duas vezes com o pregão fechado fazem 1 chamada; mudar `market.quote.openSeconds` para 120 volta ao comportamento anterior sem reinício.
+
+Conferido no código na Onda 1A:
+
+- O calendário de D2.4 já existe (`BrapiTradingCalendar`) e é a fonte de feriado da B3. Até a primeira leitura, ou se ela falhar, vale `TradingSessions.Fallback`: `IsBusinessDay` menos 24/12 e 31/12, quando os bancos abrem e a bolsa não. A leitura não conta na cota e nunca faz a resposta esperar. Abertura tardia, como a da Quarta-feira de Cinzas, também vem do calendário.
+- `Clock.Session` sai de `MarketSessions` nas respostas da BRAPI. As do Yahoo continuam com a sessão que ele informa, que já conhece os feriados de cada bolsa.
+- Requisição que falhou é repetida depois de 120 s, como antes, e não no fim da janela. Resposta sem o ticker segue a janela.
+- A barra do dia e o preço das velas diárias vêm da cotação guardada mais recente, sem pedir outra. Sem nenhuma tela pedindo `/quotes` do ticker, o preço do gráfico diário pode ficar até `market.candles.dailyOpenSeconds` atrás, com a hora dele em `Clock`.
+- As velas intraday do Yahoo usam `market.yahoo.quoteSeconds` (12 s, como antes); as demais, `market.yahoo.candlesSeconds`.
+- Fora da lista de donos, a 1A tocou `MarketProxyService.cs` (construtor, combinado com a 1D), `BrapiModels.cs` (preço de abertura da cotação) e criou `Infra/Settings/DefaultSettings.cs`, igual ao da 1D.
 
 ### Onda 1B · Orçamento e consumo
 

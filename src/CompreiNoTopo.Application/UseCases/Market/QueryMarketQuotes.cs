@@ -11,8 +11,8 @@ public sealed class QueryMarketQuotes(ILiveQuoteProvider market, TimeProvider cl
     public async Task<MarketQuotesPage> ExecuteAsync(string[] list, CancellationToken ct)
     {
         var quotes = new Dictionary<string, LiveQuoteEntry>(StringComparer.OrdinalIgnoreCase);
-        foreach (var batch in list.Chunk(35))
-            foreach (var quote in await market.GetQuotesAsync(batch, ct)) quotes[quote.Key] = quote.Value;
+        // The provider makes the batches: a slice here would only leave them half full.
+        foreach (var quote in await market.GetQuotesAsync(list, ct)) quotes[quote.Key] = quote.Value;
         return new(quotes, quotes.Count, list.Length, clock.GetUtcNow().ToString("O"));
     }
 }
