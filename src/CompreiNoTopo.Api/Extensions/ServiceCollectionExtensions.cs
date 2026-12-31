@@ -137,6 +137,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IRealEstateFundReader, BrapiFiiReader>();
         services.AddSingleton<IScreenerReader, BrapiScreenerReader>();
         services.AddSingleton<IFundHoldingsReader, BrapiHoldingsReader>();
+        services.AddSingleton<IListedSectorReader, BrapiSectorReader>();
         services.AddSingleton<IFundamentalsComparisonReader, FundamentalsComparisonReader>();
         services.AddSingleton<ITickerRenameReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton<IListedFundKindReader>(sp => sp.GetRequiredService<BrapiCatalog>());

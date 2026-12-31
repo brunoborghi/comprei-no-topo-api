@@ -189,7 +189,7 @@ public sealed class BrapiScreenerReader(BrapiClient client, BrapiCatalog catalog
         finally { _running.TryRemove(key, out _); }
 
         Task<List<Row>?> FundsAsync(string asked, string subType) =>
-            PagesAsync<BrapiScreenedFund>((screen, ct) => client.ScreenFundsAsync(screen, ct, asked), f => FromFund(f, subType), limits, limit.Token);
+            PagesAsync<BrapiScreenedFund>((screen, ct) => client.ScreenFundsOfAsync(asked, screen, ct), f => FromFund(f, subType), limits, limit.Token);
     }
 
     /// By symbol, because the order of the exchange moves rows between two pages while it is open.

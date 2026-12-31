@@ -74,7 +74,14 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("stocks-screener.PETR4.limites", "v2/stocks/screener?search=PETR4&sortBy=symbol&sortOrder=asc&page=1&limit=200&marketCapMin=1000000000&trailingPEMax=1000"),
         ("stocks-screener.PETR4.vazio", "v2/stocks/screener?search=PETR4&sortBy=symbol&sortOrder=asc&page=1&limit=200&returnOnEquityMin=1000"),
         ("funds-screener.HGLG11.limites", "v2/funds/screener?assetType=fii&search=HGLG11&sortBy=symbol&sortOrder=asc&page=1&limit=200&equityMin=1000000000&dividendYieldMin=0.01"),
-        ("funds-holdings.HGLG11", "v2/funds/holdings?symbols=HGLG11&view=lookthrough&limit=5")
+        ("funds-holdings.HGLG11", "v2/funds/holdings?symbols=HGLG11&view=lookthrough&limit=5"),
+        ("funds-holdings.BOVA11", "v2/funds/holdings?symbols=BOVA11&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.WRLD11", "v2/funds/holdings?symbols=WRLD11&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.WRLD11.last", "v2/funds/holdings?symbols=WRLD11&view=lookthrough&limit=500&page=20"),
+        ("funds-holdings.XFIX11", "v2/funds/holdings?symbols=XFIX11&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.BIVB39", "v2/funds/holdings?symbols=BIVB39&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.KDIF11", "v2/funds/holdings?symbols=KDIF11&view=lookthrough&limit=500&page=1"),
+        ("funds-holdings.desconhecido", "v2/funds/holdings?symbols=ZZZZ11&view=lookthrough&limit=500&page=1")
     ];
 
     private readonly record struct Answer(int Status, string Body, int? Remaining, int? Limit, string? Reset);

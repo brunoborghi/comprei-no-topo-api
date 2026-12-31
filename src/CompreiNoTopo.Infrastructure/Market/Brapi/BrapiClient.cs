@@ -134,7 +134,10 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
     public Task<BrapiReply<BrapiScreenPage<BrapiScreenedStock>>> ScreenStocksAsync(BrapiScreen screen, CancellationToken ct) =>
         ScreenAsync<BrapiScreenedStock>("stocks/screener", [], "sector", screen, ct);
 
-    public Task<BrapiReply<BrapiScreenPage<BrapiScreenedFund>>> ScreenFundsAsync(BrapiScreen screen, CancellationToken ct, string assetType = "fii") =>
+    public Task<BrapiReply<BrapiScreenPage<BrapiScreenedFund>>> ScreenFundsAsync(BrapiScreen screen, CancellationToken ct) =>
+        ScreenFundsOfAsync("fii", screen, ct);
+
+    public Task<BrapiReply<BrapiScreenPage<BrapiScreenedFund>>> ScreenFundsOfAsync(string assetType, BrapiScreen screen, CancellationToken ct) =>
         ScreenAsync<BrapiScreenedFund>("funds/screener", [("assetType", assetType)], "segment", screen, ct);
 
     private Task<BrapiReply<BrapiScreenPage<T>>> ScreenAsync<T>(string route, (string, string?)[] query, string sector, BrapiScreen screen,

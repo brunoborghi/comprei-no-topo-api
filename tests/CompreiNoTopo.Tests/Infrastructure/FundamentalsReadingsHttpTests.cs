@@ -295,9 +295,6 @@ public sealed class FundamentalsReadingsHttpTests
     }
 
     [Fact]
-    public Task TheExposureIsNotFilledYet() => NotFilledYet("/api/v1/portfolio/exposure");
-
-    [Fact]
     public async Task TheExposureIsOfTheHolderOfTheTokenInPercentagesOnly()
     {
         string? holder = null;
