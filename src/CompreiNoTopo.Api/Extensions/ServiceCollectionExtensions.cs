@@ -10,6 +10,7 @@ using System.Security.Claims;
 using System.Threading.RateLimiting;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.UseCases.Portfolio;
+using CompreiNoTopo.Application.UseCases.Settings;
 using CompreiNoTopo.Infrastructure.Ai;
 using CompreiNoTopo.Infrastructure.Auth;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -17,6 +18,7 @@ using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
 using CompreiNoTopo.Infrastructure.Notifications;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using CompreiNoTopo.Infrastructure.Settings;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -118,6 +120,14 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IInvestorSignIn>(sp => sp.GetRequiredService<OAuthPkceService>());
         services.AddScoped<IAuthorizationCodes, AuthorizationCodes>();
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<ISettingsStore, FirestoreSettingsStore>();
+        services.AddSingleton<ISettings, PlatformSettings>();
+        services.AddSingleton<IMarketSessions, MarketSessions>();
+        services.AddSingleton<IAiUsageReader, FirestoreAiUsage>();
+        services.AddSingleton<IAccessDirectory, AccessDirectory>();
+        services.AddScoped<ManageSettings>();
+        services.AddScoped<QueryBrapiUsage>();
+        services.AddScoped<QueryAiUsage>();
         services.AddSingleton(sp => PortfolioReportOptions.Read(
             sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<PortfolioReportOptions>>()));
         services.AddSingleton<IPortfolioProducts>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
@@ -148,7 +158,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAlertsEvaluator, AlertsWorker>();
         services.AddSingleton<ITickerRenameReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton<IListedFundKindReader>(sp => sp.GetRequiredService<BrapiCatalog>());
-        services.AddSingleton(_ => new MarketSourcePolicy(() => Environment.GetEnvironmentVariable("MARKET_B3_PRIMARY")));
+        services.AddSingleton(RuntimeSwitches.MarketSources);
         services.AddSingleton<MarketProxyService>();
         services.AddSingleton<IBenchmarkHistory, BenchmarkHistory>();
         services.AddSingleton<IDividendMarketProbe, DividendMarketProbe>();
@@ -159,8 +169,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<MarketCalendarService>();
         services.AddSingleton<GeminiAiService>();
         services.AddSingleton<FirestoreInvestorFlowStore>();
-        if (config.GetValue<bool>("Market:BdiEnabled"))
-            services.AddSingleton<B3InvestorFlow>();
+        services.AddSingleton(RuntimeSwitches.InvestorFlow);
         services.AddHttpClient("B3InvestorFlow", client =>
         {
             client.BaseAddress = new Uri("https://arquivos.b3.com.br/bdi/table/");
@@ -387,7 +396,8 @@ public static class ServiceCollectionExtensions
             {
                 policy.SetIsOriginAllowed(oauth.IsAllowedOrigin)
                 .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                .WithHeaders("Content-Type", "Authorization", "Idempotency-Key", "If-Match", "X-Expected-Revision", "X-File-Name", "X-Dataset-Type")
+                .WithHeaders("Content-Type", "Authorization", "Idempotency-Key", "If-Match", "X-Expected-Revision", "X-File-Name", "X-Dataset-Type", "If-None-Match")
+                .WithExposedHeaders("ETag")
                 .SetPreflightMaxAge(TimeSpan.FromHours(24));
             });
         });
@@ -398,24 +408,26 @@ public static class ServiceCollectionExtensions
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
-                RateLimitPartition.GetFixedWindowLimiter("entry", _ => Window(2400)));
-            foreach (var (name, limit) in new[] { ("api", 240), ("oauth", 30), ("ai", 30) })
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+                Partition("entry", RuntimeSwitches.PermitsPerMinute(context, "global")));
+            foreach (var name in new[] { "api", "oauth", "ai" })
             {
                 options.AddPolicy(name, context =>
                 {
                     var actor = context.User;
                     var key = actor.Identity?.IsAuthenticated == true ?
                         actor.FindFirstValue("iss") + "/" + actor.FindFirstValue("sub") : "anonymous";
-                    return RateLimitPartition.GetFixedWindowLimiter(key, _ => Window(limit));
+                    return Partition(key, RuntimeSwitches.PermitsPerMinute(context, name));
                 });
             }
-            static FixedWindowRateLimiterOptions Window(int limit) => new()
-            {
-                PermitLimit = limit,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0
-            };
+            // The limit is part of the key: another number opens another window, without a restart.
+            static RateLimitPartition<string> Partition(string key, int limit) =>
+                RateLimitPartition.GetFixedWindowLimiter(limit + "/" + key, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = limit,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0
+                });
         });
     }
 

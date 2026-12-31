@@ -8,14 +8,14 @@ Aceite comum: o bloco "Validação" de `design.md`.
 
 Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de D0.1).
 
-- [ ] 0.1 Testes e código de D0.1: `SettingsCatalog` com todas as chaves, tipos, limites e a validação cruzada.
-- [ ] 0.2 Testes e código de D0.2: `ISettings`, foto de 60 s, precedência plataforma, ambiente, padrão; falha de leitura mantém a foto; `CONFIG_SOURCE=env`.
-- [ ] 0.3 `system/config` com `values` e `revision`; histórico em `revisions`, com corte em 200; leitura do `maintenanceMode` antigo.
-- [ ] 0.4 Rotas de D0.3, todas, com a forma final; `access.csv`; registros em `ServiceCollectionExtensions.cs`, inclusive a fábrica do limitador que a 1C vai alimentar.
-- [ ] 0.5 Testes de `PUT`: tudo ou nada, `409` por revisão, cada código de `422`, chave desconhecida, `null` volta ao padrão.
-- [ ] 0.6 `tools/firestore`: `system/**` negado a clientes, com teste.
-- [ ] 0.7 `CONFIG_SOURCE` nos dois scripts de deploy, com teste em `tools/deploy`.
-- [ ] 0.8 Captura do contrato em `Tests/contracts.runtime.json`. O `openapi.yaml` e o `firestore-contract.json` ficam na mudança do app (tarefa 0.1 de lá).
+- [x] 0.1 Testes e código de D0.1: `SettingsCatalog` com todas as chaves, tipos, limites e a validação cruzada.
+- [x] 0.2 Testes e código de D0.2: `ISettings`, foto de 60 s, precedência plataforma, ambiente, padrão; falha de leitura mantém a foto; `CONFIG_SOURCE=env`.
+- [x] 0.3 `system/config` com `values` e `revision`; histórico em `revisions`, com corte em 200; leitura do `maintenanceMode` antigo.
+- [x] 0.4 Rotas de D0.3, todas, com a forma final; `access.csv`; registros em `ServiceCollectionExtensions.cs`, inclusive a fábrica do limitador que a 1C vai alimentar.
+- [x] 0.5 Testes de `PUT`: tudo ou nada, `409` por revisão, cada código de `422`, chave desconhecida, `null` volta ao padrão.
+- [x] 0.6 `tools/firestore`: `system/**` negado a clientes, com teste.
+- [x] 0.7 `CONFIG_SOURCE` nos dois scripts de deploy, com teste em `tools/deploy`.
+- [x] 0.8 Captura do contrato em `Tests/contracts.runtime.json`. O `openapi.yaml` e o `firestore-contract.json` ficam na mudança do app (tarefa 0.1 de lá).
 - [ ] 0.9 Aceite comum. Publicar e conferir em produção: `GET /api/v1/admin/config` lista as chaves com `origin` `env` ou `default`, e o consumo do dia não mudou de ordem de grandeza.
 
 ## 1. Onda 1 · Cinco PRs em paralelo (depois da Onda 0)

@@ -40,6 +40,7 @@ app.UseExceptionHandler();
 app.UseCors("StrictInvestorCors");
 app.UseAuthentication();
 app.UseRateLimiter();
+app.Use(CompreiNoTopo.Api.Configuration.RuntimeSwitches.RefreshSettingsAsync);
 app.UseAuthorization();
 
 // During a frozen reconciliation, reject authenticated traffic before entering any writer or reader.
@@ -102,6 +103,7 @@ else
     app.MapPortfolioExposureEndpoints();
     app.MapAiEndpoints();
     app.MapAdminEndpoints();
+    app.MapSettingsEndpoints();
     app.MapFundamentalsComparisonEndpoints();
     app.MapAlertsAdminEndpoints();
 }

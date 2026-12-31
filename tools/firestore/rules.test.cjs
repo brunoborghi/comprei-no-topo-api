@@ -24,7 +24,7 @@ test('banco da API nega leitura e escrita pelo SDK',async()=>{
   try {
     for(const client of [a,b,guest]) for(const key of ['users/A','users/A/transactions/1','users/A/assets/1',
       'users/A/customProducts/1','users/A/corporateEventOverrides/1','users/A/operations/1','users/A/consolidated/revision',
-      'users/A/planQuotes/1','users/A/planMigrations/1','oauthCodes/id','taskRuns/id']) {
+      'users/A/planQuotes/1','users/A/planMigrations/1','oauthCodes/id','taskRuns/id','system/config','system/config/revisions/1','system/access']) {
       await assertFails(getDoc(doc(client,key)));
       await assertFails(setDoc(doc(client,key),{ownerId:'A'}));
     }
@@ -95,6 +95,18 @@ test('banco nomeado exige conta permitida, titular e campos válidos',async()=>{
       }
     }
     await assertFails(setDoc(doc(a,'market/shared'),{ownerId:'A'}));
+    // Configuração, histórico e listas de acesso: só a API lê e grava, mesmo para quem administra.
+    for(const path of ['system/config','system/config/revisions/1','system/access']) {
+      await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(),path),{ownerId:'A',revision:1}));
+      for(const client of [a,b,guest,outside,unverified]){
+        await assertFails(getDoc(doc(client,path)));
+        await assertFails(setDoc(doc(client,path),{ownerId:'A'}));
+        await assertFails(updateDoc(doc(client,path),{revision:2}));
+        await assertFails(deleteDoc(doc(client,path)));
+      }
+    }
+    await assertFails(getDocs(query(collection(a,'system'),limit(1))));
+    await assertFails(getDocs(query(collection(a,'system/config/revisions'),limit(1))));
   }finally{await env.cleanup();}
 });
 

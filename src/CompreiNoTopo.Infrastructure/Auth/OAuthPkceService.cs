@@ -99,6 +99,10 @@ public sealed class OAuthPkceService : IInvestorSignIn
 
     public SymmetricSecurityKey SigningKey => _signingKey;
 
+    internal IEnumerable<string> DeployAllowed => _allowedEmails;
+    /// An administrator who is not in the first list has no access at all.
+    internal IEnumerable<string> DeployAdmins => _adminEmails.Where(_allowedEmails.Contains);
+
     public bool IsEmailAllowed(string? email) =>
         !string.IsNullOrWhiteSpace(email) && _allowedEmails.Contains(email.Trim().ToLowerInvariant());
 

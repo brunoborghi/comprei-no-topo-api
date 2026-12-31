@@ -27,11 +27,17 @@
     "GET /api/market/search": "AllowlistedInvestor",
     "GET /api/market/treasury": "AllowlistedInvestor",
     "GET /api/oauth/authorize": "no-policy",
+    "GET /api/v1/admin/access": "AdminInvestor",
+    "GET /api/v1/admin/config": "AdminInvestor",
+    "GET /api/v1/admin/config/history": "AdminInvestor",
     "GET /api/v1/admin/market/dividends/{ticker}/sources": "AdminInvestor",
     "GET /api/v1/admin/market/fundamentals/compare": "AdminInvestor",
     "GET /api/v1/admin/system/status": "AdminInvestor",
+    "GET /api/v1/admin/usage/ai": "AdminInvestor",
+    "GET /api/v1/admin/usage/brapi": "AdminInvestor",
     "GET /api/v1/ai/status": "AllowlistedInvestor",
     "GET /api/v1/auth/me": "AllowlistedInvestor",
+    "GET /api/v1/config": "AllowlistedInvestor",
     "GET /api/v1/health": "no-policy",
     "GET /api/v1/intelligence/dumps/status": "AllowlistedInvestor",
     "GET /api/v1/intelligence/financials/{ticker}": "AllowlistedInvestor",
@@ -101,6 +107,8 @@
     "POST /api/v1/portfolio/tax-report/reconcile": "AllowlistedInvestor",
     "POST /api/v1/portfolio/tax-report/scenario": "AllowlistedInvestor",
     "POST /api/v1/portfolio/transactions": "AllowlistedInvestor",
+    "PUT /api/v1/admin/access": "AdminInvestor",
+    "PUT /api/v1/admin/config": "AdminInvestor",
     "PUT /api/v1/admin/market/catalog/{ticker}": "AdminInvestor",
     "PUT /api/v1/portfolio/assets/{ticker}/valuation": "AllowlistedInvestor",
     "PUT /api/v1/portfolio/targets": "AllowlistedInvestor",
@@ -321,6 +329,28 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/config": {
+      "get": {
+        "tags": [
+          "Sistema"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientSettingsResponse"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
           }
         }
       }
@@ -2378,9 +2408,350 @@
           }
         }
       }
+    },
+    "/api/v1/admin/config": {
+      "get": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsConflictResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsRefusedResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/config/history": {
+      "get": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/usage/brapi": {
+      "get": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrapiUsageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/usage/ai": {
+      "get": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiUsageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/access": {
+      "get": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessListsResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessListsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsConflictResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsRefusedResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
     }
   },
   "schemas": {
+    "AccessEntry": {
+      "required": [
+        "email",
+        "origin"
+      ],
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        }
+      }
+    },
+    "AccessListsResponse": {
+      "required": [
+        "revision",
+        "allowed",
+        "admins",
+        "updatedBy",
+        "updatedAt",
+        "takesEffectSeconds",
+        "tokenLifetimeSeconds"
+      ],
+      "type": "object",
+      "properties": {
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "allowed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AccessEntry"
+          }
+        },
+        "admins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AccessEntry"
+          }
+        },
+        "updatedBy": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "updatedAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "takesEffectSeconds": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "tokenLifetimeSeconds": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
     "AddTransactionRequest": {
       "required": [
         "date",
@@ -2502,6 +2873,131 @@
             "string"
           ],
           "format": "double"
+        }
+      }
+    },
+    "AdminSettingsResponse": {
+      "required": [
+        "revision",
+        "source",
+        "settings"
+      ],
+      "type": "object",
+      "properties": {
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "source": {
+          "type": "string"
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SettingItem"
+          }
+        }
+      }
+    },
+    "AiUsageDay": {
+      "required": [
+        "day",
+        "entries"
+      ],
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AiUsageEntry"
+          }
+        }
+      }
+    },
+    "AiUsageEntry": {
+      "required": [
+        "route",
+        "model",
+        "calls",
+        "fallbacks",
+        "failures",
+        "promptTokens",
+        "outputTokens"
+      ],
+      "type": "object",
+      "properties": {
+        "route": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "calls": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "fallbacks": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "failures": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "promptTokens": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "outputTokens": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        }
+      }
+    },
+    "AiUsageResponse": {
+      "required": [
+        "days",
+        "timezone"
+      ],
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AiUsageDay"
+          }
+        },
+        "timezone": {
+          "type": "string"
         }
       }
     },
@@ -2902,6 +3398,202 @@
         }
       }
     },
+    "BrapiUsageByUse": {
+      "required": [
+        "quote",
+        "history",
+        "events",
+        "profile",
+        "detail"
+      ],
+      "type": "object",
+      "properties": {
+        "quote": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "history": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "events": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "profile": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "detail": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "BrapiUsageDay": {
+      "required": [
+        "day",
+        "sent",
+        "refused",
+        "total",
+        "budget",
+        "pausedMinutes",
+        "monthRemaining",
+        "monthLimit"
+      ],
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string"
+        },
+        "sent": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/BrapiUsageByUse"
+            }
+          ]
+        },
+        "refused": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/BrapiUsageByUse"
+            }
+          ]
+        },
+        "total": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "budget": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "pausedMinutes": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "monthRemaining": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "monthLimit": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        }
+      }
+    },
+    "BrapiUsageResponse": {
+      "required": [
+        "days",
+        "today",
+        "monthRemaining",
+        "monthLimit",
+        "monthReset",
+        "timezone"
+      ],
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/BrapiUsageDay"
+          }
+        },
+        "today": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/BrapiUsageDay"
+            }
+          ]
+        },
+        "monthRemaining": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "monthLimit": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "monthReset": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "timezone": {
+          "type": "string"
+        }
+      }
+    },
     "CashObservation": {
       "required": [
         "record",
@@ -2929,6 +3621,41 @@
         },
         "jcp": {
           "type": "boolean"
+        }
+      }
+    },
+    "ClientSettingsResponse": {
+      "required": [
+        "revision",
+        "values",
+        "sessions",
+        "serverTime"
+      ],
+      "type": "object",
+      "properties": {
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "values": {
+          "type": "object"
+        },
+        "sessions": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/MarketSessionsView"
+            }
+          ]
+        },
+        "serverTime": {
+          "type": "string"
         }
       }
     },
@@ -7377,6 +8104,47 @@
         }
       }
     },
+    "MarketSession": {
+      "required": [
+        "open",
+        "nextChangeAt"
+      ],
+      "type": "object",
+      "properties": {
+        "open": {
+          "type": "boolean"
+        },
+        "nextChangeAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "MarketSessionsView": {
+      "required": [
+        "b3",
+        "us",
+        "fx",
+        "crypto"
+      ],
+      "type": "object",
+      "properties": {
+        "b3": {
+          "$ref": "#/components/schemas/MarketSession"
+        },
+        "us": {
+          "$ref": "#/components/schemas/MarketSession"
+        },
+        "fx": {
+          "$ref": "#/components/schemas/MarketSession"
+        },
+        "crypto": {
+          "$ref": "#/components/schemas/MarketSession"
+        }
+      }
+    },
     "MaxDrawdown": {
       "required": [
         "pct",
@@ -10056,6 +10824,67 @@
         }
       }
     },
+    "SaveAccessRequest": {
+      "required": [
+        "baseRevision",
+        "allowed",
+        "admins"
+      ],
+      "type": "object",
+      "properties": {
+        "baseRevision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "allowed": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "admins": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "SaveSettingsRequest": {
+      "required": [
+        "baseRevision",
+        "changes"
+      ],
+      "type": "object",
+      "properties": {
+        "baseRevision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "changes": {
+          "type": [
+            "null",
+            "object"
+          ]
+        }
+      }
+    },
     "ScreenerItem": {
       "required": [
         "symbol",
@@ -10184,6 +11013,219 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "SettingChangeItem": {
+      "required": [
+        "key",
+        "before",
+        "after"
+      ],
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "before": {},
+        "after": {}
+      }
+    },
+    "SettingError": {
+      "required": [
+        "key",
+        "code"
+      ],
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "min": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "max": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "SettingItem": {
+      "required": [
+        "key",
+        "group",
+        "type",
+        "value",
+        "default",
+        "min",
+        "max",
+        "choices",
+        "origin",
+        "audience",
+        "updatedBy",
+        "updatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "value": {},
+        "default": {},
+        "min": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "max": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "choices": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "origin": {
+          "type": "string"
+        },
+        "audience": {
+          "type": "string"
+        },
+        "updatedBy": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "updatedAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "SettingsConflictResponse": {
+      "required": [
+        "code",
+        "error",
+        "revision"
+      ],
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "SettingsHistoryResponse": {
+      "required": [
+        "revisions"
+      ],
+      "type": "object",
+      "properties": {
+        "revisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SettingsRevisionItem"
+          }
+        }
+      }
+    },
+    "SettingsRefusedResponse": {
+      "required": [
+        "errors"
+      ],
+      "type": "object",
+      "properties": {
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SettingError"
+          }
+        }
+      }
+    },
+    "SettingsRevisionItem": {
+      "required": [
+        "revision",
+        "updatedBy",
+        "updatedAt",
+        "changes"
+      ],
+      "type": "object",
+      "properties": {
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "updatedBy": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "updatedAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SettingChangeItem"
           }
         }
       }

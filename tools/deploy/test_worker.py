@@ -43,6 +43,11 @@ class WorkerManifestTests(unittest.TestCase):
         env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
         self.assertEqual({v["name"]: v["value"] for v in env if v["name"] in chosen}, chosen)
 
+    def test_worker_ignores_the_platform_when_the_api_does(self):
+        self.api["containers"][0]["env"].append({"name": "CONFIG_SOURCE", "value": "env"})
+        env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
+        self.assertIn({"name": "CONFIG_SOURCE", "value": "env"}, env)
+
     def test_rejects_api_identity_unknown_role_or_mutable_image(self):
         with self.assertRaises(ValueError):
             manifest(self.api, "api@test.invalid")

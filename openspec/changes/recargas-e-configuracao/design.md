@@ -87,7 +87,7 @@ Validação cruzada: `brapi.quoteDailyBudget` não passa de `brapi.dailyBudget`.
 
 | Chave | Padrão | Fonte de hoje | App |
 |---|---|---|---|
-| `flags.maintenance` | false | `Portfolio:Maintenance` e `maintenanceMode` do documento | sim |
+| `flags.maintenance` | false | `maintenanceMode` do documento | sim |
 | `flags.pauseImports` | false | `Portfolio:PauseImports` | sim |
 | `flags.pauseTransactions` | false | `Portfolio:PauseTransactions` | sim |
 | `flags.aiEnabled` | true | nova | sim |
@@ -96,7 +96,7 @@ Validação cruzada: `brapi.quoteDailyBudget` não passa de `brapi.dailyBudget`.
 | `flags.fireEnabled` | true | inverso de `CNT_DISABLE_FIRE` | sim |
 | `flags.fundamentalsEnabled` | true | `Fundamentals:Enabled` | sim |
 | `flags.bdiEnabled` | valor de hoje | `Market:BdiEnabled` | não |
-| `market.disabledAdapters` | list de `rates`, `focus`, `curve`; vazia | `DISABLED_MARKET_ADAPTERS` | não |
+| `market.disabledAdapters` | list de `rates`, `focus`, `curve`, `treasury`, `flow`; vazia | `DISABLED_MARKET_ADAPTERS` | não |
 
 **Grupo `ia`** (`server`)
 
@@ -117,7 +117,7 @@ Validação cruzada: `brapi.quoteDailyBudget` não passa de `brapi.dailyBudget`.
 | `lists.defaultStrip` | client | `^BVSP`, `^GSPC`, `USDBRL=X`, `IFIX.SA`, `BTC-USD` | 1 a 8 símbolos |
 | `lists.highlights` | client | os 4 de "Destaques" em `brazil_reference.dart` do app | 1 a 10 |
 | `lists.discovery` | server | os 17 de `MarketProxyService.cs:41` | 1 a 40 |
-| `lists.newsQueries` | server | as de `NewsAndLogoService.cs:207-209` | 1 a 6, até 80 caracteres cada |
+| `lists.newsQueries` | server | as duas de RSS de `NewsAndLogoService.cs:207-209` | 1 a 6, até 80 caracteres cada |
 
 Símbolo: `^[A-Z0-9^=.\-]{1,16}$`. Consulta de notícia: letras, números, espaço e `-`; vai sempre codificada na URL.
 
@@ -147,13 +147,23 @@ O limite de `oauth` e os tamanhos de corpo continuam fixos.
 
 Os padrões de FIRE e valuation são só os valores iniciais das telas do app. Não mudam o que o usuário já gravou.
 
+Conferido no código na Onda 0:
+
+- `Portfolio:Maintenance` não é liga/desliga: escolhe o que a rotina de limpeza faz (`diagnose`, `recover`, `purge`). Fica só no deploy, e a 1C não a troca por `flags.maintenance`.
+- `MARKET_B3_PRIMARY` sem valor não equivale a `brapi`: `MarketSourcePolicy` decide por tipo de dado, e proventos, desdobramentos e fechamento mensal não começam pela BRAPI. A 1C só passa o valor a `MarketSourcePolicy` quando `Find("market.b3Primary").Origin` não é `Default`.
+- `DISABLED_MARKET_ADAPTERS` também aceita `treasury` e `flow`. Entraram na lista para o deploy de hoje continuar valendo.
+- `market.candles.dailyOpenSeconds` tem padrão 120 na Onda 0, abaixo do mínimo de 300. A tela não aceita 120 nessa chave.
+- `brapi.dailyBudget`, `brapi.quoteDailyBudget` e `brapi.reconcileBudget` ilegíveis no ambiente valem 30, 5 e 10, como hoje.
+- A validação cruzada olha o resultado da alteração. Com a cota de cotações em 6.000, baixar o teto do dia para 4.000 exige baixar as duas no mesmo `PUT`. O horário de fechamento depois do de abertura também é `cross_check`.
+
 ### D0.2 Guarda e leitura
 
-- Documento `system/config`: `schemaVersion` (`"2"`), `revision` (int, começa em 0), `values` (mapa chave → valor, só as chaves alteradas), `updatedBy` (e-mail do administrador), `updatedAt`. `maintenanceMode` do documento antigo é lido como `flags.maintenance` quando `values` não tem a chave.
+- Documento `system/config`: `schemaVersion` (`"2"`), `revision` (int, começa em 0), `values` (mapa chave → valor, só as chaves alteradas), `updatedBy` (e-mail do administrador), `updatedAt` e `stamps` (mapa chave → `updatedBy` e `updatedAt`, de onde sai o autor de cada chave em D0.3). `maintenanceMode` do documento antigo é lido como `flags.maintenance` quando `values` não tem a chave. A primeira gravação passa o valor para `values` e apaga o campo antigo.
 - Histórico em `system/config/revisions/{revision}`: `changes` (chave, valor anterior, valor novo), `updatedBy`, `updatedAt`. Ficam as 200 mais recentes.
 - `ISettings` (`App/Abstractions`), implementação única em Infra, registrada como singleton. Leitura tipada: `Int(key)`, `Bool(key)`, `Seconds(key)`, `Text(key)`, `List(key)`.
 - Precedência por chave: valor da plataforma, depois variável de ambiente (quando a chave tem `Env`), depois padrão do código. Valor fora de mínimo e máximo, em qualquer origem, cai para o padrão e é registrado em log uma vez.
 - A foto fica em memória e é relida a cada 60 s, com uma leitura só em voo. Falha de leitura mantém a foto anterior. Sem foto na partida, vale ambiente e padrão.
+- Não há temporizador. O host confere o prazo antes de cada rota com autorização e espera a leitura por até 1 s; o uso de uma chave também dispara a releitura. Rotas públicas, inclusive a sonda, não leem o banco. Custo: 1 documento por minuto por instância com tráfego.
 - `CONFIG_SOURCE=env` ignora a plataforma: a API usa só ambiente e padrão, e `PUT` responde `409` com o motivo. Entra em `KEYS` de `tools/deploy/cloud_run.py` e em `PUBLIC_SETTINGS` de `tools/deploy/render_worker.py`.
 - `tools/firestore/api.rules` e `named.rules`: `system/**` negado a clientes, com caso em `rules.test.cjs`.
 
@@ -171,6 +181,10 @@ Todas em `access.csv`. As de admin com `AdminInvestor,admin:write,current`.
 | `GET /api/v1/admin/usage/ai?days=` | admin | D1D.2 |
 | `GET /api/v1/admin/access` | admin | D1E.1 |
 | `PUT /api/v1/admin/access` | admin | D1E.1 |
+
+Forma final, nos pontos que a tabela não fixa: `sessions` vem nulo até a 1A. A lista de `GET /admin/config` se chama `settings` e cada item traz também `choices`. A `ETag` é o resumo de `revision`, `values` e `sessions`, sem `serverTime`, para mudar também com um deploy. `409` traz `code` (`revision_conflict`, `config_from_deploy`, `access_from_deploy`), `error` e `revision`. Classe de uso sem contagem vem nula, nunca zero. O CORS passa a aceitar `If-None-Match` e a expor `ETag`.
+
+As leituras que a 1C troca e que moravam no registro (`MarketSourcePolicy`, `B3InvestorFlow` e os números do limitador) estão em `Api/Configuration/RuntimeSwitches.cs`, para `ServiceCollectionExtensions.cs` não mudar de novo.
 
 Na Onda 0 as quatro últimas já respondem com a forma final: uso com os dias que existirem (só hoje, para a BRAPI; vazio, para a IA) e acesso só com as listas do deploy, com `PUT` devolvendo `409` até a 1E.
 

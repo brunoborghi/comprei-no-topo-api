@@ -296,9 +296,3 @@ public sealed record SharedCatalogEntry(
     string Currency,
     string? UpdatedBy,
     string UpdatedAt);
-
-public sealed record SystemConfigSnapshot(
-    string SchemaVersion,
-    bool MaintenanceMode,
-    string? UpdatedBy,
-    string UpdatedAt);
