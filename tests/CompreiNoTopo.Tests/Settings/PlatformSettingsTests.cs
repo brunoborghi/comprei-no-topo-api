@@ -38,7 +38,7 @@ public sealed class PlatformSettingsTests
         _clock.Now += TimeSpan.FromMinutes(1);
         await settings.RefreshAsync(default);
         Assert.Equal((8000, SettingOrigin.Platform), (settings.Int("brapi.dailyBudget"), settings.Find("brapi.dailyBudget").Origin));
-        Assert.Equal(TimeSpan.FromSeconds(120), settings.Seconds("market.quote.openSeconds"));
+        Assert.Equal(TimeSpan.FromSeconds(300), settings.Seconds("market.quote.openSeconds"));
     }
 
     [Fact]

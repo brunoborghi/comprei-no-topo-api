@@ -36,7 +36,10 @@ public sealed record BrapiRow<T>(string RequestedSymbol, string Symbol, bool Cha
 public sealed record BrapiQuote(string? ShortName, string? LongName, string? Currency, double? RegularMarketPrice,
     double? RegularMarketChangePercent, double? RegularMarketPreviousClose, DateTimeOffset? RegularMarketTime,
     double? RegularMarketDayHigh, double? RegularMarketDayLow, double? RegularMarketVolume, double? MarketCap,
-    double? FiftyTwoWeekLow, double? FiftyTwoWeekHigh);
+    double? FiftyTwoWeekLow, double? FiftyTwoWeekHigh)
+{
+    public double? RegularMarketOpen { get; init; }
+}
 
 public sealed record BrapiSeries(string? UsedInterval, string? UsedRange, IReadOnlyList<BrapiBar>? HistoricalDataPrice);
 
