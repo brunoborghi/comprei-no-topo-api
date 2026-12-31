@@ -59,7 +59,7 @@ public sealed partial class MarketProxyService
                 return B3OfficialMarketDataService.BuildProbe("brapi", "error", started, [], "Brapi sem resposta hoje.");
             }
 
-            var events = BrapiEvents(clean, collection);
+            var events = Told(BrapiEvents(clean, collection));
             return B3OfficialMarketDataService.BuildProbe("brapi", events.Count == 0 ? "empty" : "ok", started, events, events.Count == 0 ? "Brapi sem proventos." : null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -97,9 +97,16 @@ public sealed partial class MarketProxyService
 
     /// Version of the rule that gives each dividend the amount paid on its day, here and in the feed.
     /// Raise it when the rule changes: every stored history is then rebuilt from what the sources said.
-    internal const int RestatementRule = 1;
+    /// 1 rebuilt the amount from the adjusted one. 2 is the amount of the day as brapi tells it, and is the rule
+    /// of the tickers it covers while it is the first source.
+    internal const int RestatementRule = 2;
+    internal const int AdjustedRule = 1;
 
-    private static bool NeedsRestatement(CorporateEventsCacheDocument document) => !(document.Restatement >= RestatementRule);
+    private bool NeedsRestatement(string clean, CorporateEventsCacheDocument document) => !(document.Restatement >= RuleOf(clean));
+
+    /// A document keeps amortizations, which are neither income nor an event the readers know.
+    private static List<ServerCorporateEvent> Told(List<ServerCorporateEvent> events) =>
+        events.Exists(e => e.Kind == Amortization) ? events.FindAll(e => e.Kind != Amortization) : events;
 
     /// True when no stored dividend of the source is older than the first day rebuilt. One that is keeps
     /// an amount nobody can vouch for.
@@ -130,6 +137,7 @@ public sealed partial class MarketProxyService
         }).ToList();
     }
 
+    /// For the answers of the older route, still stored or asked for when the feed comes first.
     internal static List<ServerCorporateEvent> ParseBrapiCashDividends(string clean, JsonElement divData)
     {
         var events = new List<ServerCorporateEvent>();
@@ -177,11 +185,13 @@ public sealed partial class MarketProxyService
     }
 
     /// <summary>
-    /// Collapses duplicate cash dividends from B3/Yahoo/Brapi/CVM. Splits and bonuses pass through.
+    /// Collapses duplicate cash dividends from B3/Yahoo/Brapi/CVM, and the same split or bonus told by two sources.
+    /// The event that stays keeps the identifiers of the ones it stands for.
     /// </summary>
     public static List<ServerCorporateEvent> CanonicalizeServerEvents(
         string ticker,
-        IReadOnlyList<ServerCorporateEvent> events)
+        IReadOnlyList<ServerCorporateEvent> events,
+        bool brapiFirst = false)
     {
         if (events.Count <= 1) return events.ToList();
 
@@ -191,16 +201,19 @@ public sealed partial class MarketProxyService
         foreach (var ev in events)
         {
             var historical = TryMapCashEvent(ev);
+            // A deadline says nothing against the date another source has.
+            if (brapiFirst && IsDeadline(ev)) historical = historical is null ? null : historical with { PaymentDate = null };
             if (historical is null)
             {
                 // The same split read twice is one event. Two would never match the ledger.
-                if (IsCashKind(ev.Kind) || quantity.Add((ev.Kind.ToLowerInvariant(), ev.ExDate, ev.Numerator, ev.Denominator)))
+                if (IsCashKind(ev.Kind) || ev.Kind == Amortization || quantity.Add((ev.Kind.ToLowerInvariant(), ev.ExDate, ev.Numerator, ev.Denominator)))
                     passthrough.Add(ev);
                 continue;
             }
 
             cash.Add((ev, historical));
         }
+        passthrough = JoinQuantityEvents(passthrough, brapiFirst);
 
         if (cash.Count <= 1)
         {
@@ -208,24 +221,55 @@ public sealed partial class MarketProxyService
         }
 
         var assetClass = CorporateDividendCanonicalizer.LooksLikeListedFiiTicker(ticker) ? "FIIs" : null;
-        var keptIndices = CorporateDividendCanonicalizer.SelectCanonicalIndices(
-            cash.Select(x => x.Historical).ToList(),
-            assetClass,
-            ticker);
-
-        var canonical = keptIndices.Select(i => cash[i].Event).ToList();
+        var canonical = CorporateDividendCanonicalizer.SelectCanonical(cash.Select(x => x.Historical).ToList(), assetClass, ticker, brapiFirst)
+            .Select(p =>
+            {
+                var kept = Named(cash[p.Index].Event, p.Absorbed.Select(i => cash[i].Event));
+                return p.PaymentDate == cash[p.Index].Historical.PaymentDate ? kept : Paid(kept, Iso(p.PaymentDate!.Value));
+            }).ToList();
         if (cash.Any(c => c.Event.PublicEventId != null))
         {
             var explicitEvents = cash.Where(c => c.Event.PublicEventId != null)
                 .GroupBy(c => (c.Event.PublicEventId, c.Event.Installment, c.Event.Kind))
                 .Select(g => g.OrderByDescending(c => c.Event.Revision).First().Event);
             canonical = CanonicalizeServerEvents(ticker, cash.Where(c => c.Event.PublicEventId == null)
-                .Select(c => c.Event).ToList()).Concat(explicitEvents).ToList();
+                .Select(c => c.Event).ToList(), brapiFirst).Concat(explicitEvents).ToList();
         }
         canonical.AddRange(passthrough);
         return canonical
             .OrderBy(e => e.ExDate, StringComparer.Ordinal)
             .ToList();
+    }
+
+    private static bool IsDeadline(ServerCorporateEvent ev) => ev.Marks?.Contains(EventMarks.PaymentDateDeadline) == true;
+
+    /// The event with a payment date that is no longer missing nor a deadline.
+    private static ServerCorporateEvent Paid(ServerCorporateEvent ev, string day) =>
+        ev with { PaymentDate = day, Marks = TextSet.Of((ev.Marks ?? Enumerable.Empty<string>()).Where(m => m != EventMarks.PaymentDateDeadline)) };
+
+    /// The event with the identifiers the others had, so that what was saved with one of them still finds it.
+    private static ServerCorporateEvent Named(ServerCorporateEvent ev, IEnumerable<ServerCorporateEvent> others) => ev with
+    {
+        Aliases = TextSet.Of((ev.Aliases ?? Enumerable.Empty<string>()).Concat(others.SelectMany(o => (o.Aliases ?? Enumerable.Empty<string>()).Append(o.Id)))
+            .Where(id => id != ev.Id))
+    };
+
+    /// Two sources date the same split or bonus a few days apart, and write its ratio in their own way. The first source stays.
+    private static List<ServerCorporateEvent> JoinQuantityEvents(List<ServerCorporateEvent> events, bool brapiFirst)
+    {
+        static bool Same(ServerCorporateEvent a, ServerCorporateEvent b) =>
+            !a.Source.Equals(b.Source, StringComparison.OrdinalIgnoreCase) && a.Numerator is > 0 && a.Denominator is > 0 && b.Numerator is > 0 && b.Denominator is > 0 &&
+            Math.Abs(a.Numerator.Value / a.Denominator.Value * b.Denominator.Value / b.Numerator.Value - 1) <= 0.01 &&
+            DateOnly.TryParseExact(a.ExDate, "yyyy-MM-dd", out var x) && DateOnly.TryParseExact(b.ExDate, "yyyy-MM-dd", out var y) &&
+            Math.Abs(x.DayNumber - y.DayNumber) <= 5;
+        var kept = new List<ServerCorporateEvent>();
+        foreach (var ev in events.OrderByDescending(e => e.Source.Equals(BrapiSource, StringComparison.OrdinalIgnoreCase) == brapiFirst))
+        {
+            var index = kept.FindIndex(k => Same(k, ev));
+            if (index < 0) kept.Add(ev);
+            else kept[index] = Named(kept[index], [ev]);
+        }
+        return kept;
     }
 
     /// <summary>
@@ -241,15 +285,17 @@ public sealed partial class MarketProxyService
     /// <summary>
     /// Merges a fresh official or upstream series into the stored history.
     /// Incoming cash events replace the overlapping window; older months already cached stay.
+    /// With brapi first its events stay too, and the incoming ones complete them.
     /// </summary>
     public static List<ServerCorporateEvent> MergeOfficialDividendHistory(
         string ticker,
         IReadOnlyList<ServerCorporateEvent> existing,
-        IReadOnlyList<ServerCorporateEvent> incoming)
+        IReadOnlyList<ServerCorporateEvent> incoming,
+        bool brapiFirst = false)
     {
         if (incoming.Count == 0)
         {
-            return CanonicalizeServerEvents(ticker, existing);
+            return CanonicalizeServerEvents(ticker, existing, brapiFirst);
         }
 
         DateOnly? cutoff = null;
@@ -267,7 +313,7 @@ public sealed partial class MarketProxyService
         var kept = new List<ServerCorporateEvent>();
         foreach (var ev in existing)
         {
-            if (!IsCashKind(ev.Kind))
+            if (!IsCashKind(ev.Kind) || brapiFirst && ev.Source.Equals(BrapiSource, StringComparison.OrdinalIgnoreCase))
             {
                 kept.Add(ev);
                 continue;
@@ -282,7 +328,7 @@ public sealed partial class MarketProxyService
         }
 
         kept.AddRange(incoming);
-        return CanonicalizeServerEvents(ticker, kept);
+        return CanonicalizeServerEvents(ticker, kept, brapiFirst);
     }
 
     /// Merges one collection into the stored history without losing what a source did not
@@ -293,17 +339,39 @@ public sealed partial class MarketProxyService
         string ticker,
         IReadOnlyList<ServerCorporateEvent> existing,
         IReadOnlyList<ServerCorporateEvent> collected,
-        DateOnly? feedFrom)
+        DateOnly? feedFrom,
+        bool brapiFirst = false)
     {
-        var windows = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (feedFrom is { } start) windows["yahoo"] = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        foreach (var group in collected.Where(e => !e.Source.Equals("yahoo", StringComparison.OrdinalIgnoreCase))
-            .GroupBy(e => e.Source, StringComparer.OrdinalIgnoreCase))
+        // A source may reach further back with its quantity events than with its dividends.
+        static (string, bool) Window(ServerCorporateEvent e) => (e.Source.ToLowerInvariant(), IsCashKind(e.Kind));
+        var windows = new Dictionary<(string, bool), string>();
+        if (feedFrom is { } start) windows[("yahoo", true)] = windows[("yahoo", false)] = Iso(start);
+        foreach (var group in collected.Where(e => !e.Source.Equals("yahoo", StringComparison.OrdinalIgnoreCase)).GroupBy(Window))
             windows[group.Key] = group.Select(e => e.ExDate).Order(StringComparer.Ordinal).First();
-        var kept = existing.Where(e => !windows.TryGetValue(e.Source, out var from) ||
-            string.CompareOrdinal(e.ExDate, from) < 0);
-        return CanonicalizeServerEvents(ticker, kept.Concat(collected)
-            .OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
+        var replaced = existing.ToLookup(e => windows.TryGetValue(Window(e), out var from) && string.CompareOrdinal(e.ExDate, from) >= 0);
+        return CanonicalizeServerEvents(ticker, replaced[false].Concat(Inherit(collected, replaced[true].ToList(), brapiFirst))
+            .OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList(), brapiFirst);
+    }
+
+    /// The new events with what the ones they replace already knew: the previous identifiers and, with brapi first, the
+    /// payment date another source had completed. Only when there is no doubt that it is the same event.
+    private static IEnumerable<ServerCorporateEvent> Inherit(IReadOnlyList<ServerCorporateEvent> collected, List<ServerCorporateEvent> replaced, bool brapiFirst)
+    {
+        static (string, string, string) Place(ServerCorporateEvent e) => (e.Source.ToLowerInvariant(), e.Kind.ToLowerInvariant(), e.ExDate);
+        var before = replaced.ToLookup(Place);
+        var places = collected.ToLookup(Place);
+        return collected.Select(ev =>
+        {
+            foreach (var old in before[Place(ev)])
+            {
+                var open = ev.PaymentDate is null || IsDeadline(ev);
+                if (!(open || old.PaymentDate is null || old.PaymentDate == ev.PaymentDate)) continue;
+                if (old.Id != ev.Id && ev.Aliases?.Contains(old.Id) != true && (before[Place(ev)].Count() > 1 || places[Place(ev)].Count() > 1)) continue;
+                ev = Named(ev, [old]);
+                if (brapiFirst && open && old.PaymentDate is { } day && !IsDeadline(old)) ev = Paid(ev, day);
+            }
+            return ev;
+        });
     }
 
     private static bool IsCashKind(string kind) =>

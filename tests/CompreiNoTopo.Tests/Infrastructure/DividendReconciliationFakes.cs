@@ -143,7 +143,13 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
             meta is null ? previous?.ChosenSource : meta.ChosenSource,
             meta is null ? previous?.ChosenBy : meta.ChosenBy,
             meta is null ? previous?.ChosenAt : meta.ChosenAt, CoveredFrom: previous?.CoveredFrom)
-        { Sources = previous?.Sources, BrapiDividends = previous?.BrapiDividends, Restatement = previous?.Restatement };
+        { Sources = previous?.Sources, BrapiDividends = previous?.BrapiDividends, Restatement = previous?.Restatement, Divergences = previous?.Divergences };
+    }
+
+    public Task SaveDividendDivergencesAsync(string ticker, IReadOnlyList<DividendDivergence> divergences, CancellationToken ct)
+    {
+        lock (_docs) _docs[ticker] = Peek(ticker)! with { Divergences = divergences };
+        return Task.CompletedTask;
     }
 
     public Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,

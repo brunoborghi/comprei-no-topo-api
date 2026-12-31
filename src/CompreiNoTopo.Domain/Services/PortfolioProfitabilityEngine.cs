@@ -13,7 +13,12 @@ public sealed record HistoricalDividendEvent(
     string Source = "market",
     string Label = "", string? EventId = null, string Installment = "1", int Revision = 1,
     DateOnly? Announcement = null, DateOnly? RecordDate = null,
-    double? WithholdingNative = null, double FeesNative = 0);
+    double? WithholdingNative = null, double FeesNative = 0)
+{
+    /// Identifiers this same payment had before. What was saved by hand may still point to one of them.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TextSet? Aliases { get; init; }
+}
 
 public sealed record HistoricalSplitEvent(
     DateOnly ExDate,

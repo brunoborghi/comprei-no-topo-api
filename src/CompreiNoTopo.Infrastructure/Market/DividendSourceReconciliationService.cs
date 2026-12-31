@@ -79,6 +79,58 @@ public sealed class DividendSourceReconciliationService(
         return new(clean, providers[..4], providers[4], document, cacheStatus, elapsed);
     }
 
+    /// What of brapi's answer may enter a history, and how it differs from what has to stay. In a settled history only what
+    /// came after its last payment enters. In any other, an amount nobody could check gives way to the one of another source.
+    internal static (List<ServerCorporateEvent> Events, IReadOnlyList<DividendDivergence> Divergences) Admit(
+        IReadOnlyList<ServerCorporateEvent> stored, IReadOnlyList<ServerCorporateEvent> others, IReadOnlyList<ServerCorporateEvent> brapi, bool settled)
+    {
+        var differences = new List<DividendDivergence>();
+        if (!settled)
+        {
+            var rivals = stored.Concat(others).Where(e => IsCash(e) && e.Source != "brapi").ToList();
+            return (brapi.Where(e =>
+            {
+                if (e.Marks?.Contains(EventMarks.RawRateUnchecked) != true || Nearest(e, rivals) is not { } rival) return true;
+                Compare(rival, e);
+                return false;
+            }).ToList(), differences);
+        }
+        var kept = stored.Where(IsCash).OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList();
+        var answer = brapi.Where(IsCash).ToList();
+        if (kept.Count == 0 || answer.Count == 0) return (brapi.ToList(), differences);
+        var last = Of(kept[^1].ExDate).AddDays(Days);
+        // Before the oldest event of either, one of them has nothing to say.
+        var first = Math.Max(Of(kept[0].ExDate).DayNumber, answer.Min(e => Of(e.ExDate).DayNumber)) - Days;
+        var free = answer.Where(e => Of(e.ExDate) <= last && Of(e.ExDate).DayNumber >= first).ToList();
+        foreach (var e in kept.Where(e => Of(e.ExDate).DayNumber >= first))
+        {
+            var match = Nearest(e, free);
+            if (match is not null) free.Remove(match);
+            Compare(e, match);
+        }
+        foreach (var e in free) Compare(null, e);
+        return (brapi.Where(e => !IsCash(e) || Of(e.ExDate) > last).ToList(),
+            [.. differences.OrderBy(d => d.ExDate, StringComparer.Ordinal).Take(EventCap)]);
+
+        void Compare(ServerCorporateEvent? own, ServerCorporateEvent? theirs)
+        {
+            var reason = own is null ? "only_brapi" : theirs is null ? "only_stored"
+                : Math.Abs(own.AmountPerShare!.Value - theirs.AmountPerShare!.Value) > 0.02 * Math.Abs(own.AmountPerShare.Value) ? "amount"
+                : Day(own.PaymentDate) is { } paid && Day(theirs.PaymentDate) is { } told && Math.Abs(paid.DayNumber - told.DayNumber) > Days ? "payment" : null;
+            if (reason != null) differences.Add(new((own ?? theirs)!.ExDate, (own ?? theirs)!.Kind, reason, own?.Source, own?.AmountPerShare, theirs?.AmountPerShare,
+                own?.PaymentDate, theirs?.PaymentDate));
+        }
+        static bool IsCash(ServerCorporateEvent e) => e.Kind is "dividend" or "jcp" && e.AmountPerShare is > 0 && Day(e.ExDate) is not null;
+        static DateOnly? Day(string? text) => DateOnly.TryParseExact(text, "yyyy-MM-dd", out var day) ? day : null;
+        static DateOnly Of(string text) => Day(text)!.Value;
+        static ServerCorporateEvent? Nearest(ServerCorporateEvent e, List<ServerCorporateEvent> among) =>
+            among.Where(o => Math.Abs(Of(o.ExDate).DayNumber - Of(e.ExDate).DayNumber) <= Days)
+                .OrderBy(o => o.Kind != e.Kind).ThenBy(o => Math.Abs(o.AmountPerShare!.Value - e.AmountPerShare!.Value))
+                .ThenBy(o => o.PaymentDate != e.PaymentDate).FirstOrDefault();
+    }
+
+    private const int Days = 5;
+
     private static string NormalizeTicker(string ticker)
     {
         var clean = ticker.Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);

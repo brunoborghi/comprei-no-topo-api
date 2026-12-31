@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CompreiNoTopo.Domain.Services;
 
 namespace CompreiNoTopo.Application.DTOs;
 
@@ -75,7 +76,29 @@ public sealed record ServerCorporateEvent(
     string Currency,
     string Source,
     string Label, string? PublicEventId = null, string Installment = "1", int Revision = 1,
-    DateOnly? Announcement = null, DateOnly? RecordDate = null);
+    DateOnly? Announcement = null, DateOnly? RecordDate = null)
+{
+    /// Identifiers this same event had before, in this source or in the one it took the place of. Kept out of the HTTP contract.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TextSet? Aliases { get; init; }
+
+    /// What is known to be uncertain about the event, as one of EventMarks. Kept out of the HTTP contract.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TextSet? Marks { get; init; }
+}
+
+public static class EventMarks
+{
+    /// The amount is the one the provider gave, in a period where it could not be checked.
+    public const string RawRateUnchecked = "raw_rate_unchecked";
+    /// The payment date is the last day it may be paid, not the day it was.
+    public const string PaymentDateDeadline = "payment_date_deadline";
+}
+
+/// A difference between a stored event that nothing may rewrite and the one brapi has. Reason is amount, payment,
+/// only_stored or only_brapi. The amounts are per share.
+public sealed record DividendDivergence(string ExDate, string Kind, string Reason, string? StoredSource, double? Stored, double? Brapi,
+    string? StoredPayment, string? BrapiPayment);
 
 public sealed record CorporateEventsCacheDocument(
     string Ticker,
@@ -97,6 +120,10 @@ public sealed record CorporateEventsCacheDocument(
     /// Version of the rule that restated the amounts of the whole history. None means it is not known.
     [System.Text.Json.Serialization.JsonIgnore]
     public int? Restatement { get; init; }
+
+    /// What brapi says differently from the events that were settled. Null when they were never compared.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<DividendDivergence>? Divergences { get; init; }
 }
 
 /// When a source last answered and last failed for one ticker. Not asking changes neither.
