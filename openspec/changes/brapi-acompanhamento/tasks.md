@@ -36,7 +36,7 @@ Só Web e Android: o iOS fica fora por decisão de 31/12/2026, sem chave APNs. O
 
 - [x] 3.1 Testes de `design.md` Onda 3.
 - [x] 3.2 `AlertsWorker`, `PushSender` e a rota de avaliação.
-- [ ] 3.3 Ligar a agenda em `evaluate-alerts.yml`.
+- [ ] 3.3 Ligar a agenda em `evaluate-alerts.yml`, depois que um disparo manual confirmar que a consulta de grupo roda no banco Enterprise sem índice.
 - [x] 3.4 Aceite comum.
 - [ ] 3.5 Depois de publicado, com o pedido do titular: alerta de teste e registro em `validacao.md`.
 - [ ] 3.6 Uma semana depois: medir o atraso do agendador; acima de 15 minutos, abrir a tarefa de Cloud Scheduler.

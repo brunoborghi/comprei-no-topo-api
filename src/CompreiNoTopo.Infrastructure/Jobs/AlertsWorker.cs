@@ -6,6 +6,7 @@ using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using Grpc.Core;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
@@ -48,7 +49,7 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
 
         var tally = new Tally(rehearsal);
         var considered = new List<ActiveAlert>();
-        foreach (var owner in (await store.ActiveAsync(ct)).GroupBy(a => a.Owner, StringComparer.Ordinal))
+        foreach (var owner in (await ActiveAsync(ct)).GroupBy(a => a.Owner, StringComparer.Ordinal))
         {
             considered.AddRange(owner.OrderBy(a => a.CreatedAt).ThenBy(a => a.Id, StringComparer.Ordinal).Take(AlertRules.MaxActive));
             if (!rehearsal && owner.Skip(AlertRules.MaxActive).Any()) await store.TellLimitAsync(owner.Key, clock.GetUtcNow(), ct);
@@ -61,6 +62,17 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
         if (!rehearsal) foreach (var owner in tally.Devices.Keys) await store.TrimAsync(owner, ct);
         logger.LogInformation("Alertas avaliados. {Evaluated} {Fired} {Pushed} {Failed}", priced.Count + incomes.Count, tally.Fired, tally.Pushed, tally.Failed);
         return new(priced.Count + incomes.Count, tally.Fired, tally.Pushed, tally.Failed);
+    }
+
+    /// The database of the app has no index of the group and may refuse the query. Its message says what to create, and names no owner.
+    private async Task<IReadOnlyList<ActiveAlert>> ActiveAsync(CancellationToken ct)
+    {
+        try { return await store.ActiveAsync(ct); }
+        catch (RpcException ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError("Consulta dos alertas ativos recusada. {Status} {Detail}", ex.StatusCode, ex.Status.Detail);
+            throw;
+        }
     }
 
     private static string Symbol(ActiveAlert alert) => alert.Ticker.Trim().ToUpperInvariant();

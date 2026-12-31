@@ -32,6 +32,12 @@ A API SHALL avaliar os alertas ativos de cada titular com as cotações e os eve
 - **THEN** só os 50 mais antigos são avaliados
 - **AND** um aviso de limite é gravado uma única vez
 
+#### Scenario: Consulta dos alertas recusada
+- **GIVEN** um banco que recusa a consulta dos alertas ativos
+- **WHEN** o job roda
+- **THEN** a execução falha e nenhum aviso é gravado ou enviado
+- **AND** a mensagem inteira do banco fica no registro do serviço
+
 #### Scenario: Cotação antiga
 - **GIVEN** um alerta ativo e uma cotação não operacional acima do limite
 - **WHEN** o job roda

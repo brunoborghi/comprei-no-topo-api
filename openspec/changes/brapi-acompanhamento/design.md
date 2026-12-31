@@ -229,7 +229,7 @@ Pior caso de um pedido de agenda com o máximo de 105 ativos e janela em dois an
 Dono: `Infra/Jobs/AlertsWorker.cs`, `Infra/Notifications/PushSender.cs`, `Infra/Persistence/Firestore/NamedAlertStore.cs`, `.github/workflows/evaluate-alerts.yml`.
 
 - Precisa do titular antes de ligar: acesso de leitura e escrita da conta que roda o job (`cnt-market-worker`) ao banco nomeado e permissão de envio do FCM, os dois em `manifest-camera-vlhpf`; a API do FCM habilitada ali; a chave APNs e o par de chaves Web Push no console do Firebase, com a chave pública no app; regras publicadas; executor atualizado.
-- A consulta de grupo em `priceAlerts` por `active` exige um índice de campo com escopo de grupo no banco nomeado. Criar sem substituir o inventário remoto pelo arquivo.
+- A consulta de grupo em `priceAlerts` por `active` não depende de um índice de campo a criar pelo titular: o banco nomeado não aceita essa configuração. Ver "Banco Enterprise" na revisão abaixo.
 - Agenda: `*/5 13-21 * * 1-5` (UTC), mais uma execução às `23:30` para proventos. Em dia sem pregão pelo calendário de `brapi-fonte-principal` D2.4, o job sai sem avaliar preço.
 - Leitura dos alertas ativos por consulta de grupo de coleção, com trava de job (`JobReservations`). Os tickers entram nos lotes de cotação já existentes (classe `quote`); nenhuma chamada extra por alerta.
 - Regras:
@@ -253,6 +253,13 @@ Testes: cruzamento dispara uma vez; segunda execução não repete; cotação n�
 ### Revisão de 31/12/2026
 
 **Escopo.** Só Web e Android. O iOS fica fora: não há chave APNs. O envio cobre aparelhos `web` e `android` e pula, sem erro e sem apagar, o de qualquer outra plataforma. A lista de pré-requisitos acima vale sem a chave APNs.
+
+**Banco Enterprise.** O plano dizia que a consulta de grupo exigia um índice de campo com escopo de grupo. O banco nomeado é da edição Enterprise do Firestore. O titular tentou criar a isenção pela API (`fields.patch`) e recebeu 400: "Enterprise Edition does not support updating field index configuration." Nada mudou no banco.
+
+- O índice sai da lista do titular. No lugar entra: o primeiro disparo manual confirma que a consulta de grupo roda no banco Enterprise sem índice.
+- O código não presume nem uma coisa nem outra. Se o Firestore recusar a consulta, a execução falha com `503`, o workflow fica vermelho e a mensagem inteira do Firestore vai para o registro do executor, porque ela traz o que criar.
+- A documentação diz que o Enterprise consulta com ou sem índice e cobra pelos dados lidos, em blocos de 4 KiB, não pelos devolvidos. Ela não trata da consulta de grupo em particular.
+- O emulador não prova esse comportamento: nele a consulta sempre passa. O teste da recusa usa um cliente simulado.
 
 **O que o código já tinha.** Rota, política de acesso, DTOs, cliente HTTP do push, `NamedAlertStore` com a conexão, regras testadas, calendário de pregão, lotes de cotação e trava de job. Esta onda preenche as três classes e não muda a rota nem a captura do contrato HTTP.
 
@@ -293,7 +300,7 @@ Testes: cruzamento dispara uma vez; segunda execução não repete; cotação n�
 | Item | Firestore | BRAPI |
 |---|---|---|
 | Autorização, trava e recibo | 6 leituras e 5 gravações | 0 |
-| Alertas ativos | 1 leitura por alerta, em páginas de 500 e até 5.000; mínimo 1 | 0 |
+| Alertas ativos | até 5.000, em páginas de 500; mínimo 1 leitura. No Enterprise conta o que é lido, em blocos de 4 KiB: sem índice, pode incluir os alertas inativos | 0 |
 | Cotações | 0, fora a cópia diária que já existe | 1 pedido por lote de 20 ativos distintos, e só com o lote vencido. A minigrafia vem junto no mesmo caminho, com validade própria |
 | P/VP | até 4 por ativo, guardado 1 h | 0 |
 | Proventos | 1 por ativo com alerta, e 1 por alerta com anúncio recente | 0 |

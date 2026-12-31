@@ -5,9 +5,13 @@ using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Jobs;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using CompreiNoTopo.Tests.Application;
+using Google.Api.Gax.Grpc;
 using Google.Cloud.Firestore;
+using Google.Cloud.Firestore.V1;
+using Grpc.Core;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -93,15 +97,19 @@ public sealed class AlertsWorkerTests
 
         public async Task<AlertsEvaluation> Run()
         {
+            var reading = await Evaluate(new NamedAlertStore(Db), NullLogger<AlertsWorker>.Instance);
+            Assert.Null(reading.Reason);
+            return reading.Value!;
+        }
+
+        public async Task<SourceReading<AlertsEvaluation>> Evaluate(NamedAlertStore store, ILogger<AlertsWorker> logger)
+        {
             // Another instance each time: nothing depends on what a process remembers.
             using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
             await Db.Document("jobControl/schedule").SetAsync(new { source = "worker", generation = 1 });
             var jobs = new JobReservations(new FirestoreDbFactory(Db), new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?> { ["Jobs:Role"] = _role }).Build());
-            var reading = await new AlertsWorker(new NamedAlertStore(Db), jobs, Quotes, Market, Market, Shared, Market, Market, Push, cache, Clock,
-                NullLogger<AlertsWorker>.Instance).EvaluateAsync(default);
-            Assert.Null(reading.Reason);
-            return reading.Value!;
+            return await new AlertsWorker(store, jobs, Quotes, Market, Market, Shared, Market, Market, Push, cache, Clock, logger).EvaluateAsync(default);
         }
 
         public Task<AlertsEvaluation> Next()
@@ -127,8 +135,42 @@ public sealed class AlertsWorkerTests
         public Task Events(params ServerCorporateEvent[] events) => Shared.SaveCachedCorporateEventsAsync(events[0].Ticker, events, default);
     }
 
+    /// The database of the app when it refuses the query of the group. The emulator never does.
+    private sealed class Refusing(string message) : FirestoreClient
+    {
+        public override RunQueryStream RunQuery(RunQueryRequest request, CallSettings? settings = null) =>
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, message));
+    }
+
+    private sealed class Logs : ILogger<AlertsWorker>
+    {
+        public readonly List<(LogLevel Level, string Text)> Lines = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> format) => Lines.Add((level, format(state, error)));
+    }
+
     private static ServerCorporateEvent Income(string id, string day, double amount, DateOnly? announced, string kind = "jcp", string? pay = "2027-03-20", string ticker = "TEST3") =>
         new(id, ticker, kind, day, pay, amount, null, null, null, "BRL", "b3", "JCP", Announcement: announced);
+
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]
+    public async Task ARefusedQueryFailsTheRunAndTheWholeMessageIsLogged()
+    {
+        const string message = "The query requires an index. You can create it here: https://console.firebase.google.com/project/demo/firestore/indexes?create=abc";
+        var scene = new Scene();
+        var logs = new Logs();
+
+        var refused = await Assert.ThrowsAsync<RpcException>(() =>
+            scene.Evaluate(new NamedAlertStore(FirestoreDb.Create("demo-refused", new Refusing(message))), logs));
+
+        Assert.Equal(StatusCode.FailedPrecondition, refused.StatusCode);
+        var (level, text) = Assert.Single(logs.Lines);
+        Assert.Equal(LogLevel.Error, level);
+        Assert.Contains("FailedPrecondition", text);
+        Assert.Contains(message, text);
+        Assert.Empty(scene.Quotes.Asked);
+        Assert.Empty(scene.Push.Sent);
+    }
 
     [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]
     public async Task ACrossedPriceFiresOnceAndTheAlertRests()
