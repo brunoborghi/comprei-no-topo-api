@@ -302,12 +302,18 @@ Como ficou na entrega (31/12/2026), com os desvios:
 - **FII no perfil.** A leitura de FII não consulta `DISABLED_FUNDAMENTALS`. Desligar `pvp` ou `vpa` por essa variável deixa de valer para FII em `/profile/{ticker}`, como já não valia em `/fii/{ticker}`. Um FII sem leitura guardada custa até cinco pedidos de `Detail`, os mesmos de `/fii/{ticker}`, uma vez por dia.
 - **Leituras do banco.** `/portfolio/fundamentals` lê três documentos (`brapi-stocks`, `brapi-fiis`, `brapi-complements`) por instância a cada meia hora, e não por pedido.
 
-**Pendente para a Onda 6: a chave de desligar não existe.** `DISABLED_MARKET_ADAPTERS` só aceita `rates`, `focus`, `curve`, `treasury` e `flow`, e nenhuma das três raspagens a consulta. Os testes desta onda simulam a raspagem desligada com as páginas sem resposta. Criar os três valores muda a configuração exposta ao administrador e fica para decisão antes da tarefa 6.2.
+**A chave de desligar, criada em 31/12/2026 por decisão do titular.** `DISABLED_MARKET_ADAPTERS` (ou `market.disabledAdapters` na configuração) aceita `fundamentus`, `investidor10` e `statusinvest`, os nomes que essas fontes já têm nos dados.
+
+- Desligada, a raspagem não faz pedido e o que está guardado dela não é lido. As outras fontes seguem, e a rotina não falha por isso.
+- O motivo aparece em `disabled`, campo novo da resposta de `sync-fundamentals`, e como `<raspagem>_disabled` em `unavailable` da leitura interna das páginas. O relatório `fundamentals/compare` mantém os pares já gravados e deixa de receber os dela.
+- Religada, volta na coleta seguinte, sem esperar a nova tentativa de 6 ou 24 horas.
+- O pedido ao Yahoo que completa ativos dos EUA usa o mesmo cliente `MarketPages` e não é afetado.
 
 ## Onda 6 · Desligar a raspagem (sozinha, depois do relatório)
 
 - Só depois da Onda 5B publicada, com `identity.page` em zero no relatório.
-- Com o relatório lido pelo titular: `DISABLED_MARKET_ADAPTERS` com as três raspagens, nos dois scripts de deploy.
+- Com o relatório lido pelo titular: desligar por `DISABLED_MARKET_ADAPTERS`, uma raspagem de cada vez (`fundamentus`, `investidor10`, `statusinvest`), nos dois scripts de deploy. Entre uma e outra, conferir `disabled`, `missing` e `identity` na coleta seguinte. O executor de rotinas é quem raspa: `tools/deploy/render_worker.py` ainda não repassa essa variável a ele.
+- O cliente `MarketPages` também atende o Yahoo em `EdgarDisclosures.cs`: não sai junto com as raspagens sem dar outro cliente a ele.
 - Depois de 7 dias sem uso: sai o código de Fundamentus, Investidor10 e Status Invest, os clientes `MarketPages` e `Fundamentus`, e a vacância manual de `appsettings.json`.
 - Indicador com mediana de diferença acima de 5% no relatório não troca de fonte sem decisão escrita do titular em `validacao.md`.
 

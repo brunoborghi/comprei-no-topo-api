@@ -21,9 +21,9 @@ $groups = [ordered]@{
     Rules = @(18583,13)
     Identity = @(18582,4)
     Recovery = @(18585,9)
-    Operations = @(18587,21)
+    Operations = @(18587,22)
     Fiscal = @(18581,1)
-    Fundamentals = @(18631,9)
+    Fundamentals = @(18631,10)
     Workload = @(18581,8)
     Authority = @(18589,1)
 }

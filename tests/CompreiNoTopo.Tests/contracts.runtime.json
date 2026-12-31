@@ -6404,7 +6404,8 @@
     "FundamentalsSyncResponse": {
       "required": [
         "total",
-        "missing"
+        "missing",
+        "disabled"
       ],
       "type": "object",
       "properties": {
@@ -6423,6 +6424,12 @@
             "string"
           ],
           "format": "int32"
+        },
+        "disabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

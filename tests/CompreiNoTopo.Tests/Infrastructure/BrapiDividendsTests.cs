@@ -3,13 +3,19 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Domain.Services;
+using CompreiNoTopo.Infrastructure.Jobs;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using Google.Cloud.Firestore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
@@ -468,6 +474,82 @@ public sealed class BrapiDividendsTests : IDisposable
         Assert.Equal(gaps, step!.Gaps);
         Assert.Equal(brapi ? [] : ["brapi_dividends_unavailable"], step.Issues);
         Assert.Equal(synced, await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
+    }
+
+    private const string B3WithoutPayment = """{"code":"PETR","cashDividends":[{"isinCode":"BRPETRACNPR6","rate":"0,50","lastDatePrior":"22/09/2026"}]}""";
+
+    /// What B3 refuses is told with its reason. It is pending only when brapi did not answer either.
+    [Theory]
+    [InlineData("PETR4", "stock", "missing_payment_date", true)]
+    [InlineData("PETR4", "stock", "missing_payment_date", false)]
+    [InlineData("PETR4", "stock", "history_cap", true)]
+    [InlineData("PETR4", "stock", "history_cap", false)]
+    [InlineData("PETR4", "stock", "http_error", true)]
+    [InlineData("PETR4", "stock", "http_error", false)]
+    [InlineData("HGLG11", "fii", "http_error", true)]
+    [InlineData("TESA11", "fi-infra", "http_error", true)]
+    [InlineData("TESB11", "etf", "http_error", true)]
+    [InlineData("ROXO34", "bdr", "http_error", true)]
+    public async Task ARefusalOfB3IsADiagnosisWhenBrapiAnswered(string ticker, string kind, string reason, bool brapi)
+    {
+        var net = new Net
+        {
+            B3 = reason switch { "missing_payment_date" => B3WithoutPayment, "history_cap" => B3Payment, _ => null },
+            Down = u => !brapi && u.Host == "brapi.dev"
+        };
+        (kind is "stock" or "bdr" ? net.Shares : net.Funds)[ticker] =
+            kind is "stock" or "bdr" ? Data(Cash("2026-06-22", 0.4, "2026-07-07")) : Cash("2026-06-22", 0.4, "2026-07-07", "RENDIMENTO");
+        var repo = await Listed((ticker, kind));
+        var old = new DateOnly(1996, 1, 1);
+        if (reason == "history_cap")
+            repo.Seed(Document(ticker, events: [.. Enumerable.Range(0, OfficialDividendCacheSyncService.HistoryCap).Select(i =>
+                Event(ticker, "b3", old.AddDays(i * 10).ToString("yyyy-MM-dd"), 0.1 + i / 1000d, old.AddDays(i * 10).ToString("yyyy-MM-dd")))]));
+        else if (reason == "missing_payment_date")
+            repo.Seed(Document(ticker, chosen: "b3", events: Event(ticker, "b3", "2026-03-20", 0.3, "2026-04-20")));
+        var market = Instance(net, repo);
+        await market.CollectBrapiDividendsAsync([ticker], default);
+        var before = repo.Peek(ticker)?.Events;
+
+        List<string> refused = [];
+        Assert.Equal(brapi, await Sync(net, repo, market).SyncTickerAsync(ticker, default, onB3Refusal: refused.Add));
+
+        Assert.Equal([reason], refused);
+        Assert.Equal(before, repo.Peek(ticker)?.Events);
+    }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_DIVIDENDS")]
+    public async Task TheRoutineTellsTheRefusalOfB3BesideTheStepOfBrapi()
+    {
+        var config = new ConfigurationBuilder().Build();
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-refusal-" + Guid.NewGuid().ToString("N")[..8],
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
+        async Task<JsonElement> Run(bool brapi)
+        {
+            var net = new Net { Down = u => !brapi && u.Host == "brapi.dev" };
+            net.Shares["PETR4"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+            var repo = await Listed(("PETR4", "stock"));
+            var market = Instance(net, repo);
+            var routines = new MarketRoutines(new JobReservations(new FirestoreDbFactory(db), config), config, null!, null!, null!, null!, market,
+                Sync(net, repo, market), repo, null!, null!, null!, null!, null!, NullLogger<MarketRoutines>.Instance, PortfolioReleases.Empty);
+            return (await routines.Official(new(["PETR4"], SyncCotahist: false, SyncPtax: false, SyncCvmFii: false, SyncUsCloses: false), default)).Body;
+        }
+        static JsonElement B3(JsonElement body) => body.GetProperty("partitions").EnumerateArray().Single(p => p.GetProperty("source").GetString() == "b3.dividends");
+
+        var failed = await Run(brapi: false);
+        Assert.False(failed.GetProperty("synced").GetBoolean());
+        Assert.Equal("dividends", Assert.Single(failed.GetProperty("pending").EnumerateArray()).GetString());
+        Assert.Equal("http_error", Assert.Single(B3(failed).GetProperty("issues").EnumerateArray()).GetString());
+
+        var covered = await Run(brapi: true);
+        Assert.True(covered.GetProperty("synced").GetBoolean());
+        Assert.Empty(covered.GetProperty("pending").EnumerateArray());
+        Assert.Equal((1, 1), (B3(covered).GetProperty("tickers").GetInt32(), B3(covered).GetProperty("refused").GetInt32()));
+        Assert.Equal("http_error", Assert.Single(B3(covered).GetProperty("issues").EnumerateArray()).GetString());
+        Assert.DoesNotContain("PETR", covered.GetRawText());
     }
 
     [Fact]

@@ -44,6 +44,13 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
     private readonly Table stocks = new("resultado");
     private readonly Table funds = new("fii_resultado");
 
+    private const string ScrapedTable = "fundamentus";
+
+    /// One of the scraped pages turned off in DISABLED_MARKET_ADAPTERS: neither asked for nor read from what is stored.
+    internal static bool Disabled(ISettings settings, string page) => settings.List("market.disabledAdapters").Contains(page);
+
+    internal string[] DisabledPages => [.. new[] { ScrapedTable, "investidor10", "statusinvest" }.Where(p => Disabled(settings, p))];
+
     public async Task<bool> Collect(JobReservations jobs, CancellationToken ct)
     {
         if (!settings.Bool("flags.fundamentalsEnabled") || !factory.IsConfigured) return false;
@@ -51,7 +58,10 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
         if (brapi != null)
             foreach (var kept in new[] { brapiStocks, brapiFunds })
                 available &= await Provider(jobs, kept, ct);
-        foreach (var table in new[] { stocks, funds })
+        // Without a run of the job: turning it on again does not wait for the next window.
+        var scraped = !Disabled(settings, ScrapedTable);
+        if (DisabledPages is { Length: > 0 } off) logger.LogInformation("Scraped pages disabled: {Pages}", string.Join(',', off));
+        foreach (var table in scraped ? new[] { stocks, funds } : [])
         {
             var period = Period(DateTimeOffset.UtcNow);
             available &= await jobs.RunAsync("table/" + table.Page, period.ToString(), TimeSpan.FromSeconds(25),
@@ -59,7 +69,7 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
         }
         var pairs = new List<ComparedPair>();
         foreach (var (table, kept) in new[] { (stocks, brapiStocks), (funds, brapiFunds) })
-            if (table.Current is { } page && kept.Current is { } market)
+            if (scraped && table.Current is { } page && kept.Current is { } market)
                 foreach (var (ticker, row) in page.Rows)
                     if (Reading(ticker, market) is { } reading)
                         pairs.AddRange(ComparisonDays.Pairs(ticker, reading, new("fundamentus", page.CollectedAt, row)));
@@ -290,6 +300,7 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
     public async Task<(FundamentusRow Data, DateTimeOffset CollectedAt, string AssetClass)?> Find(
         string ticker, string? assetClass, CancellationToken ct)
     {
+        if (Disabled(settings, ScrapedTable)) return null;
         foreach (var table in new[] { stocks, funds })
         {
             var category = table == stocks ? "Ações BR" : "FIIs";

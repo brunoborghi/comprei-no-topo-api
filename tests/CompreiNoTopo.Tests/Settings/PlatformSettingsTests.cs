@@ -143,7 +143,7 @@ public sealed class PlatformSettingsTests
         _env["CNT_DISABLE_RISK"] = "1";
         _env["CNT_DISABLE_FIRE"] = "true";
         _env["Market:BdiEnabled"] = "True";
-        _env["DISABLED_MARKET_ADAPTERS"] = " Rates, unknown,treasury";
+        _env["DISABLED_MARKET_ADAPTERS"] = " Rates, unknown,treasury,StatusInvest";
         _env["Portfolio:Maintenance"] = "purge";
         var settings = Settings();
         // A ceiling that cannot be read is the one of the free plan, never the contracted one.
@@ -153,7 +153,7 @@ public sealed class PlatformSettingsTests
         Assert.False(settings.Bool("flags.riskEnabled"));
         Assert.True(settings.Bool("flags.fireEnabled"));
         Assert.True(settings.Bool("flags.bdiEnabled"));
-        Assert.Equal(["rates", "treasury"], settings.List("market.disabledAdapters"));
+        Assert.Equal(["rates", "treasury", "statusinvest"], settings.List("market.disabledAdapters"));
         // That variable chooses what the clean-up job does. It is not a switch.
         Assert.False(settings.Bool("flags.maintenance"));
     }
