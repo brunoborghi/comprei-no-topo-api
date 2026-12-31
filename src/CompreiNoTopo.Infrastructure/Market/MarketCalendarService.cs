@@ -2,6 +2,7 @@ using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Application.Abstractions;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application;
 using CompreiNoTopo.Application.DTOs;
@@ -25,6 +26,22 @@ public sealed record MarketCalendarItemDto(
     public string? PaymentDate { get; init; }
     public string? EventDate => string.IsNullOrEmpty(Date) ? null : Date;
     public DateTimeOffset CollectedAt { get; init; } = DateTimeOffset.UtcNow;
+
+    // Only in a result: scheduled, published or overdue, the period and the day of the call.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FiscalPeriod { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CallDate { get; init; }
+
+    // Only in a subscription, with the price in reais.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TradingStart { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TradingEnd { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? PriceUnit { get; init; }
 }
 
 public sealed class MarketCalendarService : IMarketCalendar

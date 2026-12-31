@@ -15,6 +15,7 @@ using CompreiNoTopo.Infrastructure.Auth;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
+using CompreiNoTopo.Infrastructure.Notifications;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
@@ -139,6 +140,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IFundHoldingsReader, BrapiHoldingsReader>();
         services.AddSingleton<IListedSectorReader, BrapiSectorReader>();
         services.AddSingleton<IFundamentalsComparisonReader, FundamentalsComparisonReader>();
+        services.AddSingleton<BrapiNewsReader>();
+        services.AddSingleton<IOwnershipReader, BrapiOwnershipReader>();
+        services.AddSingleton<IOptionsReader, BrapiOptionsReader>();
+        services.AddSingleton<NamedAlertStore>();
+        services.AddSingleton<IPushSender, PushSender>();
+        services.AddScoped<IAlertsEvaluator, AlertsWorker>();
         services.AddSingleton<ITickerRenameReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton<IListedFundKindReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton(_ => new MarketSourcePolicy(() => Environment.GetEnvironmentVariable("MARKET_B3_PRIMARY")));
@@ -238,6 +245,12 @@ public static class ServiceCollectionExtensions
         {
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
             client.MaxResponseContentBufferSize = 16_000_000;
+        }).AddUpstreamResilience(10);
+
+        services.AddHttpClient(PushSender.Upstream, client =>
+        {
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
+            client.MaxResponseContentBufferSize = 64_000;
         }).AddUpstreamResilience(10);
 
         services.AddHttpClient("B3OfficialUpstream", client =>

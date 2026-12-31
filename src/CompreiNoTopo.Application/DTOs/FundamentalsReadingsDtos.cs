@@ -13,6 +13,8 @@ public static class ReadingReasons
     public const string NotApplicable = "not_applicable";
     public const string NoProperties = "no_properties";
     public const string HoldingsUnavailable = "holdings_unavailable";
+    /// The asset has no listed options.
+    public const string NoOptions = "no_options";
 }
 
 /// The reading or, without one, the reason.

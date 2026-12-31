@@ -16,6 +16,53 @@ Ler antes `openspec/changes/brapi-fonte-principal/estudo.md`, `referencia-brapi.
 - `.github/workflows/evaluate-alerts.yml`, criado desligado (`workflow_dispatch` apenas).
 - Contrato HTTP capturado e `openapi.yaml` no app. As coleções novas do Firestore entram em `firestore-contract.json` pelo app.
 
+### Como ficou
+
+As sete rotas novas respondem `404` com `{ reason: "not_available", error }`, sem consultar a BRAPI. A captura do contrato só ganhou itens: as rotas, os dois parâmetros de `/news` e os esquemas novos.
+
+- `/news?feedVersion=3` já aceita `minImportance` e `eventTypes`. Valor fora da lista: `400` com `{ error, parameter, accepted }`. Até a Onda 1 responde o feed atual, com `brapi` em `coverage.unavailable`. Um item sem importância ou sem tipo não passa pelo filtro correspondente. As versões 1 e 2 ignoram os dois parâmetros e respondem como antes.
+- Os campos novos de `/news` e `/calendar` só aparecem no item que os tem. Em `/macro`, `ipcaRealRatePct` e `impliedInflationPct` passam a aceitar nulo.
+- `/ownership/{ticker}`, `/options/{ticker}` e `/options/{ticker}/chain` existem também em `/api/market`. A grade exige `expiration` em `AAAA-MM-DD`; `side` é opcional. Ela também traz `source`, `fetchedAt` e `reasons`, pela regra geral.
+- `/admin/alerts/evaluate` aceita só o workflow `evaluate-alerts.yml` em `main`, sem agenda. Existe na API e no executor.
+- `priceAlerts`, `notices` e `devices`: ver "Firestore". As regras estão no arquivo e testadas no emulador, sem publicação.
+
+### Donos por onda
+
+Registro, `access.csv`, contrato, cliente e DTOs não mudam nas ondas 1 a 4. Um parâmetro novo no construtor destas classes é resolvido sem tocar no registro.
+
+| Onda | Arquivos |
+|---|---|
+| 1 | `Infra/Market/Brapi/BrapiNewsReader.cs`, parte de notícias de `Infra/Market/NewsAndLogoService.cs` |
+| 2 | `Infra/Market/MarketCalendarService.cs`, `Infra/Market/Brapi/BrapiOwnershipReader.cs` |
+| 3 | `Infra/Jobs/AlertsWorker.cs`, `Infra/Notifications/PushSender.cs`, `Infra/Persistence/Firestore/NamedAlertStore.cs`, `.github/workflows/evaluate-alerts.yml` e o teste que hoje proíbe a agenda em `tools/deploy/test_invoker.py` |
+| 4 | `Infra/Market/Brapi/BrapiOptionsReader.cs`, `YieldCurves` em `Infra/Intelligence/DadosDeMercadoService.Macro.cs` e o construtor em `DadosDeMercadoService.cs` |
+
+Cada onda retira de `FollowUpReadingsHttpTests` só o teste "ainda não preenchida" da sua rota. A Onda 1 troca ali o teste do feed sem a fonte principal, e a Onda 3 o do envio e, em `AccessTests`, o final do teste da rota de alertas.
+
+### Desvios do plano
+
+1. `AlertRuleType` tem também `pvp_below`, avaliado pelo P/VP e não pelo preço. A tabela da Onda 3 foi ajustada. O app compara com `<=` e `>=`.
+2. `priceAlerts` tem ainda `ownerId`, `createdAt` e `updatedAt`. `notices` e `devices` levam `ownerId`, como toda coleção do titular.
+3. O titular também apaga os próprios `notices`.
+4. `options/analytics` não traz fechamento, ofertas, negócios nem volume. O cliente ganhou `options/chain`: são duas consultas por vencimento, com o mesmo `date`, porque a análise pode estar um pregão atrás. `bid` e `ask` vêm 0 quando não há oferta e devem sair ausentes. `theta` é por ano e `vega` por 1,00 de volatilidade.
+5. Em `insider-transactions`, `credit` e `debit` não são compra e venda: incluem `Posse` e `Desligamento/saída`, e também outros títulos. A Onda 2 soma só movimentos de compra e venda de ações. 24 meses podem passar de uma página de 100.
+6. `ivRank` e `ivPercentile` vêm de 0 a 1 na fonte e saem de 0 a 100 no contrato.
+7. A rota de alertas aceita só a identidade do job, não o papel `admin`: a matriz tem uma política por rota. O administrador a aciona por `workflow_dispatch`.
+8. Em produção o job roda no executor. O papel `http` não reserva tarefas. O executor atende uma requisição por vez, então a avaliação pode esperar a coleta oficial (até 400 s), e a publicação da API não o atualiza.
+9. `DadosDeMercadoService.Macro.cs` fica em `Infra/Intelligence/`, e `yieldCurves[].provenance` é o objeto `Observation` já existente: `b3_di1` vai em `source`, com `referenceDate`.
+10. `sources.brapiSubscriptions` ainda não existe no código. Sem ela, a categoria `Subscrições` fica vazia.
+
+### Não verificado
+
+`news`, `news/market` e `term-structure` de `DI1` e `DAP` exigem a chave. O leitor delas segue o esquema publicado pela BRAPI, com resposta sintética no teste. Os casos estão em `BrapiLiveProbeTests` e não foram executados. O de notícias só escreve contagens: o texto é dos veículos e não entra no repositório público.
+
+| Antes de publicar | Consultar com a chave |
+|---|---|
+| Onda 1 | `news?tickers=PETR4`, `news/market` |
+| Onda 4 | `futures/term-structure?asset=DI1`, `asset=DAP`; `options/expirations` e `options/iv-rank` de um ativo sem opções (`MXRF11`) |
+
+As ondas 2 e 3 não têm consulta pendente.
+
 ### Formas
 
 `GET /api/v1/market/news`, com `feedVersion=3`. Cada item mantém os campos atuais e ganha:
@@ -56,24 +103,24 @@ ivRank { date, ivPct, ivRank, ivPercentile, windowDays }
 `GET /api/v1/market/options/{ticker}/chain?expiration=YYYY-MM-DD&side=call|put`:
 
 ```
-ticker, expiration, referenceDate, underlyingPrice
+ticker, expiration, referenceDate, underlyingPrice, source, fetchedAt, reasons[]
 series[] { symbol, side, style, strike, close, bid, ask, trades, volume, openInterest,
            impliedVolatilityPct, delta, gamma, theta, vega }
 ```
 
-`GET /api/v1/market/macro`: `yieldCurves[]` com `provenance` = `b3_di1` e `referenceDate`.
+`GET /api/v1/market/macro`: `yieldCurves[]` com `provenance.source` = `b3_di1` e `provenance.referenceDate`.
 
-`POST /api/v1/admin/alerts/evaluate`: papel `admin` ou o token de automação; devolve `evaluated`, `fired`, `pushed`, `failed`.
+`POST /api/v1/admin/alerts/evaluate`: só o workflow `evaluate-alerts.yml`; devolve `evaluated`, `fired`, `pushed`, `failed`.
 
 ### Firestore
 
 | Caminho | Quem escreve | Campos |
 |---|---|---|
-| `users/{uid}/priceAlerts/{id}` (existe) | app; o servidor escreve só `active`, `lastFiredAt` e `firedValue` | campos atuais (`ticker`, `ruleType`, `targetValue`, `note`, `active`); `ruleType` mantém `below_price`, `above_price`, `below_bazin`, `below_graham` e os demais valores de `AlertRuleType`, e ganha `day_up_pct`, `day_down_pct` e `dividend_announced`; campos novos `lastFiredAt` e `firedValue` |
-| `users/{uid}/notices/{id}` (novo) | servidor cria; app marca `readAt` | `kind`, `ticker`, `title`, `body`, `price`, `tradedAt`, `alertId`, `createdAt`, `readAt` |
-| `users/{uid}/devices/{id}` (novo) | app | `token`, `platform` (`android`, `ios`, `web`), `updatedAt` |
+| `users/{uid}/priceAlerts/{id}` (existe) | app; o servidor escreve só `active`, `lastFiredAt` e `firedValue` | campos atuais (`ownerId`, `ticker`, `ruleType`, `targetValue`, `note`, `active`, `createdAt`, `updatedAt`); `ruleType` mantém `below_price`, `above_price`, `below_bazin`, `below_graham` e `pvp_below`, e ganha `day_up_pct`, `day_down_pct` e `dividend_announced`; campos novos `lastFiredAt` (timestamp) e `firedValue` (número), recusados quando vêm do app |
+| `users/{uid}/notices/{id}` (novo) | servidor cria; app marca `readAt` com a hora do servidor e apaga | `ownerId`, `kind`, `ticker`, `title`, `body`, `price`, `tradedAt`, `alertId`, `createdAt`, `readAt` |
+| `users/{uid}/devices/{id}` (novo) | app | exatamente `ownerId`, `token` (1 a 4.096 caracteres), `platform` (`android`, `ios`, `web`), `updatedAt` (hora do servidor) |
 
-Os valores de `AlertRuleType` vêm de `openspec/contracts/firestore-contract.json` do app, que é a fonte. As regras em `tools/firestore/named.rules` passam a permitir ao titular: ler os próprios `notices` e alterar só `readAt`; criar, alterar e apagar os próprios `devices`; gravar os três valores novos de `ruleType`. O titular não cria `notices` nem altera `lastFiredAt` e `firedValue`. Com casos em `tools/firestore/rules.test.cjs`.
+Os valores de `AlertRuleType` vêm de `openspec/contracts/firestore-contract.json` do app, que é a fonte. As regras em `tools/firestore/named.rules` passam a permitir ao titular: ler e apagar os próprios `notices` e alterar só `readAt`; criar, alterar e apagar os próprios `devices`; gravar os três valores novos de `ruleType`. As listas exigem filtro por `ownerId` e limite: até 200 avisos e 20 aparelhos. O titular não cria `notices` nem altera `lastFiredAt` e `firedValue`. Com casos em `tools/firestore/rules.test.cjs`.
 
 ## Onda 1 · Notícias
 
@@ -94,7 +141,7 @@ Dono: `Infra/Market/MarketCalendarService.cs` (só resultados e subscrições), 
 - Resultados: `/stocks/earnings-calendar?symbols=` para os tickers do pedido, janela do pedido, guardado 6 h. O Yahoo `calendarEvents` vira reserva para o ticker que a BRAPI não trouxer.
 - Item com `dateChanges` recentes mantém a data nova; a anterior vai em `title` como "antes: dd/mm".
 - Subscrições: de `sources.brapiSubscriptions`, gravado por `brapi-fonte-principal` 1B.
-- Administradores: `/stocks/insider-transactions`, 24 meses, somado por mês, grupo de cargo e sentido (`credit` = compra, `debit` = venda). Os números chegam como texto e são convertidos.
+- Administradores: `/stocks/insider-transactions`, 24 meses, somado por mês, grupo de cargo e sentido (`credit` = compra, `debit` = venda), só com movimentos de compra e venda de ações. Os números chegam como texto e são convertidos.
 - Acionistas: `/stocks/shareholders`, 15 maiores por participação total.
 - Guardado 7 dias em `market/shared/ownership/{ticker}`. Só ações da B3; outras classes: `404` com `not_applicable`.
 
@@ -102,8 +149,10 @@ Testes: data estimada e confirmada; ticker sem resposta da BRAPI cai no Yahoo; s
 
 ## Onda 3 · Alertas no servidor
 
-Dono: `Infra/Jobs/AlertsWorker.cs`, `Infra/Notifications/PushSender.cs`, `.github/workflows/evaluate-alerts.yml`.
+Dono: `Infra/Jobs/AlertsWorker.cs`, `Infra/Notifications/PushSender.cs`, `Infra/Persistence/Firestore/NamedAlertStore.cs`, `.github/workflows/evaluate-alerts.yml`.
 
+- Precisa do titular antes de ligar: acesso de leitura e escrita da conta que roda o job (`cnt-market-worker`) ao banco nomeado e permissão de envio do FCM, os dois em `manifest-camera-vlhpf`; a API do FCM habilitada ali; a chave APNs e o par de chaves Web Push no console do Firebase, com a chave pública no app; regras publicadas; executor atualizado.
+- A consulta de grupo em `priceAlerts` por `active` exige um índice de campo com escopo de grupo no banco nomeado. Criar sem substituir o inventário remoto pelo arquivo.
 - Agenda: `*/5 13-21 * * 1-5` (UTC), mais uma execução às `23:30` para proventos. Em dia sem pregão pelo calendário de `brapi-fonte-principal` D2.4, o job sai sem avaliar preço.
 - Leitura dos alertas ativos por consulta de grupo de coleção, com trava de job (`JobReservations`). Os tickers entram nos lotes de cotação já existentes (classe `quote`); nenhuma chamada extra por alerta.
 - Regras:
@@ -112,7 +161,8 @@ Dono: `Infra/Jobs/AlertsWorker.cs`, `Infra/Notifications/PushSender.cs`, `.githu
 |---|---|---|
 | `above_price`, `below_price` | preço operacional cruza `targetValue` | `active = false`, até o titular reativar |
 | `day_up_pct`, `day_down_pct` | variação do dia passa de `targetValue` | uma vez por pregão; continua ativo |
-| `below_bazin`, `below_graham` e demais regras de valor | preço operacional abaixo do preço-teto guardado em `targetValue` | `active = false` |
+| `below_bazin`, `below_graham` | preço operacional abaixo do preço-teto guardado em `targetValue` | `active = false` |
+| `pvp_below` | P/VP com o preço operacional abaixo de `targetValue` | `active = false` |
 | `dividend_announced` | evento novo do ticker com anúncio posterior a `lastFiredAt` ou à criação | um aviso por evento; continua ativo |
 
 - Só cotação `Operational = true` dispara regra de preço.
@@ -125,10 +175,10 @@ Testes: cruzamento dispara uma vez; segunda execução não repete; cotação n�
 
 ## Onda 4 · Opções e curva de juros
 
-Dono: `Infra/Market/Brapi/BrapiOptionsReader.cs`, `Infra/Market/DadosDeMercadoService.Macro.cs` (só `YieldCurves`).
+Dono: `Infra/Market/Brapi/BrapiOptionsReader.cs`, `Infra/Intelligence/DadosDeMercadoService.Macro.cs` (só `YieldCurves`).
 
 - `/options/{ticker}`: `options/expirations` e `options/iv-rank`. Sem vencimentos: `expirations` vazio e `reasons` com `no_options`.
-- `/options/{ticker}/chain`: `options/analytics` com `limit=500`. `impliedVolatilityPct` = fração × 100. Série com `nullReason` na fonte sai com as gregas ausentes.
+- `/options/{ticker}/chain`: `options/chain` para preço e negócios e `options/analytics` com `limit=500` para volatilidade e gregas, no mesmo `date`. `impliedVolatilityPct` = fração × 100. Série com `nullReason` na fonte sai com as gregas ausentes.
 - Guardado até as 21:30 de Brasília do próximo pregão.
 - Curva: `futures/term-structure?asset=DI1`. Cada contrato vira um ponto: `maturityMonths` pela data de vencimento, `preRatePct` = `settlementRate`, `label` pelo código do contrato. `asset=DAP` dá `ipcaRealRatePct`; `impliedInflationPct` = (1 + pré) / (1 + real) − 1, só quando há contrato de DAP com vencimento a até 3 meses do ponto de DI. Guardado 6 h.
 

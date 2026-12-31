@@ -49,6 +49,13 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("treasury-indicators.selic-2031", "v2/treasury/indicators?symbols=tesouro-selic-01032031"),
         ("treasury-history.selic-2031", "v2/treasury/indicators/history?symbols=tesouro-selic-01032031&startDate=2000-01-01"),
         ("options-expirations.PETR4", "v2/options/expirations?underlying=PETR4"),
+        ("options-chain.PETR4", "v2/options/chain?underlying=PETR4&expirationDate=2027-01-15&date=2026-12-29&minStrike=16&maxStrike=30"),
+        ("options-analytics.PETR4", "v2/options/analytics?underlying=PETR4&expirationDate=2027-01-15&date=2026-12-29&minStrike=16&maxStrike=30&limit=500"),
+        ("options-iv-rank.PETR4", "v2/options/iv-rank?underlying=PETR4"),
+        ("futures-term-structure.WIN", "v2/futures/term-structure?asset=WIN"),
+        ("stocks-earnings-calendar.PETR4", "v2/stocks/earnings-calendar?symbols=PETR4&from=2026-01-01&to=2027-06-30&page=1&limit=100"),
+        ("stocks-insider-transactions.PETR4", "v2/stocks/insider-transactions?symbols=PETR4&startDate=2026-06-01&endDate=2026-11-30&page=1&limit=100"),
+        ("stocks-shareholders.PETR4", "v2/stocks/shareholders?symbols=PETR4"),
         ("futures-options-expirations.BGI", "v2/futures/options/expirations?underlying=BGI"),
         ("tickers.PETR4", "v2/tickers?isin=BRPETRACNPR6"),
         ("tickers-coverage.teste", "v2/tickers/coverage?symbols=PETR4,PETR4F,MXRF11"),
@@ -81,7 +88,11 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("funds-holdings.XFIX11", "v2/funds/holdings?symbols=XFIX11&view=lookthrough&limit=500&page=1"),
         ("funds-holdings.BIVB39", "v2/funds/holdings?symbols=BIVB39&view=lookthrough&limit=500&page=1"),
         ("funds-holdings.KDIF11", "v2/funds/holdings?symbols=KDIF11&view=lookthrough&limit=500&page=1"),
-        ("funds-holdings.desconhecido", "v2/funds/holdings?symbols=ZZZZ11&view=lookthrough&limit=500&page=1")
+        ("funds-holdings.desconhecido", "v2/funds/holdings?symbols=ZZZZ11&view=lookthrough&limit=500&page=1"),
+        ("futures-term-structure.DI1", "v2/futures/term-structure?asset=DI1"),
+        ("futures-term-structure.DAP", "v2/futures/term-structure?asset=DAP"),
+        ("options-expirations.sem-opcoes", "v2/options/expirations?underlying=MXRF11"),
+        ("options-iv-rank.sem-opcoes", "v2/options/iv-rank?underlying=MXRF11")
     ];
 
     private readonly record struct Answer(int Status, string Body, int? Remaining, int? Limit, string? Reset);
@@ -157,6 +168,24 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
                 foreach (var field in rows.Where(r => r.TryGetProperty(block, out var b) && b.ValueKind == JsonValueKind.Object)
                     .SelectMany(r => r.GetProperty(block).EnumerateObject()).GroupBy(f => f.Name))
                     output.WriteLine($"{route} {block}.{field.Key}: {field.Count(f => f.Value.ValueKind == JsonValueKind.Number)} com valor de {rows.Count}");
+        }
+    }
+
+    /// The news of the public test ticker and of the market. Only counts are written: the text belongs to the publishers and is never recorded.
+    [IntegrationFact("BRAPI_TOKEN", null)]
+    public async Task TheNewsAnswerWithTheFieldsTheReaderNeeds()
+    {
+        Assert.False(string.IsNullOrEmpty(Key), "BRAPI_TOKEN tem caractere inválido.");
+        using var http = Client(Key);
+        foreach (var route in new[] { "v2/news?tickers=PETR4&limit=50&includeArticle=false", "v2/news/market?limit=50&includeArticle=false" })
+        {
+            var answer = await GetAsync(http, route);
+            Assert.Equal(200, answer.Status);
+            var rows = Rows(answer, "results").ToArray();
+            output.WriteLine($"{route}: {rows.Length} notícias");
+            foreach (var field in rows.SelectMany(r => r.EnumerateObject()).GroupBy(f => f.Name))
+                output.WriteLine($"{route} {field.Key}: {field.Count(f => f.Value.ValueKind != JsonValueKind.Null)} com valor, {string.Join('/', field.Select(f => f.Value.ValueKind).Distinct())}");
+            foreach (var type in rows.GroupBy(r => r.GetProperty("eventType").GetString())) output.WriteLine($"{route} eventType {type.Key}: {type.Count()}");
         }
     }
 
