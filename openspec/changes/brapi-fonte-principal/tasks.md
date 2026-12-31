@@ -29,12 +29,14 @@ Aceite comum: o bloco "Validação" de `design.md`.
 
 Depende de `pendencias-da-carteira` Onda 2 publicada.
 
+- [ ] 1B.0 Pré-requisito: coleta oficial com `synced=true` e `pending=[]` no executor com o PR 106. Ler antes a "Revisão de 31/12/2026" em `design.md`, que vale sobre o texto original da onda.
 - [ ] 1B.1 Testes de roteamento por tipo e lote misto.
 - [ ] 1B.2 Testes de `rawRate`, `RestatementRule = 2` e identificador estável sobre as respostas gravadas.
 - [ ] 1B.3 Testes de `split` e `bonus` a partir de `stockDividends`; amortização fora da renda.
-- [ ] 1B.4 Testes de precedência, janela conciliada intacta e `sources.divergences`.
+- [ ] 1B.4 Testes de precedência, janela conciliada intacta e `sources.divergences`; `aliases` e ajuste manual por identificador antigo; registro anterior a 30/06/2008; coleta com a BRAPI fora e a B3 respondendo.
 - [ ] 1B.5 Código; passo BRAPI em `sync-official`; padrão de proventos e eventos para `brapi`.
 - [ ] 1B.6 Aceite comum. Em produção, com o pedido do titular: reconciliação e contagem de eventos por fonte antes e depois em `validacao.md`, sem valores do titular.
+- [ ] 1B.7 Depois do merge: revisão nova do executor de rotinas, e só então a medição de 1B.6.
 
 ### 1C · Catálogo, busca, perfil e logos
 
