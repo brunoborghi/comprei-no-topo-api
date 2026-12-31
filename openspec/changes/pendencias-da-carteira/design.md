@@ -135,7 +135,12 @@ A ordem é: mesmo dia e mesmo total; depois os pares em que o valor também casa
 - `tax` só entra quando a alíquota estimada é maior que zero.
 - `income_proof`, `bank_statement` e `closed_position` saem de `estimates`. `income_proof` e `bank_statement` passam para um mapa novo, `evidence`, ao lado de `estimates`, com a mesma contagem.
 - `ptax` só rotula o mês da compra convertida, no retorno diário e no resumo gerencial.
-- `rdb_gross_cdi` conta um por RDB por mês, não por dia.
+- `rdb_gross_cdi` conta um por RDB por mês, não por dia. `contract_curve` segue a mesma conta, um por papel por mês.
+- Um código fica em `estimates` só se o retorno do mês puder mudar quando o dado que falta chegar. Se ele só diz de onde veio o dado, vai para `evidence`. Aprovado pelo titular em 31/12/2026, com o motivo de cada um em `proposta-avisos-restantes.md`:
+  - `investidor10_payments` vai para `evidence`, com valor 1, no mês em que o arquivo importado e o livro concordam ou não têm pagamento. No mês com diferença fica em `estimates`, com a soma de `referenceOnly`, `bookOnly` e `differentAmount`.
+  - `monthly_quote` vai para `evidence` quando todo plano tem a cota do fim do mês e a do fim do mês anterior. Se faltar uma, fica em `estimates`. O valor é sempre 1.
+  - `rdb_gross_cdi` e `contract_curve` não contam o papel com saldo do extrato no fim do mês e no fim do mês anterior. Fim do mês é o último dia útil ou um dia depois dele.
+  - Nas duas últimas, o que abriu no mês só precisa do fim do mês, e o que saiu por inteiro no mês só precisa do fim do mês anterior. O mês em andamento ainda não fechou, então continua em `estimates`.
 - Mês do retorno diário sem nenhuma estimativa e sem bloqueio é `verified`. Instrumento e classe já seguem essa regra.
 - `lastPtaxDate` passa a ser a última data da série da PTAX carregada, até o fim da série de retorno.
 

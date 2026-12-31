@@ -80,8 +80,23 @@ public class PlanQuoteTests
         Assert.Equal(Change(Cons, 2026, 11), months["2026-11"], 3);
         // The figure the plan reports for this path in 2026.
         Assert.Equal(11.26m, decimal.Round(daily.Months[^1].LinkedPct!.Value, 2));
-        Assert.Equal(1, daily.Months[^1].Estimates["monthly_quote"]);
+        // Every close has its quote, so the quote carried between them changes no month.
+        Assert.All(daily.Months, m => Assert.Equal((1, false), (m.Evidence["monthly_quote"], m.Estimates.ContainsKey("monthly_quote"))));
         Assert.DoesNotContain("conversion_mark", daily.Months.Single(m => m.Month == "2026-08").Estimates.Keys);
+    }
+
+    [Fact]
+    public void AMissingClosingQuoteIsAnEstimateInItsMonthAndInTheNext()
+    {
+        string[] Estimated(DateOnly end, Func<(string Ticker, int Year, int Month, decimal Quote), bool>? keep = null)
+        {
+            var rows = Book().Where(t => string.CompareOrdinal(t.Date, Iso(end)) <= 0).OrderBy(t => t.Date, StringComparer.Ordinal).ToList();
+            return [.. DailyTwr.Build(rows, end, Market(end, keep), NoIncome)!.Months
+                .Where(m => m.Estimates.ContainsKey("monthly_quote")).Select(m => m.Month)];
+        }
+        Assert.Equal(["2026-09", "2026-10"], Estimated(Close(2026, 11), q => (q.Ticker, q.Month) != (Cons, 9)));
+        // The quote of the month in course is still to come.
+        Assert.Equal(["2026-12"], Estimated(new DateOnly(2026, 12, 28)));
     }
 
     [Fact]

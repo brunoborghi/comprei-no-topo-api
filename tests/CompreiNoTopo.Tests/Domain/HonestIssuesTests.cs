@@ -204,10 +204,64 @@ public class HonestIssuesTests
             HistoricalDailyCdiPct: Business("2024-01-02", "2024-02-29").ToDictionary(d => d, _ => 0.05),
             BankMarks: [new BankMark(Owner, "RDB-X", D("2024-01-31"), 101, 101, new string('0', 64))]);
         var months = Daily("2024-02-29", market, Rdb("RDB-X"), Rdb("RDB-Y")).Months;
-        Assert.All(months, m => Assert.Equal(2, m.Estimates["rdb_gross_cdi"]));
+        // The statement closes January for the one it names. February has no closing statement for either.
+        Assert.Equal([1, 2], months.Select(m => m.Estimates["rdb_gross_cdi"]));
         Assert.All(months, m => Assert.DoesNotContain("bank_statement", m.Estimates.Keys));
         Assert.Equal(1, months[0].Evidence["bank_statement"]);
         Assert.Empty(months[1].Evidence);
+    }
+
+    [Theory]
+    [InlineData("RDB-X", "rdb_gross_cdi")]
+    [InlineData("LF-X", "contract_curve")]
+    public void AContractBetweenTwoClosingStatementsIsNotAnEstimate(string ticker, string code)
+    {
+        // March 2024 ends on a Sunday, after Good Friday: its last business day is Thursday the 28th.
+        BankMark Mark(string day) => new(Owner, ticker, D(day), 101, 101, new string('0', 64));
+        string[] Estimated(string end, PortfolioTransaction[] rows, params BankMark[] marks) => [.. Daily(end,
+            new ConsolidationMarketContext(DailyBrlPrices: Prices("OTHER3", [D("2024-01-02")]),
+                HistoricalDailyCdiPct: Business("2024-01-02", "2024-04-30").ToDictionary(d => d, _ => 0.05), BankMarks: marks), rows)
+            .Months.Where(m => m.Estimates.ContainsKey(code)).Select(m => m.Month)];
+        PortfolioTransaction[] held = [Row(ticker, "2024-01-02", assetClass: "Renda Fixa") with { YieldCurve = new("pct_cdi", 100) }];
+
+        Assert.Equal(["2024-01", "2024-02", "2024-03"], Estimated("2024-03-31", held));
+        // The month it opened needs only its close. A close alone does not prove the next month.
+        Assert.Equal(["2024-02", "2024-03"], Estimated("2024-03-31", held, Mark("2024-01-31")));
+        Assert.Empty(Estimated("2024-03-31", held, Mark("2024-01-31"), Mark("2024-02-29"), Mark("2024-03-28")));
+        // A statement in the middle of the month closes nothing.
+        Assert.Contains("2024-02", Estimated("2024-03-31", held, Mark("2024-01-31"), Mark("2024-02-15")));
+        // The month in course has not closed.
+        Assert.Equal(["2024-02"], Estimated("2024-02-20", held, Mark("2024-01-31"), Mark("2024-02-20")));
+        // Redeemed in full, the money that left is the close.
+        Assert.Empty(Estimated("2024-02-29", [.. held, held[0] with { Id = "out", Date = "2024-02-15", Type = "Retirada", TotalBrl = 5000 }],
+            Mark("2024-01-31")));
+    }
+
+    [Fact]
+    public void AContractCountsOnceAMonth()
+    {
+        var market = new ConsolidationMarketContext(DailyBrlPrices: Prices("OTHER3", [D("2024-01-02")]),
+            HistoricalDailyCdiPct: Business("2024-01-02", "2024-02-29").ToDictionary(d => d, _ => 0.05));
+        PortfolioTransaction Paper(string ticker) => Row(ticker, "2024-01-02", assetClass: "Renda Fixa") with { YieldCurve = new("pct_cdi", 100) };
+        Assert.All(Daily("2024-02-29", market, Paper("LF-X"), Paper("LF-Y")).Months, m => Assert.Equal(2, m.Estimates["contract_curve"]));
+    }
+
+    [Fact]
+    public void ThePaymentsOfTheFileAreAnEstimateOnlyWhereTheTwoSourcesDiffer()
+    {
+        ConsolidatedDividendEntry Paid(string id, string day, double net) =>
+            new(id, day, day, "AAAA3", "Ações BR", "Dividendo", 10, net / 10, "BRL", 1, net, "s", "s");
+        var book = NoIncome with { Entries = [Paid("a", "2024-01-15", 10), Paid("b", "2024-02-15", 10), Paid("c", "2024-02-26", 7)] };
+        var market = new ConsolidationMarketContext(DailyBrlPrices: Prices("AAAA3", Business("2024-01-02", "2024-03-28")),
+            CorporateDividendsByTicker: Events("AAAA3"),
+            InvestorPayments: new(Owner, D("2024-01-01"), D("2024-03-31"), [Paid("x", "2024-01-15", 10), Paid("y", "2024-02-15", 20)]));
+        var months = DailyTwr.Build([Row("AAAA3", "2024-01-02")], D("2024-03-31"), market, book)!.Months;
+
+        // January agrees and March has no payment on either side.
+        Assert.Equal([1, 0, 1], months.Select(m => m.Evidence.GetValueOrDefault("investidor10_payments")));
+        // February has one of another value and one that only the book knows.
+        Assert.Equal([0, 2, 0], months.Select(m => m.Estimates.GetValueOrDefault("investidor10_payments")));
+        Assert.Equal(["verified", "estimated", "verified"], months.Select(m => m.Quality));
     }
 
     [Fact]

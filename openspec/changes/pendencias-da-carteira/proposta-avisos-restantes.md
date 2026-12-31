@@ -1,6 +1,6 @@
 # Proposta: os três avisos que restam em todos os meses
 
-Estado: **aguardando decisão do titular**. Nada aqui está implementado. Se aprovada, a regra entra em `design.md` (D2.3), no spec delta e em `tasks.md`, com teste de aceite antes do código.
+Estado: **as três regras foram aprovadas pelo titular em 31/12/2026** e entraram na tarefa 2.8. A regra que vale está em `design.md` (D2.3). Este arquivo guarda o motivo e o efeito esperado.
 
 ## Situação
 
@@ -73,11 +73,5 @@ O ganho é outro: o detalhe do mês passa a listar só o que ainda pode mudar o 
 - **API:** `DailyTwr.cs`. Retornos, saldos e livro de proventos não mudam.
 - **Contrato:** nenhum campo novo. `investidor10_payments`, `monthly_quote` e `rdb_gross_cdi` podem faltar em `estimates`. Os dois primeiros passam a poder vir em `evidence`. O valor de `investidor10_payments` em `estimates` deixa de ser sempre 1.
 - **App:** precisa de texto para `monthly_quote`, já previsto em `previdencia-renda-fixa-e-sinais-twr`, e de mostrar `evidence` separado de `estimates`.
-- **Testes que mudam:** `DailyTwrTests.ReferenceOnlyReplacesDailyIncomeAndLeavesOfficialScopeUnchanged` continua valendo, porque o caso tem valor diferente. `PlanQuoteTests` espera `monthly_quote` em `estimates` num mês com as duas cotas e muda. `NeutralNamesTests` precisa ser conferido.
+- **Testes que mudam:** `DailyTwrTests.ReferenceOnlyReplacesDailyIncomeAndLeavesOfficialScopeUnchanged` continua valendo, porque o caso tem valor diferente. `PlanQuoteTests` espera `monthly_quote` em `estimates` num mês com as duas cotas e muda. O hash de `NeutralNamesTests` muda só porque `contract_curve` passa a contar um por mês. `HonestIssuesTests` esperava dois RDBs num mês em que um deles tem extrato de fechamento.
 - **Reversão:** reverter o commit e reconciliar.
-
-## Decisão pedida
-
-1. Aprovar as três regras juntas (recomendado).
-2. Aprovar só `investidor10_payments` e `monthly_quote`, e deixar o RDB como está.
-3. Não mudar.
