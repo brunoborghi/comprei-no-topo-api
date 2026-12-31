@@ -1,3 +1,4 @@
+using CompreiNoTopo.Tests.Settings;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Infrastructure.Jobs;
@@ -111,7 +112,7 @@ public class PortfolioFundamentalsTests
         var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
         var official = new OfficialMarketCollector(factory, new BrazilDisclosures(pages, cache),
             new EdgarDisclosures(pages, config, cache), new B3OfficialMarketDataService(pages, cache), treasury,
-            new MarketProxyService(pages, cache), pages, cache, config, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
+            new MarketProxyService(pages, cache), pages, cache, config, LiveSettings.Defaults, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
         var jobs = new JobReservations(factory, config);
         Task<JobLease> Reserve() => jobs.ReserveAsync("bond", "v1", TimeSpan.FromSeconds(40), ct);
         Task<OfficialIndicators?> Sync(JobLease lease) => official.Sync(null, "TESOURO-IPCA45", "Tesouro",
@@ -155,17 +156,17 @@ public class PortfolioFundamentalsTests
         { ["Market:OfficialOwners"] = "owner" }).Build();
         using var cache = new MemoryCache(new MemoryCacheOptions());
         using var pages = new Pages();
-        var tables = new FundamentalsWorker(factory, pages, config, NullLogger<FundamentalsWorker>.Instance,
+        var tables = new FundamentalsWorker(factory, pages, config, LiveSettings.Defaults, NullLogger<FundamentalsWorker>.Instance,
             new BrapiClient(pages, new(cache), () => "test-key"));
-        var market = new MarketEnrichment(tables, factory, pages, cache, config, NullLogger<MarketEnrichment>.Instance);
+        var market = new MarketEnrichment(tables, factory, pages, cache, config, LiveSettings.Defaults, NullLogger<MarketEnrichment>.Instance);
         var official = new OfficialMarketCollector(factory, new BrazilDisclosures(pages, cache),
             new EdgarDisclosures(pages, config, cache), new B3OfficialMarketDataService(pages, cache),
             new TreasuryPriceService(pages, cache, new DadosDeMercadoService(pages, cache)),
             new MarketProxyService(pages, cache), pages, cache,
-            config, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
+            config, LiveSettings.Defaults, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
         var jobs = new JobReservations(factory, config);
         var reader = new FirestorePortfolioRepository(db);
-        var worker = new PortfolioFundamentalsWorker(reader, market, config, NullLogger<PortfolioFundamentalsWorker>.Instance, official, jobs);
+        var worker = new PortfolioFundamentalsWorker(reader, market, config, LiveSettings.Defaults, NullLogger<PortfolioFundamentalsWorker>.Instance, official, jobs);
         var assets = db.Collection("users").Document("owner").Collection("assets");
         await assets.Document("stock").SetAsync(Asset("PETR4"), cancellationToken: ct);
         async Task Check(string key)

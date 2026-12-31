@@ -1,3 +1,4 @@
+using CompreiNoTopo.Tests.Settings;
 using System.Collections.Concurrent;
 using System.Net;
 using CompreiNoTopo.Api.Contracts;
@@ -104,12 +105,12 @@ public sealed class BrapiIndicatorJobTests
             var cache = new MemoryCache(new MemoryCacheOptions());
             _caches.Add(cache);
             var brapi = new BrapiClient(Sources, new(cache), () => "test-key");
-            var tables = new FundamentalsWorker(Factory, Sources, _config, NullLogger<FundamentalsWorker>.Instance, brapi);
+            var tables = new FundamentalsWorker(Factory, Sources, _config, LiveSettings.Defaults, NullLogger<FundamentalsWorker>.Instance, brapi);
             var official = new OfficialMarketCollector(Factory, new BrazilDisclosures(Sources, cache), new EdgarDisclosures(Sources, _config, cache),
                 new B3OfficialMarketDataService(Sources, cache), new TreasuryPriceService(Sources, cache, new DadosDeMercadoService(Sources, cache)),
-                new MarketProxyService(Sources, cache), Sources, cache, _config, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
-            var market = new MarketEnrichment(tables, Factory, Sources, cache, _config, NullLogger<MarketEnrichment>.Instance, official);
-            return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs));
+                new MarketProxyService(Sources, cache), Sources, cache, _config, LiveSettings.Defaults, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
+            var market = new MarketEnrichment(tables, Factory, Sources, cache, _config, LiveSettings.Defaults, NullLogger<MarketEnrichment>.Instance, official);
+            return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, LiveSettings.Defaults, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs));
         }
 
         public Task Hold(string ticker, string category, CancellationToken ct) => Db.Document($"users/owner/assets/{ticker}").SetAsync(

@@ -36,6 +36,8 @@ public sealed class PlatformSettings : ISettings
         _view = Build(StoredSettings.Empty);
     }
 
+    public SettingsView Known => _view;
+
     public SettingsView Current
     {
         get

@@ -3,15 +3,23 @@ using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.Settings;
 using Google.Cloud.Firestore;
 using Grpc.Core;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
-public sealed class FirestoreSettingsStore(FirestoreDbFactory factory) : ISettingsStore
+public sealed class FirestoreSettingsStore : ISettingsStore
 {
+    // The settings are also built in the probe, for the limiter, and the probe goes without Firestore. Only a read needs it.
+    private readonly Lazy<FirestoreDbFactory> _factory;
+
+    public FirestoreSettingsStore(IServiceProvider services) => _factory = new(services.GetRequiredService<FirestoreDbFactory>);
+
+    internal FirestoreSettingsStore(FirestoreDbFactory factory) => _factory = new(factory);
+
     internal const int HistoryKept = 200;
     private const string OldMaintenance = "maintenanceMode", Maintenance = "flags.maintenance";
 
-    public bool IsConfigured => factory.IsConfigured;
+    public bool IsConfigured => _factory.Value.IsConfigured;
 
     private static DocumentReference Document(FirestoreDb db) => db.Collection("system").Document("config");
 
@@ -108,7 +116,7 @@ public sealed class FirestoreSettingsStore(FirestoreDbFactory factory) : ISettin
 
     private async Task<T> Guard<T>(Func<FirestoreDb, Task<T>> action)
     {
-        try { return await action(factory.GetRequiredDb()); }
+        try { return await action(_factory.Value.GetRequiredDb()); }
         catch (RpcException error) when (error.StatusCode != StatusCode.Cancelled)
         {
             throw new FirestoreUnavailableException("A configuração não pôde ser lida ou gravada. Tente novamente em instantes.");

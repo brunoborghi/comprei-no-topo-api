@@ -88,8 +88,7 @@ public sealed partial class DadosDeMercadoService
         now.Frequency != "unknown" && before.TotalsMn.ForeignMn > 0 ?
         Math.Round((now.TotalsMn.ForeignMn / before.TotalsMn.ForeignMn - 1) * 100, 2) : null;
 
-    private bool Disabled(string adapter) => (Environment.GetEnvironmentVariable("DISABLED_MARKET_ADAPTERS") ?? "")
-        .Split(',', StringSplitOptions.TrimEntries).Contains(adapter, StringComparer.OrdinalIgnoreCase);
+    private bool Disabled(string adapter) => _settings?.List("market.disabledAdapters").Contains(adapter) == true;
     public static MacroSnapshotPayload Merge(MacroSnapshotPayload current, params MacroSnapshotPayload?[] saved)
     {
         var all = new[] { current }.Concat(saved.OfType<MacroSnapshotPayload>()).Where(x => x.Source != "reference" || x.RateSources != null).ToList();
