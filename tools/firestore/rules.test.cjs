@@ -16,7 +16,7 @@ async function environment(name,project=name,adjust=rules=>rules) {
   const auth = (id,verified=true)=>env.authenticatedContext(id,{
     email:id.toLowerCase()+'@example.test', email_verified:verified
   }).firestore();
-  return {env,a:auth('A'),b:auth('B'),outside:auth('C'),unverified:auth('A',false),guest:env.unauthenticatedContext().firestore()};
+  return {env,a:auth('A'),b:auth('B'),outside:auth('C'),platform:auth('D'),unverified:auth('A',false),guest:env.unauthenticatedContext().firestore()};
 }
 
 test('banco da API nega leitura e escrita pelo SDK',async()=>{
@@ -491,5 +491,88 @@ test('aparelho é gerenciado só pelo titular',async()=>{
     await server('users/A/devices/one',{...device,ownerId:'B'});
     await assertFails(getDoc(ref));
     await assertFails(setDoc(ref,device));
+  }finally{await env.cleanup();}
+});
+
+// Lista de acesso da plataforma: a API grava uma cópia de system/access neste banco.
+const access = (env,data) => env.withSecurityRulesDisabled(ctx => {
+  const ref = doc(ctx.firestore(),'system/access');
+  return data ? setDoc(ref,data) : deleteDoc(ref);
+});
+
+test('quem está na cópia da lista da plataforma usa os próprios dados, e só eles',async()=>{
+  const {env,a,outside,platform,guest,seed}=await journeyEnvironment('platform');
+  try {
+    await seed();
+    const own = doc(platform,'users/D');
+    const profile = {ownerId:'D',email:'d@example.test',displayName:'Teste',initials:'T',theme:'dark',
+      density:'compacta',startMasked:true,...stamp()};
+    // Sem o documento, vale só a lista do deploy.
+    await assertFails(getDoc(own));
+    await assertFails(setDoc(own,profile));
+    await assertSucceeds(getDoc(doc(a,'users/A')));
+
+    await access(env,{revision:1,allowed:['d@example.test','x@example.test']});
+    await assertSucceeds(getDoc(own));
+    await assertSucceeds(setDoc(own,profile));
+    await assertSucceeds(updateDoc(own,{theme:'light',updatedAt:serverTimestamp()}));
+    const alerts = collection(platform,'users/D/priceAlerts');
+    await assertSucceeds(setDoc(doc(alerts,'one'),{ownerId:'D',ticker:'PETR4',ruleType:'above_price',targetValue:20,
+      active:true,note:'',...stamp()}));
+    await assertSucceeds(getDocs(query(alerts,where('ownerId','==','D'),limit(100))));
+    await assertSucceeds(deleteDoc(doc(alerts,'one')));
+    // O e-mail do token é comparado em minúsculas, como a API grava.
+    const token = (email,verified) => env.authenticatedContext('D',{email,email_verified:verified}).firestore();
+    await assertSucceeds(getDoc(doc(token('D@Example.TEST',true),'users/D')));
+
+    // O que já era restrito continua.
+    await assertFails(getDoc(doc(token('d@example.test',false),'users/D')));
+    await assertFails(getDoc(doc(env.authenticatedContext('D',{email:'d@example.test'}).firestore(),'users/D')));
+    await assertFails(getDoc(doc(env.authenticatedContext('D',{email_verified:true}).firestore(),'users/D')));
+    await assertFails(getDoc(doc(platform,'users/A')));
+    await assertFails(updateDoc(doc(platform,'users/A'),{theme:'light',updatedAt:serverTimestamp()}));
+    await assertFails(getDoc(doc(a,'users/D')));
+    await assertFails(getDoc(doc(outside,'users/C')));
+    await assertFails(setDoc(own,{...profile,role:'admin'}));
+    await assertFails(getDoc(doc(platform,'users/D/transactions/1')));
+    for(const client of [a,platform,outside,guest]) for(const path of ['system/access','system/config','system/config/revisions/1']) {
+      await assertFails(getDoc(doc(client,path)));
+      await assertFails(setDoc(doc(client,path),{revision:2,allowed:['c@example.test']}));
+      await assertFails(deleteDoc(doc(client,path)));
+    }
+    await assertFails(updateDoc(doc(platform,'system/access'),{allowed:['c@example.test','d@example.test']}));
+
+    // Removido, perde o acesso no pedido seguinte. A lista do deploy não depende da cópia.
+    await access(env,{revision:2,allowed:['x@example.test']});
+    await assertFails(getDoc(own));
+    await assertFails(updateDoc(own,{theme:'dark',updatedAt:serverTimestamp()}));
+    for(const odd of [{revision:3},{allowed:null},{allowed:'d@example.test'},{allowed:{other:true}},{allowed:[]},
+      {allowed:[' d@example.test']},{admins:['d@example.test']},{}]) {
+      await access(env,odd);
+      await assertFails(getDoc(own));
+      await assertSucceeds(getDoc(doc(a,'users/A')));
+    }
+    await access(env,null);
+    await assertFails(getDoc(own));
+    await assertSucceeds(getDoc(doc(a,'users/A')));
+  }finally{await env.cleanup();}
+});
+
+test('a lista da plataforma cheia não passa do limite de expressões na maior gravação do perfil',async()=>{
+  const {env,platform,server}=await followUpEnvironment('platform-limit');
+  try {
+    await access(env,{revision:1,allowed:[...Array.from({length:49},(_,i)=>`n${i}@example.test`),'d@example.test']});
+    const largest = steps(12).map(step=>({...step,id:step.id.padEnd(24,'x'),label:step.label.padEnd(40,'x')}));
+    const longest = {magic:Array(60).fill('A'.repeat(20))};
+    await server('users/D',{ownerId:'D',email:'d@example.test',displayName:'Teste',initials:'T',theme:'dark',
+      density:'compacta',startMasked:true,textScale:200,highContrast:true,reduceMotion:true,
+      cerradoNotes:Object.fromEntries(Array.from({length:500},(_,i)=>['N'+i,1])),
+      watchlistIds:Array(100).fill('A'),compareTickers:Array(8).fill('A'),
+      journey:{incomeSteps:largest,closings:history(60,4,longest)},...stamp()});
+    const user = doc(platform,'users/D');
+    await assertSucceeds(updateDoc(user,{'journey.incomeSteps':largest.toReversed(),updatedAt:serverTimestamp()}));
+    await assertSucceeds(updateDoc(user,'updatedAt',serverTimestamp(),
+      new FieldPath('journey','closings',monthKey(3)),closing(longest),
+      new FieldPath('journey','closings',monthKey(63)),deleteField()));
   }finally{await env.cleanup();}
 });

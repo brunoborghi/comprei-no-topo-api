@@ -17,6 +17,16 @@ internal interface IAccessListStore
     Task<StoredAccess?> SaveAsync(StoredAccess next, CancellationToken ct);
 }
 
+/// The copy of the allowed ones in the database of the app, where the Firestore Rules read it. A rule cannot read another database.
+/// Each member throws FirestoreUnavailableException when the copy does not answer.
+internal interface IAccessCopy
+{
+    /// Takes out who is not in next, and adds nobody. After it an older revision is no longer accepted.
+    Task WithdrawAsync(StoredAccess next, CancellationToken ct);
+    /// Makes the copy equal to what is stored, unless it already has a newer revision.
+    Task PublishAsync(StoredAccess stored, CancellationToken ct);
+}
+
 /// Keeps in OAuthPkceService what the platform added to the lists of the deploy, with the same photo of a minute as the settings.
 /// The deploy never depends on this: without a document or a store, only its lists decide.
 public sealed class AccessDirectory : IAccessDirectory
@@ -30,20 +40,29 @@ public sealed class AccessDirectory : IAccessDirectory
     // The services of authorization are built on the probe too. Only a request with a token needs these two.
     private readonly Lazy<IAccessListStore> _list;
     private readonly Lazy<ISettings> _settings;
+    private readonly Lazy<IAccessCopy?> _copy;
     private readonly TimeProvider _clock;
     private readonly ILogger<AccessDirectory> _logger;
     private readonly Lock _turn = new();
     private DateTimeOffset _due = DateTimeOffset.MinValue;
     private Task _reading = Task.CompletedTask;
     private int _saves;
+    // The revision this process knows to be in the copy.
+    private int _copied;
 
     public AccessDirectory(OAuthPkceService oauth, IServiceProvider services, TimeProvider clock, ILogger<AccessDirectory> logger)
         : this(oauth, () => new FirestoreAccessListStore(services.GetRequiredService<FirestoreDbFactory>()),
-            services.GetRequiredService<ISettings>, clock, logger)
+            services.GetRequiredService<ISettings>, clock, logger, () => Copy(services))
     { }
 
-    internal AccessDirectory(OAuthPkceService oauth, Func<IAccessListStore> store, Func<ISettings> settings, TimeProvider clock, ILogger<AccessDirectory> logger) =>
-        (_oauth, _list, _settings, _clock, _logger) = (oauth, new(store), new(settings), clock, logger);
+    /// Only the API of production has a copy: another database must not write over the one the app uses.
+    private static FirestoreAccessCopy? Copy(IServiceProvider services) =>
+        services.GetRequiredService<FirestoreDbFactory>() is { ProjectId: FirestoreDbFactory.DefaultProjectId, DatabaseId: FirestoreDbFactory.DefaultDatabaseId }
+            ? new(() => services.GetRequiredService<NamedAlertStore>().Db) : null;
+
+    internal AccessDirectory(OAuthPkceService oauth, Func<IAccessListStore> store, Func<ISettings> settings, TimeProvider clock,
+        ILogger<AccessDirectory> logger, Func<IAccessCopy?>? copy = null) =>
+        (_oauth, _list, _settings, _clock, _logger, _copy) = (oauth, new(store), new(settings), clock, logger, new(copy ?? (() => null)));
 
     /// CONFIG_SOURCE=env is the way back when the platform has a wrong list.
     private bool Ignored => _settings.Value.Current.Source == SettingsSource.Env;
@@ -72,13 +91,34 @@ public sealed class AccessDirectory : IAccessDirectory
                 {
                     if (!_list.Value.IsConfigured) return;
                     using var limit = new CancellationTokenSource(ReadLimit);
-                    Use(await _list.Value.ReadAsync(limit.Token), saves);
+                    var read = await _list.Value.ReadAsync(limit.Token);
+                    Use(read, saves);
+                    // No request waits for it.
+                    _ = PublishAsync(read);
                 }
                 catch (Exception error)
                 {
                     _logger.LogWarning("Listas de acesso da plataforma não lidas. Valem as últimas conhecidas. {Kind}", error.GetType().Name);
                 }
             });
+        }
+    }
+
+    /// Never fails: what is missing in the copy only keeps somebody out, and the next renewal tries again.
+    /// This is also what makes the first copy of a list that existed before it.
+    private async Task PublishAsync(StoredAccess stored)
+    {
+        if (stored.Revision == 0 || stored.Revision == Volatile.Read(ref _copied)) return;
+        try
+        {
+            if (_copy.Value is not { } copy) return;
+            using var limit = new CancellationTokenSource(ReadLimit);
+            await copy.PublishAsync(stored, limit.Token);
+            Volatile.Write(ref _copied, stored.Revision);
+        }
+        catch (Exception error)
+        {
+            _logger.LogWarning("Cópia das listas de acesso não gravada no banco do app. Nova tentativa na próxima leitura. {Kind}", error.GetType().Name);
         }
     }
 
@@ -123,12 +163,20 @@ public sealed class AccessDirectory : IAccessDirectory
         if (errors.Count > 0) return new AccessSaved.Refused(errors);
         if (Same(stored.Allowed, next.Allowed) && Same(stored.Admins, next.Admins)) return new AccessSaved.Done(Describe(stored));
 
-        if (await _list.Value.SaveAsync(next, ct) is not { } saved) return Outdated((await ReadStoredAsync(ct)).Revision);
+        // Who leaves goes out of the copy first. When that fails nothing changes, so nobody keeps an access the list no longer shows.
+        if (stored.Allowed.Except(next.Allowed).Any() && _copy.Value is { } copy) await copy.WithdrawAsync(next, ct);
+        if (await _list.Value.SaveAsync(next, ct) is not { } saved)
+        {
+            var current = await ReadStoredAsync(ct);
+            await PublishAsync(current);
+            return Outdated(current.Revision);
+        }
         lock (_turn)
         {
             _saves++;
             _oauth.UsePlatform(saved);
         }
+        await PublishAsync(saved);
         return new AccessSaved.Done(Describe(saved));
     }
 

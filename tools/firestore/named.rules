@@ -31,7 +31,14 @@ service cloud.firestore {
     function isAllowedEmail() {
       return isVerified()
         && request.auth.token.email is string
-        && request.auth.token.email.lower() in ['__APPROVED_EMAILS__'];
+        && (request.auth.token.email.lower() in ['__APPROVED_EMAILS__'] || isInPlatformCopy());
+    }
+
+    // The API keeps here a copy of who was let in by the screen. The lists of the deploy come first: only who is
+    // not in them costs this read, one per request. Without the document or the field, nobody is let in by it.
+    function isInPlatformCopy() {
+      let copy = get(/databases/$(database)/documents/system/access);
+      return copy != null && request.auth.token.email.lower() in copy.data.get('allowed', []);
     }
 
     function isOwner(userId) {

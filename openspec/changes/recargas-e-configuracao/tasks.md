@@ -56,6 +56,14 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 - [x] 1E.4 Testes e código de D1E.2.
 - [x] 1E.5 Aceite comum.
 
+### 1F · Acesso direto ao banco do app
+
+- [x] 1F.1 Testes de D1F.2 em `rules.test.cjs`, antes da regra.
+- [x] 1F.2 Testes e código de D1F.1, D1F.3 e D1F.4.
+- [x] 1F.3 Aceite comum, com Rules, Identity e Operations no emulador.
+- [ ] 1F.4 Antes do merge: o titular concede a `cnt-api-runtime` escrita no banco nomeado (`docs/E02.md`, seção 2).
+- [ ] 1F.5 Depois do deploy: publicar as regras no banco nomeado e conferir com uma conta liberada só pela tela, antes e depois de removê-la.
+
 ## 2. Onda 2 · Fecho (sozinha, depois de todas as 1 e da Onda 2 do app)
 
 - [ ] 2.1 `README.md`, `docs/E05-rotinas.md` e a nota em `brapi-fonte-principal/design.md`.
