@@ -28,4 +28,5 @@ Depende da Onda 1 publicada.
 - [x] 2.4 Testes de D2.4 e `income_coverage` por ticker e só no período com posição.
 - [ ] 2.5 Contrato: `evidence`, `verified` no retorno diário e a nova leitura de `lastPtaxDate` em `openspec/contracts/openapi.yaml` do app.
 - [x] 2.6 Aceite comum da API. As expectativas que D2.1, D2.2 e D2.3 mudam estão listadas no PR, com o motivo.
+- [x] 2.7 Testes e regra de D2.3 para o ativo presente no arquivo de proventos: aviso só no mês que o arquivo não confirma.
 - [ ] 2.12 Depois de publicado e com o pedido do titular: reconciliação e contagem final em `validacao.md` (era parte da 2.11). Contagem feita em 30/12/2026; faltam as duas medidas do brapi.

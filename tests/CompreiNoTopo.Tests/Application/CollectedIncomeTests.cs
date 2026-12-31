@@ -131,6 +131,45 @@ public sealed class CollectedIncomeTests
     }
 
     [Fact]
+    public async Task OnlyTheMonthTheArchiveAddedToTheSourceKeepsTheWarning()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string Store(byte[] bytes, string suffix)
+            {
+                var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+                File.WriteAllBytes(Path.Combine(dir.FullName, hash + suffix), bytes);
+                return hash;
+            }
+            Disclosure Row(DateOnly record, DateOnly pay, double rate) =>
+                new("AAAA3", record, pay, rate, false, "cvm-ipe", $"{record:yyyyMMdd}", 1, new string('a', 64));
+            // The first is the event the source already has. Only the archive knows the second.
+            var dividends = Store(JsonSerializer.SerializeToUtf8Bytes(new[]
+                { Row(new(2026, 4, 1), new(2026, 4, 20), 1), Row(new(2025, 3, 3), new(2025, 3, 20), 0.4) }), ".json");
+            var csv = new System.Text.StringBuilder("date,ticker,close\n");
+            for (var day = new DateOnly(2025, 1, 10); day <= new DateOnly(2026, 6, 10); day = day.AddDays(1))
+                if (CompreiNoTopo.Domain.Services.FixedIncomeYieldEngine.IsBusinessDay(day))
+                    csv.Append($"{day:yyyy-MM-dd},AAAA3,10\n{day:yyyy-MM-dd},BBBB3,10\n");
+            var daily = Store(System.Text.Encoding.UTF8.GetBytes(csv.ToString()), ".csv");
+            var book = new Scenario
+            {
+                Releases = new(TestReleaseFiles.Source(new()
+                { ["DIVIDEND_ARCHIVE_DIR"] = dir.FullName, ["DIVIDEND_ARCHIVE_SHA256"] = dividends, ["DAILY_BRL_SHA256"] = daily }))
+            };
+            // The month in course also has the asset just recorded, whose income nobody collected.
+            string[] Warned() => [.. book.Repo.Summary!.Returns!.DailyTwr!.Months.Where(m => m.Month != "2026-06" &&
+                m.Estimates.ContainsKey("known_payments_only")).Select(m => m.Month)];
+
+            await book.Reconciled();
+            Assert.Equal(["2025-03"], Warned());
+            await book.Add();
+            Assert.Equal(["2025-03"], Warned());
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public async Task TheDividendReleaseDoesNotReplaceTheEventsCollectedAfterIt()
     {
         var dir = Directory.CreateTempSubdirectory();

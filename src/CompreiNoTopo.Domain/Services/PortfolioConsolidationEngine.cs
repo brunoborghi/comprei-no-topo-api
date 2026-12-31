@@ -71,7 +71,13 @@ public sealed record ConsolidationMarketContext(
     // Documented distributions of the tickers in the ledger. They only tell when a right was paid.
     IReadOnlyList<PaymentEvidence>? PaymentEvidence = null,
     // Symbols the daily price release never had: their first price can come after days at the ledger cost.
-    IReadOnlySet<string>? UnreleasedPrices = null);
+    IReadOnlySet<string>? UnreleasedPrices = null,
+    // Tickers of IncomeUnavailable whose source did answer, with what the dividend archive could not confirm in it.
+    // An empty list means the two agree. Only the daily return reads it.
+    IReadOnlyDictionary<string, IReadOnlyList<IncomeDoubt>>? IncomeDoubts = null);
+
+/// One documented distribution that the collected events do not have, or state differently.
+public sealed record IncomeDoubt(DateOnly Record, DateOnly Pay);
 
 public static partial class PortfolioConsolidationEngine
 {
