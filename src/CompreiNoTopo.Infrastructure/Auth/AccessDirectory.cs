@@ -3,6 +3,7 @@ using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.Settings;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace CompreiNoTopo.Infrastructure.Auth;
@@ -26,8 +27,9 @@ public sealed class AccessDirectory : IAccessDirectory
     private static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(5);
 
     private readonly OAuthPkceService _oauth;
-    private readonly IAccessListStore _store;
-    private readonly ISettings _settings;
+    // The services of authorization are built on the probe too. Only a request with a token needs these two.
+    private readonly Lazy<IAccessListStore> _list;
+    private readonly Lazy<ISettings> _settings;
     private readonly TimeProvider _clock;
     private readonly ILogger<AccessDirectory> _logger;
     private readonly Lock _turn = new();
@@ -35,14 +37,16 @@ public sealed class AccessDirectory : IAccessDirectory
     private Task _reading = Task.CompletedTask;
     private int _saves;
 
-    public AccessDirectory(OAuthPkceService oauth, FirestoreDbFactory factory, ISettings settings, TimeProvider clock, ILogger<AccessDirectory> logger)
-        : this(oauth, new FirestoreAccessListStore(factory), settings, clock, logger) { }
+    public AccessDirectory(OAuthPkceService oauth, IServiceProvider services, TimeProvider clock, ILogger<AccessDirectory> logger)
+        : this(oauth, () => new FirestoreAccessListStore(services.GetRequiredService<FirestoreDbFactory>()),
+            services.GetRequiredService<ISettings>, clock, logger)
+    { }
 
-    internal AccessDirectory(OAuthPkceService oauth, IAccessListStore store, ISettings settings, TimeProvider clock, ILogger<AccessDirectory> logger) =>
-        (_oauth, _store, _settings, _clock, _logger) = (oauth, store, settings, clock, logger);
+    internal AccessDirectory(OAuthPkceService oauth, Func<IAccessListStore> store, Func<ISettings> settings, TimeProvider clock, ILogger<AccessDirectory> logger) =>
+        (_oauth, _list, _settings, _clock, _logger) = (oauth, new(store), new(settings), clock, logger);
 
     /// CONFIG_SOURCE=env is the way back when the platform has a wrong list.
-    private bool Ignored => _settings.Current.Source == SettingsSource.Env;
+    private bool Ignored => _settings.Value.Current.Source == SettingsSource.Env;
 
     public async Task RefreshAsync(CancellationToken ct)
     {
@@ -66,9 +70,9 @@ public sealed class AccessDirectory : IAccessDirectory
             {
                 try
                 {
-                    if (!_store.IsConfigured) return;
+                    if (!_list.Value.IsConfigured) return;
                     using var limit = new CancellationTokenSource(ReadLimit);
-                    Use(await _store.ReadAsync(limit.Token), saves);
+                    Use(await _list.Value.ReadAsync(limit.Token), saves);
                 }
                 catch (Exception error)
                 {
@@ -88,7 +92,7 @@ public sealed class AccessDirectory : IAccessDirectory
     {
         int saves;
         lock (_turn) saves = _saves;
-        var stored = await _store.ReadAsync(ct);
+        var stored = await _list.Value.ReadAsync(ct);
         Use(stored, saves);
         return stored;
     }
@@ -119,7 +123,7 @@ public sealed class AccessDirectory : IAccessDirectory
         if (errors.Count > 0) return new AccessSaved.Refused(errors);
         if (Same(stored.Allowed, next.Allowed) && Same(stored.Admins, next.Admins)) return new AccessSaved.Done(Describe(stored));
 
-        if (await _store.SaveAsync(next, ct) is not { } saved) return Outdated((await ReadStoredAsync(ct)).Revision);
+        if (await _list.Value.SaveAsync(next, ct) is not { } saved) return Outdated((await ReadStoredAsync(ct)).Revision);
         lock (_turn)
         {
             _saves++;

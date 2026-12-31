@@ -54,7 +54,7 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 - [x] 1E.2 Código de D1E.1; `PUT /admin/access` deixa de responder `409`.
 - [x] 1E.3 `validacao.md`: caminhos que usam a reserva de CDI e IPCA e em que condição.
 - [x] 1E.4 Testes e código de D1E.2.
-- [ ] 1E.5 Aceite comum.
+- [x] 1E.5 Aceite comum.
 
 ## 2. Onda 2 · Fecho (sozinha, depois de todas as 1 e da Onda 2 do app)
 

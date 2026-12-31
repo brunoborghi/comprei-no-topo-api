@@ -66,36 +66,30 @@ public sealed class FallbackRatesTests
         Assert.Equal((11.25, 5.2), await Rates(settings, (13522, "5.20")));
     }
 
+    /// Without the series the balance is withheld. The return of the class is still published, on the reserve.
     [Fact]
     public async Task ABookWithoutASummaryIsReadWithTheReserve()
     {
-        async Task<double> Balance(ISettings? settings)
+        var curve = new YieldCurveConfig("pct_cdi", 100, "CDI");
+        PortfolioTransaction row = new("t", "u", "2025-01-02", "Renda Fixa", "Aporte", "CDB-X", "Renda Fixa", 1, 1000, 1000, 0,
+            "Liquidado", "", YieldCurve: curve);
+        async Task<double?> Return(ISettings? settings)
         {
             var repo = new PortfolioUseCasesTests.FakePortfolioRepository();
-            repo.Transactions.Add(new("t", "u", "2025-01-02", "Renda Fixa", "Aporte", "CDB-X", "Renda Fixa", 1, 1000, 1000, 0, "Liquidado", "",
-                YieldCurve: new YieldCurveConfig("pct_cdi", 100, "CDI")));
+            repo.Transactions.Add(row);
             // A legacy book has its positions calculated on the read.
-            var book = new Legacy(repo);
-            var read = await new GetPortfolioUseCase(book, clock: new ManualClock(), settings: settings).ExecuteAsync("u", default);
-            return Assert.Single(read.Assets).BalanceBrl;
+            repo.CoverageOverride = new(0, null, 1, 0, 0, true, "legacy") { ReadToken = "fake" };
+            var read = await new GetPortfolioUseCase(repo, clock: new ManualClock(), settings: settings).ExecuteAsync("u", default);
+            var asset = Assert.Single(read.Assets);
+            Assert.Equal("missing_rate", asset.Pricing?.Reason);
+            Assert.Equal(0, asset.BalanceBrl);
+            return Assert.Single(read.ConsolidatedSummary!.ClassSummaries!).ProfitabilityPct;
         }
-        double Expected(double cdi) => FixedIncomeYieldEngine.ComputeAccruedBalance(
-            [new("t", "u", "2025-01-02", "Renda Fixa", "Aporte", "CDB-X", "Renda Fixa", 1, 1000, 1000, 0, "Liquidado", "")],
-            new YieldCurveConfig("pct_cdi", 100, "CDI"), new DateOnly(2026, 12, 31), cdi).AccruedBalanceBrl;
-        Assert.Equal(Expected(12.15), await Balance(null));
-        Assert.Equal(Expected(12.15), await Balance(await Settings()));
-        Assert.Equal(Expected(8), await Balance(await Settings(cdi: 8)));
+        double Expected(double cdi) => Math.Round(FixedIncomeYieldEngine.ComputeDetailedAccrual(
+            [row], curve, new DateOnly(2026, 12, 31), cdi, FixedIncomeYieldEngine.DefaultIpcaAnnualPct).TwrProfitabilityPct, 2);
+        Assert.Equal(Expected(12.15), await Return(null));
+        Assert.Equal(Expected(12.15), await Return(await Settings()));
+        Assert.Equal(Expected(8), await Return(await Settings(cdi: 8)));
         Assert.NotEqual(Expected(8), Expected(12.15));
-    }
-
-    private sealed class Legacy(IPortfolioReader inner) : IPortfolioReader
-    {
-        public bool IsConfigured => true;
-        public Task<PortfolioSnapshot> ReadRecalculationBasisAsync(string uid, string? deleteId, CancellationToken ct) => ReadCompleteAsync(uid, ct);
-        public async Task<PortfolioSnapshot> ReadCompleteAsync(string uid, CancellationToken ct)
-        {
-            var read = await inner.ReadCompleteAsync(uid, ct);
-            return read with { Coverage = read.Coverage! with { Status = "legacy" } };
-        }
     }
 }

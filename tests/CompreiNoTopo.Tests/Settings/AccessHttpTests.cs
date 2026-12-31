@@ -69,8 +69,8 @@ public sealed class AccessHttpTests : IDisposable
             {
                 services.AddSingleton<IAccountStatus, ActiveAccount>();
                 services.AddSingleton<ISettingsStore>(new MemorySettingsStore());
-                services.AddSingleton<IAccessDirectory>(sp => new AccessDirectory(sp.GetRequiredService<OAuthPkceService>(), _store,
-                    sp.GetRequiredService<ISettings>(), _clock, NullLogger<AccessDirectory>.Instance));
+                services.AddSingleton<IAccessDirectory>(sp => new AccessDirectory(sp.GetRequiredService<OAuthPkceService>(), () => _store,
+                    sp.GetRequiredService<ISettings>, _clock, NullLogger<AccessDirectory>.Instance));
             });
         });
         _open.Add(host);
