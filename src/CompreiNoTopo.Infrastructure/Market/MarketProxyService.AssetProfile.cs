@@ -64,7 +64,7 @@ public sealed partial class MarketProxyService
             quoteType: (meta.HasValue ? GetString(meta.Value, "instrumentType") : null) ?? listHit?.QuoteType,
             exchange: (meta.HasValue ? GetString(meta.Value, "exchangeName") : null) ?? listHit?.Exchange);
 
-        var events = await GetCorporateEventsAsync(clean, "5y", ct);
+        var events = await ProfileEventsAsync(clean, ct);
         var (dy12m, annualDps5y) = Distributions(events, price.Value);
 
         JsonElement? keyStats = brapiEl.HasValue && brapiEl.Value.TryGetProperty("defaultKeyStatistics", out var ks) ? ks : null;
@@ -133,6 +133,27 @@ public sealed partial class MarketProxyService
 
         _cache.Store(cacheKey, profile, _settings.Seconds("market.profileSeconds"));
         return profile;
+    }
+
+    /// Five years of events. A month more is read, because the total and its installments may fall on each side of the first day.
+    private async Task<List<ServerCorporateEvent>> ProfileEventsAsync(string clean, CancellationToken ct) =>
+        Within(Settled(await GetCorporateEventsAsync(clean, "61mo", ct)), "5y");
+
+    /// The events with each distribution once. The stored history keeps the total of the feed beside the installments of the
+    /// other sources, because no single one of them has its amount: whoever adds them up takes out what is already there.
+    /// The events shown and the amounts of the year come from this same list, and have to agree.
+    private static List<ServerCorporateEvent> Settled(List<ServerCorporateEvent> events)
+    {
+        var cash = new List<HistoricalDividendEvent>();
+        for (var i = 0; i < events.Count; i++)
+            if (TryMapCashEvent(events[i]) is { } mapped)
+                cash.Add(mapped with { EventId = i.ToString(CultureInfo.InvariantCulture), RecordDate = events[i].RecordDate });
+        var left = CorporateDividendCanonicalizer.WithoutSettled(cash).ToDictionary(e => e.EventId!, e => e.AmountPerShare);
+        var read = cash.Select(e => e.EventId).ToHashSet();
+        return [.. events.Select((ev, i) => (Event: ev, Id: i.ToString(CultureInfo.InvariantCulture)))
+            .Where(x => !read.Contains(x.Id) || left.ContainsKey(x.Id))
+            .Select(x => left.TryGetValue(x.Id, out var amount) && amount != x.Event.AmountPerShare
+                ? x.Event with { AmountPerShare = Math.Round(amount, 6) } : x.Event)];
     }
 
     /// What was paid per share in the last twelve months over the price, and in each of the last five years.
