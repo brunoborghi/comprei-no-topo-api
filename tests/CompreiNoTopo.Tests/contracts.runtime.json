@@ -30,6 +30,7 @@
     "GET /api/v1/admin/access": "AdminInvestor",
     "GET /api/v1/admin/config": "AdminInvestor",
     "GET /api/v1/admin/config/history": "AdminInvestor",
+    "GET /api/v1/admin/market/closes/compare": "AdminInvestor",
     "GET /api/v1/admin/market/dividends/{ticker}/sources": "AdminInvestor",
     "GET /api/v1/admin/market/fundamentals/compare": "AdminInvestor",
     "GET /api/v1/admin/system/status": "AdminInvestor",
@@ -367,6 +368,35 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FundamentalsComparison"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/market/closes/compare": {
+      "get": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosesComparison"
                 }
               }
             }
@@ -3659,6 +3689,67 @@
         }
       }
     },
+    "CloseDifference": {
+      "required": [
+        "month",
+        "cotahist",
+        "brapi",
+        "diffPct"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "cotahist": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "brapi": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "diffPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "ClosesComparison": {
+      "required": [
+        "thresholdPct",
+        "tickers"
+      ],
+      "type": "object",
+      "properties": {
+        "thresholdPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "tickers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ComparedCloses"
+          }
+        }
+      }
+    },
     "ComparableMonth": {
       "required": [
         "month",
@@ -3715,6 +3806,51 @@
               "string"
             ],
             "format": "int32"
+          }
+        }
+      }
+    },
+    "ComparedCloses": {
+      "required": [
+        "ticker",
+        "since",
+        "months",
+        "from",
+        "through",
+        "differences"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "months": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "from": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "through": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "differences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/CloseDifference"
           }
         }
       }
@@ -9794,6 +9930,15 @@
             "$ref": "#/components/schemas/LiquidityNotice"
           }
         },
+        "sourceNotices": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/SourceNotice"
+          }
+        },
         "fire": {
           "oneOf": [
             {
@@ -11343,6 +11488,34 @@
           ]
         },
         "updatedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "SourceNotice": {
+      "required": [
+        "ticker",
+        "reason",
+        "count",
+        "lastExDate"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "count": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "lastExDate": {
           "type": "string"
         }
       }

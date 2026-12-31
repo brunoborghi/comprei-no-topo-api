@@ -57,12 +57,12 @@ Depende da 1C publicada (classe `Fundos Listados` e `subType` no catálogo guard
 
 ## 2. Onda 2 · Fechamentos, índices, Tesouro e calendário (depois de 1A e 1B)
 
-- [ ] 2.1 Testes e código de D2.1: `dailyCloses` de ações com bruto e ajustado; sai o corte de `TwrMarketRefresh` para a B3.
-- [ ] 2.2 Testes e código de D2.2: `brapiClose` ao lado do COTAHIST e `closes/compare`.
-- [ ] 2.3 Testes e código de D2.3, D2.4 e D2.5.
-- [ ] 2.4 Testes e código de D2.6: `divergences` e `source_divergence`.
-- [ ] 2.5 Contrato: captura e `openapi.yaml` no app, no mesmo ciclo.
-- [ ] 2.6 Aceite comum.
+- [x] 2.1 Testes e código de D2.1: `dailyCloses` de ações com bruto e ajustado; sai o corte de `TwrMarketRefresh` para a B3.
+- [x] 2.2 Testes e código de D2.2: `brapiClose` ao lado do COTAHIST e `closes/compare`.
+- [x] 2.3 Testes e código de D2.3, D2.4 e D2.5.
+- [x] 2.4 Testes e código de D2.6: `divergences` e `source_divergence`.
+- [ ] 2.5 Contrato: captura e `openapi.yaml` no app, no mesmo ciclo. A captura da API está feita; falta o app.
+- [x] 2.6 Aceite comum.
 - [ ] 2.7 Catorze dias depois: ler `closes/compare`, trocar a ordem do fechamento mensal para os tickers sem divergência e registrar o resultado em `validacao.md`.
 
 ## 3. Onda 3 · Limpeza (sozinha, depois de tudo publicado)

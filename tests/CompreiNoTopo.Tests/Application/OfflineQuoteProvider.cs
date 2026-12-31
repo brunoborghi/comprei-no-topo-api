@@ -11,6 +11,9 @@ internal class OfflineQuoteProvider(Dictionary<string, LiveQuoteEntry>? quotes =
     public Task<CandleResponsePayload?> GetDailyHistoryAsync(string symbol, CancellationToken ct) =>
         GetCandlesAsync(symbol, "1y", "1d", ct);
 
+    public virtual Task<TradedCloses?> GetTradedClosesAsync(IReadOnlyCollection<string> tickers, CancellationToken ct) =>
+        Task.FromResult<TradedCloses?>(null);
+
     public virtual Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct) =>
         Task.FromResult<CandleResponsePayload?>(null);
 

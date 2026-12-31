@@ -249,6 +249,32 @@ IFIX mensal e diário: BRAPI, com maisretorno de reserva. `^BVSP`: BRAPI, com Ya
 
 Contrato desta onda: `closes/compare`, `IDIV` e `SMLL`, `provenance = brapi`, `divergences`, `source_divergence`. Captura em `Tests/contracts.runtime.json` e atualização de `openapi.yaml` no app, no mesmo ciclo.
 
+### Revisão da Onda 2 (31/12/2026)
+
+O que o código de hoje já faz, o que muda e onde o plano cede ao código.
+
+| Item | Já existe | Muda |
+|---|---|---|
+| D2.1 | `dailyCloses` guarda só Tesouro. `TwrMarketRefresh` pede um ano de velas por ativo e usa `close`, ajustado por desdobramento. | `DailyCloses` ganha `Adjusted`, opcional. `MarketProxyService.DailyCloses.cs` coleta e lê. `TwrMarketRefresh` lê o guardado antes da rede. `MarketRoutines` ganha o passo `brapi.dailyCloses`. |
+| D2.2 | `monthlyCloses` guarda `closes`, `origins` e revisões do COTAHIST. | Mapa `brapiClose` ao lado, sem tocar em `closes`, `origins`, `revision` nem `updatedAt`. Leitor e rota `closes/compare`. |
+| D2.3 | `GetCandlesAsync` já pede a BRAPI primeiro, e já conhece `IDIV` e `SMLL`. `BenchmarkHistory` pede o maisretorno antes para o IFIX. | `BenchmarkHistory`: BRAPI antes do maisretorno no IFIX, dois índices novos, rótulo da fonte do Ibovespa conforme quem respondeu. |
+| D2.4 | `BrapiTradingCalendar` já lê `/market/calendar`, e a cotação, a sessão e o widget já o usam. | `DailyTwr` e a barra do dia em `MarketProxyService.BrapiPrices` deixam a regra fixa. O prazo de coleta de `BrapiOptionsReader` fica como está: errar ali custa um pedido, nunca uma data. |
+| D2.5 | Sem Tesouro Transparente e sem valor de até 2 dias, sai a tabela fixa. | `DadosDeMercadoService.Treasury` pede a BRAPI. Sem ela, `bonds` vazio com `reason`. |
+| D2.6 | 1B já grava as divergências em `corporateEvents`. Nenhuma rota as mostra. | `divergences` no diagnóstico e `sourceNotices` na leitura da carteira. |
+
+Desvios do plano:
+
+1. **Só o bruto entra no cálculo.** `adjustedClose` desconta também os proventos, e a carteira já soma os proventos à parte: usá-lo contaria a renda duas vezes. Ele fica guardado, para conferência.
+2. **O corte não some para todos.** Sai para o ativo da B3 com fechamento bruto guardado. Sem ele, e no modo `yahoo`, valem as velas ajustadas e o corte de hoje. O preço da liberação continua a mandar no dia que ele tem.
+3. **O ajustado muda para trás a cada provento.** A coleta diária pede dez dias a mais do que falta. Se o ajustado de um dia já guardado mudou, a série do ativo é lida de novo por inteiro.
+4. **Primeira carga em lotes de 5, não de 20.** Dez anos de 20 ativos passam do que cabe em 5 s por tentativa.
+5. **Calendário em memória por 7 dias, não 24 h.** Já é assim desde a 1A, e a rota não conta na cota. Só vale para os anos que o provedor publicou. Nos demais fica a regra do domínio. Tesouro e renda fixa seguem o dia útil bancário.
+6. **A BRAPI não lista títulos em `/treasury/indicators`.** Os códigos vêm de `/treasury/list`, de que não há exemplo gravado. Resposta em outro formato conta como falha, e a rota devolve vazio.
+7. **`source_divergence` é um aviso da leitura, não um dado da carteira.** Segue `liquidityNotices`: calculado na hora, nunca gravado nem exportado. Só `GET /portfolio` o traz.
+8. **`source_unverified` fica fora.** O contrato desta onda não o prevê. Nas gravações, `verified` é falso só em eventos anteriores a 2024 (301 dos 493 de ITUB4): o aviso marcaria histórico antigo em quase toda carteira. Precisa de um recorte antes.
+
+`MARKET_B3_PRIMARY=yahoo` desliga a leitura e a coleta de D2.1 e D2.2, devolve o IFIX ao maisretorno e deixa `IDIV`, `SMLL` e o Tesouro de reserva sem dados. A tabela fixa não volta.
+
 ## Onda 3 · Limpeza (sozinha, por último)
 
 - Sai o caminho do plano gratuito: degraus de formato (`fundamental=true`, formato aprendido por 24 h), "uma cotação por dia", "perfil a cada 7 dias", chamadas a `/api/quote/{ticker}` e `/api/quote/list`.

@@ -47,40 +47,52 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         var closes = 0;
         foreach (var document in documents)
         {
-            if (closes > 0 && closes + document.Closes.Count > DailyClosesPerBatch)
+            var size = document.Closes.Count + (document.Adjusted?.Count ?? 0);
+            if (closes > 0 && closes + size > DailyClosesPerBatch)
             {
                 await batch.CommitAsync(ct);
                 (batch, closes) = (db.StartBatch(), 0);
             }
             // Replaced, not merged: a day the source took back does not stay.
             batch.Set(DailyClosesCollection(db).Document(document.Symbol), DailyClosesPayload(document));
-            closes += document.Closes.Count;
+            closes += size;
         }
         await batch.CommitAsync(ct);
     }
 
-    internal static Dictionary<string, object> DailyClosesPayload(DailyCloses document) => new()
+    internal static Dictionary<string, object> DailyClosesPayload(DailyCloses document)
     {
-        ["symbol"] = document.Symbol,
-        ["currency"] = document.Currency,
-        ["source"] = document.Source,
-        ["closes"] = document.Closes.ToDictionary(c => c.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), c => c.Value),
-        ["updatedAt"] = FieldValue.ServerTimestamp
-    };
+        static Dictionary<string, double> ByDay(IReadOnlyDictionary<DateOnly, double> closes) =>
+            closes.ToDictionary(c => c.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), c => c.Value);
+        var payload = new Dictionary<string, object>
+        {
+            ["symbol"] = document.Symbol,
+            ["currency"] = document.Currency,
+            ["source"] = document.Source,
+            ["closes"] = ByDay(document.Closes),
+            ["updatedAt"] = FieldValue.ServerTimestamp
+        };
+        if (document.Adjusted is { } adjusted) payload["adjusted"] = ByDay(adjusted);
+        return payload;
+    }
 
     /// Null when the document is not of this symbol or has no map of closes.
     internal static DailyCloses? ParseDailyCloses(string symbol, IReadOnlyDictionary<string, object> data)
     {
         if (data.GetValueOrDefault("symbol") as string != symbol || data.GetValueOrDefault("currency") is not string currency ||
             data.GetValueOrDefault("source") is not string source || data.GetValueOrDefault("closes") is not Dictionary<string, object> raw) return null;
-        var closes = new Dictionary<DateOnly, double>();
-        foreach (var (key, value) in raw)
+        static Dictionary<DateOnly, double> ByDay(Dictionary<string, object> map)
         {
-            var close = value switch { double d => d, long l => l, _ => 0 };
-            if (close > 0 && double.IsFinite(close) &&
-                DateOnly.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) closes[day] = close;
+            var closes = new Dictionary<DateOnly, double>();
+            foreach (var (key, value) in map)
+            {
+                var close = value switch { double d => d, long l => l, _ => 0 };
+                if (close > 0 && double.IsFinite(close) &&
+                    DateOnly.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) closes[day] = close;
+            }
+            return closes;
         }
-        return new(symbol, currency, source, closes);
+        return new(symbol, currency, source, ByDay(raw)) { Adjusted = data.GetValueOrDefault("adjusted") is Dictionary<string, object> adjusted ? ByDay(adjusted) : null };
     }
 
     public async Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(
@@ -117,6 +129,20 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         {
             return null;
         }
+    }
+
+    /// Only these two fields: the official series, its revision and its date stay as they are.
+    public async Task<bool> SaveBrapiMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthly, CancellationToken ct)
+    {
+        var reference = MonthlyClosesCollection(factory.GetRequiredDb()).Document(PortfolioConsolidationEngine.SanitizeDocId(ticker));
+        var stored = await reference.GetSnapshotAsync(ct);
+        if (!stored.Exists || !stored.TryGetValue<string>("ticker", out var owner) || owner != ticker) return false;
+        var before = stored.TryGetValue<Dictionary<string, double>>(ClosesComparisonReader.Field, out var kept) ? kept : null;
+        if (before is not null && before.Count == monthly.Count && monthly.All(m => before.TryGetValue(m.Key, out var old) && old == m.Value)) return true;
+        var update = new Dictionary<string, object> { [ClosesComparisonReader.Field] = monthly.ToDictionary(m => m.Key, m => m.Value) };
+        if (!stored.ContainsField(ClosesComparisonReader.Since)) update[ClosesComparisonReader.Since] = FieldValue.ServerTimestamp;
+        await reference.UpdateAsync(update, cancellationToken: ct);
+        return true;
     }
 
     public async Task SaveCachedMonthlyClosesAsync(
@@ -581,7 +607,8 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             throw new DividendReconciliationException("Cache incompleto.", 409);
         return new(ticker, events, snapshot.UpdateTime!.Value.ToDateTimeOffset().ToString("O"),
             data.GetValueOrDefault("chosenSource")?.ToString(), null, data.GetValueOrDefault("chosenAt")?.ToString(),
-            snapshot.UpdateTime.ToString());
+            snapshot.UpdateTime.ToString())
+        { Divergences = ParseDivergences(data) };
     }
 
     private DocumentReference ReviewRef(string ticker, string version) =>
@@ -665,6 +692,15 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
     }
 
     private static TextSet? ParseTexts(object? value) => value is IEnumerable<object> items ? TextSet.Of(items.OfType<string>()) : null;
+
+    /// Only that field of each document leaves the store: the histories are large.
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<DividendDivergence>>> GetDividendDivergencesAsync(IReadOnlyCollection<string> tickers, CancellationToken ct)
+    {
+        if (tickers.Count == 0) return new Dictionary<string, IReadOnlyList<DividendDivergence>>();
+        var db = factory.GetRequiredDb();
+        var found = await db.GetAllSnapshotsAsync(tickers.Distinct().Select(CorporateEventsCollection(db).Document), new FieldMask("sources.divergences"), ct);
+        return found.Where(d => d.Exists).ToDictionary(d => d.Id, d => ParseDivergences(d.ToDictionary()) ?? [], StringComparer.Ordinal);
+    }
 
     public async Task SaveDividendDivergencesAsync(string ticker, IReadOnlyList<DividendDivergence> divergences, CancellationToken ct)
     {

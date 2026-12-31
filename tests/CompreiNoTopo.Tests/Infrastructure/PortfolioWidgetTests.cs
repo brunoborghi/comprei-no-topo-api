@@ -43,6 +43,7 @@ public sealed class PortfolioWidgetTests
             return quotes == null ? throw new HttpRequestException("synthetic")
                 : Task.FromResult(quotes.Where(q => tickers.Contains(q.Key)).ToDictionary());
         }
+        public Task<TradedCloses?> GetTradedClosesAsync(IReadOnlyCollection<string> tickers, CancellationToken ct) => throw new NotSupportedException();
         public Task<CandleResponsePayload?> GetDailyHistoryAsync(string symbol, CancellationToken ct) => throw new NotSupportedException();
         public Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyDictionary<string, List<ServerCorporateEvent>>> GetCorporateEventsBatchAsync(IReadOnlyList<string> tickers, CancellationToken ct) => throw new NotSupportedException();

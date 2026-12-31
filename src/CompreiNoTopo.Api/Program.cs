@@ -105,6 +105,7 @@ else
     app.MapAdminEndpoints();
     app.MapSettingsEndpoints();
     app.MapFundamentalsComparisonEndpoints();
+    app.MapClosesComparisonEndpoints();
     app.MapAlertsAdminEndpoints();
 }
 

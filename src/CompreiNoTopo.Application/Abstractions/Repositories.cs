@@ -158,6 +158,13 @@ public interface ILiveQuoteProvider
     /// The tickers still held go first where a source is rationed.
     Task<CorporateEventsBatch> GetCorporateEventsCoverageAsync(IReadOnlyList<string> tickers, CancellationToken ct,
         IReadOnlySet<string>? held = null);
+    /// What is stored, without asking any source. Null when these closes are not in use.
+    Task<TradedCloses?> GetTradedClosesAsync(IReadOnlyCollection<string> tickers, CancellationToken ct);
+}
+
+public interface IClosesComparisonReader
+{
+    Task<SourceReading<ClosesComparison>> ReadAsync(CancellationToken ct);
 }
 
 public interface ISharedMarketRepository
@@ -190,6 +197,8 @@ public interface ISharedMarketRepository
     /// Only the instants given are written.
     Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
         string? brapiDividends, CancellationToken ct);
+    /// The differences stored for each ticker that has a document, empty when there is none.
+    Task<IReadOnlyDictionary<string, IReadOnlyList<DividendDivergence>>> GetDividendDivergencesAsync(IReadOnlyCollection<string> tickers, CancellationToken ct);
     /// Replaces the list of differences between the settled events and brapi. Nothing else in the document changes.
     Task SaveDividendDivergencesAsync(string ticker, IReadOnlyList<DividendDivergence> divergences, CancellationToken ct);
     /// Counts one request to brapi before it is sent, across every instance. False when the day has no room.
@@ -204,6 +213,8 @@ public interface ISharedMarketRepository
     /// The stored count, or null before the first request. Throws when it cannot be read.
     Task<BrapiSpend?> GetBrapiSpendAsync(CancellationToken ct);
     Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct);
+    /// Stores the monthly closes of brapi beside the official ones, which do not change. False when there is no official series.
+    Task<bool> SaveBrapiMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthly, CancellationToken ct);
     Task SaveCachedMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthlyCloses, CancellationToken ct);
     /// One document for each symbol asked for. A symbol without one is left out. Throws when the read fails.
     Task<IReadOnlyDictionary<string, DailyCloses>> GetDailyClosesAsync(IReadOnlyCollection<string> symbols, CancellationToken ct);

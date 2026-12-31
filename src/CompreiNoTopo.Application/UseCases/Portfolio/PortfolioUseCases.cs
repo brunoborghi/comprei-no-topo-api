@@ -15,15 +15,28 @@ public interface IPortfolioAlerts
     Task<List<PriceAlert>> ReadAsync(string uid, CancellationToken ct);
 }
 
+/// What the sources tell differently about the income of these tickers. Empty also when it could not be read.
+public interface ISourceNoticeReader
+{
+    Task<List<SourceNotice>> ReadAsync(IReadOnlyCollection<string> tickers, CancellationToken ct);
+}
+
 public sealed class GetPortfolioUseCase(IPortfolioReader repository, IPortfolioAlerts? alerts = null,
     IPortfolioOverview? overview = null, TimeProvider? clock = null, PortfolioReleases? releases = null,
-    ISettings? settings = null)
+    ISettings? settings = null, ISourceNoticeReader? notices = null)
 {
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
 
     public async Task<PortfolioSnapshot> ExecuteAsync(string uid, CancellationToken ct, bool includeAlerts = false,
-        bool useProjection = false) => LiquidityNotice.Attach(await ReadAsync(uid, includeAlerts, useProjection, ct),
+        bool useProjection = false)
+    {
+        var book = LiquidityNotice.Attach(await ReadAsync(uid, includeAlerts, useProjection, ct),
             ConsolidationContextHelper.Capture(clock).BusinessDate);
+        // Only the whole portfolio shows notices: its other readers would pay for the read and drop them.
+        if (!includeAlerts || notices is null || SourceNotice.Held(book) is not { Length: > 0 } held) return book;
+        var found = await notices.ReadAsync(held, ct);
+        return found.Count == 0 ? book : book with { SourceNotices = found };
+    }
 
     private async Task<PortfolioSnapshot> ReadAsync(string uid, bool includeAlerts, bool useProjection, CancellationToken ct)
     {
