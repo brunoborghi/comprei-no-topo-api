@@ -43,7 +43,16 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 - [x] 5.3 Código.
 - [ ] 5.4 Aceite comum. Anotar em `validacao.md` a data de início dos 14 dias. Aceite comum verde em 30/12/2026; a data depende da publicação da API e do executor.
 
-## 6. Onda 6 · Desligar a raspagem (sozinha, 14 dias depois da Onda 5)
+## 5B. Onda 5B · CNPJ e rotas do app sem a raspagem (sozinha, antes da Onda 6)
+
+- [ ] 5B.1 Testes de `design.md` Onda 5B: ordem das fontes do CNPJ, validação, conflito e raspagem desligada.
+- [ ] 5B.2 CNPJ de `stocks/profile` no modelo e no cliente; guarda junto do complemento por posição; `identity` em `fundamentals/compare`.
+- [ ] 5B.3 Testes e código: `/profile/{ticker}` e `/portfolio/fundamentals` com a BRAPI na frente, `checks` por posição e sem o complemento do Investidor10; P/VP e valor patrimonial por cota de FII pela leitura de FII.
+- [ ] 5B.4 Contrato: captura, SHA-256 e `openapi.yaml` no app para `checks` e `identity`, no mesmo ciclo.
+- [ ] 5B.5 Aceite comum. Gravar com a chave a resposta de `stocks/profile` com o CNPJ antes de publicar.
+- [ ] 5B.6 Depois de publicado e do executor atualizado: anotar em `validacao.md` a contagem de `identity` por origem.
+
+## 6. Onda 6 · Desligar a raspagem (sozinha, 14 dias depois da Onda 5 e depois da 5B)
 
 - [ ] 6.1 Levar `fundamentals/compare` ao titular e registrar a decisão por indicador em `validacao.md`.
 - [ ] 6.2 `DISABLED_MARKET_ADAPTERS` nos scripts de deploy.
