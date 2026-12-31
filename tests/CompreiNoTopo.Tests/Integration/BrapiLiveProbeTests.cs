@@ -3,8 +3,11 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 using CompreiNoTopo.Tests.Infrastructure;
+using Microsoft.Extensions.Caching.Memory;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -171,13 +174,15 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         }
     }
 
-    /// The news of the public test ticker and of the market. Only counts are written: the text belongs to the publishers and is never recorded.
+    /// The news of the public test ticker and of the market, also through the reader. The answers are recorded without the text,
+    /// which belongs to the publishers, and without any other ticker. The output has only counts.
     [IntegrationFact("BRAPI_TOKEN", null)]
     public async Task TheNewsAnswerWithTheFieldsTheReaderNeeds()
     {
         Assert.False(string.IsNullOrEmpty(Key), "BRAPI_TOKEN tem caractere inválido.");
         using var http = Client(Key);
-        foreach (var route in new[] { "v2/news?tickers=PETR4&limit=50&includeArticle=false", "v2/news/market?limit=50&includeArticle=false" })
+        foreach (var (file, ticker, route) in new (string, string?, string)[] { ("news.PETR4", "PETR4", "v2/news?tickers=PETR4&limit=50&includeArticle=false"),
+            ("news-market", null, "v2/news/market?limit=50&includeArticle=false") })
         {
             var answer = await GetAsync(http, route);
             Assert.Equal(200, answer.Status);
@@ -186,7 +191,28 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
             foreach (var field in rows.SelectMany(r => r.EnumerateObject()).GroupBy(f => f.Name))
                 output.WriteLine($"{route} {field.Key}: {field.Count(f => f.Value.ValueKind != JsonValueKind.Null)} com valor, {string.Join('/', field.Select(f => f.Value.ValueKind).Distinct())}");
             foreach (var type in rows.GroupBy(r => r.GetProperty("eventType").GetString())) output.WriteLine($"{route} eventType {type.Key}: {type.Count()}");
+
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            using var replay = new Replay(answer.Body);
+            var client = new BrapiClient(new StubHttpClientFactory(replay), new(cache), () => "replay");
+            var read = await new BrapiNewsReader(client, new(client), cache).ReadAsync(ticker is null ? [] : [ticker], null, null, default);
+            output.WriteLine($"{route} no leitor: completa {read.Complete}, {read.Items.Count} itens, {read.Items.Count(n => n.Link is null)} sem endereço, " +
+                $"{read.Items.Count(n => n.PublishedAt is null)} sem data, {read.Items.Count(n => n.EventType is null)} sem tipo, " +
+                $"{read.Items.Count(n => n.Importance is null)} sem importância, {read.Items.Count(n => ticker is not null && !n.RelatedTickers.Contains(ticker))} sem o ticker pedido");
+
+            Directory.CreateDirectory(Folder());
+            var shape = NewsRecording.WithoutText(answer.Body);
+            Assert.DoesNotContain(Key!, shape, StringComparison.Ordinal);
+            await File.WriteAllTextAsync(Path.Combine(Folder(), file + ".json"), shape + "\n", new UTF8Encoding(false));
+            Assert.True(read.Complete, "O leitor não entendeu a resposta.");
+            Assert.Equal(rows.Length, read.Items.Count);
         }
+    }
+
+    private sealed class Replay(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage { Content = new StringContent(body, Encoding.UTF8, "application/json") });
     }
 
     private static HttpClient Client(string? key)
@@ -246,4 +272,41 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
 
     private static string Folder([CallerFilePath] string source = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "Fixtures", "brapi", "v2"));
+}
+
+/// What of an answer about news may be in a public repository: the form, the dates, the types and the hosts of the addresses.
+/// Any text of a field that is not listed here is replaced by its length.
+internal static class NewsRecording
+{
+    private static readonly HashSet<string> Plain = ["eventType", "scope", "label", "type", "relevance", "sentiment",
+        "publishedAt", "updatedAt", "articleWrittenAt", "requestedAt"];
+    private static readonly HashSet<string> TestTickers = ["PETR3", "PETR4"];
+
+    public static string WithoutText(string body)
+    {
+        var root = JsonNode.Parse(body)!;
+        Clean(root, "");
+        return root.ToJsonString();
+    }
+
+    private static void Clean(JsonNode node, string name)
+    {
+        if (node is JsonObject item)
+            foreach (var (key, value) in item.ToArray())
+                if (value is JsonValue leaf) item[key] = Safe(leaf, key);
+                else if (value is not null) Clean(value, key);
+        if (node is JsonArray list)
+            for (var i = 0; i < list.Count; i++)
+                if (list[i] is JsonValue leaf) list[i] = Safe(leaf, name);
+                else if (list[i] is { } child) Clean(child, name);
+    }
+
+    private static JsonNode? Safe(JsonValue value, string name)
+    {
+        if (value.GetValueKind() != JsonValueKind.String) return value.DeepClone();
+        var text = value.GetValue<string>();
+        if (text.Length == 0 || Plain.Contains(name) && text.Length <= 40) return text;
+        if (name is "ticker" or "tickers") return TestTickers.Contains(text) ? text : "TEST3";
+        return Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? $"{url.Scheme}://{url.Host}/{text.Length}" : $"texto de {text.Length}";
+    }
 }

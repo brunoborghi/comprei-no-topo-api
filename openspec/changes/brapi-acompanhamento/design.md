@@ -134,6 +134,33 @@ Dono: `Infra/Market/Brapi/BrapiNewsReader.cs` e a parte de notícias de `Infra/M
 
 Testes: item da BRAPI com duas fontes e o mesmo endereço no RSS vira um item; `minImportance=4` filtra; sem BRAPI o feed atual responde e a cobertura informa; `feedVersion=2` não muda.
 
+Como ficou (31/12/2026):
+
+- `feedVersion=3` lê a BRAPI e o feed ao mesmo tempo, cada um com prazo de 5 s, e devolve uma lista só, da mais nova para a mais antiga. No mesmo instante, a BRAPI vem antes. Os filtros agem depois da junção e não geram pedido novo.
+- `coverage.successful` tem `brapi` quando ao menos um lote respondeu, e `coverage.unavailable` tem `brapi` quando ao menos um faltou. Com parte dos lotes, `brapi` aparece nas duas. `coverage.status` já era `partial` em toda resposta de notícias com alguma fonte, então quem diz que a principal faltou é `unavailable`.
+- Só tickers da B3 são pedidos: os do catálogo guardado ou, sem catálogo, os que têm a forma de código da B3. Sem nenhum, o pedido é o do mercado.
+- `category` continua nos cinco valores do contrato: `Carteira` quando a notícia cita um ticker pedido, `Macro` para o tipo `macro` e `Brasil / B3` para os demais.
+- `publisher` e `canonicalUrl` vêm da primeira fonte que tem endereço, para serem sempre do mesmo veículo. `relatedTickers` ganha a outra classe da companhia quando foi ela a pedida.
+- `id` é `brapi-` mais o identificador da fonte. Tipo, sentimento e importância fora do esquema saem ausentes. Endereço que não é `http` ou `https` é descartado.
+- O dia da BRAPI é o de Brasília e o do feed é UTC. O pedido começa um dia antes e o corte é em UTC para as duas fontes.
+
+Custo, na classe `detail`:
+
+| Situação | Pedidos por dia, por instância |
+|---|---|
+| Sem ticker da B3, consulta contínua | 48 |
+| Cada conjunto distinto de até 20 tickers, consulta contínua | 48 |
+| Conjunto máximo do contrato, 105 tickers (6 lotes) | 288 |
+| BRAPI falhando o dia todo, por lote | até 576: nova tentativa a cada 5 min, com uma repetição do cliente |
+
+O lote é guardado 30 min só na memória do processo, porque o conjunto de tickers diz o que alguém tem. Outra instância, ou `from` e `to` diferentes, pede de novo. O teto diário e o corte da classe `detail` valem para tudo. O app ainda usa `feedVersion=2`, que não gera pedido.
+
+Limites:
+
+- A repetição só é percebida pelo endereço. Os endereços do Google são de redirecionamento (`news.google.com`) e nunca coincidem com os da BRAPI: na prática a regra tira as repetições vindas do Yahoo. Comparar pelo título da matéria citada (`sources[].title`) exige um campo que o modelo do cliente não lê, e o cliente é da Onda 0.
+- Cada lote traz as 50 notícias mais novas. Em um período longo as mais antigas ficam só no feed.
+- A resposta real ainda não foi lida. `TheNewsAnswerWithTheFieldsTheReaderNeeds` passa a resposta pelo leitor e grava `news.PETR4.json` e `news-market.json` sem os textos dos veículos e sem outros tickers.
+
 ## Onda 2 · Agenda, administradores e acionistas
 
 Dono: `Infra/Market/MarketCalendarService.cs` (só resultados e subscrições), `Infra/Market/Brapi/BrapiOwnershipReader.cs`.

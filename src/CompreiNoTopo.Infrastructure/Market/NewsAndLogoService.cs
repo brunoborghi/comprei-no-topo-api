@@ -19,11 +19,21 @@ public sealed partial class NewsAndLogoService : IMarketMedia
     public async Task<NewsPage> ReadNewsAsync(NewsQuery query, CancellationToken ct)
     {
         var window = new FeedWindow(query.Tickers, query.From, query.To);
-        var (items, cached) = await GetNewsAsync(window, ct);
+        // The main source of the third version. Both are read together: each has the time the app waits for all of them.
+        var main = query.FeedVersion == 3 && _brapi is not null ? _brapi.ReadAsync(window.Accepted, query.From, query.To, ct) : null;
+        var feed = GetNewsAsync(window, ct);
+        await Task.WhenAll(feed, main ?? Task.CompletedTask);
+        var (items, cached) = await feed;
         if (query.FeedVersion == 3)
         {
-            // The main source of this version. Its items are not merged yet, and without them the feed goes alone.
-            if (_brapi is null || await _brapi.ReadAsync(window.Accepted, query.From, query.To, ct) is null) window.Failed.Add("brapi");
+            var reading = main is null ? null : await main;
+            if (reading is { Answered: true }) window.Success.Add("brapi");
+            if (reading is not { Complete: true }) window.Failed.Add("brapi");
+            if (reading is not null)
+            {
+                items = Merge(reading.Items.Where(n => InWindow(n, window)).ToList(), items);
+                cached = cached && reading.Cached;
+            }
             if (query.MinImportance is { } least) items = items.Where(n => n.Importance >= least).ToList();
             if (query.EventTypes.Count > 0) items = items.Where(n => n.EventType is { } type && query.EventTypes.Contains(type)).ToList();
         }
@@ -34,6 +44,18 @@ public sealed partial class NewsAndLogoService : IMarketMedia
         return new(MarketFeedPaging.Slice(items, safePage, safeLimit), safePage, safeLimit, items.Count,
             cached, window.Coverage(true, dates.Min(), dates.Max()), DateTimeOffset.UtcNow.ToString("O"));
     }
+
+    /// The feed completes the main source: what one of its stories already cites is not repeated.
+    private static List<NewsItemDto> Merge(List<NewsItemDto> main, List<NewsItemDto> feed)
+    {
+        var cited = main.SelectMany(n => n.Sources ?? []).Select(s => s.Url).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return [.. main.Concat(feed.Where(n => n.Link is null || !cited.Contains(n.Link)))
+            .OrderByDescending(n => n.PublishedAt, StringComparer.Ordinal).ThenBy(n => n.Source != "brapi").ThenBy(n => n.Id, StringComparer.Ordinal)];
+    }
+
+    /// An item without a date is in every window.
+    private static bool InWindow(NewsItemDto item, FeedWindow window) => !DateTimeOffset.TryParse(item.PublishedAt, out var at) ||
+        (!(DateOnly.FromDateTime(at.UtcDateTime) < window.From) && !(DateOnly.FromDateTime(at.UtcDateTime) > window.To));
 
     private static readonly string[] YahooHosts =
     [
@@ -211,8 +233,7 @@ public sealed partial class NewsAndLogoService : IMarketMedia
             var item = group.OrderByDescending(n => n.PublishedAt != null).First();
             var related = group.SelectMany(n => n.RelatedTickers).Concat(portfolio.Where(t => t.Length >= 4 && item.Title.Contains(t, StringComparison.OrdinalIgnoreCase))).Distinct().Order().ToList();
             return item with { RelatedTickers = related, Category = ClassifyNewsCategory(item.Title, related, portfolio) };
-        }).Where(n => !DateTimeOffset.TryParse(n.PublishedAt, out var d) ||
-            (!(DateOnly.FromDateTime(d.UtcDateTime) < window.From) && !(DateOnly.FromDateTime(d.UtcDateTime) > window.To)))
+        }).Where(n => InWindow(n, window))
           .OrderByDescending(n => n.PublishedAt).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
         return (merged, misses == 0);
     }
