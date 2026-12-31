@@ -11,7 +11,7 @@ public enum SettingOrigin { Default, Env, Platform }
 public sealed record SettingError(string Key, string Code, decimal? Min = null, decimal? Max = null);
 
 /// One key of the closed catalog. A value is held as int, bool, decimal, string or a list of strings.
-public sealed partial record SettingDefinition(string Key, SettingType Type, object Default, string Group, bool Client = false)
+public sealed record SettingDefinition(string Key, SettingType Type, object Default, string Group, bool Client = false)
 {
     public decimal? Min { get; init; }
     public decimal? Max { get; init; }
@@ -81,18 +81,15 @@ public sealed partial record SettingDefinition(string Key, SettingType Type, obj
         };
     }
 
-    internal static bool Symbol(string text) => SymbolForm().IsMatch(text);
-    internal static bool Model(string text) => ModelForm().IsMatch(text);
-    internal static bool Clock(string text) => ClockForm().IsMatch(text);
-    internal static bool NewsQuery(string text) => QueryForm().IsMatch(text) && !string.IsNullOrWhiteSpace(text);
+    internal static bool Symbol(string text) => SymbolForm.IsMatch(text);
+    internal static bool Model(string text) => ModelForm.IsMatch(text);
+    internal static bool Clock(string text) => ClockForm.IsMatch(text);
+    internal static bool NewsQuery(string text) => QueryForm.IsMatch(text) && !string.IsNullOrWhiteSpace(text);
     internal static bool Day(string text) => DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
-    [GeneratedRegex(@"^[A-Z0-9^=.\-]{1,16}\z")]
-    private static partial Regex SymbolForm();
-    [GeneratedRegex(@"^gemini-[a-z0-9.\-]{1,56}\z")]
-    private static partial Regex ModelForm();
-    [GeneratedRegex(@"^([01][0-9]|2[0-3]):[0-5][0-9]\z")]
-    private static partial Regex ClockForm();
-    [GeneratedRegex(@"^[\p{L}\p{N} \-]{1,80}\z")]
-    private static partial Regex QueryForm();
+    // Not generated: the generated code reads a switch of the host, which this layer does not do.
+    private static readonly Regex SymbolForm = new(@"^[A-Z0-9^=.\-]{1,16}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex ModelForm = new(@"^gemini-[a-z0-9.\-]{1,56}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex ClockForm = new(@"^([01][0-9]|2[0-3]):[0-5][0-9]\z", RegexOptions.CultureInvariant);
+    private static readonly Regex QueryForm = new(@"^[\p{L}\p{N} \-]{1,80}\z", RegexOptions.CultureInvariant);
 }
