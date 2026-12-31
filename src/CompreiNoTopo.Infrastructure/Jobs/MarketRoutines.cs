@@ -164,6 +164,13 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                 }
             }
             var cotahistTickersSynced = published.Count;
+            // After the official file, whose series the monthly closes are stored beside. A gap is told and does not
+            // fail the routine: what depends on these closes still has the older source.
+            if (syncCotahist && await marketProxy.CollectDailyClosesAsync(tickers, ct) is { } daily)
+            {
+                partitions.Add(new { source = "brapi.dailyCloses", tickers = daily.Tickers, updated = daily.Updated, gaps = daily.Gaps, issues = daily.Issues });
+                if (daily.Gaps > 0) logger.LogWarning("Fechamentos diários da Brapi incompletos na coleta oficial. {Gaps} {Tickers}", daily.Gaps, daily.Tickers);
+            }
 
             var dividendsTickersSynced = 0;
             if (syncDividends && tickers.Count > 0)

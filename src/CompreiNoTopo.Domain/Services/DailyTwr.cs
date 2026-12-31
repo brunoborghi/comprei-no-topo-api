@@ -93,13 +93,16 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
         // A security with a market price is marked to it, whatever its contract says.
         var priced = prices.Keys.Select(k => k.Symbol).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // The market of an asset decides which days have a session: every day for a coin,
-        // weekdays in dollars, Brazilian business days for the rest.
+        // weekdays in dollars, the calendar of B3 for what it lists, Brazilian business days for the rest.
         HashSet<string> Symbols(Func<PortfolioTransaction, bool> match) =>
             rows.Where(match).Select(t => t.Ticker?.Trim().ToUpperInvariant() ?? "").ToHashSet();
         var coins = Symbols(t => PortfolioConstants.NormalizeAssetClass(t.AssetClass) == "Cripto");
         var foreign = Symbols(t => t.Currency == "USD");
+        var listed = Symbols(t => t.Currency == "BRL" && PortfolioConstants.NormalizeAssetClass(t.AssetClass)
+            is "Ações BR" or "FIIs" or "ETFs" or "BDRs" or PortfolioConstants.ListedFunds);
         bool Session(string key, DateOnly day) => coins.Contains(key) ||
             (foreign.Contains(key) ? day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
+                : market.ExchangeSessions is { } exchange && listed.Contains(key) ? exchange.On(day) != null
                 : FixedIncomeYieldEngine.IsBusinessDay(day));
         // The month a right still waits in, and the tickers whose income nobody collected in full.
         var waiting = (income.IncomeBook?.Rights ?? []).Concat(income.IncomeBook?.Unresolved ?? [])

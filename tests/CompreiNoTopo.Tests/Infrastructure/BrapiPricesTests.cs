@@ -629,6 +629,27 @@ public sealed class BrapiPricesTests : IDisposable
         else Assert.Equal(9, series.Bars[0].Close);
     }
 
+    // An extra holiday on Tuesday the 15th, which no rule knows.
+    private sealed class Calendar : ITradingCalendar
+    {
+        public Task<CompreiNoTopo.Domain.Services.TradingSessions> ReadAsync(DateOnly around, CancellationToken ct) => Task.FromResult(new CompreiNoTopo.Domain.Services.TradingSessions(
+            new Dictionary<int, IReadOnlyDictionary<DateOnly, TimeOnly?>> { [2026] = new Dictionary<DateOnly, TimeOnly?> { [new(2026, 12, 15)] = null } }));
+    }
+
+    [Fact]
+    public async Task TheSessionBeforeTodayIsTheOneOfTheCalendar()
+    {
+        var clock = new Clock(Trading);
+        var net = new Net(clock) { Open = 9.4, Bars = "[" + Net.Bar(Midnight(14), 9) + "]" };
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        _caches.Add(cache);
+        var market = new MarketProxyService(new StubHttpClientFactory(net), cache, brapiToken: () => "test-key",
+            sources: new MarketSourcePolicy(() => "brapi"), clock: clock, calendar: new Calendar());
+        // The calendar is read behind the first question.
+        for (var i = 0; i < 100 && (await market.GetCandlesAsync("PETR4", "5y", "1d", default))!.Bars.Count < 2; i++) await Task.Delay(20);
+        Assert.Equal(new(Midnight(16), 9.4, 10.5, 9.1, 10, 0), (await market.GetCandlesAsync("PETR4", "5y", "1d", default))!.Bars[1]);
+    }
+
     [Fact]
     public async Task TheDailyHistoryOfALedgerTickerIsAcceptedWithoutAskingForThePrice()
     {

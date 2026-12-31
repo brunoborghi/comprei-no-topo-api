@@ -103,6 +103,9 @@ public sealed partial class MarketSessions(ISettings settings, TimeProvider cloc
         return (new(monday, TimeSpan.Zero), new(monday.AddDays(5), TimeSpan.Zero));
     }
 
+    /// The session of B3 before a day.
+    public DateOnly Before(DateOnly day) => Days().Before(day).Date;
+
     /// The calendar known now. It is read behind the question, which never waits: until then the rule of the domain is used.
     private TradingSessions Days()
     {

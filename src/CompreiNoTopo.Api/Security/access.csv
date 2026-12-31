@@ -30,6 +30,7 @@ GET /api/v1/admin/access,AdminInvestor,admin:write,current
 GET /api/v1/admin/config,AdminInvestor,admin:write,current
 GET /api/v1/admin/config/history,AdminInvestor,admin:write,current
 GET /api/v1/admin/market/dividends/{ticker}/sources,AdminInvestor,admin:write,current
+GET /api/v1/admin/market/closes/compare,AdminInvestor,admin:write,current
 GET /api/v1/admin/market/fundamentals/compare,AdminInvestor,admin:write,current
 GET /api/v1/admin/system/status,AdminInvestor,admin:write,current
 GET /api/v1/admin/usage/ai,AdminInvestor,admin:write,current

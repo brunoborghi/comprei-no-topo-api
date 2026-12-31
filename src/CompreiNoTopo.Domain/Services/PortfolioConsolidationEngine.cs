@@ -74,7 +74,9 @@ public sealed record ConsolidationMarketContext(
     IReadOnlySet<string>? UnreleasedPrices = null,
     // Tickers of IncomeUnavailable whose source did answer, with what the dividend archive could not confirm in it.
     // An empty list means the two agree. Only the daily return reads it.
-    IReadOnlyDictionary<string, IReadOnlyList<IncomeDoubt>>? IncomeDoubts = null);
+    IReadOnlyDictionary<string, IReadOnlyList<IncomeDoubt>>? IncomeDoubts = null,
+    // Calendar of B3, for the days its assets have a price. Without it, the bank business days.
+    TradingSessions? ExchangeSessions = null);
 
 /// One documented distribution that the collected events do not have, or state differently.
 public sealed record IncomeDoubt(DateOnly Record, DateOnly Pay);

@@ -258,6 +258,9 @@ public sealed record PortfolioSnapshot(
     public CompreiNoTopo.Domain.Services.ManagementComparison? ManagementComparison { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<CompreiNoTopo.Domain.Services.LiquidityNotice>? LiquidityNotices { get; init; }
+    // Read with the portfolio and never stored with it, as the notices above.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<CompreiNoTopo.Domain.Services.SourceNotice>? SourceNotices { get; init; }
     public CompreiNoTopo.Domain.Services.FireReference? Fire { get; init; }
     public CompreiNoTopo.Domain.Services.RiskReport? Risk { get; init; }
     // Part of the audited book, but never published with it.

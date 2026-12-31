@@ -251,6 +251,8 @@ public sealed record BrapiHoliday(string Date, string? Name, string? Type, strin
 public sealed record BrapiMarketStatus(string? Date, bool? IsTradingDay, bool? IsOpen, string? Phase,
     DateTimeOffset? NextOpen, DateTimeOffset? NextClose);
 
+public sealed record BrapiBondName(string Symbol);
+
 /// The rates mean different things for each indexer: a spread over Selic, a nominal rate or a real one.
 public sealed record BrapiTreasury(string Symbol, string? BondType, string? Indexer, string? CouponType, string? MaturityDate,
     string? BaseDate, double? BuyRate, double? SellRate, double? BuyPrice, double? SellPrice, double? BasePrice);

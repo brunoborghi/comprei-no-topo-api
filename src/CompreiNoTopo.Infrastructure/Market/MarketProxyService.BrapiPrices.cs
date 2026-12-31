@@ -339,7 +339,7 @@ public sealed partial class MarketProxyService
         var price = _cache.TryGetValue(PriceKey(canonical), out BrapiKept<BrapiQuote>? last) && last?.Value is not null &&
             !(last.At < candles.Quote?.At) ? last : candles.Quote;
         if (price?.Value is not { } quote) return series;
-        var bars = series.IsIntraday ? series.Bars : WithDay(series.Bars, series.Interval, quote);
+        var bars = series.IsIntraday ? series.Bars : WithDay(series.Bars, series.Interval, quote, _sessions.Before);
         return series with
         {
             RegularMarketPrice = Math.Round(quote.RegularMarketPrice!.Value, 4),
@@ -355,7 +355,7 @@ public sealed partial class MarketProxyService
 
     /// The bar of the day with the price of the quote. When the series was read before the first trade the bar is added,
     /// and only right after the session before it: a series that is behind is not completed.
-    private static List<CandleBar> WithDay(List<CandleBar> bars, string interval, BrapiQuote quote)
+    private static List<CandleBar> WithDay(List<CandleBar> bars, string interval, BrapiQuote quote, Func<DateOnly, DateOnly> before)
     {
         if (quote.RegularMarketTime is not { } trade) return bars;
         var (day, last) = (TradingSessions.DayOf(trade), bars[^1]);
@@ -378,7 +378,7 @@ public sealed partial class MarketProxyService
             return [.. bars[..^1], flat ? new(last.Time, price, price, price, price, last.Volume)
                 : new(last.Time, last.Open, Top(last.High), Bottom(last.Low), price, interval == "1d" ? Math.Max(last.Volume, volume) : last.Volume)];
         }
-        if (interval != "1d" || quote.RegularMarketOpen is not > 0 || TradingSessions.Fallback.Before(day).Date != barDay) return bars;
+        if (interval != "1d" || quote.RegularMarketOpen is not > 0 || before(day) != barDay) return bars;
         var open = Math.Round(quote.RegularMarketOpen.Value, 4);
         return [.. bars, new(last.Time + (day.DayNumber - barDay.DayNumber) * 86400L, open, Top(open), Bottom(open), price, volume)];
     }

@@ -152,4 +152,58 @@ public class OfficialSeriesTests
         Assert.Equal(2, (await doc.Collection("seriesRevisions").GetSnapshotAsync()).Count);
         Assert.Equal(1.24, (await doc.GetSnapshotAsync()).GetValue<Dictionary<string, double>>("closes")["2025-04"]);
     }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_DIVIDENDS")]
+    public async Task EmulatorClosesOfBrapiStayBesideTheOfficialOnes()
+    {
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-closes-" + Guid.NewGuid().ToString("N")[..8],
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
+        var factory = new FirestoreDbFactory(db);
+        var repo = new FirestoreSharedMarketRepository(factory);
+        var reader = new ClosesComparisonReader(factory);
+        var market = db.Collection("market").Document("shared");
+        var document = market.Collection("monthlyCloses").Document("PETR4");
+        var months = new Dictionary<string, double> { ["2025-04"] = 10, ["2025-05"] = 20 };
+
+        // Without an official series there is nothing to compare, and none is made up.
+        Assert.False(await repo.SaveBrapiMonthlyClosesAsync("PETR4", months, default));
+        Assert.False((await document.GetSnapshotAsync()).Exists);
+        Assert.Equal("not_available", (await reader.ReadAsync(default)).Reason);
+
+        await OfficialSeries.Publish(db, "PETR4", "b3.raw", months, DateTimeOffset.UtcNow, default);
+        await OfficialSeries.Publish(db, "VALE3", "b3.raw", months, DateTimeOffset.UtcNow, default);
+        var official = await document.GetSnapshotAsync();
+        Assert.True(await repo.SaveBrapiMonthlyClosesAsync("PETR4", new Dictionary<string, double> { ["2025-04"] = 10, ["2025-05"] = 21 }, default));
+        var beside = await document.GetSnapshotAsync();
+        foreach (var field in new[] { "closes", "origins", "revision", "updatedAt" })
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(official.GetValue<object>(field)), System.Text.Json.JsonSerializer.Serialize(beside.GetValue<object>(field)));
+        // The same closes are not written again.
+        Assert.True(await repo.SaveBrapiMonthlyClosesAsync("PETR4", new Dictionary<string, double> { ["2025-04"] = 10, ["2025-05"] = 21 }, default));
+        Assert.Equal(beside.UpdateTime, (await document.GetSnapshotAsync()).UpdateTime);
+
+        // The next official collection keeps them, and the report has only the ticker that was compared.
+        Assert.Equal(1, await OfficialSeries.Publish(db, "PETR4", "b3.raw", new Dictionary<string, double> { ["2025-06"] = 30 }, DateTimeOffset.UtcNow, default));
+        var row = Assert.Single((await reader.ReadAsync(default)).Value!.Tickers);
+        Assert.Equal(("PETR4", 2), (row.Ticker, row.Months));
+        Assert.Equal(new CompreiNoTopo.Application.DTOs.CloseDifference("2025-05", 20, 21, 5), Assert.Single(row.Differences));
+
+        // Ten years of both closes fit in the document and come back.
+        var days = Enumerable.Range(0, 2500).ToDictionary(i => new DateOnly(2016, 1, 4).AddDays(i), i => 10 + i / 100d);
+        await repo.SaveDailyClosesAsync([new("PETR4", "BRL", "brapi", days) { Adjusted = days }, new("VALE3", "BRL", "brapi", days) { Adjusted = days },
+            new("ITUB4", "BRL", "brapi", days) { Adjusted = days }], default);
+        var daily = await repo.GetDailyClosesAsync(["PETR4", "ITUB4", "MGLU3"], default);
+        Assert.Equal(2, daily.Count);
+        Assert.Equal((2500, 2500), (daily["ITUB4"].Closes.Count, daily["ITUB4"].Adjusted!.Count));
+
+        // Only the differences of each document are read.
+        await market.Collection("corporateEvents").Document("PETR4").SetAsync(new { eventsCount = 0, events = Array.Empty<object>() });
+        await repo.SaveDividendDivergencesAsync("PETR4", [new("2025-05-02", "jcp", "amount", "b3", 1, 2, null, null)], default);
+        var differences = await repo.GetDividendDivergencesAsync(["PETR4", "MGLU3"], default);
+        Assert.Equal("amount", Assert.Single(Assert.Single(differences).Value).Reason);
+        Assert.Equal("amount", Assert.Single((await repo.ReadDividendBaseAsync("PETR4", default))!.Divergences!).Reason);
+    }
 }

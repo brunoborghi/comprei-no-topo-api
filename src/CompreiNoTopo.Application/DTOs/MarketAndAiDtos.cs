@@ -187,7 +187,15 @@ public sealed record BrapiUsage(bool Configured, string? Day, int? Sent, int Dai
     string? MonthReset, string? PausedUntil);
 
 /// Closes of one instrument by day, in the currency of the source. Without any close, the symbol is not priced.
-public sealed record DailyCloses(string Symbol, string Currency, string Source, IReadOnlyDictionary<DateOnly, double> Closes);
+public sealed record DailyCloses(string Symbol, string Currency, string Source, IReadOnlyDictionary<DateOnly, double> Closes)
+{
+    /// Restated for every later split and payment, so it changes backwards. Only the shares have it, and no balance uses it.
+    public IReadOnlyDictionary<DateOnly, double>? Adjusted { get; init; }
+}
+
+/// Closes of B3 as they were traded, by ticker and day, for the quantity of that same day. Sessions is the calendar of the exchange.
+public sealed record TradedCloses(IReadOnlyDictionary<string, IReadOnlyDictionary<DateOnly, double>> Raw,
+    CompreiNoTopo.Domain.Services.TradingSessions Sessions);
 
 /// CoveredFrom is the oldest start of a range the market feed answered for the ticker.
 /// Failed lists the tickers whose feed did not answer in this read.
@@ -218,7 +226,11 @@ public sealed record DividendSourceDiagnosisPayload(
     string Ticker,
     IReadOnlyList<DividendSourceProbeResult> Sources,
     DividendSourceProbeResult Dump,
-    CorporateEventsCacheDocument? Cache, string CacheStatus = "ok", int CacheElapsedMs = 0);
+    CorporateEventsCacheDocument? Cache, string CacheStatus = "ok", int CacheElapsedMs = 0)
+{
+    /// How the stored history differs from brapi, as the last collection found it. Null when none compared them.
+    public IReadOnlyList<DividendDivergence>? Divergences => Cache?.Divergences;
+}
 
 public sealed record DynamicAssetFundamentals(
     double? Pl,
@@ -434,7 +446,12 @@ public sealed record TreasuryBondItem(
 public sealed record TreasurySnapshotPayload(
     string Source,
     string UpdatedAt,
-    List<TreasuryBondItem> Bonds);
+    List<TreasuryBondItem> Bonds)
+{
+    /// Why the list is empty: "source_unavailable" or "source_disabled". Absent when there are bonds.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; init; }
+}
 
 public sealed record InvestorFlowTotals(
     double ForeignMn,
