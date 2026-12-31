@@ -4,8 +4,8 @@ param(
     [string] $Suite = 'All',
     # Grupos que outro job executa. Um grupo novo entra automaticamente no restante.
     [string[]] $Skip = @(),
-    # Metade do Workload. A comparação entre cenários exige as duas.
-    [ValidateSet(0,1,2)][int] $Part = 0,
+    # Zero executa a carga inteira. O CI compara os resultados das três partes.
+    [ValidateSet(0,1,2,3)][int] $Part = 0,
     [string] $Output = 'artifacts/integration',
     [string] $DistributionFile
 )
@@ -108,10 +108,10 @@ foreach ($name in $groups.Keys) {
         $filter = "Suite=$name"
         $trx = "$name.trx"
         if ($Part) {
-            # Um cenário sem Part fica na segunda metade e nunca deixa de ser executado.
-            $filter += if ($Part -eq 1) { '&Part=1' } else { '&Part!=1' }
+            # O grupo 2 recolhe também os novos cenários sem marca.
+            $filter += if ($Part -eq 2) { '&Part!=1&Part!=3' } else { "&Part=$Part" }
             $trx = "$name-$Part.trx"
-            $minimum = 4
+            $minimum = if ($Part -eq 3) { 2 } else { 3 }
         }
         dotnet test CompreiNoTopo.sln -c Release --no-build --filter $filter --results-directory $dir --logger "trx;LogFileName=$trx"
         if ($LASTEXITCODE -ne 0) { throw "Falha em $name." }

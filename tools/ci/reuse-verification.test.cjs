@@ -31,3 +31,11 @@ test('a última CI prevalece sobre um sucesso anterior', async () => {
   assert.equal(await verified({ runs: [run(1, 'success'), run(2, 'failure')] }), false);
   assert.equal(await verified({ runs: [run(1, 'success'), run(2, null, 'in_progress')] }), false);
 });
+
+test('uma consulta indisponível nunca aprova a publicação', async () => {
+  const get = api();
+  await assert.rejects(findVerifiedRun(path => {
+    if (path.startsWith('compare/')) throw new Error('indisponível');
+    return get(path);
+  }, 'merge'), /indisponível/);
+});
