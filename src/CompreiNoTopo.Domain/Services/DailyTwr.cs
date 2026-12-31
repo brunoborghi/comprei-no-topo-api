@@ -119,6 +119,15 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 if (doubt.Pay <= end && PortfolioProfitabilityEngine.ComputeQuantityUpToDate(ledger, doubt.Record) > 1e-8)
                     waiting.Add((doubt.Pay.ToString("yyyy-MM", inv), symbol));
         }
+        // The bank's own balance on the last business day of the month, or after it.
+        bool Stated(string key, DateOnly close)
+        {
+            for (var day = close; ; day = day.AddDays(-1))
+            {
+                if (marks?.ContainsKey((key, day)) == true) return true;
+                if (FixedIncomeYieldEngine.IsBusinessDay(day)) return false;
+            }
+        }
         var wealth = new List<WealthDay>();
         decimal index = 1;
         var months = new List<DailyTwrMonth>();
@@ -139,9 +148,16 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             var estimates = new Dictionary<string, int>();
             var evidence = new Dictionary<string, int>();
             var held = new HashSet<string>();
-            var accruing = new HashSet<string>();
+            // Fixed income valued by a curve in the month, with the code that says so.
+            var accruing = new Dictionary<string, string>();
+            var carried = positions.Where(p => p.Value.Value > 0 || p.Value.Units > 0).Select(p => p.Key).ToHashSet();
             if (reference != null && start <= reference.Through && through >= reference.From)
-                estimates["investidor10_payments"] = 1;
+            {
+                // Two sources that agree confirm each other. Only what differs may still change the month.
+                var check = comparisons?.GetValueOrDefault(start.ToString("yyyy-MM", inv));
+                var differences = check == null ? 0 : check.ReferenceOnly + check.BookOnly + check.DifferentAmount;
+                (differences > 0 ? estimates : evidence)["investidor10_payments"] = Math.Max(1, differences);
+            }
             var blockers = new Dictionary<string, int>();
             var missingDates = new SortedSet<DateOnly>();
             void Flag(string key) => estimates[key] = estimates.GetValueOrDefault(key) + 1;
@@ -340,7 +356,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                             Document("bank_statement");
                         }
                         h.Buy = h.Sell = 0;
-                        if (accruing.Add(key)) Flag("rdb_gross_cdi");
+                        accruing[key] = "rdb_gross_cdi";
                     }
                     else if (h.Curve is { } terms)
                     {
@@ -377,7 +393,7 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                         if (accrued < 0) Flag("curve_excess_redemption");
                         h.Value = Math.Max(0, accrued);
                         h.Buy = h.Sell = 0;
-                        Flag("contract_curve");
+                        accruing[key] = "contract_curve";
                         // The bank's own balance, from whatever bank, replaces the curve on its day.
                         if (marks?.TryGetValue((key, day), out var stated) == true)
                         {
@@ -398,7 +414,6 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                             h.Value = h.Units * quote;
                             h.LastPrice = day;
                         }
-                        else estimates["monthly_quote"] = 1;
                     }
                     else if (prices.TryGetValue((key, day), out var price) && price > 0)
                     {
@@ -461,6 +476,16 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
                 weighted += (entries * (through.Day - day.Day + 1) - sales * (through.Day - day.Day)
                     + (closingBuys - closingSales) * (through.Day - day.Day)) / through.Day;
             }
+            // Between two proven closes the return of the month is exact, whatever was carried inside it.
+            // What opened in the month needs only its close, and what left in it only its opening.
+            bool Between(string key, bool open, Func<string, DateOnly, bool> proven) =>
+                (!carried.Contains(key) || proven(key, start.AddDays(-1))) && (!open || through == last && proven(key, last));
+            foreach (var (key, code) in accruing)
+                if (!Between(key, positions[key].Value > 0, Stated)) Flag(code);
+            var quoted = plans.Where(k => positions.TryGetValue(k, out var h) && (carried.Contains(k) || h.Units > 0 || h.Cash > 0)).ToArray();
+            if (quoted.Length > 0)
+                (quoted.All(k => Between(k, positions[k].Units > 0 || positions[k].Cash > 0, (key, day) => PlanQuotes.On(market, key, day) != null))
+                    ? evidence : estimates)["monthly_quote"] = 1;
             // One for each ticker with income still to be known in the month.
             var name = start.ToString("yyyy-MM", inv);
             var unknown = waiting.Where(r => r.Month == name).Select(r => r.Symbol).Union(held.Where(uncollected.Contains)).Count();

@@ -26,9 +26,9 @@ public class NeutralNamesTests
 
     [Fact]
     public void TheRevisionOfTheReturnsIsTheOneFromBeforeTheNeutralNames() =>
-        // The neutral names stay out of the revision. It changed once, with the content: the evidence map, one
-        // rdb_gross_cdi for each month and known_payments_only only where a payment is missing.
-        Assert.StartsWith("9A324F665BA8116310A45B9E6FC3EF184A17D3F0B", Report().Revision);
+        // The neutral names stay out of the revision. It changed twice, with the content: the evidence map, one
+        // rdb_gross_cdi for each month and known_payments_only only where a payment is missing; then one contract_curve for each month.
+        Assert.StartsWith("7D6E0B52EE60620E480AF7A2C91A0B921F92C5949", Report().Revision);
 
     [Fact]
     public void EachOldNameHasANeutralOneWithTheSameContent()

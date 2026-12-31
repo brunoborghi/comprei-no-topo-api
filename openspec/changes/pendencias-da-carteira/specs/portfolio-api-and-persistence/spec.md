@@ -92,6 +92,31 @@ Os mapas `estimates` MUST conter apenas códigos de aproximação. Dia sem preg�
 - **WHEN** o retorno diário é calculado
 - **THEN** só o mês do pagamento dessa linha traz `known_payments_only`, e só se havia posição na data de registro
 
+#### Scenario: Arquivo importado que concorda com o livro
+- **GIVEN** um mês dentro do período do arquivo importado, com todos os pagamentos casados
+- **WHEN** o retorno diário é calculado
+- **THEN** `investidor10_payments` aparece em `evidence`, e não em `estimates`
+
+#### Scenario: Arquivo importado com diferença
+- **GIVEN** um mês com um pagamento de valor diferente e um pagamento só no livro
+- **WHEN** o retorno diário é calculado
+- **THEN** `investidor10_payments` aparece em `estimates` com o valor 2
+
+#### Scenario: Cotas de fechamento da previdência
+- **GIVEN** um plano com a cota do fim do mês e a do fim do mês anterior
+- **WHEN** o retorno diário é calculado
+- **THEN** `monthly_quote` aparece em `evidence`, e não em `estimates`
+
+#### Scenario: Cota de fechamento que falta
+- **GIVEN** um plano sem a cota do fim de um mês
+- **WHEN** o retorno diário é calculado
+- **THEN** `monthly_quote` aparece em `estimates` nesse mês e no seguinte
+
+#### Scenario: Renda fixa entre dois extratos
+- **GIVEN** um papel de renda fixa com saldo do extrato no fim do mês e no fim do mês anterior
+- **WHEN** o retorno diário é calculado
+- **THEN** o papel não conta em `rdb_gross_cdi` nem em `contract_curve` nesse mês
+
 #### Scenario: Última PTAX
 - **GIVEN** uma série da PTAX carregada até a véspera e nenhuma conversão recente na carteira
 - **WHEN** o retorno diário é calculado
