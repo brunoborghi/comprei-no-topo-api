@@ -171,17 +171,40 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         SpendFails ? throw new InvalidOperationException("Contador indisponível.") : Task.FromResult(Spend);
 
     public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct,
-        BrapiUse? use = null, BrapiMonth? seen = null)
+        BrapiUse? use = null, BrapiMonth? seen = null, BrapiPending? pending = null)
     {
         lock (_docs)
         {
             SpendCalls++;
             if (SpendFails) throw new InvalidOperationException("Contador indisponível.");
-            var next = BrapiSpend.Next(Spend, today, quote, daily, quoteDaily, use, seen, DateTimeOffset.UtcNow);
-            Spend = next ?? Spend;
-            return Task.FromResult(next is not null);
+            var ledger = BrapiLedger.Open(Spend, today, daily, pending, seen);
+            Keep(ledger);
+            (var counted, Spend) = ledger.Spend(quote, daily, quoteDaily, use, DateTimeOffset.UtcNow);
+            return Task.FromResult(counted);
         }
     }
+
+    public SortedDictionary<string, BrapiUsageDay> SpendDays { get; } = new(StringComparer.Ordinal);
+
+    private void Keep(BrapiLedger ledger)
+    {
+        if (ledger.Ended is { } ended) SpendDays[ended.Day.ToString("yyyy-MM-dd")] = BrapiLedger.Day(ended, DateTimeOffset.UtcNow);
+    }
+
+    public Task RecordBrapiAsync(DateOnly today, int daily, BrapiPending pending, BrapiMonth? seen, CancellationToken ct)
+    {
+        lock (_docs)
+        {
+            if (SpendFails) throw new InvalidOperationException("Contador indisponível.");
+            var ledger = BrapiLedger.Open(Spend, today, daily, pending, seen);
+            Keep(ledger);
+            Spend = ledger.Current;
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<IReadOnlyList<BrapiUsageDay>> ListBrapiDaysAsync(DateOnly from, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<BrapiUsageDay>>([.. SpendDays.Values.Where(d => string.CompareOrdinal(d.Day, from.ToString("yyyy-MM-dd")) >= 0)]);
 
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
         DateOnly? coveredFrom, CancellationToken ct, int? restatement = null)

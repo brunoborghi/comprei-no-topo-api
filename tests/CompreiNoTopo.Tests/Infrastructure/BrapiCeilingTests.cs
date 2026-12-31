@@ -124,7 +124,7 @@ public sealed class BrapiCeilingTests : IDisposable
         Assert.Empty(net.Keyed);
         await market.GetCorporateEventsAsync("TEST4", "1y", default);
         Assert.Equal(["TEST4"], net.Keyed);
-        Assert.Equal(new(Today, 6, 5), repo.Spend);
+        Assert.Equal((Today, 6, 5), (repo.Spend!.Day, repo.Spend.Sent, repo.Spend.Quotes));
     }
 
     [Fact]
@@ -136,11 +136,11 @@ public sealed class BrapiCeilingTests : IDisposable
         await market.GetQuotesAsync(["TEST3"], default);
         await market.GetQuotesAsync(["IFIX"], default);
         await market.GetCandlesAsync("IFIX", "1y", "1d", default);
-        Assert.Equal(new(Today, 3, 3), repo.Spend);
+        Assert.Equal((Today, 3, 3), (repo.Spend!.Day, repo.Spend.Sent, repo.Spend.Quotes));
         await market.GetQuotesAsync(["TEST4"], default);
         await market.GetDynamicAssetProfileAsync("TEST5", default); // its dividends are asked outside the share
         await market.GetQuotesAsync(["TEST6"], default);
-        Assert.Equal(new(Today, 6, 5), repo.Spend);
+        Assert.Equal((Today, 6, 5), (repo.Spend!.Day, repo.Spend.Sent, repo.Spend.Quotes));
         Assert.Equal(6, net.Keyed.Length);
         Assert.DoesNotContain("TEST6", net.Keyed);
     }
@@ -211,7 +211,7 @@ public sealed class BrapiCeilingTests : IDisposable
         var repo = Repository();
         await Instance(net, repo).Market.GetQuotesAsync(["TEST3"], default);
         Assert.Equal(3, net.Keyed.Length);
-        Assert.Equal(new(Today, 3, 3), repo.Spend);
+        Assert.Equal((Today, 3, 3), (repo.Spend!.Day, repo.Spend.Sent, repo.Spend.Quotes));
         // The share ends in the middle of the attempts: the ticker was asked, and the rest is not sent.
         await Instance(net, repo).Market.GetQuotesAsync(["TEST4"], default);
         Assert.Equal(5, net.Keyed.Length);
@@ -229,7 +229,7 @@ public sealed class BrapiCeilingTests : IDisposable
         cache.Set("brapi:closed:all", Today.AddDays(-1));
         cache.Set("brapi:closed:quotes", Today.AddDays(-1));
         Assert.Equal(10, (await market.GetQuotesAsync(["TEST3"], default))["TEST3"].Price);
-        Assert.Equal(new(Today, 1, 1), repo.Spend);
+        Assert.Equal((Today, 1, 1), (repo.Spend!.Day, repo.Spend.Sent, repo.Spend.Quotes));
     }
 
     [Fact]
@@ -247,7 +247,7 @@ public sealed class BrapiCeilingTests : IDisposable
         }
         Assert.Equal(["list", "PETR4", "PETR4"], net.Open);
         Assert.Empty(net.Keyed);
-        Assert.Equal(new(Today, 30, 5), repo.Spend);
+        Assert.Equal((Today, 30, 5), (repo.Spend!.Day, repo.Spend.Sent, repo.Spend.Quotes));
         Assert.Equal(0, repo.SpendCalls);
     }
 
