@@ -69,6 +69,7 @@
     "GET /api/v1/portfolio/summary": "AllowlistedInvestor",
     "GET /api/v1/portfolio/tax-report": "AllowlistedInvestor",
     "GET /api/v1/portfolio/wealth-daily": "AllowlistedInvestor",
+    "GET /api/v1/portfolio/widget": "AllowlistedInvestor",
     "POST /api/ai/analyze-asset": "AllowlistedInvestor",
     "POST /api/ai/analyze-import": "AllowlistedInvestor",
     "POST /api/ai/market-briefing": "AllowlistedInvestor",
@@ -1496,6 +1497,34 @@
           },
           "400": {
             "description": "Bad Request"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/portfolio/widget": {
+      "get": {
+        "tags": [
+          "Carteira"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioWidgetView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "409": {
             "description": "Conflict"
@@ -9176,6 +9205,85 @@
         }
       }
     },
+    "PortfolioWidgetView": {
+      "required": [
+        "asOf",
+        "revision",
+        "session",
+        "day",
+        "week",
+        "wealth",
+        "movers",
+        "income",
+        "cards"
+      ],
+      "type": "object",
+      "properties": {
+        "asOf": {
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "session": {
+          "$ref": "#/components/schemas/WidgetSession"
+        },
+        "day": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WidgetDay"
+            }
+          ]
+        },
+        "week": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WidgetWeek"
+            }
+          ]
+        },
+        "wealth": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WidgetWealth"
+            }
+          ]
+        },
+        "movers": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WidgetMovers"
+            }
+          ]
+        },
+        "income": {
+          "$ref": "#/components/schemas/WidgetIncome"
+        },
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WidgetCard"
+          }
+        }
+      }
+    },
     "PriceAlert": {
       "required": [
         "id",
@@ -11286,6 +11394,363 @@
         },
         "estimated": {
           "type": "boolean"
+        }
+      }
+    },
+    "WidgetCard": {
+      "required": [
+        "id",
+        "from",
+        "to",
+        "priority"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "priority": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "WidgetDay": {
+      "required": [
+        "date",
+        "pct",
+        "brl",
+        "basisDate",
+        "partial"
+      ],
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "pct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "brl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "basisDate": {
+          "type": "string"
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      }
+    },
+    "WidgetEvent": {
+      "required": [
+        "ticker",
+        "kind",
+        "date",
+        "netBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "netBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "WidgetIncome": {
+      "required": [
+        "upcomingTotalBrl",
+        "next",
+        "agenda"
+      ],
+      "type": "object",
+      "properties": {
+        "upcomingTotalBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "next": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WidgetPayment"
+            }
+          ]
+        },
+        "agenda": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WidgetEvent"
+          }
+        }
+      }
+    },
+    "WidgetMove": {
+      "required": [
+        "ticker",
+        "pct"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "pct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "WidgetMovers": {
+      "required": [
+        "up",
+        "down",
+        "top"
+      ],
+      "type": "object",
+      "properties": {
+        "up": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WidgetMove"
+            }
+          ]
+        },
+        "down": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WidgetMove"
+            }
+          ]
+        },
+        "top": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WidgetMove"
+          }
+        }
+      }
+    },
+    "WidgetPayment": {
+      "required": [
+        "ticker",
+        "date",
+        "netBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "netBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "WidgetPeak": {
+      "required": [
+        "date",
+        "brl"
+      ],
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "brl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "WidgetPoint": {
+      "required": [
+        "date",
+        "brl",
+        "estimated"
+      ],
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "brl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "estimated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "WidgetSession": {
+      "required": [
+        "state",
+        "tradingDate",
+        "nextChangeAt"
+      ],
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "tradingDate": {
+          "type": "string"
+        },
+        "nextChangeAt": {
+          "type": "string"
+        }
+      }
+    },
+    "WidgetWealth": {
+      "required": [
+        "balanceBrl",
+        "series",
+        "peak",
+        "fromPeakPct",
+        "isNewPeak"
+      ],
+      "type": "object",
+      "properties": {
+        "balanceBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WidgetPoint"
+          }
+        },
+        "peak": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WidgetPeak"
+            }
+          ]
+        },
+        "fromPeakPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "isNewPeak": {
+          "type": "boolean"
+        }
+      }
+    },
+    "WidgetWeek": {
+      "required": [
+        "from",
+        "pct",
+        "brl",
+        "incomeBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "pct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "brl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "incomeBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
         }
       }
     },

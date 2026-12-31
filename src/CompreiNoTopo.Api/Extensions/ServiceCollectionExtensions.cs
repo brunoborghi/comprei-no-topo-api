@@ -206,6 +206,8 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<IPortfolioAlerts>(_ => new NamedPortfolioAlerts());
         services.AddSingleton<IPortfolioOverview>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
         services.AddScoped<QueryPortfolioOverview>();
+        services.AddSingleton<ITradingCalendar, BrapiTradingCalendar>();
+        services.AddScoped<QueryPortfolioWidget>();
         services.AddScoped<IPortfolioExposure, PortfolioExposure>();
         services.AddScoped<GetPortfolioUseCase>();
         services.AddScoped(sp => new ProjectIncomeEvidence(
