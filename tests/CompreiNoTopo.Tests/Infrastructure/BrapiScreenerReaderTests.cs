@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using CompreiNoTopo.Application.DTOs;
@@ -9,7 +10,7 @@ using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
 
-// The screener over synthetic answers in the form the provider publishes: its routes ask for a key.
+// The screener over synthetic answers in the form the provider publishes, and over the ones recorded with the key for its test tickers.
 public sealed class BrapiScreenerReaderTests : IDisposable
 {
     private readonly MemoryCache _cache = new(new MemoryCacheOptions());
@@ -118,6 +119,9 @@ public sealed class BrapiScreenerReaderTests : IDisposable
         return reading.Value!;
     }
 
+    private static string Recorded(string name, [CallerFilePath] string source = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(source)!, "..", "Fixtures", "brapi", "v2", name + ".json"));
+
     private static string[] Symbols(ScreenerReading page) => [.. page.Items.Select(i => i.Symbol)];
 
     [Fact]
@@ -134,6 +138,56 @@ public sealed class BrapiScreenerReaderTests : IDisposable
         Assert.Equal((29, 8, 5), (first.Metrics["roePct"], first.Metrics["pl"], first.Metrics["marketCapBn"]));
         Assert.Equal(ScreenerIndicators.Stocks.Order(), first.Metrics.Keys.Order());
         Assert.Null(first.Metrics["evEbitda"]);
+    }
+
+    [Theory]
+    [InlineData("stocks-screener.PETR4")]
+    [InlineData("stocks-screener.PETR4.limites")]
+    public async Task TheRecordedStockFillsEveryIndicator(string recording)
+    {
+        _net.Body = Recorded(recording);
+        var stock = Assert.Single((await Read(Reader(), Query(ranges: [("marketCapBn", 1, null), ("pl", null, 1000)]))).Items);
+        Assert.Equal(("PETR4", "Petróleo, Gás e Biocombustíveis", 41.8, -0.74), (stock.Symbol, stock.Sector, stock.Price, stock.ChangePct));
+        Assert.Equal(new Dictionary<string, double?>
+        {
+            ["pl"] = 3.865124,
+            ["pvp"] = 1.075385,
+            ["dividendYieldPct"] = 12.2247,
+            ["roePct"] = 27.822778,
+            ["netMarginPct"] = 23.848528,
+            ["ebitdaMarginPct"] = 49.12635,
+            ["netDebtToEbitda"] = 1.034688,
+            ["evEbitda"] = 2.907409,
+            ["revenueGrowthPct"] = 20.041673,
+            ["marketCapBn"] = 577.684238
+        }.OrderBy(m => m.Key), stock.Metrics.OrderBy(m => m.Key));
+    }
+
+    [Theory]
+    [InlineData("funds-screener.HGLG11")]
+    [InlineData("funds-screener.HGLG11.limites")]
+    public async Task TheRecordedFundFillsEveryIndicator(string recording)
+    {
+        _net.Body = Recorded(recording);
+        var fund = Assert.Single((await Read(Reader(), Query(ScreenerMarket.RealEstateFunds, ranges: [("equityBn", 1, null), ("dividendYieldPct", 1, null)]))).Items);
+        Assert.Equal(("HGLG11", "Multicategoria", 148.99, -0.49), (fund.Symbol, fund.Sector, fund.Price, fund.ChangePct));
+        Assert.Equal(new Dictionary<string, double?>
+        {
+            ["pvp"] = 0.892647,
+            ["dividendYieldPct"] = 9.1416,
+            ["lastDividend"] = 1.17,
+            ["equityBn"] = 7.799559,
+            ["totalInvestors"] = 631025,
+            ["dailyTradedValueMn"] = 17.634307,
+            ["change12mPct"] = -5.4332
+        }.OrderBy(m => m.Key), fund.Metrics.OrderBy(m => m.Key));
+    }
+
+    [Fact]
+    public async Task TheRecordedAnswerWithNothingFoundIsAnEmptyList()
+    {
+        _net.Body = Recorded("stocks-screener.PETR4.vazio");
+        Assert.True(await Read(Reader(), Query(ranges: [("roePct", 100_000, null)])) is { Items.Count: 0, TotalCount: 0, HasMore: false });
     }
 
     [Fact]
