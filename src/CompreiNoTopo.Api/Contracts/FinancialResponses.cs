@@ -34,7 +34,7 @@ public sealed record ConsolidatedFundamentalsResponse : TickerFundamentalsRespon
     public FundamentusRow Fundamentals { get; }
 
     public ConsolidatedFundamentalsResponse(string ticker, ConsolidatedMarket item, DateTimeOffset now)
-        : base(ticker, item.Official?.Source ?? string.Join("+", item.Sources.Select(x => x.Source)),
+        : base(ticker, item.Origin,
             item.AssetClass, item.Name, item.CollectedAt, item.CollectedAt.AddDays(1) <= now, item.Official)
     {
         LegalName = item.LegalName;

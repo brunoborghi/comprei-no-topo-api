@@ -156,9 +156,16 @@ public sealed record BrapiFundComposition(string? Symbol, string? Name, string? 
     IReadOnlyList<BrapiHolding>? Holdings, BrapiPagination? Pagination);
 
 /// ResolvedPercent is how much of the fund could be opened.
-public sealed record BrapiCompositionSummary(double? HoldingsCount, double? ConfidentialWeightPercent, double? ResolvedPercent);
+public sealed record BrapiCompositionSummary(double? HoldingsCount, double? ConfidentialWeightPercent, double? ResolvedPercent,
+    IReadOnlyList<BrapiCompositionCountry>? Countries = null);
 
-public sealed record BrapiHolding(string? Symbol, string? Name, string? AssetClass, string? Country, string? Sector, double? WeightPercent);
+public sealed record BrapiCompositionCountry(string? Country, string? CountryName);
+
+public sealed record BrapiHolding(string? Symbol, string? Name, string? AssetClass, string? Country, string? Sector, double? WeightPercent,
+    BrapiHoldingNode? Node = null);
+
+/// Only in a row that is itself a fund (localFund, foreignFund, etfBdr) or a single asset, as gold. A fund that was opened is not a row.
+public sealed record BrapiHoldingNode(string? Kind);
 
 /// Type is national_holiday, exchange_holiday or partial_session.
 public sealed record BrapiHoliday(string Date, string? Name, string? Type, string? SessionStart);

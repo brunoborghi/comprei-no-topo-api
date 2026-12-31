@@ -14,7 +14,7 @@ internal class OfflineQuoteProvider(Dictionary<string, LiveQuoteEntry>? quotes =
     public virtual Task<CandleResponsePayload?> GetCandlesAsync(string symbol, string range, string interval, CancellationToken ct) =>
         Task.FromResult<CandleResponsePayload?>(null);
 
-    public Task<IReadOnlyDictionary<string, List<ServerCorporateEvent>>> GetCorporateEventsBatchAsync(
+    public virtual Task<IReadOnlyDictionary<string, List<ServerCorporateEvent>>> GetCorporateEventsBatchAsync(
         IReadOnlyList<string> tickers, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, List<ServerCorporateEvent>>>(new Dictionary<string, List<ServerCorporateEvent>>());
 

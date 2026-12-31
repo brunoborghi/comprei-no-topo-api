@@ -51,7 +51,7 @@ A retirada de "Renda Fixa" e "Previdência / Outros" fica fora do teste de venda
 
 ## 5. O que é recalculado
 
-A edição passa pelo mesmo recálculo da inclusão (`AddTransactionUseCase.RecalculateAsync`), sobre o livro com a linha trocada no mesmo lugar.
+A edição passa pelo mesmo recálculo da inclusão (`AddTransactionUseCase.RecalculateAsync`), sobre o livro com a linha trocada no mesmo lugar. Os proventos vêm dos eventos já coletados, sem consultar as fontes.
 
 | Alteração | Efeito |
 |---|---|

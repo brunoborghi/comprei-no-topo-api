@@ -25,7 +25,7 @@ public sealed record ImportPublication(ImportProgress Progress, int ExpectedInde
 public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommitter committer,
     IImportProgress imports, ITreasuryPriceProvider? treasury = null,
     ILiveQuoteProvider? liveQuoteProvider = null,
-    TimeProvider? clock = null, PortfolioReleases? releases = null)
+    TimeProvider? clock = null, PortfolioReleases? releases = null, IMarketEvidenceReader? evidence = null)
 {
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
 
@@ -92,8 +92,7 @@ public sealed class ImportBatchUseCase(IPortfolioReader reader, IPortfolioCommit
         if (PlanQuoteBook.Refused(basis, additions) is { } unitized)
             throw new PortfolioConflictException($"{unitized} é mantido em cotas. Use o extrato do plano. Lote sem gravação.");
         var all = basis.Transactions.Concat(additions).ToList();
-        var context = PlanQuoteBook.Attach(basis, all,
-            _releases.ForMutation(all, await ConsolidationContextHelper.BuildAsync(treasury, all, ct)))!;
+        var context = await ConsolidationContextHelper.ForMutationAsync(basis, all, time, treasury, evidence, _releases, ct);
         context = await TwrMarketRefresh.ExtendAtAsync(context, all, liveQuoteProvider, ct, time.Instant);
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, uid, all,
             basis.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase), context);

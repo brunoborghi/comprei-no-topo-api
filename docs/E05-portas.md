@@ -14,6 +14,12 @@ O servidor identifica o titular pelo principal autorizado. A composição regist
 
 As portas financeiras e de mercado em `Repositories.cs` não têm implementações padrão. Um adaptador precisa declarar como atende a cada operação. Os provedores sem dados usados nas simulações ficam no projeto de testes.
 
+## Proventos em uma gravação
+
+Entre as operações da carteira, só a reconciliação consulta as fontes de proventos. Inclusão, edição, exclusão, importações e avaliação manual usam `IMarketEvidenceReader` para ler os eventos que a coleta já guardou e publicar os mesmos proventos e provisões. Um ativo sem histórico guardado fica com a base fixa, quando ela o cobre, e é marcado como incompleto. São lidos os eventos dos últimos dez anos, o mesmo alcance da reconciliação.
+
+Custo por gravação, antes da transação: uma leitura por ID para cada ativo negociado do livro, no máximo quatro ao mesmo tempo, sem consulta, índice ou página. Nenhuma execução após a resposta. Em `POST /imports/{id}`, o custo se repete a cada lote.
+
 ## Confirmação e recuperação de resposta
 
 Enviar `Idempotency-Key` com 1 a 96 caracteres ASCII alfanuméricos, hífen ou sublinhado e `X-Expected-Revision` com a revisão inteira não negativa do livro. As rotas abaixo usam o prefixo `/api/v1/portfolio`. Uma confirmação versionada avança a revisão uma vez e acrescenta `receipt` à resposta habitual.

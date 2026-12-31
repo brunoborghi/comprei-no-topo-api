@@ -21,9 +21,10 @@ public static class ScreenerEndpoints
             {
                 "acoes" => ScreenerMarket.Stocks,
                 "fiis" => ScreenerMarket.RealEstateFunds,
+                "fundos-listados" => ScreenerMarket.ListedFunds,
                 _ => null
             };
-            if (asked is not { } known) return Refuse("Informe o mercado do buscador.", "market", ["acoes", "fiis"]);
+            if (asked is not { } known) return Refuse("Informe o mercado do buscador.", "market", ["acoes", "fiis", "fundos-listados"]);
 
             var keys = ScreenerIndicators.Of(known);
             string[] orders = [.. keys, .. ScreenerIndicators.Columns];

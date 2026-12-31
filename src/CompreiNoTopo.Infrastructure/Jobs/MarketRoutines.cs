@@ -178,8 +178,9 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                         if (synced) Interlocked.Increment(ref dividendsTickersSynced);
                         else pending.Add("dividends");
                     }
-                    catch when (!ct.IsCancellationRequested)
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
+                        logger.LogWarning("Publicação de proventos falhou. {Kind}", ex.GetType().Name);
                         pending.Add("dividends");
                     }
                     finally
@@ -250,7 +251,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                         var ordered = MarketProxyService.CanonicalizeServerEvents(
                             ticker,
                             mergedList.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
-                        if (ordered.Count > 250) { pending.Add("cvm/event_cap"); continue; }
+                        if (ordered.Count > OfficialDividendCacheSyncService.HistoryCap) { pending.Add("cvm/event_cap"); continue; }
                         if (!existing.SequenceEqual(ordered))
                         {
                             await sharedRepo.PublishOfficialEventsAsync(ticker, ordered, baseline?.Revision, null, ct, lease.Step("cvm/" + ticker));

@@ -11,7 +11,21 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
     string? Name, string? Cnpj, string? LegalName, string IdentityStatus,
     Dictionary<string, IndicatorCheck> Checks, MarketReading[] Sources, string[] Unavailable)
 {
+    /// The provider whose value goes out before the own calculation.
+    public const string Provider = "brapi";
+
     public OfficialIndicators? Official { get; init; }
+
+    /// Where the values that go out came from, the provider first.
+    public string Origin
+    {
+        get
+        {
+            var chosen = Checks.Values.Select(x => x.Selected).Where(x => x != "withheld").Distinct()
+                .OrderBy(x => x != Provider).ToArray();
+            return chosen.Contains(Provider) ? string.Join("+", chosen) : Official?.Source ?? string.Join("+", Sources.Select(x => x.Source));
+        }
+    }
 
     public ConsolidatedMarket Prefer(string ticker, OfficialIndicators? official, DateTimeOffset now)
     {
@@ -28,8 +42,20 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
                 return null;
             }
             if (!usable || !official!.Metrics.TryGetValue(key, out var metric) || metric.Value is not double chosen)
-                return usable && CollectedAt.AddDays(1) <= now ? null : alternate;
+            {
+                if (!usable || CollectedAt.AddDays(1) > now) return alternate;
+                if (check?.Selected == Provider) checks.Remove(key);
+                return null;
+            }
             var values = new Dictionary<string, double>(check?.Values ?? []) { [official.Source] = chosen };
+            // The own calculation only checks the provider. It takes the place of a value that is absent or a day old.
+            if (check?.Selected == Provider && alternate is double first && CollectedAt.AddDays(1) > now &&
+                !OfficialIndicators.Restricted(ticker, key))
+            {
+                checks[key] = new(Provider, IndicatorDifference.Percent(first, chosen) <= IndicatorDifference.LimitPct
+                    ? "consistent" : "divergent", values);
+                return first;
+            }
             var tolerance = key.EndsWith("Pct") ? .5 : Math.Max(.01, values.Values.Max(Math.Abs) * .05);
             checks[key] = new(official.Source, values.Count == 1 ? "single" :
                 values.Values.Max() - values.Values.Min() <= tolerance ? "consistent" : "divergent", values);
