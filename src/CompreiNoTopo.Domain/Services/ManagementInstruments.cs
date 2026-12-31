@@ -22,6 +22,7 @@ internal static class ManagementInstruments
         var months = series.ToDictionary(s => s.Key, s => Resolve(s, rows,
             positions.Values.FirstOrDefault(p => p.Ticker.Trim().Equals(s.Key, StringComparison.OrdinalIgnoreCase)),
             context, payments, through, end, anchors?.GetValueOrDefault(s.Key)), StringComparer.OrdinalIgnoreCase);
+        var observed = series.ToDictionary(s => s.Key, StringComparer.OrdinalIgnoreCase);
         var result = new List<ManagementInstrument>();
         foreach (var position in positions.Values.Where(p => p.Quantity > 0 || p.BalanceBrl > 0)
                      .OrderBy(p => p.Ticker.Trim().ToUpperInvariant(), StringComparer.Ordinal))
@@ -29,7 +30,8 @@ internal static class ManagementInstruments
             var key = position.Ticker.Trim().ToUpperInvariant();
             // An orphan position must stay visible with its reason.
             result.Add(months.TryGetValue(key, out var resolved)
-                ? Inherited(key, months, anchors) is { } before ? Link(key, [.. before, .. resolved], true) : Link(key, resolved)
+                ? (Inherited(key, months, anchors) is { } before ? Link(key, [.. before, .. resolved], true) : Link(key, resolved)) with
+                { EstimatedMonths = Estimated(observed[key], resolved) }
                 : new(key, null, "unavailable", null, 0, new(), "unsupported_book", null));
         }
         return (result, months);
@@ -47,6 +49,24 @@ internal static class ManagementInstruments
             first.Date != last.Date || !months.TryGetValue(old, out var rows) ||
             rows.Any(r => !r.Idle && r.Blocker != null)) return null;
         return Inherited(old, months, anchors, depth + 1) is { } earlier ? [.. earlier, .. rows] : rows;
+    }
+
+    /// The rate of each month whose only gap is the coverage of the income. A month that opens or closes at cost, or at
+    /// the close of an earlier month, is left out: its rate is not the change of that month.
+    private static List<ManagementInstrumentMonth> Estimated(ReturnSeries observed, List<ManagementRow> rows)
+    {
+        var gaps = observed.Points.ToDictionary(p => p.Input.Month, p => p.Gap);
+        var result = new List<ManagementInstrumentMonth>();
+        var carried = false;
+        foreach (var row in rows)
+        {
+            var opening = carried;
+            carried = row.Labels.Any(l => l is "split_cost" or "ledger_cost" or "conversion_cost" or "prior_close");
+            if (row.Idle || row.Blocker != null || opening || carried || gaps.GetValueOrDefault(row.Month) != "income_coverage") continue;
+            result.Add(new(row.Month, row.RatePct, "estimated", "income_coverage",
+                [.. row.Labels.OfType<string>().Where(l => !ManagementScope.Documented(l))]));
+        }
+        return result;
     }
 
     private static ManagementInstrument Link(string key, List<ManagementRow> rows, bool inherited = false)

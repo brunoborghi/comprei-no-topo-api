@@ -349,6 +349,90 @@ public class ManagementInstrumentsTests
         var restored = FirestorePortfolioRepository.UnpackReturns(FirestorePortfolioRepository.PackReturns(report));
         Assert.Equal(JsonSerializer.Serialize(report.ManagementScope), JsonSerializer.Serialize(restored!.ManagementScope));
         Assert.Single(restored.ManagementScope!.Instruments);
+        Assert.Equal(3, restored.ManagementScope.Instruments[0].EstimatedMonths.Count);
         Assert.Equal(report.Revision, Run().Revision);
+    }
+
+    [Fact]
+    public void MonthsWithoutConfirmedIncomePublishTheirEstimatedRate()
+    {
+        PortfolioTransaction[] rows = [Tx("b", "2025-01-01", "Compra", 10, 10), Tx("d", "2025-02-10", "Dividendo", 1, 4)];
+        var report = Build(rows, [Held(10, 90, 100)], March, Market(March, Prices(11, 12, 9), incomeUnavailable: true));
+        var item = One(report);
+        Assert.Equal(["2025-01", "2025-02", "2025-03"], item.EstimatedMonths.Select(m => m.Month));
+        Assert.Equal([10m, 12.7272727273m, -25m], item.EstimatedMonths.Select(m => decimal.Round(m.ReturnPct, 10)));
+        Assert.All(item.EstimatedMonths, m => Assert.Equal(("estimated", "income_coverage"), (m.Quality, m.Reason)));
+        Assert.All(item.EstimatedMonths, m => Assert.Equal(["known_payments_only"], m.Estimates));
+        var chained = item.EstimatedMonths.Aggregate(1m, (total, m) => total * (1 + m.ReturnPct / 100m));
+        Assert.Equal(item.LinkedPct!.Value, (chained - 1) * 100m, 10);
+
+        // The observed series, the class and the portfolio still have no rate, and the risk has no sample.
+        Assert.All(new[] { report.Instruments.Single(), report.Classes.Single(), report.Portfolio }.SelectMany(s => s.Points),
+            p => Assert.Equal((null, "income_coverage"), (p.ReturnPct, p.Gap)));
+        Assert.Equal(0, PortfolioRisk.Build(report, [])!.Rows.Single(r => r.Scope == "instrument").Volatility.N);
+        var json = JsonSerializer.SerializeToElement(item, JsonSerializerOptions.Web).GetProperty("estimatedMonths")[1];
+        Assert.Equal(JsonValueKind.Number, json.GetProperty("returnPct").ValueKind);
+    }
+
+    [Fact]
+    public void AConfirmedMonthHasNoSecondRate()
+    {
+        PortfolioTransaction[] rows = [Tx("b", "2025-01-01", "Compra", 10, 10)];
+        Assert.Empty(One(Build(rows, [Held(10, 90, 100)], March, Market(March, Prices(11, 12, 9)))).EstimatedMonths);
+        var market = Market(March, Prices(11, 12, 9)) with
+        {
+            IncomeMonths = new Dictionary<string, IReadOnlySet<string>> { ["ABC3"] = new HashSet<string> { "2025-01", "2025-03" } }
+        };
+        var report = Build(rows, [Held(10, 90, 100)], March, market);
+        Assert.Equal([10m, null, -25m], report.Instruments.Single().Points.Select(p => p.ReturnPct));
+        Assert.Equal("2025-02", Assert.Single(One(report).EstimatedMonths).Month);
+    }
+
+    [Fact]
+    public void AMonthWithoutACloseHasNoRateAndDoesNotHideTheOthers()
+    {
+        var end = new DateOnly(2025, 6, 30);
+        var report = Build([Tx("b", "2025-01-01", "Compra", 10, 10)], [Held(10, 90, 100)], end,
+            Market(end, Prices(11, 12, 0, 10, 8, 9), incomeUnavailable: true));
+        // The rate of April would carry the change of two months.
+        Assert.Equal(["2025-01", "2025-02", "2025-05", "2025-06"], One(report).EstimatedMonths.Select(m => m.Month));
+        Assert.Equal([null, null], report.Instruments.Single().Points.Where(p => p.Input.Month is "2025-03" or "2025-04").Select(p => p.ReturnPct));
+    }
+
+    [Fact]
+    public void ABlockedMonthDoesNotHideTheLaterOnes()
+    {
+        var end = new DateOnly(2025, 5, 31);
+        // Everything is sold for nothing in February, a loss the cumulative rate cannot be chained through.
+        PortfolioTransaction[] rows = [Tx("b", "2025-01-01", "Compra", 10, 10), Tx("v", "2025-02-10", "Venda", 10, 1e-28),
+            Tx("c", "2025-03-03", "Compra", 10, 10)];
+        var item = One(Build(rows, [Held(10, 90, 100)], end, Market(end, Prices(11, 12, 10, 12, 9), incomeUnavailable: true)));
+        Assert.Equal((null, "invalid_rate", "2025-02"), (item.LinkedPct, item.Blocker, item.BlockerMonth));
+        Assert.Equal(["2025-01", "2025-03", "2025-04", "2025-05"], item.EstimatedMonths.Select(m => m.Month));
+    }
+
+    [Fact]
+    public void MonthsCarriedAtCostAreNotPublished()
+    {
+        PortfolioTransaction[] rows =
+        [
+            Tx("b", "2025-01-01", "Compra", 10, 10), Tx("s", "2025-02-02", "Desdobramento", 0, 0) with { EventFactor = 2 }
+        ];
+        var market = Market(March, Prices(5, 5, 5), raw: false, incomeUnavailable: true) with
+        {
+            CorporateSplitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>> { ["ABC3"] = [new(new DateOnly(2025, 2, 2), 2)] }
+        };
+        var item = One(Build(rows, [Held(20, 130, 100)], March, market));
+        Assert.True(item.Estimates["split_cost"] > 0);
+        Assert.NotNull(item.LinkedPct);
+        Assert.Empty(item.EstimatedMonths);
+    }
+
+    [Fact]
+    public void AReportKeptBeforeTheEstimatedMonthsIsStillRead()
+    {
+        var item = JsonSerializer.Deserialize<ManagementInstrument>(
+            """{"Key":"ABC3","LinkedPct":1,"LinkedQuality":"verified","From":"2025-01","Months":1,"Estimates":{},"Blocker":null,"BlockerMonth":null}""")!;
+        Assert.Empty(item.EstimatedMonths);
     }
 }

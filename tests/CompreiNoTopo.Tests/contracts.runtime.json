@@ -7928,6 +7928,47 @@
             ],
             "format": "int32"
           }
+        },
+        "estimatedMonths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ManagementInstrumentMonth"
+          }
+        }
+      }
+    },
+    "ManagementInstrumentMonth": {
+      "required": [
+        "month",
+        "returnPct",
+        "quality",
+        "reason",
+        "estimates"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "returnPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "quality": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "estimates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
