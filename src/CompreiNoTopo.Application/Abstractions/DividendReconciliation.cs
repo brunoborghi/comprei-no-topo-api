@@ -25,6 +25,8 @@ public interface IDividendSourceReconciliationService
 
 public interface IOfficialDividendCacheSyncService
 {
-    Task<bool> SyncTickerAsync(string ticker, CancellationToken ct, JobPublication? publication = null);
+    /// False when no source answered about the ticker. onB3Refusal receives why the answer of B3 was not stored, also when
+    /// brapi had already answered and nothing is pending.
+    Task<bool> SyncTickerAsync(string ticker, CancellationToken ct, JobPublication? publication = null, Action<string>? onB3Refusal = null);
     Task<bool> HasAdminChoiceAsync(string ticker, CancellationToken ct);
 }

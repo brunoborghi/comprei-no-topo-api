@@ -96,7 +96,7 @@ Validação cruzada: `brapi.quoteDailyBudget` não passa de `brapi.dailyBudget`.
 | `flags.fireEnabled` | true | inverso de `CNT_DISABLE_FIRE` | sim |
 | `flags.fundamentalsEnabled` | true | `Fundamentals:Enabled` | sim |
 | `flags.bdiEnabled` | valor de hoje | `Market:BdiEnabled` | não |
-| `market.disabledAdapters` | list de `rates`, `focus`, `curve`, `treasury`, `flow`; vazia | `DISABLED_MARKET_ADAPTERS` | não |
+| `market.disabledAdapters` | list de `rates`, `focus`, `curve`, `treasury`, `flow`, `fundamentus`, `investidor10`, `statusinvest`; vazia | `DISABLED_MARKET_ADAPTERS` | não |
 
 **Grupo `ia`** (`server`)
 
@@ -151,7 +151,7 @@ Conferido no código na Onda 0:
 
 - `Portfolio:Maintenance` não é liga/desliga: escolhe o que a rotina de limpeza faz (`diagnose`, `recover`, `purge`). Fica só no deploy, e a 1C não a troca por `flags.maintenance`.
 - `MARKET_B3_PRIMARY` sem valor não equivale a `brapi`: `MarketSourcePolicy` decide por tipo de dado, e proventos, desdobramentos e fechamento mensal não começam pela BRAPI. A 1C só passa o valor a `MarketSourcePolicy` quando `Find("market.b3Primary").Origin` não é `Default`.
-- `DISABLED_MARKET_ADAPTERS` também aceita `treasury` e `flow`. Entraram na lista para o deploy de hoje continuar valendo.
+- `DISABLED_MARKET_ADAPTERS` também aceita `treasury` e `flow`. Entraram na lista para o deploy de hoje continuar valendo. Em 31/12/2026 entraram `fundamentus`, `investidor10` e `statusinvest`, uma para cada raspagem de fundamentos (`brapi-fundamentos`, Onda 6).
 - `market.candles.dailyOpenSeconds` tinha mínimo de 300, acima do padrão de 120 da Onda 0. A 1A baixou o mínimo para 120: a tela consegue voltar ao ritmo antigo.
 - `brapi.dailyBudget`, `brapi.quoteDailyBudget` e `brapi.reconcileBudget` ilegíveis no ambiente valem 30, 5 e 10, como hoje.
 - A validação cruzada olha o resultado da alteração. Com a cota de cotações em 6.000, baixar o teto do dia para 4.000 exige baixar as duas no mesmo `PUT`. O horário de fechamento depois do de abertura também é `cross_check`.

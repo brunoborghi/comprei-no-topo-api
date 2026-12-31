@@ -111,7 +111,7 @@ Dono: `MarketProxyService.Dividends.cs`, o canonicalizador de eventos e `B3Offic
 - FII com `remarks` indicando data preenchida pelo relatório mensal: a data é aproximada, como a da CVM, e o evento da B3 para a mesma competência vence.
 - `stockDividends`: `DESDOBRAMENTO`, `GRUPAMENTO`, `BONIFICAÇÃO` viram eventos `split` e `bonus`, com `Numerator` e `Denominator` de `completeFactor` (reserva: `factor`). O Yahoo passa a reserva desses eventos.
 - `subscriptions` é guardado no documento compartilhado (`sources.brapiSubscriptions`) e não é emitido. A agenda usa em `brapi-acompanhamento`.
-- Precedência em duplicata: BRAPI, B3, Yahoo, CVM, com a tolerância atual (5 dias, 2%).
+- Precedência em duplicata: BRAPI, B3, Yahoo, CVM, com a tolerância atual (3 dias, 1%). Decisão do titular em 31/12/2026, a rever com a contagem por fonte da tarefa 1B.6.
 - **Janela conciliada.** Onde há escolha administrativa ou conciliação, nada é regravado. A diferença entre o evento guardado e o da BRAPI (valor acima de 2%, pagamento acima de 5 dias, evento que só um lado tem) é guardada em `sources.divergences[]` do documento do ticker.
 - `sync-official` ganha o passo BRAPI para os tickers em carteira, antes do passo B3.
 
@@ -157,9 +157,9 @@ Testes a mais: fracionário pedido pelo canônico; lote com falha parcial não d
 
 Onde o plano e o código diferiam, sem mudar contrato nem regra de valor:
 
-- **Coleta oficial.** O laço de proventos e o `pending` estão em `Jobs/MarketRoutines.cs`, e a resposta por ticker em `OfficialDividendCacheSyncService.cs`. O passo BRAPI entrou ali, e `OfficialMarketCollector.cs` não mudou. A falha sai em `partitions`, na entrada `brapi.dividends`, com `issues`. As recusas da B3 por limite do histórico ou por falta da data de pagamento continuam pendentes.
+- **Coleta oficial.** O laço de proventos e o `pending` estão em `Jobs/MarketRoutines.cs`, e a resposta por ticker em `OfficialDividendCacheSyncService.cs`. O passo BRAPI entrou ali, e `OfficialMarketCollector.cs` não mudou. A falha sai em `partitions`, na entrada `brapi.dividends`, com `issues`. Por decisão do titular em 31/12/2026, nenhuma recusa da B3 (falha, limite do histórico ou falta da data de pagamento) deixa o ativo em `pending` quando a BRAPI respondeu no dia. Vale para todo ativo da B3. A recusa sai em `partitions`, na entrada `b3.dividends`: `tickers` consultados, quantos `refused` e os motivos em `issues` (`http_error`, `timeout`, `error`, `missing_payment_date`, `history_cap`), sem o ticker. A entrada aparece também quando o ativo fica pendente. Falha ao gravar o documento continua pendente.
 - **Data do provento em dinheiro.** `ExDate` continua sendo o último dia com direito, como na regra 1. Usar o `exDate` da fonte mudaria todos os identificadores. O evento de quantidade usa o `exDate` da fonte, que é o primeiro dia com a quantidade nova.
-- **Tolerância da duplicata.** Fica a do código (3 dias e 1%), e não "5 dias, 2%". Os limites de 5 dias e 2% valem para o registro de divergência.
+- **Tolerância da duplicata.** 3 dias e 1%, como no código. O titular confirmou em 31/12/2026, e a decisão será revista com a contagem por fonte da tarefa 1B.6. Os limites de 5 dias e 2% valem para o registro de divergência.
 - **Janela conciliada.** Só entra na lista o provento posterior ao último guardado, com folga de 5 dias. O evento de quantidade entra sempre.
 - **Yahoo fora.** Quando `/stocks/dividends` informou `stockDividends`, a coleta do ativo conta como completa sem o Yahoo. Fundo não tem esse dado na rota dele e continua dependendo do Yahoo.
 - **Sem chave.** Continua a rota antiga, com a regra 1.
