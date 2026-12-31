@@ -7,7 +7,7 @@ const path = require('node:path');
 const required = [
   'unit/unit.trx', 'coverage/coverage.cobertura.xml',
   'contract/contracts.runtime.json', 'contract/financial.json',
-  ...['Layout', 'Identity', 'Recovery-Large', 'Recovery-Rest', 'Operations', 'Fiscal', 'Fundamentals',
+  ...['Layout', 'Identity', 'Recovery', 'Operations', 'Fiscal', 'Fundamentals',
     'Workload-1', 'Workload-2', 'Workload-3'].map(name => 'integration/' + name + '.trx'),
   'integration/rules.tap', 'integration/ledger-pages.json',
   'integration/23-http.json', 'integration/23-restore-2.json', 'integration/23-restore-4.json',
