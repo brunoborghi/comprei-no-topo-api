@@ -4,6 +4,7 @@ using System.Globalization;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Domain.Services;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -11,7 +12,8 @@ namespace CompreiNoTopo.Infrastructure.Jobs;
 
 
 
-public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFactory clients, IMemoryCache cache, ILogger<BenchmarkHistory> logger) : IBenchmarkHistory
+public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFactory clients, IMemoryCache cache, ILogger<BenchmarkHistory> logger,
+    MarketSourcePolicy? sources = null) : IBenchmarkHistory
 {
     private sealed record Index(string Symbol, string Name, string Currency)
     {
@@ -22,8 +24,10 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
         new("^BVSP", "Ibovespa", "BRL"), new("IFIX", "IFIX", "BRL"),
         new("^GSPC", "S&P 500", "USD"), new("^IXIC", "Nasdaq Composite", "USD"),
         new("^DJI", "Dow Jones", "USD"), new("^FTSE", "FTSE 100", "GBP"),
-        new("^N225", "Nikkei 225", "JPY"), new("^GDAXI", "DAX", "EUR")
+        new("^N225", "Nikkei 225", "JPY"), new("^GDAXI", "DAX", "EUR"),
+        new("IDIV", "IDIV", "BRL"), new("SMLL", "Small Caps", "BRL")
     ];
+    private readonly MarketSourcePolicy sources = sources ?? new();
 
     public Task<IndexHistory[]> AllAsync(CancellationToken ct) =>
         Task.WhenAll(indices.Select(index => ReadAsync(index, ct)));
@@ -32,7 +36,8 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
     {
         if (configured?.Ibov != null) return configured;
         var history = await ReadAsync(indices[0], ct);
-        return new(history.ReturnsPct.Count == 0 ? null : new("Yahoo Finance ^BVSP", history.ReturnsPct), configured?.Durations);
+        var source = cache.Get<string>(SourceKey(indices[0])) == "brapi" ? "brapi ^BVSP" : "Yahoo Finance ^BVSP";
+        return new(history.ReturnsPct.Count == 0 ? null : new(source, history.ReturnsPct), configured?.Durations);
     }
 
     private async Task<IndexHistory> ReadAsync(Index index, CancellationToken ct)
@@ -49,25 +54,22 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
             try
             {
                 var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-3));
-                if (index.Symbol == "IFIX")
+                if (index.Symbol != "IFIX") returns = await CandlesAsync(index, today, false, timeout.Token);
+                else if (sources.BrapiFirst(MarketData.Candles))
                 {
-                    using var sourceTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-                    sourceTimeout.CancelAfter(TimeSpan.FromSeconds(3));
-                    try
-                    {
-                        using var client = clients.CreateClient("MarketUpstream");
-                        var html = await client.GetStringAsync(IfixHistory.Url, sourceTimeout.Token);
-                        returns = IfixHistory.Parse(html, today);
-                    }
-                    catch (Exception e) when (!timeout.IsCancellationRequested)
-                    {
-                        logger.LogWarning(e, "Tabela mensal de IFIX indisponível");
-                    }
+                    // The feed abroad comes last: for this index its series is the least reliable of the three.
+                    using var first = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                    first.CancelAfter(TimeSpan.FromSeconds(3));
+                    try { returns = await CandlesAsync(index, today, true, first.Token); }
+                    catch (Exception e) when (!timeout.IsCancellationRequested) { logger.LogWarning(e, "Série diária de IFIX indisponível"); }
+                    if (returns.Count == 0) returns = await TableAsync(today, timeout.Token);
+                    if (returns.Count == 0) returns = await CandlesAsync(index, today, false, timeout.Token);
                 }
-                var data = returns.Count > 0 ? null : await quotes.GetCandlesAsync(index.Symbol, "5y", "1d", timeout.Token).WaitAsync(timeout.Token);
-                if (data is { Interval: "1d", IsIntraday: false } && data.Currency == index.Currency &&
-                    (data.ResolvedSymbol == index.Symbol || index.Symbol == "IFIX" && data.ResolvedSymbol is "IFIX.SA" or "^IFIX"))
-                    returns = Monthly(data.Bars, today);
+                else
+                {
+                    returns = await TableAsync(today, timeout.Token);
+                    if (returns.Count == 0) returns = await CandlesAsync(index, today, false, timeout.Token);
+                }
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
@@ -83,6 +85,37 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
             return result;
         }
         finally { index.Gate.Release(); }
+    }
+
+    private static string SourceKey(Index index) => "monthly-index:" + index.Symbol + ":source";
+
+    private async Task<Dictionary<string, decimal>> CandlesAsync(Index index, DateOnly today, bool brapiOnly, CancellationToken ct)
+    {
+        var data = await quotes.GetCandlesAsync(index.Symbol, "5y", "1d", ct).WaitAsync(ct);
+        // The bare codes of these indices are other assets abroad: the currency and the name have to agree.
+        if (data is not { Interval: "1d", IsIntraday: false } || data.Currency != index.Currency ||
+            data.ResolvedSymbol != index.Symbol && !(index.Symbol is "IFIX" or "IDIV" or "SMLL" &&
+                (data.ResolvedSymbol == index.Symbol + ".SA" || data.ResolvedSymbol == "^" + index.Symbol)) ||
+            brapiOnly && data.Clock?.Source != "brapi") return [];
+        var returns = Monthly(data.Bars, today);
+        if (returns.Count > 0) cache.Store(SourceKey(index), data.Clock?.Source ?? "", TimeSpan.FromDays(2));
+        return returns;
+    }
+
+    private async Task<Dictionary<string, decimal>> TableAsync(DateOnly today, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            using var client = clients.CreateClient("MarketUpstream");
+            return IfixHistory.Parse(await client.GetStringAsync(IfixHistory.Url, limit.Token), today);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(e, "Tabela mensal de IFIX indisponível");
+            return [];
+        }
     }
 
     public static Dictionary<string, decimal> Monthly(IEnumerable<CandleBar> bars, DateOnly today)

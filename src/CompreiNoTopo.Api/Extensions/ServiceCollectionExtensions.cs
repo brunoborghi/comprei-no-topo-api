@@ -150,6 +150,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IFundHoldingsReader, BrapiHoldingsReader>();
         services.AddSingleton<IListedSectorReader, BrapiSectorReader>();
         services.AddSingleton<IFundamentalsComparisonReader, FundamentalsComparisonReader>();
+        services.AddSingleton<IClosesComparisonReader, ClosesComparisonReader>();
         services.AddSingleton<BrapiNewsReader>();
         services.AddSingleton<IOwnershipReader, BrapiOwnershipReader>();
         services.AddSingleton<IOptionsReader, BrapiOptionsReader>();
@@ -218,6 +219,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ITradingCalendar, BrapiTradingCalendar>();
         services.AddScoped<QueryPortfolioWidget>();
         services.AddScoped<IPortfolioExposure, PortfolioExposure>();
+        services.AddSingleton<ISourceNoticeReader, SourceNoticeReader>();
         services.AddScoped<GetPortfolioUseCase>();
         services.AddScoped(sp => new ProjectIncomeEvidence(
             () => sp.GetRequiredService<PortfolioReleases>().Archive,

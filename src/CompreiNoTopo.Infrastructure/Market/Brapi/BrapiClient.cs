@@ -162,6 +162,11 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
         GetAsync("funds/holdings", [("symbols", List([BrapiSymbols.ToBrapi(symbol)])), ("view", "lookthrough"), ("limit", "500"), ("page", $"{page}")],
             true, BrapiUse.Detail, root => Read<IReadOnlyList<BrapiFundComposition>>(root, "funds"), ct, []);
 
+    /// The names of every bond, which the route of the prices needs.
+    public Task<BrapiReply<IReadOnlyList<BrapiBondName>>> TreasuryListAsync(CancellationToken ct) =>
+        PagesAsync<BrapiBondName>("treasury/list", "results", [], FundPage, true, BrapiUse.Detail, ct,
+            root => root.TryGetProperty("pagination", out var page) && page.TryGetProperty("hasNextPage", out var next) && next.ValueKind == JsonValueKind.True);
+
     public Task<BrapiBatch<BrapiTreasury>> TreasuryAsync(IEnumerable<string> bonds, CancellationToken ct) =>
         // The names of the bonds are in lower case, unlike every ticker.
         InBatchesAsync(bonds, batch => GetAsync("treasury/indicators", [("symbols", List(batch).ToLowerInvariant())],

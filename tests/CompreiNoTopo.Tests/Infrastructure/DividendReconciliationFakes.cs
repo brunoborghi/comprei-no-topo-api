@@ -19,6 +19,14 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         return Task.CompletedTask;
     }
 
+    public Dictionary<string, IReadOnlyDictionary<string, double>> BrapiMonthly { get; } = [];
+
+    public Task<bool> SaveBrapiMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthly, CancellationToken ct)
+    {
+        BrapiMonthly[ticker] = monthly;
+        return Task.FromResult(true);
+    }
+
     public Dictionary<string, DailyCloses> Daily { get; } = [];
     public List<string[]> DailyReads { get; } = [];
     public List<string[]> DailyWrites { get; } = [];
@@ -144,6 +152,17 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
             meta is null ? previous?.ChosenBy : meta.ChosenBy,
             meta is null ? previous?.ChosenAt : meta.ChosenAt, CoveredFrom: previous?.CoveredFrom)
         { Sources = previous?.Sources, BrapiDividends = previous?.BrapiDividends, Restatement = previous?.Restatement, Divergences = previous?.Divergences };
+    }
+
+    public List<string[]> DivergenceReads { get; } = [];
+    public Exception? DivergenceFailure { get; set; }
+
+    public Task<IReadOnlyDictionary<string, IReadOnlyList<DividendDivergence>>> GetDividendDivergencesAsync(IReadOnlyCollection<string> tickers, CancellationToken ct)
+    {
+        DivergenceReads.Add([.. tickers]);
+        if (DivergenceFailure is { } failure) throw failure;
+        return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<DividendDivergence>>>(
+            tickers.Where(t => Peek(t) is not null).ToDictionary(t => t, t => Peek(t)!.Divergences ?? []));
     }
 
     public Task SaveDividendDivergencesAsync(string ticker, IReadOnlyList<DividendDivergence> divergences, CancellationToken ct)

@@ -33,9 +33,75 @@ public sealed partial class DadosDeMercadoService
 
         if (_cache.TryGetValue("ddm:treasury:last", out TreasurySnapshotPayload? last) && last != null)
             return last with { Bonds = last.Bonds.Select(b => b with { Provenance = b.Provenance is null ? null : b.Provenance with { State = "retained" } }).ToList() };
-        var fallback = BuildReferenceTreasury();
-        _cache.Store(key, fallback, TimeSpan.FromMinutes(10));
-        return fallback;
+        // Never a price nobody published: without a source the list is empty and says why.
+        var reserve = (off ? null : await BrapiTreasuryAsync(ct)) ?? new TreasurySnapshotPayload("unavailable", DateTimeOffset.UtcNow.ToString("O"), [])
+        { Reason = off ? "source_disabled" : "source_unavailable" };
+        _cache.Store(key, reserve, TimeSpan.FromMinutes(10));
+        return reserve;
+    }
+
+    /// The bonds on sale as brapi has them, which are of the same public file, once a day. Null when it did not answer.
+    private async Task<TreasurySnapshotPayload?> BrapiTreasuryAsync(CancellationToken ct)
+    {
+        if (_brapi is null || !_sources.BrapiFirst(MarketData.Quote)) return null;
+        const string key = "brapi:treasury";
+        if (_cache.TryGetValue(key, out TreasurySnapshotPayload? kept) && kept is not null) return kept;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            var listed = await _brapi.TreasuryListAsync(limit.Token);
+            if (listed.Value is not { Count: > 0 } names) return null;
+            var answer = await _brapi.TreasuryAsync(names.Select(n => n.Symbol).Where(n => !string.IsNullOrWhiteSpace(n)), limit.Token);
+            // Half of the bonds would pass for all the ones on sale.
+            if (answer.Failed.Count > 0) return null;
+            var rows = answer.Rows.Where(b => b is { BondType: { Length: > 0 }, BuyRate: { } rate, BuyPrice: > 0 } && double.IsFinite(rate) && double.IsFinite(b.BuyPrice.Value) &&
+                b.Indexer?.ToLowerInvariant() is "selic" or "prefixado" or "ipca" &&
+                NormalizeIsoDate(b.BaseDate) is { } day && NormalizeIsoDate(b.MaturityDate) is { } end && string.CompareOrdinal(end, day) > 0).ToList();
+            if (rows.Count == 0) return null;
+            var latest = rows.Max(b => NormalizeIsoDate(b.BaseDate)!)!;
+            var collected = DateTimeOffset.UtcNow.ToString("O");
+            var stamp = RateStamp("brapi", "daily", latest, collected);
+            var bonds = Ordered(rows.Where(b => NormalizeIsoDate(b.BaseDate) == latest).DistinctBy(b => b.Symbol)
+                .Select(b => Bond(b.BondType!.Trim(), NormalizeIsoDate(b.MaturityDate)!, b.BuyRate!.Value, b.BuyPrice!.Value, stamp)));
+            var payload = new TreasurySnapshotPayload("brapi", collected, bonds);
+            _cache.Store(key, payload, TimeSpan.FromHours(6));
+            return payload;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private static List<TreasuryBondItem> Ordered(IEnumerable<TreasuryBondItem> bonds) =>
+        [.. bonds.OrderBy(b => b.Category, StringComparer.Ordinal).ThenBy(b => b.MaturityDate, StringComparer.Ordinal)];
+
+    private static TreasuryBondItem Bond(string type, string maturityIso, double buyRate, double buyPu, Observation stamp)
+    {
+        var lower = type.ToLowerInvariant();
+        var cat = lower.Contains("selic") ? "Selic"
+            : lower.Contains("renda") ? "Renda+"
+            : lower.Contains("educa") ? "Educa+"
+            : lower.Contains("ipca") ? "IPCA+"
+            : "Prefixado";
+        var rateStr = buyRate.ToString("F2", new CultureInfo("pt-BR"));
+        var rateLabel = cat == "Selic" ? $"SELIC + {rateStr}%"
+            : cat == "Prefixado" ? $"{rateStr}% a.a."
+            : $"IPCA + {rateStr}%";
+        var slug = Regex.Replace($"{type}|{maturityIso}".ToLowerInvariant(), @"[^a-z0-9]+", "-");
+        return new TreasuryBondItem(
+            $"gov-td-{slug}",
+            $"{type} {maturityIso[..4]}",
+            cat,
+            maturityIso,
+            rateLabel,
+            Math.Round(buyRate, 2),
+            Math.Round(buyPu, 2),
+            Math.Round(Math.Max(30, buyPu * 0.01), 2),
+            cat == "Selic" ? "D+0" : "D+1",
+            cat == "Selic" ? "SELIC" : cat == "Prefixado" ? "PRE" : "IPCA")
+        { PriceKind = "buy", Provenance = stamp };
     }
 
     private const string TesouroFallbackCsvUrl =
@@ -127,45 +193,10 @@ public sealed partial class DadosDeMercadoService
 
             if (string.IsNullOrEmpty(latestBaseIso)) return null;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var bonds = new List<TreasuryBondItem>();
-            var ptBr = new CultureInfo("pt-BR");
-
-            foreach (var row in rows.Where(r => r.BaseIso == latestBaseIso))
-            {
-                var key = $"{row.Tipo}|{row.MaturityIso}";
-                if (!seen.Add(key)) continue;
-
-                var lower = row.Tipo.ToLowerInvariant();
-                var cat = lower.Contains("selic") ? "Selic"
-                    : lower.Contains("renda") ? "Renda+"
-                    : lower.Contains("educa") ? "Educa+"
-                    : lower.Contains("ipca") ? "IPCA+"
-                    : "Prefixado";
-                var rateStr = row.BuyRate.ToString("F2", ptBr);
-                var rateLabel = cat == "Selic" ? $"SELIC + {rateStr}%"
-                    : cat == "Prefixado" ? $"{rateStr}% a.a."
-                    : $"IPCA + {rateStr}%";
-                var slug = Regex.Replace(key.ToLowerInvariant(), @"[^a-z0-9]+", "-");
-                bonds.Add(new TreasuryBondItem(
-                    $"gov-td-{slug}",
-                    $"{row.Tipo} {row.MaturityIso[..4]}",
-                    cat,
-                    row.MaturityIso,
-                    rateLabel,
-                    Math.Round(row.BuyRate, 2),
-                    Math.Round(row.BuyPu, 2),
-                    Math.Round(Math.Max(30, row.BuyPu * 0.01), 2),
-                    cat == "Selic" ? "D+0" : "D+1",
-                    cat == "Selic" ? "SELIC" : cat == "Prefixado" ? "PRE" : "IPCA")
-                { PriceKind = "buy", Provenance = RateStamp("tesouro_transparente", "daily", latestBaseIso, DateTimeOffset.UtcNow.ToString("O")) });
-            }
-
+            var stamp = RateStamp("tesouro_transparente", "daily", latestBaseIso, DateTimeOffset.UtcNow.ToString("O"));
+            var bonds = Ordered(rows.Where(r => r.BaseIso == latestBaseIso && seen.Add($"{r.Tipo}|{r.MaturityIso}"))
+                .Select(r => Bond(r.Tipo, r.MaturityIso, r.BuyRate, r.BuyPu, stamp)));
             if (bonds.Count == 0) return null;
-            bonds.Sort((a, b) =>
-            {
-                var c = string.CompareOrdinal(a.Category, b.Category);
-                return c != 0 ? c : string.CompareOrdinal(a.MaturityDate, b.MaturityDate);
-            });
 
             var payload = new TreasurySnapshotPayload("tesouro_transparente", DateTimeOffset.UtcNow.ToString("O"), bonds);
             _cache.Store("gov:tesouro_transparente", payload, TimeSpan.FromMinutes(30));

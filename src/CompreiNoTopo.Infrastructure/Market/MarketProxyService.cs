@@ -81,6 +81,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly ISharedMarketRepository? _sharedMarketRepository;
     private readonly B3OfficialMarketDataService? _b3OfficialService;
     private readonly MarketSessions _sessions;
+    private readonly ITradingCalendar? _calendar;
     private readonly BrapiClient _brapi;
     private readonly BrapiCatalog _tickers;
     private readonly TimeProvider _clock;
@@ -103,6 +104,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         _cache = cache;
         _sharedMarketRepository = sharedMarketRepository;
         _b3OfficialService = b3OfficialService;
+        _calendar = calendar;
         _sessions = new(settings ?? DefaultSettings.Instance, clock ?? TimeProvider.System, calendar);
         _catalogMode = catalogMode ?? (() => Environment.GetEnvironmentVariable("MARKET_CATALOG_MODE"));
         _brapi = brapi ?? new(httpClientFactory, new(cache, sharedMarketRepository, brapiDailyBudget, brapiQuoteBudget, brapiBudget), brapiToken);

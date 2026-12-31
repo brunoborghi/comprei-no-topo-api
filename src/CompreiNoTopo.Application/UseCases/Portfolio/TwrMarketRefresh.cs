@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Enums;
@@ -30,6 +31,7 @@ public static class TwrMarketRefresh
             .ToDictionary(g => g.Key, g => g.Select(r => r.Date).Min(StringComparer.Ordinal));
         // The release rules wherever it has the symbol. The candles of a share are adjusted by later splits
         // and the price of a bond falls with each coupon the ledger does not have: neither goes back.
+        // The stored closes of B3 are the ones traded, right for the quantity of their own day: they do.
         DateOnly From(string symbol, bool whole) => whole && !released.Contains(symbol) &&
             DateOnly.TryParseExact(since[symbol], "yyyy-MM-dd", out var first) && first <= cutoff ? first : cutoff.AddDays(1);
         var symbols = rows.Where(r =>
@@ -42,8 +44,8 @@ public static class TwrMarketRefresh
             .Where(x => x.Coin ? MarketSymbols.CryptoBases.Contains(CoinBase(x.Symbol))
                 : x.Currency == "BRL" ? Regex.IsMatch(x.Symbol, "^[A-Z][A-Z0-9]{3}[0-9]{1,2}$")
                 : x.Symbol != "DOC" && Regex.IsMatch(x.Symbol, "^[A-Z]{1,5}$"))
-            .Where(x => From(x.Symbol, x.Coin) < today)
-            .Take(128);
+            .Where(x => From(x.Symbol, x.Coin || x.Currency == "BRL") < today)
+            .Take(128).ToList();
         var additions = new ConcurrentDictionary<(string, DateOnly), decimal>();
         // Already read with the current prices. Only the ticker exactly as the ledger has it.
         foreach (var bond in Bonds(rows))
@@ -55,12 +57,29 @@ public static class TwrMarketRefresh
         }
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(4));
-        await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
+        var traded = await TradedAsync(provider, [.. symbols.Where(x => !x.Coin && x.Currency == "BRL").Select(x => x.Symbol)], budget.Token, ct);
+        var pending = new List<(string Symbol, string Currency, bool Coin, DateOnly From)>();
+        foreach (var (symbol, currency, coin) in symbols)
+        {
+            var from = From(symbol, coin);
+            if (!coin && currency == "BRL" && traded?.Raw.GetValueOrDefault(symbol) is { Count: > 0 } closes)
+            {
+                var first = From(symbol, true);
+                foreach (var (date, close) in closes)
+                    if (date >= first && date < today && double.IsFinite(close) && close > 0 && close < (double)decimal.MaxValue)
+                        additions[(symbol, date)] = (decimal)close;
+                // Only what the store does not have yet is asked of the network.
+                var last = closes.Keys.Max();
+                if (last >= traded.Sessions.Before(today).Date) continue;
+                if (last >= from) from = last.AddDays(1);
+            }
+            if (from < today) pending.Add((symbol, currency, coin, from));
+        }
+        await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
             async (instrument, _) =>
             {
-                var (symbol, currency, coin) = instrument;
+                var (symbol, currency, coin, from) = instrument;
                 if (budget.IsCancellationRequested) return;
-                var from = From(symbol, coin);
                 try
                 {
                     var exchangeSymbol = coin ? CoinBase(symbol) + "-USD" : currency == "USD" ? symbol : symbol + ".SA";
@@ -87,6 +106,7 @@ public static class TwrMarketRefresh
                 catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidDataException or TimeoutException) { }
             });
         ct.ThrowIfCancellationRequested();
+        if (traded != null) context = context with { ExchangeSessions = traded.Sessions };
         if (additions.IsEmpty) return context;
         var extended = new Dictionary<(string, DateOnly), decimal>(prices);
         foreach (var item in additions) extended.TryAdd(item.Key, item.Value);
@@ -95,6 +115,14 @@ public static class TwrMarketRefresh
             DailyBrlPrices = extended,
             UnreleasedPrices = additions.Keys.Select(k => k.Item1).Where(s => !released.Contains(s)).ToHashSet()
         };
+    }
+
+    private static async Task<TradedCloses?> TradedAsync(ILiveQuoteProvider provider, string[] symbols, CancellationToken budget, CancellationToken ct)
+    {
+        if (symbols.Length == 0) return null;
+        try { return await provider.GetTradedClosesAsync(symbols, budget).WaitAsync(budget); }
+        // The candles after the release are still there.
+        catch (Exception) when (!ct.IsCancellationRequested) { return null; }
     }
 
     internal static string[] Bonds(IEnumerable<PortfolioTransaction> rows) =>
