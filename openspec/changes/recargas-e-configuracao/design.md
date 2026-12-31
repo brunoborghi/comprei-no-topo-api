@@ -228,6 +228,18 @@ Dono: `Infra/Market/Brapi/BrapiBudget.cs`, `BrapiBatcher.cs`, a parte de uso de 
 
 Testes: a virada preserva o dia anterior; o 91º dia some; `brapi.dailyBudget` alterado vale na requisição seguinte; `brapi.quoteDailyBudget` acima do diário é recusado no `PUT` com `cross_check`.
 
+Conferido no código na 1B:
+
+- `BrapiBatcher` é estático e não recebe `ISettings`: `BrapiClient` passa `brapi.batchSize` a cada lote. `BrapiBatcher.Size` (20) é só o máximo da fonte.
+- Trocar a concorrência ajusta o semáforo no lugar, sem criar outro: com um novo, os pedidos do antigo e do novo somariam mais que o limite. Quem está em voo mantém a vaga.
+- A recusa por teto vale para os tetos em que foi dada, e o banco é consultado de novo a cada 10 minutos, não mais só no dia seguinte. Um teto alterado vale na requisição seguinte.
+- `refused` conta a requisição pronta para sair que o orçamento segurou (teto, corte do mês, pausa ou contador fora do ar). Caminhos que olham `Closed` antes de montar o pedido não entram na conta.
+- As recusas seguintes à primeira ficam na memória e vão com a próxima gravação. Uma instância encerrada antes disso perde as dela, e recusas de um dia que outra instância já virou são descartadas.
+- `pausedMinutes` é a união das pausas das instâncias, sem somar as que se sobrepõem. A pausa é gravada no ato do `429`.
+- A virada acontece na primeira gravação do dia novo, na mesma transação. Antes dela, a rota já mostra o dia encerrado a partir do contador. Dia sem requisição não tem documento.
+- O dia da publicação, começado pela versão anterior, fica com `sent`, `refused` e `pausedMinutes` nulos.
+- `BRAPI_DAILY_BUDGET=0` no ambiente deixou de desligar a fonte: zero está abaixo do mínimo e vale o padrão (D0.2).
+
 ### Onda 1C · Chaves e limites
 
 Dono: os pontos que leem `Portfolio:Maintenance`, `Portfolio:PauseImports`, `Portfolio:PauseTransactions`, `CNT_DISABLE_RISK`, `CNT_DISABLE_FIRE`, `Fundamentals:Enabled`, `Market:BdiEnabled`, `DISABLED_MARKET_ADAPTERS`, `MARKET_B3_PRIMARY` (`MarketSourcePolicy.cs`) e a fábrica do limitador.

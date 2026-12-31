@@ -25,21 +25,30 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
 
     public Task<BrapiUsage> ReadUsageAsync(CancellationToken ct) => budget.ReadAsync(Configured, ct);
 
+    public Task<BrapiUsageHistory> ReadHistoryAsync(int days, CancellationToken ct) => budget.ReadHistoryAsync(days, ct);
+
+    private Task<BrapiBatch<T>> InBatchesAsync<T>(IEnumerable<string> symbols, Func<string[], Task<BrapiReply<IReadOnlyList<T>>>> ask) =>
+        BrapiBatcher.RunAsync(symbols, ask, budget.BatchSize);
+
     /// The key travels only in the header, and a refusal for quota silences the provider until the time it gave.
     /// Null means that nothing was sent. Without a use the request is one the provider does not count.
     internal async Task<HttpResponseMessage?> SendAsync(string url, bool authorized, BrapiUse? use, CancellationToken ct,
         string upstream = Upstream)
     {
-        if (budget.Paused(authorized)) return null;
         var key = authorized ? _token() : null;
+        if (budget.Paused(authorized))
+        {
+            if (key is not null && use is { } held) budget.Refuse(held);
+            return null;
+        }
         using var slot = key is null ? null : await budget.EnterAsync(ct);
-        if (key is not null && (budget.Paused(true) || use is { } spent && !await budget.SpendAsync(spent, ct))) return null;
+        if (key is not null && (use is { } spent ? !await budget.SpendAsync(spent, ct) : budget.Paused(true))) return null;
         var client = http.CreateClient(upstream);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (key is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         var response = await client.SendAsync(request, ct);
         if (key is not null) budget.Observe(response.Headers);
-        if (response.StatusCode == HttpStatusCode.TooManyRequests) budget.Pause(authorized, response.Headers.RetryAfter);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests) await budget.PauseAsync(authorized, response.Headers.RetryAfter, ct);
         return response;
     }
 
@@ -66,11 +75,11 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
 
     /// Without a start the provider answers only the last twelve months.
     public Task<BrapiBatch<BrapiFundDividend>> RealEstateDividendsAsync(IEnumerable<string> symbols, DateOnly from, CancellationToken ct) =>
-        BrapiBatcher.RunAsync(symbols, batch => GetAsync("fii/dividends", [("symbols", List(batch)), ("startDate", Day(from))],
+        InBatchesAsync(symbols, batch => GetAsync("fii/dividends", [("symbols", List(batch)), ("startDate", Day(from))],
             true, BrapiUse.Events, root => Read<IReadOnlyList<BrapiFundDividend>>(root, "dividends"), ct, []));
 
     public Task<BrapiBatch<BrapiFundDividend>> FundDividendsAsync(IEnumerable<string> symbols, DateOnly? from, CancellationToken ct) =>
-        BrapiBatcher.RunAsync(symbols, batch => PagesAsync<BrapiFundDividend>("funds/dividends", "dividends",
+        InBatchesAsync(symbols, batch => PagesAsync<BrapiFundDividend>("funds/dividends", "dividends",
             [("symbols", List(batch)), ("startDate", Day(from))], FundPage, true, BrapiUse.Events, ct));
 
     // Profile
@@ -126,7 +135,7 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
         FundsAsync<BrapiFiiPortfolio>("fii/portfolio", "fiis", symbols, [("include", "allocations")], ct);
 
     private Task<BrapiBatch<T>> FundsAsync<T>(string route, string list, IEnumerable<string> symbols, (string, string?)[] query, CancellationToken ct) =>
-        BrapiBatcher.RunAsync(symbols, batch => GetAsync(route, [("symbols", List(batch)), .. query], true, BrapiUse.Detail,
+        InBatchesAsync(symbols, batch => GetAsync(route, [("symbols", List(batch)), .. query], true, BrapiUse.Detail,
             root => Read<IReadOnlyList<T>>(root, list), ct, []));
 
     // The whole market by indicator, one page at a time
@@ -155,14 +164,14 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
 
     public Task<BrapiBatch<BrapiTreasury>> TreasuryAsync(IEnumerable<string> bonds, CancellationToken ct) =>
         // The names of the bonds are in lower case, unlike every ticker.
-        BrapiBatcher.RunAsync(bonds, batch => GetAsync("treasury/indicators", [("symbols", List(batch).ToLowerInvariant())],
+        InBatchesAsync(bonds, batch => GetAsync("treasury/indicators", [("symbols", List(batch).ToLowerInvariant())],
             true, BrapiUse.Detail, root => Read<IReadOnlyList<BrapiTreasury>>(root, "results"), ct, []));
 
     // News. The article belongs to the publisher: it is never asked for.
 
     /// The newest fifty of each batch. The day at each end is of Brasília and whole.
     public Task<BrapiBatch<BrapiNews>> NewsAsync(IEnumerable<string> tickers, DateOnly? from, DateOnly? to, CancellationToken ct) =>
-        BrapiBatcher.RunAsync(tickers, batch => NewsOfAsync("news", [("tickers", List(batch))], from, to, ct));
+        InBatchesAsync(tickers, batch => NewsOfAsync("news", [("tickers", List(batch))], from, to, ct));
 
     public Task<BrapiReply<IReadOnlyList<BrapiNews>>> MarketNewsAsync(DateOnly? from, DateOnly? to, CancellationToken ct) =>
         NewsOfAsync("news/market", [], from, to, ct);
@@ -174,7 +183,7 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
     // Results calendar and owners of a company
 
     public Task<BrapiBatch<BrapiEarnings>> EarningsCalendarAsync(IEnumerable<string> symbols, DateOnly from, DateOnly to, CancellationToken ct) =>
-        BrapiBatcher.RunAsync(symbols, batch => PagesAsync<BrapiEarnings>("stocks/earnings-calendar", "results",
+        InBatchesAsync(symbols, batch => PagesAsync<BrapiEarnings>("stocks/earnings-calendar", "results",
             [("symbols", List(batch)), ("from", Day(from)), ("to", Day(to))], CompanyPage, true, BrapiUse.Detail, ct,
             root => Read<BrapiCount>(root, "pagination").HasMore));
 
@@ -223,7 +232,7 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
             root => Read<IReadOnlyList<BrapiRename>>(root, "results"), ct);
 
     public Task<BrapiBatch<BrapiCoverage>> CoverageAsync(IEnumerable<string> symbols, CancellationToken ct) =>
-        BrapiBatcher.RunAsync(symbols, batch => GetAsync("tickers/coverage", [("symbols", List(batch))], false, null,
+        InBatchesAsync(symbols, batch => GetAsync("tickers/coverage", [("symbols", List(batch))], false, null,
             root => Read<IReadOnlyList<BrapiCoverage>>(root, "results"), ct, []));
 
     public Task<BrapiReply<IReadOnlyList<BrapiHoliday>>> CalendarAsync(int year, CancellationToken ct) =>
@@ -238,7 +247,7 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
 
     private Task<BrapiBatch<BrapiRow<T>>> RowsAsync<T>(string route, IEnumerable<string> symbols, (string, string?)[] query,
         BrapiUse use, CancellationToken ct) =>
-        BrapiBatcher.RunAsync(symbols, batch => GetAsync(route, [("symbols", List(batch)), .. query], true, use,
+        InBatchesAsync(symbols, batch => GetAsync(route, [("symbols", List(batch)), .. query], true, use,
             root => Read<IReadOnlyList<BrapiRow<T>>>(root, "results"), ct, []));
 
     private async Task<BrapiReply<IReadOnlyList<T>>> PagesAsync<T>(string route, string list, (string, string?)[] query, int size,

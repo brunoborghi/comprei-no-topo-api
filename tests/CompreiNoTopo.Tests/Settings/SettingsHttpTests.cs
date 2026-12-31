@@ -25,6 +25,13 @@ public sealed class SettingsHttpTests : IDisposable
     {
         public Task<BrapiUsage> ReadUsageAsync(CancellationToken ct) =>
             Task.FromResult(new BrapiUsage(true, "2026-12-31", 42, 12000, 400_000, 500_000, "2027-01-01T00:00:00.0000000Z", null));
+
+        public Task<BrapiUsageHistory> ReadHistoryAsync(int days, CancellationToken ct)
+        {
+            var today = new BrapiUsageDay("2026-12-31", new(30, 5, 4, 2, 1), new(0, 0, 0, 0, 3), 42, 12000, 0, 400_000, 500_000);
+            return Task.FromResult(new BrapiUsageHistory([today with { Day = "2026-12-30", Sent = null, Refused = null, PausedMinutes = null }, today], today,
+                new(400_000, 500_000, DateTimeOffset.UnixEpoch, new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero))));
+        }
     }
 
     private WebApplicationFactory<Program> Host(string? source = null)
@@ -263,12 +270,26 @@ public sealed class SettingsHttpTests : IDisposable
     }
 
     [Fact]
+    public async Task TheBudgetOfTheHostUsesWhatWasSaved()
+    {
+        var host = Host();
+        using var client = Client(host);
+        var budget = host.Services.GetRequiredService<CompreiNoTopo.Infrastructure.Market.Brapi.BrapiBudget>();
+        await Read(await Put(client, 0, new Dictionary<string, object?> { ["brapi.batchSize"] = 7, ["brapi.reconcileBudget"] = 17 }));
+        Assert.Equal((7, 17), (budget.BatchSize, budget.Reconcile));
+    }
+
+    [Fact]
     public async Task UsageAndAccessAnswerInTheirFinalForm()
     {
         using var client = Client(Host());
         var brapi = await Read(await client.GetAsync("/api/v1/admin/usage/brapi"));
         Assert.Equal(["days", "monthLimit", "monthRemaining", "monthReset", "timezone", "today"], Fields(brapi));
-        var today = Assert.Single(brapi.GetProperty("days").EnumerateArray());
+        Assert.Equal(["2026-12-30", "2026-12-31"], brapi.GetProperty("days").EnumerateArray().Select(d => d.GetProperty("day").GetString()));
+        Assert.Equal(JsonValueKind.Null, brapi.GetProperty("days")[0].GetProperty("sent").ValueKind); // not known, never zero
+        var today = brapi.GetProperty("days")[1];
+        Assert.Equal(["detail", "events", "history", "profile", "quote"], Fields(today.GetProperty("sent")));
+        Assert.Equal("2027-01-01T00:00:00.0000000Z", brapi.GetProperty("monthReset").GetString());
         Assert.Equal(["budget", "day", "monthLimit", "monthRemaining", "pausedMinutes", "refused", "sent", "total"], Fields(today));
         Assert.Equal((42, 12000, "UTC"), (today.GetProperty("total").GetInt32(), today.GetProperty("budget").GetInt32(), brapi.GetProperty("timezone").GetString()));
         Assert.Equal(today.GetRawText(), brapi.GetProperty("today").GetRawText());
