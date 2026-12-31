@@ -1,6 +1,8 @@
 using CompreiNoTopo.Tests.Settings;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json.Nodes;
+using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Api.Contracts;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.UseCases.Portfolio;
@@ -26,6 +28,9 @@ public sealed class BrapiIndicatorJobTests
     {
         public readonly ConcurrentQueue<string> Asked = [];
         public string? Refused;
+        /// The pages answer nothing, as when they are turned off.
+        public bool WithoutPages;
+        public string PageCnpj = "";
         public HttpClient CreateClient(string name) => new(this, false);
         public int Count(string part) => Asked.Count(u => u.Contains(part, StringComparison.Ordinal));
 
@@ -37,7 +42,7 @@ public sealed class BrapiIndicatorJobTests
             {
                 "brapi.dev" => Provider(uri),
                 "www.fundamentus.com.br" => Table(uri.AbsolutePath.Contains("fii")),
-                "investidor10.com.br" or "statusinvest.com.br" => Page(uri),
+                "investidor10.com.br" or "statusinvest.com.br" => WithoutPages ? null : Page(uri) + PageCnpj,
                 _ => null
             };
             return Task.FromResult(body is null ? new HttpResponseMessage(HttpStatusCode.BadRequest) : new() { Content = new StringContent(body) });
@@ -57,6 +62,7 @@ public sealed class BrapiIndicatorJobTests
             return uri.AbsolutePath switch
             {
                 "/api/v2/stocks/financial-data" => """{"results":[{"requestedSymbol":"TEST12","symbol":"TEST12","changed":false,"data":{"returnOnInvestedCapital":0.14}}]}""",
+                "/api/v2/stocks/profile" => """{"results":[{"requestedSymbol":"TEST12","symbol":"TEST12","changed":false,"data":{"cnpj":"11222333000181"}}]}""",
                 "/api/v2/fii/properties" => """{"fiis":[{"symbol":"FUND12","referenceDate":"2026-09-30","summary":{"count":3,"vacancyRate":0.025}}]}""",
                 _ => null
             };
@@ -100,7 +106,7 @@ public sealed class BrapiIndicatorJobTests
         }
 
         /// As another process would be: nothing in memory.
-        public (FundamentalsWorker Tables, MarketEnrichment Market, PortfolioFundamentalsWorker Positions) Start()
+        public (FundamentalsWorker Tables, MarketEnrichment Market, PortfolioFundamentalsWorker Positions, OfficialMarketCollector Official) Start()
         {
             var cache = new MemoryCache(new MemoryCacheOptions());
             _caches.Add(cache);
@@ -108,9 +114,9 @@ public sealed class BrapiIndicatorJobTests
             var tables = new FundamentalsWorker(Factory, Sources, _config, LiveSettings.Defaults, NullLogger<FundamentalsWorker>.Instance, brapi);
             var official = new OfficialMarketCollector(Factory, new BrazilDisclosures(Sources, cache), new EdgarDisclosures(Sources, _config, cache),
                 new B3OfficialMarketDataService(Sources, cache), new TreasuryPriceService(Sources, cache, new DadosDeMercadoService(Sources, cache)),
-                new MarketProxyService(Sources, cache), Sources, cache, _config, LiveSettings.Defaults, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty);
+                new MarketProxyService(Sources, cache), Sources, cache, _config, LiveSettings.Defaults, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty, tables);
             var market = new MarketEnrichment(tables, Factory, Sources, cache, _config, LiveSettings.Defaults, NullLogger<MarketEnrichment>.Instance, official);
-            return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, LiveSettings.Defaults, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs));
+            return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, LiveSettings.Defaults, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs), official);
         }
 
         public Task Hold(string ticker, string category, CancellationToken ct) => Db.Document($"users/owner/assets/{ticker}").SetAsync(
@@ -120,6 +126,21 @@ public sealed class BrapiIndicatorJobTests
         public async Task NextCycle(CancellationToken ct)
         {
             await Db.Document("marketFundamentals/brapi-complements").DeleteAsync(cancellationToken: ct);
+            foreach (var run in (await Db.Collection("jobRuns").GetSnapshotAsync(ct)).Documents) await run.Reference.DeleteAsync(cancellationToken: ct);
+        }
+
+        /// As if that much time had passed since the complement. The rest stays as it is.
+        public async Task NextWindow(TimeSpan passed, CancellationToken ct)
+        {
+            var kept = Db.Document("marketFundamentals/brapi-complements");
+            var rows = JsonNode.Parse((await kept.GetSnapshotAsync(ct)).GetValue<string>("json"))!;
+            foreach (var (_, row) in rows["Rows"]!.AsObject())
+            {
+                if (row!["CnpjAt"] is { } at) row["CnpjAt"] = at.GetValue<DateTimeOffset>() - passed;
+                row["CollectedAt"] = row["CollectedAt"]!.GetValue<DateTimeOffset>() - TimeSpan.FromHours(6);
+            }
+            await Db.Document("marketFundamentals/stock-TEST12").DeleteAsync(cancellationToken: ct);
+            await kept.UpdateAsync("json", rows.ToJsonString(), cancellationToken: ct);
             foreach (var run in (await Db.Collection("jobRuns").GetSnapshotAsync(ct)).Documents) await run.Reference.DeleteAsync(cancellationToken: ct);
         }
 
@@ -150,8 +171,9 @@ public sealed class BrapiIndicatorJobTests
         Assert.Equal(["brapi.dev/api/v2/stocks/screener?sortBy=symbol&sortOrder=asc&page=1&limit=200", "brapi.dev/api/v2/stocks/screener?sortBy=symbol&sortOrder=asc&page=2&limit=200",
             "brapi.dev/api/v2/funds/screener?assetType=fii&sortBy=symbol&sortOrder=asc&page=1&limit=200", "brapi.dev/api/v2/funds/screener?assetType=fii&sortBy=symbol&sortOrder=asc&page=2&limit=200"],
             job.Sources.Asked.Take(4));
-        Assert.Equal(6, job.Sources.Count("brapi.dev"));
+        Assert.Equal(7, job.Sources.Count("brapi.dev"));
         Assert.Equal((1, 1), (job.Sources.Count("financial-data?symbols=TEST12"), job.Sources.Count("fii/properties?symbols=FUND12")));
+        Assert.Equal(1, job.Sources.Count("stocks/profile?symbols=TEST12"));
         // The pages are still read.
         Assert.Equal((2, 2, 2), (job.Sources.Count("fundamentus"), job.Sources.Count("investidor10"), job.Sources.Count("statusinvest")));
         foreach (var page in new[] { "brapi-stocks", "brapi-fiis", "resultado", "fii_resultado", "stock-TEST12", "fii-FUND12" })
@@ -195,6 +217,58 @@ public sealed class BrapiIndicatorJobTests
         await run.Positions.Sweep(ct);
         Assert.Equal(asked, job.Sources.Asked.Count);
         Assert.Equal(55, (await report.ReadAsync(ct)).Value!.Indicators.Single(i => i.Indicator == "pl").Compared);
+    }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", "127.0.0.1:18631")]
+    public async Task TheIssuerIsKnownWithoutThePagesAndAskedOnceAWeek()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        using var job = new Job();
+        await job.Hold("TEST12", "Ações BR", ct);
+        await job.Hold("FUND12", "FIIs", ct);
+        var report = new FundamentalsComparisonReader(job.Factory);
+        async Task<IssuerOrigins> Identity() => (await report.ReadAsync(ct)).Value!.Identity!;
+
+        job.Sources.WithoutPages = true;
+        var run = job.Start();
+        await run.Tables.Collect(job.Jobs, ct);
+        Assert.Null((await report.ReadAsync(ct)).Value!.Identity);
+        Assert.Equal((2, 0), await run.Positions.Sweep(ct));
+        // Only the share is counted.
+        var identity = await Identity();
+        Assert.Equal((0, 0, 1, 0, 0), (identity.Pinned, identity.Official, identity.Brapi, identity.Page, identity.Missing));
+        Assert.Empty(identity.Divergent);
+        var reader = job.Start().Market;
+        Assert.Equal(("11.222.333/0001-81", "single"), ((await reader.Find("TEST12", null, ct))!.Cnpj, (await reader.Find("TEST12", null, ct))!.IdentityStatus));
+
+        // The list of the portfolio, from what is stored.
+        var asked = job.Sources.Asked.Count;
+        var book = await new FirestorePortfolioRepository(job.Db).ReadCompleteAsync("owner", ct);
+        var rows = (await job.Start().Official.Portfolio(book, ct)).ToDictionary(r => r.Ticker);
+        Assert.Equal(("brapi", 10d, "single"), (rows["TEST12"].Source, rows["TEST12"].Metrics["pl"].Value, rows["TEST12"].Checks!["pl"].Status));
+        Assert.Equal((8d, 2.5), (rows["FUND12"].Metrics["dividendYieldPct"].Value, rows["FUND12"].Metrics["vacancyPct"].Value));
+        Assert.Equal(["dividend_yield_unavailable", "ev_ebitda_unavailable"], rows["TEST12"].Issues);
+        Assert.Equal(asked, job.Sources.Asked.Count);
+
+        // Another window, with a page that says another company: the return is asked again and the number is not.
+        await job.NextWindow(TimeSpan.FromHours(6), ct);
+        job.Sources.WithoutPages = false;
+        job.Sources.PageCnpj = " CNPJ 33.000.167/0001-01 ";
+        await job.Start().Positions.Sweep(ct);
+        Assert.Equal((2, 1), (job.Sources.Count("financial-data"), job.Sources.Count("stocks/profile")));
+        identity = await Identity();
+        Assert.Equal((1, 0), (identity.Brapi, identity.Page));
+        Assert.Equal(["TEST12"], identity.Divergent);
+
+        // A week later it is asked again, and a refusal leaves what was known.
+        await job.NextWindow(TimeSpan.FromDays(7), ct);
+        job.Sources.Refused = "stocks/profile";
+        await job.Start().Positions.Sweep(ct);
+        Assert.Equal(2, job.Sources.Count("stocks/profile"));
+        Assert.Equal("11.222.333/0001-81", (await job.Start().Market.Find("TEST12", null, ct))!.Cnpj);
+        Assert.Equal(1, (await Identity()).Brapi);
     }
 
     [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]

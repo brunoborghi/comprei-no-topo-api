@@ -6252,6 +6252,16 @@
           "items": {
             "$ref": "#/components/schemas/IndicatorComparison"
           }
+        },
+        "identity": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/IssuerOrigins"
+            }
+          ]
         }
       }
     },
@@ -7326,6 +7336,65 @@
         }
       }
     },
+    "IssuerOrigins": {
+      "required": [
+        "pinned",
+        "official",
+        "brapi",
+        "page",
+        "missing",
+        "divergent"
+      ],
+      "type": "object",
+      "properties": {
+        "pinned": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "official": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "brapi": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "page": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "missing": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "divergent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "JsonElement": {},
     "LiquidationBreakdown": {
       "required": [
@@ -8333,6 +8402,15 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "checks": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "additionalProperties": {
+            "$ref": "#/components/schemas/IndicatorCheck"
           }
         },
         "method": {

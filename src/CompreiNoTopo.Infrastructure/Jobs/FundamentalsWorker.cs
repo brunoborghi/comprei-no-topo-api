@@ -171,16 +171,26 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
             string[] Of(string category) => [.. missing.Where(p => p.Category == category).Select(p => p.Ticker)];
             var returns = brapi!.FinancialDataAsync(Of("Ações BR"), ct);
             var buildings = brapi.FiiPropertiesAsync(Of("FIIs"), ct);
-            await Task.WhenAll(returns, buildings);
-            var (shares, funds) = (await returns, await buildings);
+            var known = complements.Current?.Rows ?? [];
+            // The company behind a share does not change: one request for each in the life of the complement.
+            string[] due = [.. Of("Ações BR").Where(t => known.GetValueOrDefault(t)?.CnpjAt is not { } at || at.Add(ComplementLife) <= now)];
+            var companies = brapi.ProfilesAsync(due, ct);
+            await Task.WhenAll(returns, buildings, companies);
+            var (shares, funds, issuers) = (await returns, await buildings, await companies);
+            // Asked again in the next window. The indicators do not depend on it.
+            if (issuers.Failed.Count > 0) logger.LogWarning("Brapi issuer refused for {Count} positions", issuers.Failed.Count);
+            var named = issuers.Rows.ToLookup(r => r.RequestedSymbol, r => r.Data?.Cnpj);
+            var asked = due.Except(issuers.Failed).ToHashSet(StringComparer.Ordinal);
             string[] failed = [.. shares.Failed, .. funds.Failed];
             if (failed.Length > 0) logger.LogWarning("Brapi complement refused for {Count} positions", failed.Length);
             var roic = shares.Rows.ToLookup(r => r.RequestedSymbol, r => r.Data?.ReturnOnInvestedCapital);
             var vacancy = funds.Rows.ToLookup(r => r.Symbol ?? "", r => r.Summary?.VacancyRate);
-            var rows = (complements.Current?.Rows ?? []).Where(r => r.Value.CollectedAt.Add(ComplementLife) > now).ToDictionary();
+            var rows = known.Where(r => r.Value.CollectedAt.Add(ComplementLife) > now).ToDictionary();
             // Asked and not known by the provider is an answer: the indicator is absent.
             foreach (var (ticker, _) in missing.Where(p => !failed.Contains(p.Ticker)))
-                rows[ticker] = new(now, BrapiIndicators.Pct(roic[ticker].FirstOrDefault()), BrapiIndicators.Pct(vacancy[ticker].FirstOrDefault()));
+                rows[ticker] = new(now, BrapiIndicators.Pct(roic[ticker].FirstOrDefault()), BrapiIndicators.Pct(vacancy[ticker].FirstOrDefault()),
+                    asked.Contains(ticker) ? BrapiIndicators.Issuer(named[ticker].FirstOrDefault()) : known.GetValueOrDefault(ticker)?.Cnpj,
+                    asked.Contains(ticker) ? now : known.GetValueOrDefault(ticker)?.CnpjAt);
             if (failed.Length < missing.Count)
                 await Save(complements, saved, new(rows), rows.Count, lease.Step(complements.Name), ct);
             return failed;
@@ -210,20 +220,23 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
         var more = complements.Current?.Rows.GetValueOrDefault(ticker);
         if (more != null && more.CollectedAt.Add(ComplementLife) <= DateTimeOffset.UtcNow) more = null;
         return new(ConsolidatedMarket.Provider, market.CollectedAt,
-            (row.Values with { RoicPct = more?.RoicPct, VacancyPct = more?.VacancyPct }).Withhold(ticker), row.Name, row.Cnpj);
+            (row.Values with { RoicPct = more?.RoicPct, VacancyPct = more?.VacancyPct }).Withhold(ticker), row.Name, row.Cnpj ?? more?.Cnpj);
     }
 
     /// The report is market data. It is kept by the day the page was read, and never by whose position it is.
-    public async Task<bool> Compare(JobReservations jobs, IReadOnlyCollection<ComparedPair> pairs, CancellationToken ct)
+    public async Task<bool> Compare(JobReservations jobs, IReadOnlyCollection<ComparedPair> pairs, CancellationToken ct,
+        IReadOnlyCollection<IssuerSource>? issuers = null)
     {
-        if (pairs.Count == 0) return true;
+        issuers ??= [];
+        if (pairs.Count == 0 && issuers.Count == 0) return true;
         try
         {
-            var tickers = JobLease.Digest(string.Join(',', pairs.Select(p => $"{p.Source}/{p.Ticker}/{p.Indicator}").Order(StringComparer.Ordinal)));
+            var tickers = JobLease.Digest(string.Join(',', pairs.Select(p => $"{p.Source}/{p.Ticker}/{p.Indicator}")
+                .Concat(issuers.Select(i => "issuer/" + i.Ticker)).Order(StringComparer.Ordinal)));
             return await jobs.RunAsync("fundamentals/compare/" + tickers, Period(DateTimeOffset.UtcNow).ToString(), TimeSpan.FromSeconds(30),
                 async (lease, token) =>
                 {
-                    await ComparisonDays.Save(factory.GetRequiredDb(), pairs, lease, token);
+                    await ComparisonDays.Save(factory.GetRequiredDb(), pairs, issuers, lease, token);
                     return true;
                 }, ok => ok, ct);
         }

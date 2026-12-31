@@ -43,9 +43,14 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             { logger.LogWarning("Indicators read failed: {Kind}", ex.GetType().Name); }
         }
         if (category == null) return null;
-        var now = DateTimeOffset.UtcNow;
-        if (provided is { } found)
-            return ConsolidatedMarket.Merge(category, [found.Reading], [], now, config["DISABLED_FUNDAMENTALS"]).Prefer(ticker, primary, now);
+        return Answer(ticker, category, provided?.Reading, primary, DateTimeOffset.UtcNow, config["DISABLED_FUNDAMENTALS"]);
+    }
+
+    /// One order for the ticker, the profile and the portfolio. Null without the provider and without a report of the last day.
+    internal static ConsolidatedMarket? Answer(string ticker, string category, MarketReading? provided, OfficialIndicators? primary,
+        DateTimeOffset now, string? disabled)
+    {
+        if (provided != null) return ConsolidatedMarket.Merge(category, [provided], [], now, disabled).Prefer(ticker, primary, now);
         if (primary == null || primary.CollectedAt.AddDays(1) <= now) return null;
         return new ConsolidatedMarket(category, primary.CollectedAt, new(null, null, null, null, null, null, null, null),
             primary.Name, primary.IssuerId, primary.Name, "single", [], [], [ConsolidatedMarket.Provider]).Prefer(ticker, primary, now);
@@ -83,7 +88,8 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     public Task<IReadOnlySet<string>> Complement(JobReservations jobs, IEnumerable<(string Ticker, string Category)> positions, CancellationToken ct) =>
         worker.Complement(jobs, positions, ct);
 
-    public Task<bool> Compare(JobReservations jobs, IReadOnlyCollection<ComparedPair> pairs, CancellationToken ct) => worker.Compare(jobs, pairs, ct);
+    public Task<bool> Compare(JobReservations jobs, IReadOnlyCollection<ComparedPair> pairs, IReadOnlyCollection<IssuerSource> issuers, CancellationToken ct) =>
+        worker.Compare(jobs, pairs, ct, issuers);
 
     private async Task<Pages> Load(string key, string ticker, bool fund, CancellationToken ct, JobPublication publication)
     {

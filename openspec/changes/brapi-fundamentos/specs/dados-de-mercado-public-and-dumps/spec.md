@@ -79,6 +79,30 @@ Para ações e FIIs da B3, a API SHALL usar a BRAPI como primeira fonte dos indi
 - **WHEN** o app lê os indicadores
 - **THEN** cap rate e FFO yield vêm ausentes
 
+#### Scenario: Mesma ordem no perfil e na carteira
+- **GIVEN** um P/L de 10 na BRAPI e de 12 no cálculo próprio
+- **WHEN** o app lê o perfil do ativo ou os fundamentos da carteira
+- **THEN** o P/L devolvido é 10 nas duas rotas
+- **AND** na carteira a conferência do P/L vem marcada como divergente
+
+#### Scenario: Sem fonte para o DY
+- **GIVEN** uma ação sem DY na BRAPI e no cálculo próprio
+- **WHEN** o app lê os fundamentos da carteira
+- **THEN** o DY vem ausente, com o motivo, mesmo que uma página raspada o tenha
+
+### Requirement: Identidade da empresa sem a raspagem
+A API SHALL obter o CNPJ de uma ação, nesta ordem, dos tickers fixados, do documento conciliado com a CVM, da BRAPI e, por último, da página raspada, SHALL tratar CNPJ inválido como ausente e SHALL informar ao administrador quantas posições vieram de cada origem.
+
+#### Scenario: Raspagem sem resposta
+- **GIVEN** uma ação fora dos tickers fixados e sem documento conciliado
+- **WHEN** a coleta roda sem nenhuma página raspada
+- **THEN** o CNPJ vem da BRAPI
+
+#### Scenario: Conflito com a CVM
+- **GIVEN** um CNPJ da BRAPI diferente do conciliado com a CVM
+- **WHEN** o app lê os indicadores do ativo
+- **THEN** o CNPJ devolvido é o da CVM, com a identidade em conflito
+
 ### Requirement: Raspagem desligada depois da comparação
 A API SHALL comparar por pelo menos 14 dias os indicadores da BRAPI com os da raspagem, sem que a raspagem alimente a resposta, e SHALL deixar de raspar depois da decisão registrada do titular.
 

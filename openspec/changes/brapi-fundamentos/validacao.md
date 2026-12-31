@@ -54,6 +54,19 @@ Cada item de `indicators[]`:
 
 Com até 20 ações e 20 FIIs em carteira são 8 requisições por ciclo, 32 por dia e cerca de 960 por mês, contra o teto de 12.000 por dia. A repetição do cliente, uma por falha, também conta.
 
+## Onda 5B · Origem do CNPJ
+
+A preencher depois de publicar a API e atualizar o executor com a mesma imagem (tarefa 5B.6). Ler `identity` em `GET /api/v1/admin/market/fundamentals/compare`.
+
+| Data | `pinned` | `official` | `brapi` | `page` | `missing` | `divergent` (quantos) |
+|---|---|---|---|---|---|---|
+
+- A Onda 6 só começa com `page` em zero e `missing` igual ao de hoje ou menor.
+- A soma das cinco origens precisa ser o número de ações em carteira. Se for menor, a coleta de alguma posição falhou e a leitura não serve.
+- Não escrever aqui os tickers de `divergent`: eles dizem o que há em carteira.
+
+O CNPJ custa um pedido de `stocks/profile` (classe `Profile`) a cada 20 ações por 7 dias. Com até 20 ações em carteira é um pedido na primeira execução e nenhum nas 27 seguintes, contra as 8 requisições do ciclo da Onda 5. Uma posição nova custa um pedido na execução em que entra.
+
 ## Onda 6 · Decisão por indicador
 
 A preencher com o relatório de 14 dias (tarefa 6.1).

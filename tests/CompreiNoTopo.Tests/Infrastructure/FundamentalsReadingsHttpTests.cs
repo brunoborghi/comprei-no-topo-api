@@ -121,7 +121,8 @@ public sealed class FundamentalsReadingsHttpTests
         }
 
         public Task<SourceReading<FundamentalsComparison>> ReadAsync(CancellationToken ct) =>
-            Task.FromResult<SourceReading<FundamentalsComparison>>(new FundamentalsComparison([new("pl", 10, 0.4, ["TEST3"], "2026-12-01", "2026-12-14")]));
+            Task.FromResult<SourceReading<FundamentalsComparison>>(new FundamentalsComparison([new("pl", 10, 0.4, ["TEST3"], "2026-12-01", "2026-12-14")])
+            { Identity = new(1, 2, 3, 0, 4, ["TEST4"]) });
     }
 
     private static WebApplicationFactory<Program> Filled(Readers readers) => Host(services =>
@@ -285,7 +286,8 @@ public sealed class FundamentalsReadingsHttpTests
         using var response = await client.GetAsync("/api/v1/admin/market/fundamentals/compare");
         var body = await Body(response, HttpStatusCode.OK);
         Assert.True(response.Headers.CacheControl is { NoStore: true, Private: true });
-        Form(body, "indicators");
+        Form(body, "indicators", "identity");
+        Form(body.GetProperty("identity"), "pinned", "official", "brapi", "page", "missing", "divergent");
         Form(body.GetProperty("indicators")[0], "indicator", "compared", "medianDiffPct", "above5Pct", "since", "until");
     }
 
