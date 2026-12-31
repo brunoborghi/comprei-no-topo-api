@@ -308,8 +308,20 @@ Forma final, conferida no código na 1E:
 - `409`: `revision_conflict`, ou `access_from_deploy` com `CONFIG_SOURCE=env`, que também faz a API ignorar `system/access`.
 - `403` com `ACCESS_REVOKED` quando quem pede já saiu das listas gravadas e a foto da instância ainda não sabia.
 - A lista é conferida a cada pedido. Com o Firestore respondendo, a saída vale em até 60 s mesmo com o token em curso. `tokenLifetimeSeconds` fica na resposta como prazo máximo prometido.
-- `named.rules` usa a lista do deploy (`render.cjs`, `ALLOWED_EMAILS`). Quem é liberado só pela plataforma usa a API e não acessa direto o banco nomeado. Mudar isso é mudar as regras do Firestore, fora desta onda.
+- `named.rules` usa a lista do deploy (`render.cjs`, `ALLOWED_EMAILS`). Quem era liberado só pela plataforma usava a API e não acessava direto o banco nomeado. A 1F fecha essa lacuna.
 - D1E.2: o motor fica no Domain e não lê configuração. As duas chaves entram por quem monta o contexto. Os dois usos que continuam na constante estão em `validacao.md`.
+
+### Onda 1F · Acesso direto ao banco do app
+
+Dono: `tools/firestore/named.rules`, `AccessDirectory.cs`, `FirestoreAccessCopy.cs`.
+
+- **D1F.1 Cópia.** `system/access` fica no banco `(default)` de `comprei-no-topo-api`. O app lê o banco nomeado de `manifest-camera-vlhpf`, e uma regra só consulta documentos do próprio banco. A API grava no banco nomeado uma cópia em `system/access`, só com `revision` e `allowed`. Administradores e autor não vão para lá. O documento original, as rotas e o contrato não mudam.
+- **D1F.2 Regra.** Entra quem tem e-mail verificado na lista do deploy ou em `allowed` da cópia. A lista do deploy vem primeiro: só quem está fora dela custa 1 leitura por pedido, inclusive quem acaba negado. Documento ou campo ausente, ou em outra forma, não libera ninguém. `system/**` continua sem leitura nem gravação por clientes.
+- **D1F.3 Ordem das gravações.** São dois projetos, sem transação comum. Quem sai é tirado da cópia antes; se a cópia não responde, o `PUT` devolve `503` e a lista não muda. Quem entra é gravado antes na lista; se a cópia falha, o `PUT` vale e a cópia é refeita na leitura seguinte da lista, em até 60 s com tráfego. A cópia recusa revisão mais antiga que a dela.
+- **D1F.4 Primeira cópia.** Cada instância confere a cópia uma vez por revisão, ao ler a lista. Uma lista que já existia chega lá sem passo manual. Custo: 1 leitura por revisão e por instância, mais 1 gravação quando há diferença.
+- Só a API ligada ao banco padrão de produção tem cópia. Outra base não escreve no banco do app.
+- Se a lista falhar depois de a cópia perder o e-mail, a pessoa continua na lista e fica sem o acesso direto até a próxima gravação. O erro nunca é para o lado de liberar.
+- As regras não são publicadas pelo deploy: seguem o passo manual de `docs/E02.md`, seção 3.
 
 ## Onda 2 · Fecho (sozinha)
 
@@ -319,7 +331,7 @@ Forma final, conferida no código na 1E:
 
 ## Retorno
 
-- `CONFIG_SOURCE=env` no Cloud Run devolve tudo ao deploy, sem código novo.
+- `CONFIG_SOURCE=env` no Cloud Run devolve tudo ao deploy, sem código novo. O acesso direto ao banco do app não passa pela API: para tirá-lo também, apagar depois `system/access` do banco nomeado, ou publicar as regras anteriores. Sem `CONFIG_SOURCE=env`, a API refaz a cópia.
 - `market.quote.openSeconds = 120` e `market.candles.*` nos valores antigos devolvem o ritmo anterior pela tela.
 - `MARKET_B3_PRIMARY=yahoo` continua valendo quando a plataforma não tem valor para `market.b3Primary`.
 

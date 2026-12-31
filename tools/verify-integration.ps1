@@ -18,7 +18,7 @@ if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '05FC86A1B77FD2C
 $dir = (New-Item -ItemType Directory -Path $Output -Force).FullName
 $groups = [ordered]@{
     Layout = @(18591,7)
-    Rules = @(18583,11)
+    Rules = @(18583,13)
     Identity = @(18582,4)
     Recovery = @(18585,9)
     Operations = @(18587,20)

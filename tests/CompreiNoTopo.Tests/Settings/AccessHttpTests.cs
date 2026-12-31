@@ -47,12 +47,33 @@ internal sealed class MemoryAccessStore : IAccessListStore
         Stored = new(Stored.Revision + 1, allowed, admins, "a@example.com", new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
 }
 
+/// The copy in memory, with the same check of the revision as the real one.
+internal sealed class MemoryAccessCopy : IAccessCopy
+{
+    public int Revision, Writes;
+    public string[] Allowed = [];
+    public bool Down;
+
+    public Task WithdrawAsync(StoredAccess next, CancellationToken ct) => Write(next.Revision, [.. Allowed.Intersect(next.Allowed)]);
+    public Task PublishAsync(StoredAccess stored, CancellationToken ct) => Write(stored.Revision, [.. stored.Allowed]);
+
+    private Task Write(int revision, string[] allowed)
+    {
+        if (Down) throw new FirestoreUnavailableException("offline");
+        if (Revision > revision) return Task.CompletedTask;
+        Writes++;
+        (Revision, Allowed) = (revision, allowed);
+        return Task.CompletedTask;
+    }
+}
+
 public sealed class AccessHttpTests : IDisposable
 {
     private const string Access = "/api/v1/admin/access";
     // The first two are in the lists of the deploy. The others are not.
     private const string Admin = "a@example.com", Investor = "b@example.com", Guest = "c@example.com", Other = "d@example.com";
     private readonly MemoryAccessStore _store = new();
+    private readonly MemoryAccessCopy _copy = new();
     private readonly ManualClock _clock = new();
     private readonly List<IDisposable> _open = [];
 
@@ -70,7 +91,7 @@ public sealed class AccessHttpTests : IDisposable
                 services.AddSingleton<IAccountStatus, ActiveAccount>();
                 services.AddSingleton<ISettingsStore>(new MemorySettingsStore());
                 services.AddSingleton<IAccessDirectory>(sp => new AccessDirectory(sp.GetRequiredService<OAuthPkceService>(), () => _store,
-                    sp.GetRequiredService<ISettings>, _clock, NullLogger<AccessDirectory>.Instance));
+                    sp.GetRequiredService<ISettings>, _clock, NullLogger<AccessDirectory>.Instance, () => _copy));
             });
         });
         _open.Add(host);
@@ -305,6 +326,89 @@ public sealed class AccessHttpTests : IDisposable
         var body = await Read(await Put(admin, 1, [], []), HttpStatusCode.Conflict);
         Assert.Equal("access_from_deploy", body.GetProperty("code").GetString());
         Assert.Equal((0, 0), (_store.Reads, _store.Writes));
+    }
+
+    [Fact]
+    public async Task TheCopyForTheRulesFollowsEachSaveAndNeverHasTheListsOfTheDeploy()
+    {
+        using var admin = Client(Host(), Admin, admin: true);
+        await Read(await Put(admin, 0, [Admin, Guest, Other], []));
+        Assert.Equal((1, 1), (_copy.Revision, _copy.Writes));
+        Assert.Equal([Guest, Other], _copy.Allowed);
+        await Read(await Put(admin, 1, [Other], []));
+        Assert.Equal(2, _copy.Revision);
+        Assert.Equal([Other], _copy.Allowed);
+    }
+
+    [Fact]
+    public async Task ARemovalIsRefusedWhenTheCopyCannotLoseTheEmail()
+    {
+        var host = Host();
+        using var admin = Client(host, Admin, admin: true);
+        await Read(await Put(admin, 0, [Guest], []));
+        _copy.Down = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Put(admin, 1, [], [])).StatusCode);
+        Assert.Equal([Guest], _store.Stored.Allowed);
+        // An addition is kept, and reaches the copy when it answers again.
+        await Read(await Put(admin, 1, [Guest, Other], []));
+        Assert.Equal([Guest], _copy.Allowed);
+        _copy.Down = false;
+        _clock.Now += TimeSpan.FromSeconds(60);
+        Assert.Equal(HttpStatusCode.OK, await Me(admin));
+        await Copied(2);
+        Assert.Equal([Guest, Other], _copy.Allowed);
+    }
+
+    [Fact]
+    public async Task ARemovalThatFailsOrLosesTheRaceNeverLeavesExtraAccessInTheCopy()
+    {
+        using var admin = Client(Host(), Admin, admin: true);
+        await Read(await Put(admin, 0, [Guest, Other], []));
+        // Another administrator saves in between. The copy ends equal to what is stored.
+        _store.BeforeSave = () => { _store.BeforeSave = null; _store.Set([Guest]); };
+        await Read(await Put(admin, 1, [Other], []), HttpStatusCode.Conflict);
+        Assert.Equal(2, _copy.Revision);
+        Assert.Equal([Guest], _copy.Allowed);
+        // The list fails after the copy has lost the email: out of the copy, still in the list, until it is saved again.
+        _store.BeforeSave = () => _store.Down = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Put(admin, 2, [], [])).StatusCode);
+        Assert.Empty(_copy.Allowed);
+        (_store.BeforeSave, _store.Down) = (null, false);
+        await Read(await Put(admin, 2, [], []));
+        Assert.Empty(_store.Stored.Allowed);
+    }
+
+    /// The list of before the copy existed gets there by itself, with one write per process.
+    [Fact]
+    public async Task AListThatAlreadyExistedIsCopiedOnceByTheFirstReading()
+    {
+        _store.Set([Guest]);
+        using var guest = Client(Host(), Guest);
+        Assert.Equal(HttpStatusCode.OK, await Me(guest));
+        await Copied(1);
+        Assert.Equal([Guest], _copy.Allowed);
+        _clock.Now += TimeSpan.FromSeconds(60);
+        Assert.Equal(HttpStatusCode.OK, await Me(guest));
+        await Task.Delay(100);
+        Assert.Equal((2, 1), (_store.Reads, _copy.Writes));
+    }
+
+    [Fact]
+    public async Task WithoutAListOrWithTheSourceInTheDeployNothingIsCopied()
+    {
+        using var admin = Client(Host(), Admin);
+        Assert.Equal(HttpStatusCode.OK, await Me(admin));
+        _store.Set([Guest]);
+        using var other = Client(Host("env"), Admin);
+        Assert.Equal(HttpStatusCode.OK, await Me(other));
+        await Task.Delay(100);
+        Assert.Equal(0, _copy.Writes);
+    }
+
+    private async Task Copied(int revision)
+    {
+        for (var i = 0; i < 100 && _copy.Revision != revision; i++) await Task.Delay(50);
+        Assert.Equal(revision, _copy.Revision);
     }
 
     private sealed class Codes : ICodeStore

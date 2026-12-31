@@ -46,4 +46,35 @@ public sealed class FirestoreAccessListStoreTests
         Assert.NotNull(await store.SaveAsync(first with { Revision = 2, Allowed = [], Admins = [] }, default));
         Assert.Empty((await store.ReadAsync(default)).Allowed);
     }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_OPERATIONS")]
+    public async Task TheRealCopyHasOnlyWhatTheRulesReadAndRefusesAnOlderList()
+    {
+        Assert.StartsWith("127.0.0.1:", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-access-" + Guid.NewGuid().ToString("N")[..10],
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
+        var copy = new FirestoreAccessCopy(() => db);
+        async Task Has(int revision, params string[] allowed)
+        {
+            var data = (await db.Document("system/access").GetSnapshotAsync()).ToDictionary();
+            Assert.Equal(["allowed", "revision"], data.Keys.Order(StringComparer.Ordinal));
+            Assert.Equal((long)revision, data["revision"]);
+            Assert.Equal(allowed, ((List<object>)data["allowed"]).Cast<string>());
+        }
+        StoredAccess List(int revision, params string[] allowed) => new(revision, allowed, ["c@example.com"], "a@example.com", DateTimeOffset.UnixEpoch);
+
+        await copy.PublishAsync(List(5, "c@example.com", "d@example.com"), default);
+        await Has(5, "c@example.com", "d@example.com");
+        // Only takes out: the new one waits for the list to be saved.
+        await copy.WithdrawAsync(List(6, "d@example.com", "e@example.com"), default);
+        await Has(6, "d@example.com");
+        await copy.PublishAsync(List(5, "c@example.com", "d@example.com"), default);
+        await Has(6, "d@example.com");
+        await copy.PublishAsync(List(6, "d@example.com", "e@example.com"), default);
+        await Has(6, "d@example.com", "e@example.com");
+    }
 }
