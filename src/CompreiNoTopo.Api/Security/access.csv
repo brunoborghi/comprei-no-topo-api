@@ -68,6 +68,7 @@ GET /api/v1/portfolio/reset/{id},AllowlistedInvestor,portfolio:read,current
 GET /api/v1/portfolio/summary,AllowlistedInvestor,portfolio:read,token
 GET /api/v1/portfolio/tax-report,AllowlistedInvestor,portfolio:read,token
 GET /api/v1/portfolio/wealth-daily,AllowlistedInvestor,portfolio:read,token
+GET /api/v1/portfolio/widget,AllowlistedInvestor,portfolio:read,token
 POST /api/ai/analyze-asset,AllowlistedInvestor,ai:analyze,token
 POST /api/ai/analyze-import,AllowlistedInvestor,ai:analyze,token
 POST /api/ai/market-briefing,AllowlistedInvestor,ai:analyze,token
