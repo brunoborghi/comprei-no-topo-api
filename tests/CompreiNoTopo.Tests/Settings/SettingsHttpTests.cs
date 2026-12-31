@@ -46,6 +46,7 @@ public sealed class SettingsHttpTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IAccountStatus, ActiveAccount>();
+                services.AddSingleton<IAiUsageReader, AiUsage>();
                 services.AddSingleton<ISettingsStore>(_store);
                 services.AddSingleton<IBrapiUsageReader, Usage>();
             });
@@ -78,6 +79,13 @@ public sealed class SettingsHttpTests : IDisposable
         body.GetProperty("settings").EnumerateArray().Single(s => s.GetProperty("key").GetString() == key);
 
     private static string[] Fields(JsonElement item) => [.. item.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)];
+
+    private sealed class AiUsage : IAiUsageReader
+    {
+        public Task RecordAsync(IReadOnlyList<AiUsageEntry> entries, CancellationToken ct) => Task.CompletedTask;
+        public Task<IReadOnlyList<AiUsageDay>> ReadAsync(int days, CancellationToken ct) => Task.FromResult<IReadOnlyList<AiUsageDay>>(
+            [new("2026-12-31", [new("market-briefing", "gemini-4-hydrogen", days, 0, 1, 1200, null)])]);
+    }
 
     [Fact]
     public async Task TheAdministratorSeesEveryKeyWithItsLimitsAndOrigin()
@@ -288,7 +296,8 @@ public sealed class SettingsHttpTests : IDisposable
 
         var ai = await Read(await client.GetAsync("/api/v1/admin/usage/ai?days=90"));
         Assert.Equal(["days", "timezone"], Fields(ai));
-        Assert.Empty(ai.GetProperty("days").EnumerateArray());
+        Assert.Equal("""[{"day":"2026-12-31","entries":[{"route":"market-briefing","model":"gemini-4-hydrogen","calls":90,"fallbacks":0,"failures":1,"promptTokens":1200,"outputTokens":null}]}]""",
+            ai.GetProperty("days").GetRawText());
     }
 
     [Fact]

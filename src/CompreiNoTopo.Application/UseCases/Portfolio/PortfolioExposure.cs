@@ -57,12 +57,16 @@ public sealed class PortfolioExposure(QueryPortfolioOverview overview, IFundHold
         // The source has only the funds of B3. Another one is not asked for.
         var compositions = await Task.WhenAll(funds.Select(f => f.Listed ? holdings.ReadAsync(f.Symbol, ct) : Task.FromResult<FundComposition?>(null)));
 
+        // The code of an exchange may be of another company in the next one. Where a fund holds both, the country tells them apart.
+        var repeated = compositions.SelectMany(c => (c?.Holdings ?? []).Where(h => h is { Symbol: not null, Country: not null } && IsCompany(h))
+            .GroupBy(h => h.Symbol!).Where(g => g.Select(h => h.Country).Distinct().Skip(1).Any()).Select(g => g.Key)).ToHashSet(StringComparer.Ordinal);
+
         var book = new Weights();
         foreach (var position in positions.Where(p => p.Nature != Nature.Fund))
         {
             var company = position.Nature == Nature.Company;
             var foreign = position.Class == "Stocks EUA";
-            if (company) book.AddCompany(CompanyKey(position.Symbol, position.Name, foreign, null), position.Symbol, position.Name, position.Pct, null);
+            if (company) book.AddCompany(CompanyKey(position.Symbol, position.Name, foreign, foreign ? UnitedStates : null, repeated), position.Symbol, position.Name, position.Pct, null);
             book.Add(company ? await sectors.ReadSectorAsync(position.Symbol, null, ct) ?? NoSector : position.Class,
                 foreign ? UnitedStates : position.Class is "BDRs" or "Cripto" ? NoCountry : Brazil, position.Pct);
         }
@@ -73,11 +77,10 @@ public sealed class PortfolioExposure(QueryPortfolioOverview overview, IFundHold
         foreach (var ((symbol, _, pct), composition) in funds.Zip(compositions))
         {
             var rows = new List<(FundHolding Row, string? Class)>();
-            foreach (var row in composition?.Holdings ?? [])
+            foreach (var row in (composition?.Holdings ?? []).Select(WithCode))
             {
-                var isCompany = row.AssetClass is "equity" or "bdr" or "foreign";
-                var own = isCompany ? null : await ClassInsideAsync(row, ct);
-                if (isCompany || own is not null) rows.Add((row, own));
+                var own = await ClassInsideAsync(row, ct);
+                if (IsCompany(row) || own is not null) rows.Add((row, own));
             }
             // The debts are negative rows, and close the hundred of the fund.
             var opened = rows.Sum(r => r.Row.WeightPct);
@@ -96,7 +99,7 @@ public sealed class PortfolioExposure(QueryPortfolioOverview overview, IFundHold
             foreach (var (row, own) in rows)
             {
                 var weight = row.WeightPct * share;
-                if (own is null) book.AddCompany(CompanyKey(row.Symbol, row.Name, row.AssetClass == "foreign", row.Country), row.Symbol, row.Name, weight, symbol);
+                if (own is null) book.AddCompany(CompanyKey(row.Symbol, row.Name, row.AssetClass == "foreign", row.Country, repeated), row.Symbol, row.Name, weight, symbol);
                 book.Add(own ?? await sectors.ReadSectorAsync(row.Symbol, row.Sector, ct) ?? NoSector, row.Country ?? NoCountry, weight);
             }
         }
@@ -140,7 +143,17 @@ public sealed class PortfolioExposure(QueryPortfolioOverview overview, IFundHold
         return new(symbol, asset.Name, known, nature, listed, pct);
     }
 
-    /// What a row that is not a company is. Null when it is a fund the source did not open, or nobody said what it is.
+    private static bool IsCompany(FundHolding row) => row.AssetClass is "equity" or "bdr" or "foreign";
+
+    /// A fund may file a paper only by a name such as "Ações - ABCD3", or "Recibo - ABCD13" for the receipt of a new quota.
+    private static FundHolding WithCode(FundHolding row)
+    {
+        if (row is not { Symbol: null, AssetClass: "equity", Name: { } name } || name.Split(" - ") is not ["Ações" or "Recibo", var code] || !IsExchangeCode(code)) return row;
+        return row with { Symbol = code.Length == 6 && code[4] == '1' && code[5] is >= '2' and <= '5' ? code[..5] + "1" : code, Name = null };
+    }
+
+    /// What a row that is not a company is, and a real estate fund filed as a share is not one. Null when it is a company, a fund
+    /// the source did not open, or nobody said what it is.
     private async Task<string?> ClassInsideAsync(FundHolding row, CancellationToken ct) => row.AssetClass switch
     {
         "governmentBond" or "repo" or "privateCredit" or "bankSecurity" => "Renda Fixa",
@@ -149,16 +162,16 @@ public sealed class PortfolioExposure(QueryPortfolioOverview overview, IFundHold
         "commodity" => "Commodities",
         "crypto" => "Cripto",
         "other" => "Outros",
-        "fund" when row.Symbol is { } symbol && await kinds.ReadKindAsync(symbol, ct) == "fii" => "FIIs",
+        "fund" or "equity" when row.Symbol is { } symbol && IsExchangeCode(symbol) && await kinds.ReadKindAsync(symbol, ct) == "fii" => "FIIs",
         _ => null
     };
 
     /// The first four characters of a code of B3 are the company: its shares and units are one. A code of another exchange
-    /// may be equal to them and is of someone else. Those made of digits repeat from one country to the other.
-    private static string? CompanyKey(string? symbol, string? name, bool foreign, string? country) =>
+    /// may be equal to them and is of someone else. Those made of digits, and those a fund showed twice, are of the company only in its country.
+    private static string? CompanyKey(string? symbol, string? name, bool foreign, string? country, HashSet<string> repeated) =>
         string.IsNullOrWhiteSpace(symbol) ? string.IsNullOrWhiteSpace(name) ? null : "name:" + name.Trim().ToUpperInvariant()
         : !foreign && IsExchangeCode(symbol) ? "b3:" + symbol[..4]
-        : "code:" + symbol + (char.IsAsciiDigit(symbol[0]) ? ":" + country : null);
+        : "code:" + symbol + (char.IsAsciiDigit(symbol[0]) || repeated.Contains(symbol) ? ":" + country : null);
 
     private static double Rounded(double value) => Math.Round(value, 4);
 

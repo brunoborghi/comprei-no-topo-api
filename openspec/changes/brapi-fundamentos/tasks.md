@@ -35,6 +35,8 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 - [x] 4.1 Testes de `design.md` Onda 4, com carteira sintética.
 - [x] 4.2 `BrapiHoldingsReader` e `PortfolioExposure`.
 - [x] 4.3 Aceite comum.
+- [x] 4.4 Respostas reais de `funds/holdings` nos testes; FII informado como ação e código repetido entre países corrigidos.
+- [ ] 4.5 Decidir a espera depois de falha no meio de um fundo grande (proposta em `design.md`, Onda 4).
 
 ## 5. Onda 5 · Indicadores e relatório da raspagem
 
