@@ -12,7 +12,7 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 // A history stored before the amounts were restated is rebuilt from the provider's own answer, never multiplied in place.
 public sealed class HistoryRestatementTests : IDisposable
 {
-    private const int Current = MarketProxyService.RestatementRule;
+    private const int Current = MarketProxyService.AdjustedRule;
     private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow);
     private readonly List<MemoryCache> _caches = [];
 
@@ -51,7 +51,7 @@ public sealed class HistoryRestatementTests : IDisposable
     {
         var cache = new MemoryCache(new MemoryCacheOptions());
         _caches.Add(cache);
-        return new(new StubHttpClientFactory(net), cache, repo, brapiToken: () => "test-key", brapiBudget: () => budget);
+        return new(new StubHttpClientFactory(net), cache, repo, brapiToken: () => "test-key", brapiBudget: () => budget, sources: new(() => "yahoo"));
     }
 
     public void Dispose() => _caches.ForEach(c => c.Dispose());

@@ -153,6 +153,19 @@ O texto acima é anterior à sondagem com a chave, a `pendencias-da-carteira` e 
 
 Testes a mais: fracionário pedido pelo canônico; lote com falha parcial não derruba os outros tickers; passo BRAPI falhando e B3 respondendo deixa `synced=true`; registro anterior a 30/06/2008 com `raw_rate_unchecked` e sem substituir evento guardado; ajuste manual por identificador antigo.
 
+### Onda 1B · Como ficou no código (31/12/2026)
+
+Onde o plano e o código diferiam, sem mudar contrato nem regra de valor:
+
+- **Coleta oficial.** O laço de proventos e o `pending` estão em `Jobs/MarketRoutines.cs`, e a resposta por ticker em `OfficialDividendCacheSyncService.cs`. O passo BRAPI entrou ali, e `OfficialMarketCollector.cs` não mudou. A falha sai em `partitions`, na entrada `brapi.dividends`, com `issues`. As recusas da B3 por limite do histórico ou por falta da data de pagamento continuam pendentes.
+- **Data do provento em dinheiro.** `ExDate` continua sendo o último dia com direito, como na regra 1. Usar o `exDate` da fonte mudaria todos os identificadores. O evento de quantidade usa o `exDate` da fonte, que é o primeiro dia com a quantidade nova.
+- **Tolerância da duplicata.** Fica a do código (3 dias e 1%), e não "5 dias, 2%". Os limites de 5 dias e 2% valem para o registro de divergência.
+- **Janela conciliada.** Só entra na lista o provento posterior ao último guardado, com folga de 5 dias. O evento de quantidade entra sempre.
+- **Yahoo fora.** Quando `/stocks/dividends` informou `stockDividends`, a coleta do ativo conta como completa sem o Yahoo. Fundo não tem esse dado na rota dele e continua dependendo do Yahoo.
+- **Sem chave.** Continua a rota antiga, com a regra 1.
+- **Ativo sem tipo conhecido.** Com cara de fundo, não é pedido naquele dia. Os outros vão sozinhos, para não derrubar um lote.
+- **`source_unverified` não foi feito.** `BrapiModels.cs`, que é da Onda 5B, não lê o campo `verified`. Fica para depois dela.
+
 ### Onda 1C · Catálogo, busca, perfil e logos
 
 Dono: `MarketProxyService.Catalog.cs`, `CatalogWindow.cs`, a parte de perfil de `MarketProxyService.Brapi.cs` (`KeptProfile`, `FetchBrapiDetailedQuoteAsync`) e a parte de logos de `NewsAndLogoService.cs` e `LogoPolicy.cs`.

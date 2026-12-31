@@ -87,7 +87,8 @@ public sealed class ReconcilePortfolioUseCase(
                                     isJcp,
                                     payDate,
                                     ev.Source,
-                                    ev.Label, ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate));
+                                    ev.Label, ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate)
+                                { Aliases = ev.Aliases });
                             }
                             else if ((ev.Kind.Equals("split", StringComparison.OrdinalIgnoreCase) ||
                                       ev.Kind.Equals("bonus", StringComparison.OrdinalIgnoreCase)) &&
