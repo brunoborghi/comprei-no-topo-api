@@ -29,9 +29,12 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
 
     public ConsolidatedMarket Prefer(string ticker, OfficialIndicators? official, DateTimeOffset now)
     {
-        var usable = official != null && official.Ticker == ticker && official.AssetClass == AssetClass &&
-            official.CollectedAt.AddDays(1) > now && IdentityStatus != "conflict" &&
-            (Cnpj == null || official.IssuerId == Cnpj);
+        var own = official != null && official.Ticker == ticker && official.AssetClass == AssetClass;
+        // The provider names another company for a share. The report was reconciled with CVM, so its company stays.
+        var overruled = own && AssetClass == "Ações BR" && Cnpj != null && official!.IssuerId != null && official.IssuerId != Cnpj &&
+            Sources.Length > 0 && Sources.All(x => x.Source == Provider);
+        var usable = own && official!.CollectedAt.AddDays(1) > now && IdentityStatus != "conflict" &&
+            (Cnpj == null || official.IssuerId == Cnpj || overruled);
         var checks = new Dictionary<string, IndicatorCheck>(Checks);
         double? Select(string key, double? alternate)
         {
@@ -79,9 +82,45 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
             Checks = checks,
             Official = usable ? official : null,
             LegalName = usable ? official!.Name ?? LegalName : LegalName,
-            Cnpj = usable ? official!.IssuerId ?? Cnpj : Cnpj,
+            Cnpj = usable || overruled ? official!.IssuerId ?? Cnpj : Cnpj,
+            IdentityStatus = overruled ? "conflict" : IdentityStatus,
             CollectedAt = usable && official!.CollectedAt > CollectedAt ? official.CollectedAt : CollectedAt
         };
+    }
+
+    private static readonly (string Key, string Unit, Func<FundamentusRow, double?> Get)[] Served =
+    [
+        ("pl", "x", x => x.Pl), ("pvp", "x", x => x.Pvp), ("lpa", "BRL", x => x.Lpa), ("vpa", "BRL", x => x.Vpa), ("roePct", "%", x => x.RoePct),
+        ("dividendYieldPct", "%", x => x.DividendYieldPct), ("evEbitda", "x", x => x.EvEbitda), ("roicPct", "%", x => x.RoicPct),
+        ("vacancyPct", "%", x => x.VacancyPct)
+    ];
+
+    /// The row of the portfolio: what goes out here takes the place of the same indicators of the own report.
+    public OfficialIndicators Position(string ticker, OfficialIndicators? own)
+    {
+        var row = own ?? new OfficialIndicators(ticker, AssetClass, "", CollectedAt) { Name = Name };
+        var metrics = new Dictionary<string, Indicator>(row.Metrics);
+        foreach (var (key, unit, get) in Served)
+            if (get(Data) is not double value) metrics.Remove(key);
+            else if (Checks.GetValueOrDefault(key)?.Selected == Provider) metrics[key] = new(value, unit, Provider, "reported");
+        var provided = own == null || Checks.Values.Any(x => x.Selected == Provider);
+        return Explained(row with
+        {
+            Source = own == null ? Provider : provided ? Provider + "+" + own.Source : own.Source,
+            IssuerId = Cnpj ?? row.IssuerId,
+            Metrics = metrics,
+            Checks = Checks
+        });
+    }
+
+    /// Says that a yield or a firm multiple has no source. One that is withheld is not missing.
+    public static OfficialIndicators Explained(OfficialIndicators row)
+    {
+        bool Absent(string key) => !row.Metrics.ContainsKey(key) && !OfficialIndicators.Restricted(row.Ticker, key);
+        List<string> issues = [.. row.Issues];
+        if (Absent("dividendYieldPct")) issues.Add("dividend_yield_unavailable");
+        if (row.AssetClass == "Ações BR" && Absent("evEbitda")) issues.Add("ev_ebitda_unavailable");
+        return row with { Issues = issues, Checks = row.Checks ?? [] };
     }
 
     public static ConsolidatedMarket Merge(string category, MarketReading[] readings, string[] unavailable,

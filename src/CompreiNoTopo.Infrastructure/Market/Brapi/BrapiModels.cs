@@ -84,7 +84,7 @@ public sealed record BrapiRename(string OldSymbol, string NewSymbol, string Cano
 /// Status is available, renamed, unknown or wrong_endpoint.
 public sealed record BrapiCoverage(string RequestedSymbol, string Symbol, string? Status, string? AssetType, string? SubType);
 
-public sealed record BrapiProfile(string? Name, string? Sector, BrapiSector? B3Classification, string? LogoUrl);
+public sealed record BrapiProfile(string? Name, string? Sector, BrapiSector? B3Classification, string? LogoUrl, string? Cnpj = null);
 
 /// DividendYield is a fraction of one.
 public sealed record BrapiStatistics(double? TrailingPE, double? PriceToBook, double? EarningsPerShare, double? BookValue,

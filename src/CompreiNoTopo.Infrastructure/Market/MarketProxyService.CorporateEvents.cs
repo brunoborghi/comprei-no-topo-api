@@ -133,6 +133,12 @@ public sealed partial class MarketProxyService
             .ToList();
 
         var (due, documents) = await RationBrapiAsync(unique, held, ct);
+        using (var batches = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            // The reconcile waits fifteen seconds for everything.
+            batches.CancelAfter(TimeSpan.FromSeconds(5));
+            await PrepareBrapiAsync(due, documents, batches.Token);
+        }
         using var sem = new SemaphoreSlim(10);
         var tasks = unique.Select(async ticker =>
         {
@@ -248,6 +254,7 @@ public sealed partial class MarketProxyService
     private static List<ServerCorporateEvent> Within(List<ServerCorporateEvent> events, string range)
     {
         var from = RangeStart(range, DateOnly.FromDateTime(DateTime.UtcNow));
+        events = Told(events);
         if (from == DateOnly.MinValue) return events;
         var cutoff = from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return events.Where(e => string.CompareOrdinal(e.ExDate, cutoff) >= 0).ToList();
@@ -279,7 +286,7 @@ public sealed partial class MarketProxyService
         var needed = RangeStart(range, today).AddDays(1);
         var cacheKey = $"events:{clean}";
         // Its turn to ask came while the history kept in memory is still the old one.
-        var turn = brapiDue == true && known is not null && NeedsRestatement(known);
+        var turn = brapiDue == true && known is not null && NeedsRestatement(clean, known);
         if (!bypassCache && !turn && _cache.TryGetValue(cacheKey, out CorporateEventsRead? cached) && cached is not null &&
             (cached.Failed || cached.CoveredFrom <= needed))
         {
@@ -298,13 +305,15 @@ public sealed partial class MarketProxyService
             if (!bypassCache && stored is { Events.Count: > 0 } && storedFrom <= needed &&
                 !CompreiNoTopo.Application.Services.CorporateEventsCachePolicy.IsExpired(stored.UpdatedAt, TimeSpan.FromHours(24), DateTimeOffset.UtcNow))
                 current = true;
-            restate = stored is not null && NeedsRestatement(stored);
+            restate = stored is not null && NeedsRestatement(clean, stored);
+            // Under the previous rule only the amounts of brapi changed: its answer is enough, without the other sources.
+            var alone = restate && stored!.Restatement >= AdjustedRule;
             // An old history is rebuilt from the answer already stored, or on its turn to ask for a new one.
             // The others wait as they are, and a ticker the provider does not cover waits for its usual collection.
-            if (current && !(restate && BrapiCovers(clean) && (brapiDue == true || CanRestate(clean, stored!))))
+            if (current && !(restate && BrapiCovers(clean) && (brapiDue == true && !alone || CanRestate(clean, stored!))))
             {
                 var saved = stored!;
-                var canonicalPersisted = CanonicalizeServerEvents(clean, saved.Events);
+                var canonicalPersisted = CanonicalizeServerEvents(clean, saved.Events, BrapiDividendsFirst);
                 if (canonicalPersisted.Count != saved.Events.Count)
                 {
                     await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, canonicalPersisted, null, CancellationToken.None);
@@ -345,10 +354,13 @@ public sealed partial class MarketProxyService
 
         var brapi = await brapiTask;
         var brapiEvents = BrapiEvents(clean, brapi, restate);
-        foreach (var ev in brapiEvents)
+        var (admitted, divergences) = AdmitBrapi(stored, stored?.Events ?? [], [.. (await yahooTask).Events, .. (await b3Task).Events], brapiEvents, brapi);
+        foreach (var ev in admitted)
         {
-            var amtKey = Math.Round(ev.AmountPerShare!.Value, 4).ToString("F4", CultureInfo.InvariantCulture);
-            merged[$"{ev.Kind}_{ev.ExDate}_{ev.PaymentDate}_{amtKey}"] = ev;
+            if (ev.AmountPerShare is not { } paid) { merged[ev.Id] = ev; continue; }
+            var amtKey = Math.Round(paid, 4).ToString("F4", CultureInfo.InvariantCulture);
+            // Apart from the ones of B3, whose identifiers have to be kept with it.
+            merged[$"{(BrapiDividendsFirst ? BrapiSource : "")}{ev.Kind}_{ev.ExDate}_{ev.PaymentDate}_{amtKey}"] = ev;
         }
 
         foreach (var b3Ev in (await b3Task).Events)
@@ -359,7 +371,7 @@ public sealed partial class MarketProxyService
 
         var list = CanonicalizeServerEvents(
             clean,
-            merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList());
+            merged.Values.OrderBy(e => e.ExDate, StringComparer.Ordinal).ToList(), BrapiDividendsFirst);
         if (!publish)
         {
             await SaveBrapiAsync(clean, brapi, []);
@@ -367,18 +379,21 @@ public sealed partial class MarketProxyService
         }
 
         var feedFrom = feedAnswered ? RangeStart(feedRange, today) : (DateOnly?)null;
+        // Brapi tells the quantity events of all time, so the range is covered without the feed.
+        var answered = feedAnswered || BrapiQuantityFirst && brapiEvents.Count > 0 && BrapiKept.Read(brapi.Data)?.StockDividends is not null;
+        var heardFrom = answered ? RangeStart(feedRange, today) : (DateOnly?)null;
         var previousFrom = DateOnly.TryParseExact(stored?.CoveredFrom, "yyyy-MM-dd", out var before) ? before : (DateOnly?)null;
-        var coveredFrom = feedFrom is { } now && previousFrom is { } then ? (now < then ? now : then) : feedFrom ?? previousFrom;
-        var history = MergeCollectedHistory(clean, stored?.Events ?? [], list, feedFrom);
+        var coveredFrom = heardFrom is { } now && previousFrom is { } then ? (now < then ? now : then) : heardFrom ?? previousFrom;
+        var history = MergeCollectedHistory(clean, stored?.Events ?? [], list, feedFrom, BrapiDividendsFirst);
         // A history that is still fresh does not depend on this answer of the feed.
-        var read = new CorporateEventsRead(history, coveredFrom, !feedAnswered && !current);
+        var read = new CorporateEventsRead(history, coveredFrom, !answered && !current);
         // Marked only when every amount that needs the rule was rebuilt from what its source said.
         var restated = (stored is null || restate) && feedFrom is { } reached &&
-            (!BrapiCovers(clean) || brapi is { State.AnsweredAt: not null, Data: not null }) &&
+            (!BrapiCovers(clean) || brapi is { State.AnsweredAt: not null, Data: not null } && (RuleOf(clean) < RestatementRule || BrapiKept.Read(brapi.Data) is not null)) &&
             Reaches(stored?.Events ?? [], "yahoo", reached.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) &&
-            Reaches(stored?.Events ?? [], BrapiSource, brapiEvents.Select(e => e.ExDate).Min(StringComparer.Ordinal));
+            Reaches(stored?.Events ?? [], BrapiSource, OldestCash(brapiEvents));
         // A failed collection is retried soon and never stands for "no events".
-        _cache.Store(cacheKey, read, feedAnswered ? _settings.Seconds("market.eventsSeconds") : TimeSpan.FromMinutes(10));
+        _cache.Store(cacheKey, read, answered ? _settings.Seconds("market.eventsSeconds") : TimeSpan.FromMinutes(10));
         // A ticker nobody knows anything about gets no document, unless a request was spent on it.
         if (stored is not null || history.Count > 0 || brapi.Asked)
         {
@@ -388,21 +403,23 @@ public sealed partial class MarketProxyService
             if ((await b3Task).Answered is { } official) sources["b3"] = At(official);
             await SaveBrapiAsync(clean, brapi, sources);
         }
+        await SaveDivergencesAsync(clean, stored, divergences);
         if (_sharedMarketRepository is not null && history.Count > 0 &&
-            (stored is null || restated || !stored.Events.SequenceEqual(history) || feedFrom != null && coveredFrom != previousFrom))
+            (stored is null || restated || !stored.Events.SequenceEqual(history) || heardFrom != null && coveredFrom != previousFrom))
         {
             // The caller's limit may already be over. The history collected is still worth keeping.
-            await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, history, feedFrom == null ? null : coveredFrom, CancellationToken.None,
-                restated ? RestatementRule : null);
+            await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, history, heardFrom == null ? null : coveredFrom, CancellationToken.None,
+                restated ? RuleOf(clean) : null);
         }
         return read with { Events = Within(history, range) };
     }
 
     /// True when the stored answer reaches every stored event of the provider, so that using it finishes the job.
-    private static bool CanRestate(string clean, CorporateEventsCacheDocument stored)
+    private bool CanRestate(string clean, CorporateEventsCacheDocument stored)
     {
+        if (RuleOf(clean) >= RestatementRule && BrapiKept.Read(stored.BrapiDividends) is null) return false;
         var events = BrapiEvents(clean, new(stored.Sources?.GetValueOrDefault(BrapiSource) ?? new(), stored.BrapiDividends), rebuild: true);
-        return events.Count > 0 && Reaches(stored.Events, BrapiSource, events.Select(e => e.ExDate).Min(StringComparer.Ordinal));
+        return events.Count > 0 && Reaches(stored.Events, BrapiSource, OldestCash(events));
     }
 
     /// Completes a history that is still fresh with the provider's answer, without asking the other sources again.
@@ -412,15 +429,11 @@ public sealed partial class MarketProxyService
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(3));
         var brapi = await ReadBrapiDividendsAsync(clean, stored, mayAsk: true, limit.Token);
-        var events = BrapiEvents(clean, brapi);
         await SaveBrapiAsync(clean, brapi, []);
-        if (events.Count == 0) return read with { Events = Within(read.Events, range) };
-
-        IReadOnlyList<ServerCorporateEvent> before = stored is { Events.Count: > 0 } ? stored.Events : read.Events;
-        var history = MergeCollectedHistory(clean, before, events, feedFrom: null);
-        _cache.Store($"events:{clean}", read with { Events = history }, read.Failed ? TimeSpan.FromMinutes(10) : _settings.Seconds("market.eventsSeconds"));
-        if (_sharedMarketRepository is not null && !before.SequenceEqual(history))
-            await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, history, null, CancellationToken.None);
-        return read with { Events = Within(history, range) };
+        var before = stored is { Events.Count: > 0 } ? stored.Events : read.Events;
+        var history = await JoinBrapiAsync(clean, stored, before, brapi);
+        if (ReferenceEquals(history, before)) return read with { Events = Within(read.Events, range) };
+        _cache.Store($"events:{clean}", read with { Events = [.. history] }, read.Failed ? TimeSpan.FromMinutes(10) : _settings.Seconds("market.eventsSeconds"));
+        return read with { Events = Within([.. history], range) };
     }
 }

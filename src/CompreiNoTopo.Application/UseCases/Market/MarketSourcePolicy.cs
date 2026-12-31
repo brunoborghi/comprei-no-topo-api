@@ -12,7 +12,8 @@ public enum MarketSource { Brapi, Yahoo, B3, Cvm, Cotahist, Stored }
 public sealed class MarketSourcePolicy(Func<string?>? setting = null)
 {
     /// The kinds whose default is already brapi. Each delivery that moves a source adds its own here.
-    private static readonly HashSet<MarketData> Moved = [MarketData.Quote, MarketData.Candles, MarketData.Catalog, MarketData.Profile];
+    private static readonly HashSet<MarketData> Moved = [MarketData.Quote, MarketData.Candles, MarketData.Dividends,
+        MarketData.QuantityEvents, MarketData.Catalog, MarketData.Profile];
 
     /// True when the B3 data of this kind asks brapi before the other sources.
     public bool BrapiFirst(MarketData data) => setting?.Invoke()?.Trim().ToLowerInvariant() switch

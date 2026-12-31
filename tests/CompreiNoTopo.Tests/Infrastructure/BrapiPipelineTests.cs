@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Caching.Memory;
@@ -37,10 +38,13 @@ public sealed class BrapiPipelineTests(WebApplicationFactory<Program> factory) :
         WebApplicationFactory<Program> factory, Provider provider)
     {
         var host = factory.WithWebHostBuilder(web => web.ConfigureTestServices(services =>
-            services.AddHttpClient("MarketUpstream").ConfigurePrimaryHttpMessageHandler(() => provider)));
+        {
+            services.AddHttpClient("MarketUpstream").ConfigurePrimaryHttpMessageHandler(() => provider);
+            services.AddHttpClient(BrapiClient.Upstream).ConfigurePrimaryHttpMessageHandler(() => provider);
+        }));
         var cache = new MemoryCache(new MemoryCacheOptions());
         return (host, new MarketProxyService(host.Services.GetRequiredService<IHttpClientFactory>(), cache,
-            brapiToken: () => "test-key"), cache);
+            brapiToken: () => "test-key", sources: new(() => "yahoo")), cache);
     }
 
     [Fact]

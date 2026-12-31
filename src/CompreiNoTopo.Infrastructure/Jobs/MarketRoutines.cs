@@ -168,6 +168,12 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
             var dividendsTickersSynced = 0;
             if (syncDividends && tickers.Count > 0)
             {
+                // B3 comes next whatever came of this, and only what none of them answered is pending.
+                if (await marketProxy.CollectBrapiDividendsAsync(tickers, ct) is { } brapi)
+                {
+                    partitions.Add(new { source = "brapi.dividends", tickers = brapi.Tickers, gaps = brapi.Gaps, issues = brapi.Issues });
+                    if (brapi.Gaps > 0) logger.LogWarning("Proventos da Brapi incompletos na coleta oficial. {Gaps} {Tickers}", brapi.Gaps, brapi.Tickers);
+                }
                 using var sem = new SemaphoreSlim(2);
                 var divTasks = tickers.Select(async ticker =>
                 {

@@ -1,5 +1,6 @@
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Market;
 using Microsoft.Extensions.Logging;
 
 namespace CompreiNoTopo.Infrastructure.Market;
@@ -35,13 +36,17 @@ public sealed class OfficialDividendCacheSyncService(
             if (probe.Status == "empty") return true;
             if (probe.Status != "ok")
             {
-                logger?.LogWarning("Suplemento de proventos da B3 pendente. {Status}", probe.Status);
-                return false;
+                // Pending is a ticker no source answered about.
+                var covered = marketProxy.BrapiAnsweredToday(ticker);
+                logger?.LogWarning("Suplemento de proventos da B3 pendente. {Status} {Covered}", probe.Status, covered);
+                return covered;
             }
 
             var b3Events = probe.Events;
             if (adminChoice && MarketProxyService.CashEventsLackPaymentDate(b3Events)) return Refuse("missing_payment_date");
-            var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, b3Events);
+            var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, b3Events,
+                // The official answer takes the whole window of a history chosen by hand.
+                brapiFirst: !adminChoice && marketProxy.Sources.BrapiFirst(MarketData.Dividends));
             if (merged.Count > HistoryCap) return Refuse("history_cap");
             if (existing.SequenceEqual(merged)) return true;
             await sharedRepo.PublishOfficialEventsAsync(ticker, merged, document?.Revision,

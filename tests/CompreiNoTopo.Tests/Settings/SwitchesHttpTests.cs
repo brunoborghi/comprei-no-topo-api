@@ -235,14 +235,14 @@ public sealed class SwitchesHttpTests : IDisposable
     {
         var sources = _host.Services.GetRequiredService<MarketSourcePolicy>();
         MarketSource First(MarketData data) => sources.Order(MarketOrigin.B3, data)[0];
-        // Without a choice each kind keeps its own order, which is not the one of "brapi".
-        Assert.Equal((MarketSource.Brapi, MarketSource.B3), (First(MarketData.Quote), First(MarketData.Dividends)));
+        // Without a choice each kind keeps its own order. The ones here have moved to the one of "brapi".
+        Assert.Equal((MarketSource.Brapi, MarketSource.Brapi), (First(MarketData.Quote), First(MarketData.Dividends)));
         await Set("market.b3Primary", "brapi");
         Assert.Equal((MarketSource.Brapi, MarketSource.Brapi), (First(MarketData.Quote), First(MarketData.Dividends)));
         await Set("market.b3Primary", "yahoo");
         Assert.Equal((MarketSource.Yahoo, MarketSource.B3), (First(MarketData.Quote), First(MarketData.Dividends)));
         await Set("market.b3Primary", null);
-        Assert.Equal((MarketSource.Brapi, MarketSource.B3), (First(MarketData.Quote), First(MarketData.Dividends)));
+        Assert.Equal((MarketSource.Brapi, MarketSource.Brapi), (First(MarketData.Quote), First(MarketData.Dividends)));
 
         using var root = new WebApplicationFactory<Program>();
         using var deployed = Host(root, ("MARKET_B3_PRIMARY", "yahoo"));

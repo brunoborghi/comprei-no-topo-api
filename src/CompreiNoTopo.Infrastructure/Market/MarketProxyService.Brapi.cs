@@ -363,7 +363,7 @@ public sealed partial class MarketProxyService
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource> _brapiTurns = new(StringComparer.Ordinal);
 
-    private bool BrapiCovers(string clean) =>
+    private bool BrapiCovers(string clean) => BrapiRaw && FractionalTicker().IsMatch(clean) ||
         IsBrazilianExchangeTicker(clean) && (IsBrapiTokenConfigured || FreeBrapiTickers.Contains(clean));
 
     private static bool IsToday(string? instant) =>
@@ -399,13 +399,7 @@ public sealed partial class MarketProxyService
             var known = KnownBrapi(clean, stored);
             if (!mayAsk || BrapiAskedToday(known.State)) return known;
             var (sent, data) = await RequestBrapiDividendsAsync(clean, ct);
-            if (!sent) return known;
-            var now = DateTimeOffset.UtcNow.ToString("O");
-            var day = data is null
-                ? known with { State = known.State with { FailedAt = now } }
-                : new BrapiCollection(known.State with { AnsweredAt = now }, data);
-            _cache.Store("brapi:dividends:" + clean, day, TimeSpan.FromHours(24));
-            return day with { Asked = true };
+            return sent ? KeepBrapi(clean, known, data) : known;
         }
         finally
         {
@@ -414,10 +408,22 @@ public sealed partial class MarketProxyService
         }
     }
 
+    /// The answer, or the failure when there is none, is the one of the day.
+    private BrapiCollection KeepBrapi(string clean, BrapiCollection known, string? data)
+    {
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var day = data is null
+            ? known with { State = known.State with { FailedAt = now } }
+            : new BrapiCollection(known.State with { AnsweredAt = now }, data);
+        _cache.Store("brapi:dividends:" + clean, day, TimeSpan.FromHours(24));
+        return day with { Asked = true };
+    }
+
     /// A single shape, never replaced by another: a refusal says nothing about the next ticker.
     private async Task<(bool Sent, string? Data)> RequestBrapiDividendsAsync(string clean, CancellationToken ct)
     {
         if (ct.IsCancellationRequested) return (false, null);
+        if (BrapiRaw) return (await RequestBrapiRawAsync([clean], ct)).TryGetValue(clean, out var raw) ? (true, raw) : (false, null);
         try
         {
             using var resp = await SendBrapiAsync(
@@ -452,9 +458,12 @@ public sealed partial class MarketProxyService
 
     /// The events of today's answer. An older one is already in the stored history, unless that
     /// history has to be rebuilt.
-    private static List<ServerCorporateEvent> BrapiEvents(string clean, BrapiCollection collection, bool rebuild = false)
+    private List<ServerCorporateEvent> BrapiEvents(string clean, BrapiCollection collection, bool rebuild = false)
     {
         if (!(rebuild ? collection.State.AnsweredAt != null : IsToday(collection.State.AnsweredAt)) || collection.Data is null) return [];
+        // With the feed first the quantity events are only its own.
+        if (BrapiKept.Read(collection.Data) is { } kept)
+            return [.. ParseBrapi(clean, kept).Where(e => BrapiQuantityFirst || e.AmountPerShare is not null)];
         try
         {
             using var doc = JsonDocument.Parse(collection.Data);
