@@ -13,6 +13,6 @@ O relatório de risco SHALL trazer uma linha para cada posição aberta. A matri
 - **AND** nenhuma posição encerrada ocupa o lugar de uma aberta
 
 #### Scenario: Ativo sem meses confirmados suficientes
-- **GIVEN** uma posição aberta cujos meses têm `gap = income_coverage`
+- **GIVEN** uma posição aberta cujos meses têm `gap = income_coverage`, sem taxa estimada publicada
 - **WHEN** o relatório de risco é calculado
 - **THEN** volatilidade, Sharpe e beta vêm sem valor, com `n = 0` e `reason = insufficient_overlap`

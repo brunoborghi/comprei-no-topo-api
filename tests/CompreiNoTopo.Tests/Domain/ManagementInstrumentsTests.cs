@@ -366,10 +366,12 @@ public class ManagementInstrumentsTests
         var chained = item.EstimatedMonths.Aggregate(1m, (total, m) => total * (1 + m.ReturnPct / 100m));
         Assert.Equal(item.LinkedPct!.Value, (chained - 1) * 100m, 10);
 
-        // The observed series, the class and the portfolio still have no rate, and the risk has no sample.
+        // The observed series, the class and the portfolio still have no rate. The risk of the instrument says its months are estimated.
         Assert.All(new[] { report.Instruments.Single(), report.Classes.Single(), report.Portfolio }.SelectMany(s => s.Points),
             p => Assert.Equal((null, "income_coverage"), (p.ReturnPct, p.Gap)));
-        Assert.Equal(0, PortfolioRisk.Build(report, [])!.Rows.Single(r => r.Scope == "instrument").Volatility.N);
+        var risk = PortfolioRisk.Build(report, [])!;
+        Assert.Equal(new RiskMetric(null, 3, "insufficient_overlap", "estimated_months") { EstimatedN = 3 }, risk.Rows.Single(r => r.Scope == "instrument").Volatility);
+        Assert.Equal(0, risk.Rows.Single(r => r.Scope == "class").Volatility.N);
         var json = JsonSerializer.SerializeToElement(item, JsonSerializerOptions.Web).GetProperty("estimatedMonths")[1];
         Assert.Equal(JsonValueKind.Number, json.GetProperty("returnPct").ValueKind);
     }

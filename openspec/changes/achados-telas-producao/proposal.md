@@ -16,7 +16,7 @@ A conferência das telas de produção em 31/12/2026 encontrou três defeitos de
 
 ## O que não muda
 
-- A amostra mínima de 12 meses confirmados e o motivo `insufficient_overlap`. Mês sem cobertura confirmada de proventos não conta.
+- A amostra mínima de 12 meses confirmados e o motivo `insufficient_overlap`. O uso de meses estimados está em `meses-estimados-do-ativo`.
 - Velas diárias, semanais e mensais, pregão aberto e cripto.
 - `label` do evento guardado, que outras leituras comparam.
 

@@ -6,6 +6,9 @@ namespace CompreiNoTopo.Domain.Services;
 
 public sealed record RiskMetric(double? Value, int N, string? Reason = null, string? Estimate = null)
 {
+    /// How many of the N months are estimated. Only where confirmed and estimated months are in the same sample.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EstimatedN { get; init; }
     [NeutralName, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? NeutralEstimate => Estimate == null ? null : NeutralNames.Of(Estimate);
 }
@@ -95,17 +98,49 @@ public static class PortfolioRisk
             }
             return new(series.Scope, series.Key, values, cdi);
         }
+        var management = (report.ManagementScope?.Instruments ?? []).Where(i => i.EstimatedMonths.Count > 0)
+            .ToDictionary(i => i.Key, i => i.EstimatedMonths, StringComparer.OrdinalIgnoreCase);
+        // The confirmed months and, in the others, the rate shown for the instrument: the one the observed series calls
+        // estimated or the published estimate. A month at cost and a closed position have none.
+        RiskRow InstrumentRow(ReturnSeries series, Sample confirmed)
+        {
+            var row = Row(confirmed);
+            if (!management.TryGetValue(series.Key, out var months)) return row;
+            var values = (decimal?[])confirmed.Values.Clone();
+            var cdi = (decimal?[])confirmed.Cdi.Clone();
+            var rates = months.GroupBy(m => m.Month).ToDictionary(g => g.Key, g => g.Count() == 1 ? g.Single().ReturnPct : (decimal?)null);
+            foreach (var group in series.Points.GroupBy(p => p.Input.Month))
+            {
+                if (!index.TryGetValue(group.Key, out var i) || values[i] != null || group.Count() != 1) continue;
+                var point = group.Single();
+                values[i] = point.Gap == null && point.Input.Gap == null ? point.ReturnPct : rates.GetValueOrDefault(group.Key);
+                cdi[i] = point.Input.CdiPct;
+            }
+            RiskMetric Complete(RiskMetric verified, decimal?[] right, Kind kind)
+            {
+                var all = Measure(values, right, kind);
+                return verified.N >= Minimum || verified.N >= all.N ? verified
+                    : all with { Estimate = "estimated_months", EstimatedN = all.N - verified.N };
+            }
+            return row with
+            {
+                Volatility = Complete(row.Volatility, values, Kind.Volatility),
+                Sharpe = Complete(row.Sharpe, cdi, Kind.Sharpe),
+                Beta = Complete(row.Beta, benchmark, Kind.Beta)
+            };
+        }
         RiskRow Row(Sample s) => new(s.Scope, s.Key, Measure(s.Values, s.Values, Kind.Volatility),
             Measure(s.Values, s.Cdi, Kind.Sharpe), Measure(s.Values, benchmark, Kind.Beta));
         var rows = new List<RiskRow>();
         var pairs = new List<RiskPair>();
         void Append(IEnumerable<ReturnSeries> series, HashSet<string>? paired = null)
         {
-            var samples = series.Select(Read).ToArray();
+            var sources = series.ToArray();
+            var samples = sources.Select(Read).ToArray();
             for (int i = 0; i < samples.Length; i++)
             {
                 var left = samples[i];
-                rows.Add(Row(left));
+                rows.Add(sources[i].Scope == "instrument" ? InstrumentRow(sources[i], left) : Row(left));
                 if (paired?.Contains(left.Key) == false) continue;
                 for (int j = i; j < samples.Length; j++)
                 {
