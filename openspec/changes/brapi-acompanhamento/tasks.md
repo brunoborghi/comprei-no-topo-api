@@ -41,6 +41,6 @@ Depende de `brapi-fonte-principal` 1A e da permissão de FCM dada pelo titular.
 
 ## 4. Onda 4 · Opções e curva de juros
 
-- [ ] 4.1 Testes de `design.md` Onda 4.
-- [ ] 4.2 `BrapiOptionsReader` e `YieldCurves`.
-- [ ] 4.3 Aceite comum.
+- [x] 4.1 Testes de `design.md` Onda 4.
+- [x] 4.2 `BrapiOptionsReader` e `YieldCurves`.
+- [x] 4.3 Aceite comum.
