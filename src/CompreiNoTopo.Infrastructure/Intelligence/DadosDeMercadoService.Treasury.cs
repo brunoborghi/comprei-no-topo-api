@@ -17,21 +17,24 @@ public sealed partial class DadosDeMercadoService
 {
     public async Task<TreasurySnapshotPayload> GetTreasuryAsync(CancellationToken ct)
     {
-        if (_cache.TryGetValue("ddm:treasury", out TreasurySnapshotPayload? cached) && cached is not null)
+        // What is kept with the source off does not hide it when it comes back.
+        var off = Disabled("treasury");
+        var key = off ? "ddm:treasury:off" : "ddm:treasury";
+        if (_cache.TryGetValue(key, out TreasurySnapshotPayload? cached) && cached is not null)
             return cached;
 
         // Official Tesouro Transparente CKAN CSV (no token required)
-        var govPublic = Disabled("treasury") ? null : await FetchTesouroTransparentePublicAsync(ct);
+        var govPublic = off ? null : await FetchTesouroTransparentePublicAsync(ct);
         if (govPublic is not null)
         {
-            _cache.Store("ddm:treasury:last", govPublic, TimeSpan.FromDays(2)); _cache.Store("ddm:treasury", govPublic, TimeSpan.FromMinutes(20));
+            _cache.Store("ddm:treasury:last", govPublic, TimeSpan.FromDays(2)); _cache.Store(key, govPublic, TimeSpan.FromMinutes(20));
             return govPublic;
         }
 
         if (_cache.TryGetValue("ddm:treasury:last", out TreasurySnapshotPayload? last) && last != null)
             return last with { Bonds = last.Bonds.Select(b => b with { Provenance = b.Provenance is null ? null : b.Provenance with { State = "retained" } }).ToList() };
         var fallback = BuildReferenceTreasury();
-        _cache.Store("ddm:treasury", fallback, TimeSpan.FromMinutes(10));
+        _cache.Store(key, fallback, TimeSpan.FromMinutes(10));
         return fallback;
     }
 

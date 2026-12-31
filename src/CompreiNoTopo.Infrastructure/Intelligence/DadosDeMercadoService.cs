@@ -33,6 +33,7 @@ public sealed partial class DadosDeMercadoService : IMarketIntelligence
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
     private readonly BrapiClient? _brapi;
+    private readonly ISettings? _settings;
 
     private readonly object _storeLock = new();
 
@@ -46,13 +47,14 @@ public sealed partial class DadosDeMercadoService : IMarketIntelligence
 
     public DadosDeMercadoService(IHttpClientFactory httpClientFactory, IMemoryCache cache,
         FirestoreInvestorFlowStore? flowStore = null, B3InvestorFlow? bdi = null,
-        ILogger<DadosDeMercadoService>? logger = null, BrapiClient? brapi = null)
+        ILogger<DadosDeMercadoService>? logger = null, BrapiClient? brapi = null, ISettings? settings = null)
         : this(null, httpClientFactory, cache)
     {
         _flowStore = flowStore;
         _bdi = bdi;
         _logger = logger;
         _brapi = brapi;
+        _settings = settings;
     }
 
     internal DadosDeMercadoService(string? dataDir, IHttpClientFactory httpClientFactory, IMemoryCache cache)

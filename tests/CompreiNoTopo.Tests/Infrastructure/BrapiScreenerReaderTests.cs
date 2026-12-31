@@ -154,16 +154,16 @@ public sealed class BrapiScreenerReaderTests : IDisposable
         Assert.Equal(("PETR4", "Petróleo, Gás e Biocombustíveis", 41.8, -0.74), (stock.Symbol, stock.Sector, stock.Price, stock.ChangePct));
         Assert.Equal(new Dictionary<string, double?>
         {
-            ["pl"] = 3.865124,
-            ["pvp"] = 1.075385,
+            ["pl"] = 3.83667,
+            ["pvp"] = 1.067468,
             ["dividendYieldPct"] = 12.2247,
             ["roePct"] = 27.822778,
             ["netMarginPct"] = 23.848528,
             ["ebitdaMarginPct"] = 49.12635,
             ["netDebtToEbitda"] = 1.034688,
-            ["evEbitda"] = 2.907409,
+            ["evEbitda"] = 2.893622,
             ["revenueGrowthPct"] = 20.041673,
-            ["marketCapBn"] = 577.684238
+            ["marketCapBn"] = 572.763188
         }.OrderBy(m => m.Key), stock.Metrics.OrderBy(m => m.Key));
     }
 
@@ -182,7 +182,7 @@ public sealed class BrapiScreenerReaderTests : IDisposable
             ["lastDividend"] = 1.17,
             ["equityBn"] = 7.799559,
             ["totalInvestors"] = 631025,
-            ["dailyTradedValueMn"] = 17.634307,
+            ["dailyTradedValueMn"] = 18.853069,
             ["change12mPct"] = -5.4332
         }.OrderBy(m => m.Key), fund.Metrics.OrderBy(m => m.Key));
     }

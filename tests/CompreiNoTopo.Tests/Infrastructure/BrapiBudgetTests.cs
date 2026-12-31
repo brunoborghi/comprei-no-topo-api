@@ -44,7 +44,7 @@ public sealed class BrapiBudgetTests : IDisposable
         Assert.False(await budget.SpendAsync(BrapiUse.Quote, default)); // the share of prices
         Assert.True(await budget.SpendAsync(BrapiUse.Events, default));
         Assert.False(await budget.SpendAsync(BrapiUse.Events, default)); // the day
-        Assert.Equal(new(Today, 12_000, 6_000), repo.Spend);
+        Assert.Equal(new(Today, 12_000, 6_000) { Budget = 12_000 }, repo.Spend);
         Assert.Equal(12_000, (await budget.ReadAsync(true, default)).DailyLimit);
     }
 

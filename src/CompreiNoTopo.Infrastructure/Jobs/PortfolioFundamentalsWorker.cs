@@ -13,14 +13,14 @@ using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, MarketEnrichment market,
-    IConfiguration config, ILogger<PortfolioFundamentalsWorker> logger, OfficialMarketCollector official,
+    IConfiguration config, ISettings settings, ILogger<PortfolioFundamentalsWorker> logger, OfficialMarketCollector official,
     JobReservations jobs, WealthHistoryBackfill? history = null, PortfolioReleases? releases = null)
 {
     public async Task<(int Total, int Missing)?> Sweep(CancellationToken ct)
     {
         var ids = (config["Market:OfficialOwners"] ?? "").Split(',',
             StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToArray();
-        if (!config.GetValue("Fundamentals:Enabled", true) || !portfolios.IsConfigured ||
+        if (!settings.Bool("flags.fundamentalsEnabled") || !portfolios.IsConfigured ||
             ids.Length is 0 or > 100 || ids.Any(id => id.Contains('/'))) return null;
         var positions = new HashSet<(string Owner, string Ticker, string Category)>();
         var period = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 21600;

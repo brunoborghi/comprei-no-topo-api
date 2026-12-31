@@ -8,6 +8,9 @@ namespace CompreiNoTopo.Application.Abstractions;
 public interface ISettings
 {
     SettingsView Current { get; }
+    /// The same photo, without renewing it. For what also runs in the public routes, which never read the store.
+    /// Whoever renews on reading has its own. The others have only one photo.
+    SettingsView Known => Current;
 
     int Int(string key) => Current.Int(key);
     bool Bool(string key) => Current.Bool(key);
@@ -47,6 +50,8 @@ public interface IMarketSessions
 
 public interface IAiUsageReader
 {
+    /// Adds to the day of today. The entry has only the route, the model and numbers: no text sent to the model or received from it.
+    Task RecordAsync(IReadOnlyList<AiUsageEntry> entries, CancellationToken ct);
     /// The days that have a count, in order of date.
     Task<IReadOnlyList<AiUsageDay>> ReadAsync(int days, CancellationToken ct);
 }

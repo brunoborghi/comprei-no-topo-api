@@ -8,8 +8,11 @@ namespace CompreiNoTopo.Infrastructure.Intelligence;
 
 // SharesInvesVolum contains month-to-date buys and sells in thousands of BRL.
 // The effective session is printed in the table, not the bulletin's issue date.
-public sealed partial class B3InvestorFlow(IHttpClientFactory clients)
+public sealed partial class B3InvestorFlow(IHttpClientFactory clients, Func<bool>? enabled = null)
 {
+    /// Asked before each collection.
+    public bool Enabled => enabled?.Invoke() ?? true;
+
     internal record Balance(DateOnly Day, long Foreign, long Institutional, long Individual, long Other);
 
     [GeneratedRegex(@"acumulados do início do mês até o dia (\d{2}/\d{2}/\d{4})", RegexOptions.IgnoreCase)]

@@ -33,6 +33,8 @@ public sealed class BrapiOptionsReaderTests : IDisposable
     {
         private readonly List<string> _asked = [];
         public Dictionary<string, string> Answers { get; } = [];
+        /// The body that comes with a 404.
+        public Dictionary<string, string> Missing { get; } = [];
         public HashSet<string> Down { get; } = [];
         public string[] Asked { get { lock (_asked) return [.. _asked]; } }
         public void Forget() { lock (_asked) _asked.Clear(); }
@@ -44,7 +46,7 @@ public sealed class BrapiOptionsReaderTests : IDisposable
             if (Down.Contains(route)) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway));
             return Task.FromResult(Answers.TryGetValue(route, out var body)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") }
-                : new HttpResponseMessage(HttpStatusCode.NotFound));
+                : new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent(Missing.GetValueOrDefault(route, ""), Encoding.UTF8, "application/json") });
         }
     }
 
@@ -102,6 +104,35 @@ public sealed class BrapiOptionsReaderTests : IDisposable
         Assert.Equal(ReadingReasons.NotApplicable, (await reader.ReadChainAsync("TEST11", Expiration, null, default)).Reason);
         await reader.ReadAsync("TEST11", default);
         Assert.Single(_net.Asked);
+    }
+
+    [Fact]
+    public async Task TheRecordedAssetWithoutOptionsAnswersAnEmptyListAndCostsOneRequest()
+    {
+        // The list of expirations is a 200 without any, and only the chain is a 404. The rank would be a row without numbers.
+        _net.Answers[Expirations] = Recorded("options-expirations.sem-opcoes");
+        _net.Answers[Rank] = Recorded("options-iv-rank.sem-opcoes");
+        _net.Missing[Chain] = Recorded("options-chain.sem-opcoes");
+        var reader = Instance();
+        var options = Read(await reader.ReadAsync("MXRF11", default));
+        Assert.True(options is { Ticker: "MXRF11", ReferenceDate: null, Expirations.Count: 0, IvRank: null });
+        Assert.Equal([ReadingReasons.NoOptions], options.Reasons);
+        Assert.Equal(ReadingReasons.NotApplicable, (await reader.ReadChainAsync("MXRF11", Expiration, null, default)).Reason);
+        Assert.Equal(["options/expirations?underlying=MXRF11"], _net.Asked);
+    }
+
+    [Fact]
+    public async Task TheRecordedRefusalOfAChainAndTheRankWithoutNumbersAreAbsent()
+    {
+        // As if the list still had an expiration the chain no longer has.
+        _net.Answers[Expirations] = """{"underlying":"MXRF11","expirations":["2027-01-15"]}""";
+        _net.Answers[Rank] = Recorded("options-iv-rank.sem-opcoes");
+        _net.Missing[Chain] = Recorded("options-chain.sem-opcoes");
+        var reader = Instance();
+        var options = Read(await reader.ReadAsync("MXRF11", default));
+        Assert.Null(options.IvRank);
+        Assert.Equal([ReadingReasons.NotAvailable], options.Reasons);
+        Assert.Equal(ReadingReasons.NotAvailable, (await reader.ReadChainAsync("MXRF11", Expiration, null, default)).Reason);
     }
 
     [Fact]

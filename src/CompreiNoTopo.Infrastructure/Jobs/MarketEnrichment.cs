@@ -12,7 +12,7 @@ using Microsoft.Extensions.Caching.Memory;
 namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFactory factory, IHttpClientFactory clients,
-    IMemoryCache cache, IConfiguration config, ILogger<MarketEnrichment> logger, OfficialMarketCollector? collector = null) : IConsolidatedMarketReader
+    IMemoryCache cache, IConfiguration config, ISettings settings, ILogger<MarketEnrichment> logger, OfficialMarketCollector? collector = null) : IConsolidatedMarketReader
 {
     Task<ConsolidatedMarket?> IConsolidatedMarketReader.ReadAsync(string ticker, string? category, CancellationToken ct)
         => Find(ticker, category, ct);
@@ -21,7 +21,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     private readonly SemaphoreSlim[] locks = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1)).ToArray();
 
     private bool Reads(string ticker, string? category) => Regex.IsMatch(ticker, @"^[A-Z0-9]{4}[0-9]{1,2}$") &&
-        category is (null or "FIIs" or "Ações BR") && config.GetValue("Fundamentals:Enabled", true) && factory.IsConfigured;
+        category is (null or "FIIs" or "Ações BR") && settings.Bool("flags.fundamentalsEnabled") && factory.IsConfigured;
 
     /// What goes out: the provider, then the own calculation. The pages are collected only to be compared.
     public async Task<ConsolidatedMarket?> Find(string ticker, string? category, CancellationToken ct)

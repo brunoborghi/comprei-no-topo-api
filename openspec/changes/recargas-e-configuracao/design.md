@@ -237,6 +237,18 @@ Dono: `Infra/Market/Brapi/BrapiBudget.cs`, `BrapiBatcher.cs`, a parte de uso de 
 
 Testes: a virada preserva o dia anterior; o 91º dia some; `brapi.dailyBudget` alterado vale na requisição seguinte; `brapi.quoteDailyBudget` acima do diário é recusado no `PUT` com `cross_check`.
 
+Conferido no código na 1B:
+
+- `BrapiBatcher` é estático e não recebe `ISettings`: `BrapiClient` passa `brapi.batchSize` a cada lote. `BrapiBatcher.Size` (20) é só o máximo da fonte.
+- Trocar a concorrência ajusta o semáforo no lugar, sem criar outro: com um novo, os pedidos do antigo e do novo somariam mais que o limite. Quem está em voo mantém a vaga.
+- A recusa por teto vale para os tetos em que foi dada, e o banco é consultado de novo a cada 10 minutos, não mais só no dia seguinte. Um teto alterado vale na requisição seguinte.
+- `refused` conta a requisição pronta para sair que o orçamento segurou (teto, corte do mês, pausa ou contador fora do ar). Caminhos que olham `Closed` antes de montar o pedido não entram na conta.
+- As recusas seguintes à primeira ficam na memória e vão com a próxima gravação. Uma instância encerrada antes disso perde as dela, e recusas de um dia que outra instância já virou são descartadas.
+- `pausedMinutes` é a união das pausas das instâncias, sem somar as que se sobrepõem. A pausa é gravada no ato do `429`.
+- A virada acontece na primeira gravação do dia novo, na mesma transação. Antes dela, a rota já mostra o dia encerrado a partir do contador. Dia sem requisição não tem documento.
+- O dia da publicação, começado pela versão anterior, fica com `sent`, `refused` e `pausedMinutes` nulos.
+- `BRAPI_DAILY_BUDGET=0` no ambiente deixou de desligar a fonte: zero está abaixo do mínimo e vale o padrão (D0.2).
+
 ### Onda 1C · Chaves e limites
 
 Dono: os pontos que leem `Portfolio:Maintenance`, `Portfolio:PauseImports`, `Portfolio:PauseTransactions`, `CNT_DISABLE_RISK`, `CNT_DISABLE_FIRE`, `Fundamentals:Enabled`, `Market:BdiEnabled`, `DISABLED_MARKET_ADAPTERS`, `MARKET_B3_PRIMARY` (`MarketSourcePolicy.cs`) e a fábrica do limitador.
@@ -244,6 +256,15 @@ Dono: os pontos que leem `Portfolio:Maintenance`, `Portfolio:PauseImports`, `Por
 - Cada leitura passa a `ISettings`. A resposta de cada rota com a chave desligada continua a de hoje.
 - `flags.newsEnabled = false`: `/news` devolve a lista vazia com o motivo. `flags.aiEnabled = false`: as rotas de IA respondem como hoje sem chave configurada, e `GET /ai/status` informa desligada pelo administrador.
 - Limitador: as partições leem `limits.rate.*` ao abrir cada janela de um minuto. A fábrica é registrada na Onda 0; esta onda só troca a origem do número.
+
+Conferido no código na Onda 1C:
+
+- Notícias desligadas: `coverage.status` é `disabled` e `coverage.reason` é `disabled_by_admin`. O app trata `unavailable` como fonte fora do ar e oferece tentar de novo.
+- IA desligada: as três rotas de análise respondem `503` com `error`, e `GET /ai/status` mantém os campos de hoje com `configured` falso e `reason` `disabled_by_admin`. O bloco de IA de `GET /admin/system/status` continua dizendo só se há chave.
+- `flags.maintenance` é um aviso entregue ao app. Nenhuma rota da API fecha por ela.
+- O limitador roda antes da autorização e também na sonda, que não lê o banco. Por isso ele usa `ISettings.Known`, a foto em memória sem releitura. Uma mudança feita em outra instância vale a partir do primeiro pedido depois da releitura.
+- Mudar o limite abre uma contagem nova no mesmo minuto.
+- O resultado de Tesouro com a fonte desligada tem guarda própria, para a volta não esperar o prazo.
 
 Testes: ligar `flags.pauseImports` recusa a importação seguinte sem reinício; desligar volta; `limits.rate.aiPerMinute = 1` devolve `429` na segunda chamada do minuto.
 
@@ -254,6 +275,15 @@ Dono: `Infra/Ai/GeminiAiService.cs`, `NewsAndLogoService.cs`, `BrapiNewsReader.c
 - **D1D.1** Modelos, pausa e limites de entrada lidos de `ISettings`. O nome do modelo é validado pelo formato do catálogo antes de entrar na URL.
 - **D1D.2 Uso da IA.** `market/shared/usage/ai/days/{yyyy-MM-dd}`: por rota (`analyze-asset`, `market-briefing`, `analyze-import`) e por modelo, `calls`, `fallbacks`, `failures`, `promptTokens` e `outputTokens` (de `usageMetadata`, quando vier). 90 dias. Nenhum texto de entrada ou saída é guardado.
 - **D1D.3** `lists.discovery` e `lists.newsQueries` no lugar das listas fixas. Prazos de notícias e macro pela configuração.
+
+Conferido no código na 1D:
+
+- A pausa é do modelo que falhou. Trocar `ai.primaryModel` durante a pausa vale na chamada seguinte.
+- `calls` conta cada requisição enviada ao modelo, com as repetidas. `failures` conta as que não deram resposta aproveitável, inclusive a recusada pela conferência dos campos. `fallbacks` conta, no modelo de reserva, as análises que foram a ele. `outputTokens` soma os tokens de raciocínio (`thoughtsTokenCount`). Sem `usageMetadata`, os tokens vêm nulos.
+- O dia é UTC. Cada análise faz 1 gravação com soma no servidor, sem leitura, esperada por até 2 s; falha na contagem não muda a análise. No primeiro uso do dia em cada instância, uma consulta de até 10 documentos corta os dias além de 90.
+- `IAiUsageReader` ganhou `RecordAsync`, para o registro em `ServiceCollectionExtensions.cs` não mudar. `GET /admin/usage/ai` responde `503` sem Firestore, em vez de uma lista vazia.
+- `market.newsSeconds` vale para as notícias da BRAPI. RSS e Yahoo continuam em 5 min e a nova tentativa após falha também, como em `levantamento.md` seção 2. `market.macroSeconds` vale para a leitura montada; a curva (6 h) e o SGS (30 min) continuam fixos.
+- `lists.discovery`: um símbolo sem ficha no código aparece com o próprio código no nome, e um ETF dos EUA sem ficha cai em "Stocks EUA". Índice (`^`) e câmbio (`=`) são aceitos na escrita e ficam fora da descoberta.
 
 Testes: trocar `ai.primaryModel` muda a URL da chamada seguinte; nome fora do formato é recusado no `PUT`; chamada com reserva conta 1 em `fallbacks`; `lists.newsQueries` com um item faz 1 consulta.
 

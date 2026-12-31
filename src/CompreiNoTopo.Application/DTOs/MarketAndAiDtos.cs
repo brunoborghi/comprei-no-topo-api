@@ -109,6 +109,16 @@ public sealed record BrapiSpend(DateOnly Day, int Sent, int Quotes)
     /// What the provider last said about the quota of the month. It outlives the day.
     public BrapiMonth? Month { get; init; }
 
+    /// By use. Null in a day that also counted a request without saying what it was for.
+    public BrapiUseCount? SentBy { get; init; }
+    /// Requests that were ready to leave and the budget held back.
+    public BrapiUseCount? RefusedBy { get; init; }
+    /// The ceiling of the day when it was last counted.
+    public int? Budget { get; init; }
+    /// Of this day only, up to PausedUntil.
+    public int? PausedSeconds { get; init; }
+    public DateTimeOffset? PausedUntil { get; init; }
+
     /// The count with one more request, or null when the day has no room for it or the month is too far spent for this use.
     /// A stored day ahead of today comes from an instance with a faster clock: it does not go back.
     public static BrapiSpend? Next(BrapiSpend? stored, DateOnly today, bool quote, int daily, int quoteDaily,
@@ -117,7 +127,13 @@ public sealed record BrapiSpend(DateOnly Day, int Sent, int Quotes)
         var day = stored is not null && stored.Day >= today ? stored : new(today, 0, 0);
         var month = BrapiMonth.Latest(stored?.Month, seen);
         return day.Sent >= daily || quote && day.Quotes >= quoteDaily || use is { } asked && month?.Allows(asked, now) == false ? null
-            : day with { Sent = day.Sent + 1, Quotes = day.Quotes + (quote ? 1 : 0), Month = month };
+            : day with
+            {
+                Sent = day.Sent + 1,
+                Quotes = day.Quotes + (quote ? 1 : 0),
+                Month = month,
+                SentBy = use is { } counted ? day.SentBy?.Add(counted) : null
+            };
     }
 }
 
