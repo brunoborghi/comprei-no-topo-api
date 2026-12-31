@@ -24,12 +24,19 @@ public sealed class FollowUpReadingsHttpTests
     {
         public int Total;
         public int Brapi;
+        /// What the main source of the news answers. Without it the source is down.
+        public string? News;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Interlocked.Increment(ref Total);
             var host = request.RequestUri!.Host;
-            if (host == "brapi.dev") Interlocked.Increment(ref Brapi);
+            if (host == "brapi.dev")
+            {
+                Interlocked.Increment(ref Brapi);
+                return Task.FromResult(News is null ? new HttpResponseMessage(HttpStatusCode.BadGateway)
+                    : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(News, Encoding.UTF8, "application/json") });
+            }
             var body = host.Contains("google", StringComparison.Ordinal)
                 ? "<rss><channel><language>pt-BR</language><item><title>Synthetic without a link</title></item></channel></rss>"
                 : host.Contains("yahoo", StringComparison.Ordinal) ? """{"news":[{"title":"Synthetic","link":"https://example.org/a"}]}""" : null;
@@ -250,7 +257,7 @@ public sealed class FollowUpReadingsHttpTests
     }
 
     [Fact]
-    public async Task TheThirdVersionAnswersTheCurrentFeedAndSaysTheMainSourceIsMissing()
+    public async Task WithoutTheMainSourceTheThirdVersionAnswersTheCurrentFeedAndSaysSo()
     {
         var upstream = new Upstream();
         using var host = Host(upstream: upstream);
@@ -268,7 +275,30 @@ public sealed class FollowUpReadingsHttpTests
         // An item that says nothing of its importance or event does not pass the filter for them.
         Assert.Equal(0, (await Body(client, "/api/v1/market/news?feedVersion=3&minImportance=1")).GetProperty("total").GetInt32());
         Assert.Equal(0, (await Body(client, "/api/v1/market/news?feedVersion=3&eventTypes=other")).GetProperty("total").GetInt32());
-        Assert.Equal(0, upstream.Brapi);
+        // Only the third version asks, and once: a source that is down is left alone for a while.
+        Assert.Equal(1, upstream.Brapi);
+    }
+
+    [Fact]
+    public async Task TheThirdVersionHasTheMainSourceAndCompletesItWithTheFeed()
+    {
+        var upstream = new Upstream
+        {
+            News = """
+                {"results":[{"id":"n1","title":"Main","summary":"Two lines.","eventType":"earnings","importance":4,"sentiment":{"label":"mixed","score":0},
+                "keyPoints":["One"],"sources":[{"name":"Paper","url":"https://example.org/a"}],"publishedAt":"2026-12-30T12:00:00Z"}]}
+                """
+        };
+        using var host = Host(upstream: upstream);
+        using var client = Client(host);
+        var page = await Body(client, "/api/v1/market/news?feedVersion=3");
+        var items = page.GetProperty("items").EnumerateArray().ToArray();
+        // The story of the feed with the address the main source cites is gone; the one without an address stays.
+        Assert.Equal(["Main", "Synthetic without a link"], items.Select(i => i.GetProperty("title").GetString()));
+        Form(items[0], [.. OldNewsFields, "eventType", "sentiment", "importance", "summary", "keyPoints", "sources", "generated"]);
+        Form(items[1], OldNewsFields);
+        Assert.Empty(page.GetProperty("coverage").GetProperty("unavailable").EnumerateArray());
+        Assert.Equal("Main", Assert.Single((await Body(client, "/api/v1/market/news?feedVersion=3&minImportance=4")).GetProperty("items").EnumerateArray()).GetProperty("title").GetString());
     }
 
     // Fields added to answers that already exist
