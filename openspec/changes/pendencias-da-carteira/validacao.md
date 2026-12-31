@@ -68,7 +68,7 @@ O aviso do arquivo aparece só nos meses com diferença na comparação, e o nú
 
 Nenhum RDB saiu da contagem. Nenhum deles tem, então, saldo do extrato nos dois fins de mês em 2026.
 
-Os retornos dos 12 meses são os mesmos da contagem anterior. Nenhum mês chegou a `verified`. Em 01 e 02 restam dois motivos: `rdb_gross_cdi` e oito cotações carregadas.
+Os retornos de 01 a 09 foram comparados na contagem anterior e não mudaram. Os de 10 a 12 não foram comparados. A regra da 2.8 não altera o cálculo do retorno. Nenhum mês chegou a `verified`. Em 01 e 02 restam dois motivos: `rdb_gross_cdi` e oito cotações carregadas.
 
 ## Pendente
 
