@@ -20,7 +20,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
     EdgarDisclosures sec, B3OfficialMarketDataService b3, ITreasuryIndicatorReader treasury,
     ILiveQuoteProvider quotes, IHttpClientFactory clients,
     IMemoryCache cache, IConfiguration config, ISettings settings, ILogger<OfficialMarketCollector> logger,
-    PortfolioReleases releases) : IOfficialIndicatorsReader, IPortfolioIndicators
+    PortfolioReleases releases, FundamentalsWorker? tables = null) : IOfficialIndicatorsReader, IPortfolioIndicators
 {
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
     private readonly SemaphoreSlim gate = new(1);
@@ -52,6 +52,12 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
     };
 
     private OfficialIndicators Filter(OfficialIndicators report) => report.Filter(config["DISABLED_FUNDAMENTALS"]);
+
+    private string? Pinned(string ticker) => config["Fundamentals:Cnpj:" + ticker] ?? Issuers.GetValueOrDefault(ticker);
+
+    /// Whose filing to read for a share. The page only answers for what nothing else knows.
+    internal async Task<IssuerIdentity> Identify(string ticker, string? provider, string? page, CancellationToken ct) =>
+        IssuerIdentity.Of(Pinned(ticker), (await Read(ticker, "Ações BR", ct))?.IssuerId, provider, page);
 
     public async Task<OfficialIndicators?> Read(string ticker, string category, CancellationToken ct)
     {
@@ -214,9 +220,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         }
         else
         {
-            var configured = config["Fundamentals:Cnpj:" + ticker] ?? Issuers.GetValueOrDefault(ticker);
-            if (configured != null && id != null && configured != id) throw new InvalidDataException("CNPJ mismatch");
-            id ??= configured;
+            id = Pinned(ticker) ?? id;
             if (id == null || await brazil.Latest(id, today, ct) is not { } accounts)
                 throw new InvalidDataException("No recent filing");
             accounts.Apply(report, prices);
@@ -302,6 +306,14 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
             if (position is not { } symbol) continue;
             var report = Private(symbol.Category) ? personal.GetValueOrDefault(symbol) :
                 await Read(symbol.Ticker, symbol.Category, ct);
+            if (symbol.Category is "Ações BR" or "FIIs")
+            {
+                var own = report == null ? null : MarketEnrichment.WithoutPages(report);
+                var provided = tables == null ? null : await tables.Provided(symbol.Ticker, symbol.Category, ct);
+                var item = MarketEnrichment.Answer(symbol.Ticker, symbol.Category, provided?.Reading, own, DateTimeOffset.UtcNow,
+                    config["DISABLED_FUNDAMENTALS"]);
+                report = item?.Position(symbol.Ticker, own) ?? (own == null ? null : ConsolidatedMarket.Explained(own));
+            }
             if (report == null)
                 result.Add(new OfficialIndicators(symbol.Ticker, symbol.Category, "pending", DateTimeOffset.UtcNow)
                 { Issues = ["pending_collection"] });
@@ -309,7 +321,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
                 result.Add(report with { Issues = [.. report.Issues, "stale"] });
             else result.Add(report);
         }
-        return result;
+        return [.. result.Select(r => r.Checks == null ? r with { Checks = [] } : r)];
     }
 
     // The issuer named in the contract. A ticker of the first supported statement keeps the name it always had.

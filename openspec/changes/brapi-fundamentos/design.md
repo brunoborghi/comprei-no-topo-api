@@ -287,6 +287,23 @@ Dono: `Infra/Market/Brapi/BrapiModels.cs` e `BrapiClient.cs` (só o CNPJ de `sto
 - Rotas: BRAPI e cálculo próprio presentes, só um deles, nenhum, indicador retido e divergente; FII com e sem a leitura de FII.
 - A resposta de `/profile/{ticker}` para um ticker dos EUA e para cripto não muda.
 
+Como ficou na entrega (31/12/2026), com os desvios:
+
+- **Arquivos fora da lista de donos.** O complemento é guardado em `FundamentalsWorker.cs` e o relatório é gravado e lido em `FundamentalsComparisonReader.cs`. A montagem da resposta, comum às três rotas, fica em `MarketEnrichment.Answer`. Os campos novos ficam em `FundamentalsReadingsDtos.cs` e `OfficialIndicators.cs`. A validação dos dígitos e a ordem das fontes ficam em `IssuerIdentity.cs`, novo. `FundamentusRow.Fill` perdeu o único uso e saiu.
+- **Conflito.** Vale só para ação e só contra a BRAPI. O CNPJ é o do documento da CVM, mesmo com o documento vencido, e `identityStatus` é `conflict`. Os indicadores da BRAPI continuam saindo e o cálculo próprio continua conferindo. Entre páginas, o conflito ainda apaga os valores, como antes.
+- **Diferença não interrompe mais a coleta.** Antes, um ticker fixado com CNPJ diferente do da página ficava sem cálculo próprio. Agora vale a ordem das fontes. Conflito entre as duas páginas só interrompe quando nada melhor é conhecido. FII não mudou.
+- **Validade do CNPJ.** Conta em separado (`CnpjAt`), porque o ROIC é pedido a cada janela de seis horas. Resposta sem CNPJ, ou com CNPJ inválido, também vale 7 dias. Se a BRAPI recusar a renovação, o CNPJ conhecido continua e o pedido se repete na janela seguinte. Essa recusa gera aviso e não conta a posição como pendente.
+- **Só o que o buscador trouxe.** O CNPJ segue a regra do complemento: ação fora do buscador da BRAPI não é pedida, e fica com as outras fontes.
+- **`identity`.** Contagem do último dia com coleta, um ativo por posição de ação, sem repetir entre titulares. Uma posição cuja coleta falhou não é contada: a soma das cinco origens precisa bater com o número de ações em carteira. `divergent` lista os ativos em que alguma página traz CNPJ diferente do da BRAPI. A origem é a do momento da coleta: depois da primeira conciliação, o ativo passa a `official`, qualquer que tenha sido a origem antes.
+- **`checks` por posição.** Vem em toda linha de `/portfolio/fundamentals`, vazio em classes sem BRAPI. O campo está em `OfficialIndicators`, por isso o esquema de `official` em `/fundamentals/{ticker}` também o mostra, mas ali ele nunca é emitido.
+- **Motivo do ausente.** Em `/portfolio/fundamentals`, `issues` ganha `dividend_yield_unavailable` e `ev_ebitda_unavailable`. `/profile/{ticker}` não tem campo de motivo, e a forma dela não muda.
+- **`source`.** Em `/profile/{ticker}` traz só as fontes que saíram, sem repetir. O cálculo próprio que só conferiu não aparece.
+- **Reserva de `/profile/{ticker}`.** Sem BRAPI e sem cálculo próprio na base, fica o valor que o perfil já tinha, que vem de `stocks/statistics` da BRAPI ou dos proventos dos 12 meses. Nenhum deles é raspado.
+- **FII no perfil.** A leitura de FII não consulta `DISABLED_FUNDAMENTALS`. Desligar `pvp` ou `vpa` por essa variável deixa de valer para FII em `/profile/{ticker}`, como já não valia em `/fii/{ticker}`. Um FII sem leitura guardada custa até cinco pedidos de `Detail`, os mesmos de `/fii/{ticker}`, uma vez por dia.
+- **Leituras do banco.** `/portfolio/fundamentals` lê três documentos (`brapi-stocks`, `brapi-fiis`, `brapi-complements`) por instância a cada meia hora, e não por pedido.
+
+**Pendente para a Onda 6: a chave de desligar não existe.** `DISABLED_MARKET_ADAPTERS` só aceita `rates`, `focus`, `curve`, `treasury` e `flow`, e nenhuma das três raspagens a consulta. Os testes desta onda simulam a raspagem desligada com as páginas sem resposta. Criar os três valores muda a configuração exposta ao administrador e fica para decisão antes da tarefa 6.2.
+
 ## Onda 6 · Desligar a raspagem (sozinha, depois do relatório)
 
 - Só depois da Onda 5B publicada, com `identity.page` em zero no relatório.

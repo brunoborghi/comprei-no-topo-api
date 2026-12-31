@@ -26,6 +26,7 @@ internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, M
         var period = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 21600;
         var missing = 0;
         var pairs = new List<ComparedPair>();
+        var issuers = new List<IssuerSource>();
         foreach (var uid in ids)
         {
             var book = (await portfolios.ReadCompleteAsync(uid, ct)).RequireComplete(uid).RequireCurrent(releases);
@@ -42,7 +43,7 @@ internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, M
                 try
                 {
                     var refreshed = await jobs.RunAsync(identity, version, TimeSpan.FromSeconds(90),
-                        (lease, token) => Refresh(personal ? book : null, symbol.Ticker, symbol.Category, lease, pairs, token),
+                        (lease, token) => Refresh(personal ? book : null, symbol.Ticker, symbol.Category, lease, pairs, issuers, token),
                         ok => ok, ct);
                     if (!refreshed || held.Contains(symbol.Ticker)) missing++;
                 }
@@ -54,26 +55,34 @@ internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, M
             }
             if (history != null) await history.Recover(book, ct);
         }
-        await market.Compare(jobs, pairs, ct);
+        await market.Compare(jobs, pairs, issuers, ct);
         logger.LogInformation("Fundamentals sweep: positions={Total}, missing={Missing}", positions.Count, missing);
         return (positions.Count, missing);
     }
 
     /// A position is up to date by what goes out: the provider or the own calculation. The pages alone do not count.
     private async Task<bool> Refresh(PortfolioSnapshot? book, string ticker, string category, JobLease lease,
-        List<ComparedPair> pairs, CancellationToken ct)
+        List<ComparedPair> pairs, List<IssuerSource> issuers, CancellationToken ct)
     {
         var brazilian = category is "Ações BR" or "FIIs";
         var pages = brazilian ? await market.Collect(ticker, category, lease.Step("pages"), ct) : null;
         var served = brazilian ? await market.Find(ticker, category, ct) : null;
-        if (served?.Sources.FirstOrDefault(x => x.Source == ConsolidatedMarket.Provider) is { } provided)
+        var provided = served?.Sources.FirstOrDefault(x => x.Source == ConsolidatedMarket.Provider);
+        if (provided != null)
             foreach (var page in pages?.Sources ?? []) pairs.AddRange(ComparisonDays.Pairs(ticker, provided, page));
         var now = DateTimeOffset.UtcNow;
         var current = served != null && served.CollectedAt.AddDays(1) > now;
-        // Two companies under one ticker: the own calculation cannot tell which filing to read.
-        if (pages?.IdentityStatus == "conflict") return current;
+        var cnpj = pages?.Cnpj ?? served?.Cnpj;
+        if (category == "Ações BR")
+        {
+            var issuer = await official.Identify(ticker, provided?.Cnpj, pages?.Cnpj, ct);
+            cnpj = issuer.Cnpj;
+            issuers.Add(new(ticker, issuer.Origin, provided?.Cnpj is { } known && pages?.Sources.Any(x => x.Cnpj != null && x.Cnpj != known) == true));
+        }
+        // Two companies under one ticker and nothing better than the pages: the own calculation cannot tell which filing to read.
+        if (pages?.IdentityStatus == "conflict" && (category == "FIIs" || cnpj == null)) return current;
         var reference = pages?.Sources.FirstOrDefault(x => x.Source == "investidor10" && x.CollectedAt.AddDays(1) > now);
-        var result = await official.Sync(book, ticker, category, pages?.Cnpj ?? served?.Cnpj, lease.Step("indicators"), ct, reference);
+        var result = await official.Sync(book, ticker, category, cnpj, lease.Step("indicators"), ct, reference);
         return current || result != null && result.CollectedAt.AddDays(1) > DateTimeOffset.UtcNow &&
             (result.Metrics.Count > 0 || result.IssuerId != null);
     }
