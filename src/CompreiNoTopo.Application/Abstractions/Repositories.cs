@@ -192,9 +192,13 @@ public interface ISharedMarketRepository
         string? brapiDividends, CancellationToken ct);
     /// Counts one request to brapi before it is sent, across every instance. False when the day has no room.
     /// Throws when the count cannot be read or written.
-    /// Seen is the last quota of the month this instance read, stored along with the count.
+    /// Seen is the last quota of the month this instance read, stored along with the count, and so is what is pending.
     Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct,
-        BrapiUse? use = null, BrapiMonth? seen = null);
+        BrapiUse? use = null, BrapiMonth? seen = null, BrapiPending? pending = null);
+    /// Stores what is pending without counting a request. The first write of a UTC day, here or above, keeps the day before.
+    Task RecordBrapiAsync(DateOnly today, int daily, BrapiPending pending, BrapiMonth? seen, CancellationToken ct);
+    /// The days already over, from the given one, in order of date. Throws when they cannot be read.
+    Task<IReadOnlyList<BrapiUsageDay>> ListBrapiDaysAsync(DateOnly from, CancellationToken ct);
     /// The stored count, or null before the first request. Throws when it cannot be read.
     Task<BrapiSpend?> GetBrapiSpendAsync(CancellationToken ct);
     Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct);

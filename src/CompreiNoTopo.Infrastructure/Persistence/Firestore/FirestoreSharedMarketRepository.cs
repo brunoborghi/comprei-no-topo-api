@@ -344,24 +344,101 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         }
     }
 
-    // One document, restarted each day. Only what is known about the month goes on.
+    // One document, restarted each day. The day that ends goes to days/{yyyy-MM-dd}, in the same transaction.
     private static DocumentReference BrapiUsage(FirestoreDb db) =>
         db.Collection("market").Document("shared").Collection("usage").Document("brapi");
 
     public Task<bool> TrySpendBrapiAsync(DateOnly today, bool quote, int daily, int quoteDaily, CancellationToken ct,
-        BrapiUse? use = null, BrapiMonth? seen = null)
+        BrapiUse? use = null, BrapiMonth? seen = null, BrapiPending? pending = null) =>
+        WriteBrapiAsync(today, daily, pending, seen, ledger => ledger.Spend(quote, daily, quoteDaily, use, DateTimeOffset.UtcNow), ct);
+
+    public Task RecordBrapiAsync(DateOnly today, int daily, BrapiPending pending, BrapiMonth? seen, CancellationToken ct) =>
+        WriteBrapiAsync(today, daily, pending, seen, ledger => (true, ledger.Current), ct);
+
+    private async Task<bool> WriteBrapiAsync(DateOnly today, int daily, BrapiPending? pending, BrapiMonth? seen,
+        Func<BrapiLedger, (bool Counted, BrapiSpend Next)> change, CancellationToken ct)
     {
         var db = factory.GetRequiredDb();
         var docRef = BrapiUsage(db);
-        return db.RunContendedAsync(async tx =>
+        var (counted, turned) = await db.RunContendedAsync(async tx =>
         {
             var current = await tx.GetSnapshotAsync(docRef, ct);
             var stored = ParseBrapiSpend(current.Exists ? current.ToDictionary() : null);
-            if (BrapiSpend.Next(stored, today, quote, daily, quoteDaily, use, seen, DateTimeOffset.UtcNow) is not { } next) return false;
+            var ledger = BrapiLedger.Open(stored, today, daily, pending, seen);
+            var (accepted, next) = change(ledger);
             tx.Set(docRef, BrapiSpendPayload(next));
-            return true;
+            if (ledger.Ended is { } ended)
+                tx.Set(BrapiDay(docRef, ended.Day), BrapiDayPayload(BrapiLedger.Day(ended, DateTimeOffset.UtcNow)));
+            return (accepted, ledger.Ended is not null);
         }, cancellationToken: ct);
+        if (turned) await CutBrapiDaysAsync(docRef, today.AddDays(-BrapiLedger.DaysKept), ct);
+        return counted;
     }
+
+    private static DocumentReference BrapiDay(DocumentReference usage, DateOnly day) => usage.Collection("days").Document(day.ToString("yyyy-MM-dd"));
+
+    // Out of the transaction: the request does not depend on it, and what is left goes in the next turns of the day.
+    private static async Task CutBrapiDaysAsync(DocumentReference usage, DateOnly first, CancellationToken ct)
+    {
+        try
+        {
+            var old = await usage.Collection("days").WhereLessThan(FieldPath.DocumentId, BrapiDay(usage, first)).Limit(10).GetSnapshotAsync(ct);
+            if (old.Count == 0) return;
+            var batch = usage.Database.StartBatch();
+            foreach (var day in old.Documents) batch.Delete(day.Reference);
+            await batch.CommitAsync(ct);
+        }
+        catch
+        {
+            // The count is already stored.
+        }
+    }
+
+    public async Task<IReadOnlyList<BrapiUsageDay>> ListBrapiDaysAsync(DateOnly from, CancellationToken ct)
+    {
+        var usage = BrapiUsage(factory.GetRequiredDb());
+        var days = await usage.Collection("days").WhereGreaterThanOrEqualTo(FieldPath.DocumentId, BrapiDay(usage, from))
+            .Limit(BrapiLedger.DaysKept).GetSnapshotAsync(ct);
+        return [.. days.Documents.Select(d => ParseBrapiDay(d.Id, d.ToDictionary()))];
+    }
+
+    private static Dictionary<string, object> ByUse(BrapiUsageByUse count) => new()
+    {
+        ["quote"] = count.Quote ?? 0,
+        ["history"] = count.History ?? 0,
+        ["events"] = count.Events ?? 0,
+        ["profile"] = count.Profile ?? 0,
+        ["detail"] = count.Detail ?? 0
+    };
+
+    private static BrapiUseCount? ParseByUse(object? value)
+    {
+        if (value is not IReadOnlyDictionary<string, object> map) return null;
+        int Of(string use) => (int)Whole(map.GetValueOrDefault(use)).GetValueOrDefault();
+        return new(Of("quote"), Of("history"), Of("events"), Of("profile"), Of("detail"));
+    }
+
+    private static long? Whole(object? value) => value switch { long l => l, int i => i, _ => null };
+
+    // What is not known is left out.
+    internal static Dictionary<string, object> BrapiDayPayload(BrapiUsageDay day)
+    {
+        var payload = new Dictionary<string, object>();
+        if (day.Sent is { } sent) payload["sent"] = ByUse(sent);
+        if (day.Refused is { } refused) payload["refused"] = ByUse(refused);
+        if (day.Total is { } total) payload["total"] = total;
+        if (day.Budget is { } budget) payload["budget"] = budget;
+        if (day.PausedMinutes is { } paused) payload["pausedMinutes"] = paused;
+        if (day.MonthRemaining is { } remaining) payload["monthRemaining"] = remaining;
+        if (day.MonthLimit is { } limit) payload["monthLimit"] = limit;
+        return payload;
+    }
+
+    internal static BrapiUsageDay ParseBrapiDay(string id, IReadOnlyDictionary<string, object> data) => new(id,
+        ParseByUse(data.GetValueOrDefault("sent"))?.View(), ParseByUse(data.GetValueOrDefault("refused"))?.View(),
+        (int?)Whole(data.GetValueOrDefault("total")), (int?)Whole(data.GetValueOrDefault("budget")),
+        (int?)Whole(data.GetValueOrDefault("pausedMinutes")), Whole(data.GetValueOrDefault("monthRemaining")),
+        Whole(data.GetValueOrDefault("monthLimit")));
 
     public async Task<BrapiSpend?> GetBrapiSpendAsync(CancellationToken ct)
     {
@@ -377,6 +454,11 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             ["sent"] = spend.Sent,
             ["quotes"] = spend.Quotes
         };
+        if (spend.SentBy is { } sentBy) payload["sentBy"] = ByUse(sentBy.View());
+        if (spend.RefusedBy is { } refusedBy) payload["refusedBy"] = ByUse(refusedBy.View());
+        if (spend.Budget is { } budget) payload["budget"] = budget;
+        if (spend.PausedSeconds is { } paused) payload["pausedSeconds"] = paused;
+        if (spend.PausedUntil is { } until) payload["pausedUntil"] = until.UtcDateTime.ToString("O");
         if (spend.Month is not { } month) return payload;
         payload["monthRemaining"] = month.Remaining;
         payload["monthLimit"] = month.Limit;
@@ -390,11 +472,16 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         if (data is null || !DateOnly.TryParseExact(data.GetValueOrDefault("day") as string, "yyyy-MM-dd", out var day)) return null;
         DateTimeOffset? Instant(string name) => DateTimeOffset.TryParse(data.GetValueOrDefault(name) as string,
             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : null;
-        long? Number(string name) => data.GetValueOrDefault(name) switch { long l => l, int i => i, _ => null };
+        long? Number(string name) => Whole(data.GetValueOrDefault(name));
         return new(day, (int)Number("sent").GetValueOrDefault(), (int)Number("quotes").GetValueOrDefault())
         {
             Month = Number("monthRemaining") is { } remaining && Number("monthLimit") is { } limit && Instant("monthAt") is { } at
-                ? new(remaining, limit, at, Instant("monthReset")) : null
+                ? new(remaining, limit, at, Instant("monthReset")) : null,
+            SentBy = ParseByUse(data.GetValueOrDefault("sentBy")),
+            RefusedBy = ParseByUse(data.GetValueOrDefault("refusedBy")),
+            Budget = (int?)Number("budget"),
+            PausedSeconds = (int?)Number("pausedSeconds"),
+            PausedUntil = Instant("pausedUntil")
         };
     }
 
