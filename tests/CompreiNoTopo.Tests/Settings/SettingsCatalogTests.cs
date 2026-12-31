@@ -35,12 +35,12 @@ public sealed class SettingsCatalogTests
             s.Env is "BRAPI_TOKEN" or "GEMINI_API_KEY" or "OAUTH_JWT_SECRET" or "ALLOWED_EMAILS" or "ADMIN_EMAILS");
     }
 
-    /// The first delivery changes nothing: each default is what the code does today.
+    /// Each default is what the code does today. The pace of the prices is the one of the provider.
     [Theory]
-    [InlineData("market.quote.openSeconds", 120)]
+    [InlineData("market.quote.openSeconds", 300)]
     [InlineData("market.quote.closedSeconds", 1800)]
-    [InlineData("market.candles.intradaySeconds", 120)]
-    [InlineData("market.candles.dailyOpenSeconds", 120)]
+    [InlineData("market.candles.intradaySeconds", 300)]
+    [InlineData("market.candles.dailyOpenSeconds", 1800)]
     [InlineData("market.yahoo.quoteSeconds", 12)]
     [InlineData("brapi.dailyBudget", 12000)]
     [InlineData("brapi.quoteDailyBudget", 6000)]
@@ -55,11 +55,11 @@ public sealed class SettingsCatalogTests
     public void DefaultsAreTheValuesOfToday(string key, object expected) => Assert.Equal(expected, Default(key));
 
     [Fact]
-    public void EveryDefaultIsAcceptedByItsOwnLimitsExceptTheOneTheNextWaveRaises()
+    public void EveryDefaultIsAcceptedByItsOwnLimits()
     {
         var refused = SettingsCatalog.All.Where(s => s.Check(
             SettingsCatalog.Raw(JsonSerializer.SerializeToElement(s.Default)), out _) is not null).Select(s => s.Key);
-        Assert.Equal(["market.candles.dailyOpenSeconds"], refused);
+        Assert.Empty(refused);
         Assert.Equal(17, ((IReadOnlyList<string>)Default("lists.discovery")).Count);
         Assert.Equal(12.15m, Default("finance.cdiFallbackPct"));
     }
@@ -99,6 +99,9 @@ public sealed class SettingsCatalogTests
     public void AcceptedValuesKeepTheirType()
     {
         Assert.Equal(300, Check("market.quote.openSeconds", "300").Value);
+        // The pace before this one can be taken back.
+        foreach (var key in new[] { "market.quote.openSeconds", "market.candles.intradaySeconds", "market.candles.dailyOpenSeconds" })
+            Assert.Equal((120, null), Check(key, "120"));
         Assert.Equal(300, Check("market.quote.openSeconds", "300.0").Value);
         Assert.Equal(0, Check("refresh.closedSeconds", "0").Value);
         Assert.Equal(300, Check("refresh.closedSeconds", "300").Value);

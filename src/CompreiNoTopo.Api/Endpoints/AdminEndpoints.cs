@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.Settings;
 using CompreiNoTopo.Application.UseCases.Settings;
 using CompreiNoTopo.Domain.Entities;
 
@@ -161,11 +162,27 @@ public static class AdminEndpoints
             return Results.Ok(await access.ReadAsync(ct));
         }).Produces<AccessListsResponse>().Produces(503);
 
-        group.MapPut("/access", (SaveAccessRequest body, HttpContext context) =>
+        group.MapPut("/access", async (SaveAccessRequest body, HttpContext context, IAccessDirectory access,
+            ILogger<IAccessDirectory> logger, CancellationToken ct) =>
         {
             NoStore(context);
-            return Results.Conflict(new SettingsConflictResponse("access_from_deploy",
-                "As listas de acesso ainda são só as do deploy.", null));
+            if (body.BaseRevision is not { } revision || body.Allowed is not { } allowed || body.Admins is not { } admins)
+                return Results.BadRequest(new { code = "invalid_body" });
+            switch (await access.SaveAsync(revision, allowed, admins, Email(context.User) ?? "", ct))
+            {
+                case AccessSaved.Conflict conflict:
+                    return Results.Conflict(conflict.Reason);
+                case AccessSaved.Refused refused:
+                    return Results.UnprocessableEntity(new SettingsRefusedResponse(refused.Errors));
+                case AccessSaved.Revoked:
+                    return Results.Json(new { code = "ACCESS_REVOKED" }, statusCode: StatusCodes.Status403Forbidden);
+                case AccessSaved.Done done:
+                    // Who changed is in the document. No e-mail goes to the log.
+                    logger.LogInformation("Listas de acesso na revisão {Revision}", done.Lists.Revision);
+                    return Results.Ok(done.Lists);
+                default:
+                    throw new InvalidOperationException("Resultado sem tradução.");
+            }
         }).Produces<AccessListsResponse>().Produces(400).Produces<SettingsConflictResponse>(409)
             .Produces<SettingsRefusedResponse>(422).Produces(503);
     }

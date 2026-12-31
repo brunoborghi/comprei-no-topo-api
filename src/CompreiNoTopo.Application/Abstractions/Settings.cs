@@ -8,6 +8,9 @@ namespace CompreiNoTopo.Application.Abstractions;
 public interface ISettings
 {
     SettingsView Current { get; }
+    /// The same photo, without renewing it. For what also runs in the public routes, which never read the store.
+    /// Whoever renews on reading has its own. The others have only one photo.
+    SettingsView Known => Current;
 
     int Int(string key) => Current.Int(key);
     bool Bool(string key) => Current.Bool(key);
@@ -53,7 +56,13 @@ public interface IAiUsageReader
     Task<IReadOnlyList<AiUsageDay>> ReadAsync(int days, CancellationToken ct);
 }
 
+/// The lists of the deploy plus the ones of the platform.
 public interface IAccessDirectory
 {
+    /// Renews the lists in force when they are due, waiting a moment. A failure keeps the last ones known.
+    Task RefreshAsync(CancellationToken ct);
+    /// Reads now and answers with what is stored. Throws when it cannot be read.
     Task<AccessListsResponse> ReadAsync(CancellationToken ct);
+    /// Replaces both lists of the platform, or nothing. The actor is who asks, and has to go on being an administrator.
+    Task<AccessSaved> SaveAsync(int baseRevision, IReadOnlyList<string?> allowed, IReadOnlyList<string?> admins, string actor, CancellationToken ct);
 }

@@ -83,7 +83,7 @@ public static partial class PortfolioEndpoints
             })).Produces<PortfolioWidgetView>().Produces(304).Produces(409).Produces(503);
 
         group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, IBenchmarkHistory history,
-            ProjectIncomeEvidence evidence, PortfolioReportOptions reports, bool? includeIncomeEvidence, string? returnsRevision, bool? useProjection, CancellationToken ct) =>
+            ProjectIncomeEvidence evidence, PortfolioReportOptions reports, ISettings settings, bool? includeIncomeEvidence, string? returnsRevision, bool? useProjection, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
                 context.Response.Headers.CacheControl = "private, no-store";
@@ -99,10 +99,11 @@ public static partial class PortfolioEndpoints
                             snapshot.ConsolidatedSummary with { PriorReturns = snapshot.ConsolidatedSummary.Returns }, prior)
                     };
                 }
-                var inputs = snapshot.ConsolidatedSummary?.Returns == null || !reports.RiskEnabled
+                var risk = settings.Bool("flags.riskEnabled");
+                var inputs = snapshot.ConsolidatedSummary?.Returns == null || !risk
                     ? null : await history.ForRiskAsync(reports.Inputs, ct);
-                var withRisk = PortfolioRisk.Attach(snapshot, inputs, reports.RiskEnabled);
-                var book = ManagementComparison.Attach(FireReference.Attach(withRisk, reports.FireEnabled));
+                var withRisk = PortfolioRisk.Attach(snapshot, inputs, risk);
+                var book = ManagementComparison.Attach(FireReference.Attach(withRisk, settings.Bool("flags.fireEnabled")));
                 if (includeIncomeEvidence != true) return Results.Ok(book);
                 var projection = await evidence.OptionalAsync(book, ct);
                 return Results.Ok(PortfolioReadResponse.From(book, projection));
@@ -398,7 +399,7 @@ public static partial class PortfolioEndpoints
 
     private static void CheckImportEnabled(HttpContext context)
     {
-        if (context.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Portfolio:PauseImports"))
+        if (context.RequestServices.GetRequiredService<ISettings>().Bool("flags.pauseImports"))
             throw new FirestoreUnavailableException("Importações pausadas. Consulte o progresso.");
     }
 
@@ -408,7 +409,7 @@ public static partial class PortfolioEndpoints
     {
         context.Response.Headers.CacheControl = "private, no-store";
         var config = context.RequestServices.GetRequiredService<IConfiguration>();
-        if (config.GetValue<bool>("Portfolio:PauseTransactions"))
+        if (context.RequestServices.GetRequiredService<ISettings>().Bool("flags.pauseTransactions"))
             throw new FirestoreUnavailableException("Lançamentos temporariamente pausados. Consulte o estado da tentativa.");
         var headers = context.Request.Headers;
         if (config.GetValue<bool>("Portfolio:RequireVersionedCommands") &&

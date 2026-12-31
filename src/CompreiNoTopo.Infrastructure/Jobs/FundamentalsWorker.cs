@@ -13,7 +13,7 @@ using BrapiUse = CompreiNoTopo.Application.DTOs.BrapiUse;
 namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClientFactory clients,
-    IConfiguration config, ILogger<FundamentalsWorker> logger, BrapiClient? brapi = null)
+    IConfiguration config, ISettings settings, ILogger<FundamentalsWorker> logger, BrapiClient? brapi = null)
 {
     private sealed record Snapshot(DateTimeOffset CollectedAt, Dictionary<string, FundamentusRow> Rows);
     private sealed class Table(string page)
@@ -46,7 +46,7 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
 
     public async Task<bool> Collect(JobReservations jobs, CancellationToken ct)
     {
-        if (!config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return false;
+        if (!settings.Bool("flags.fundamentalsEnabled") || !factory.IsConfigured) return false;
         var available = true;
         if (brapi != null)
             foreach (var kept in new[] { brapiStocks, brapiFunds })
@@ -123,7 +123,7 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
     {
         var none = new HashSet<string>(StringComparer.Ordinal);
         // The table already told that there is no key.
-        if (brapi is not { Configured: true } || !config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return none;
+        if (brapi is not { Configured: true } || !settings.Bool("flags.fundamentalsEnabled") || !factory.IsConfigured) return none;
         var wanted = none;
         try
         {
@@ -191,7 +191,7 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
     /// Never what was scraped. Null when the provider does not have the ticker.
     public async Task<(MarketReading Reading, string AssetClass)?> Provided(string ticker, string? assetClass, CancellationToken ct)
     {
-        if (!config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return null;
+        if (!settings.Bool("flags.fundamentalsEnabled") || !factory.IsConfigured) return null;
         foreach (var kept in new[] { brapiStocks, brapiFunds })
         {
             var category = kept == brapiStocks ? "Ações BR" : "FIIs";
@@ -291,7 +291,7 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
 
     private async Task<bool> Refresh(Table table, CancellationToken ct, JobPublication? publication = null)
     {
-        if (!config.GetValue("Fundamentals:Enabled", true) || !factory.IsConfigured) return false;
+        if (!settings.Bool("flags.fundamentalsEnabled") || !factory.IsConfigured) return false;
         await table.Gate.WaitAsync(ct);
         try
         {

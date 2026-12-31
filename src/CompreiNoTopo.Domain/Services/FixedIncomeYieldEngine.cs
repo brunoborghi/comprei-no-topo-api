@@ -31,6 +31,7 @@ public static partial class FixedIncomeYieldEngine
             !rows.All(t => t.Ticker?.StartsWith("RDB-NU-", StringComparison.Ordinal) == true &&
                 t.ExternalId?.StartsWith($"nubank-rdb:{t.Ticker}:", StringComparison.Ordinal) == true));
 
+    // The defaults of finance.cdiFallbackPct and finance.ipcaFallbackPct. The value in force comes as an argument.
     public const double DefaultCdiAnnualPct = 12.15;
     public const double DefaultIpcaAnnualPct = 4.50;
 

@@ -26,7 +26,7 @@ Ler `levantamento.md` e `proposal.md` antes. As linhas citadas são de 31/12/202
 | `market.quote.openSeconds` | 300 | 120 | 60 | 900 | 1A |
 | `market.quote.closedSeconds` | 1800 | | 300 | 86400 | 1A |
 | `market.candles.intradaySeconds` | 300 | 120 | 60 | 900 | 1A |
-| `market.candles.dailyOpenSeconds` | 1800 | 120 | 300 | 21600 | 1A |
+| `market.candles.dailyOpenSeconds` | 1800 | 120 | 120 | 21600 | 1A |
 | `market.sparklineSeconds` | 3600 | | 900 | 86400 | 1A |
 | `market.yahoo.quoteSeconds` | 12 | | 5 | 300 | 1A |
 | `market.yahoo.candlesSeconds` | 60 | | 12 | 900 | 1A |
@@ -152,7 +152,7 @@ Conferido no código na Onda 0:
 - `Portfolio:Maintenance` não é liga/desliga: escolhe o que a rotina de limpeza faz (`diagnose`, `recover`, `purge`). Fica só no deploy, e a 1C não a troca por `flags.maintenance`.
 - `MARKET_B3_PRIMARY` sem valor não equivale a `brapi`: `MarketSourcePolicy` decide por tipo de dado, e proventos, desdobramentos e fechamento mensal não começam pela BRAPI. A 1C só passa o valor a `MarketSourcePolicy` quando `Find("market.b3Primary").Origin` não é `Default`.
 - `DISABLED_MARKET_ADAPTERS` também aceita `treasury` e `flow`. Entraram na lista para o deploy de hoje continuar valendo.
-- `market.candles.dailyOpenSeconds` tem padrão 120 na Onda 0, abaixo do mínimo de 300. A tela não aceita 120 nessa chave.
+- `market.candles.dailyOpenSeconds` tinha mínimo de 300, acima do padrão de 120 da Onda 0. A 1A baixou o mínimo para 120: a tela consegue voltar ao ritmo antigo.
 - `brapi.dailyBudget`, `brapi.quoteDailyBudget` e `brapi.reconcileBudget` ilegíveis no ambiente valem 30, 5 e 10, como hoje.
 - A validação cruzada olha o resultado da alteração. Com a cota de cotações em 6.000, baixar o teto do dia para 4.000 exige baixar as duas no mesmo `PUT`. O horário de fechamento depois do de abertura também é `cross_check`.
 
@@ -218,6 +218,15 @@ Dono: `MarketProxyService.BrapiPrices.cs`, `Quotes.cs`, `App/UseCases/Market/Que
 
 Testes: 45 tickers frios fazem 3 chamadas de cotação; segundo pedido na mesma janela faz 0; após o fim da janela, 3; dois pedidos simultâneos fazem 3 no total; 25 tickers com 5 vencidos fazem 1; feriado em `extraClosedDates` deixa `b3.open = false`; `PETR4` às 18h10 de dia útil está aberto e às 18h30 fechado; `^BVSP` é `b3`; `AAPL` segue o horário de Nova York em julho e em dezembro; velas `5y/1d` pedidas duas vezes com o pregão fechado fazem 1 chamada; mudar `market.quote.openSeconds` para 120 volta ao comportamento anterior sem reinício.
 
+Conferido no código na Onda 1A:
+
+- O calendário de D2.4 já existe (`BrapiTradingCalendar`) e é a fonte de feriado da B3. Até a primeira leitura, ou se ela falhar, vale `TradingSessions.Fallback`: `IsBusinessDay` menos 24/12 e 31/12, quando os bancos abrem e a bolsa não. A leitura não conta na cota e nunca faz a resposta esperar. Abertura tardia, como a da Quarta-feira de Cinzas, também vem do calendário.
+- `Clock.Session` sai de `MarketSessions` nas respostas da BRAPI. As do Yahoo continuam com a sessão que ele informa, que já conhece os feriados de cada bolsa.
+- Requisição que falhou é repetida depois de 120 s, como antes, e não no fim da janela. Resposta sem o ticker segue a janela.
+- A barra do dia e o preço das velas diárias vêm da cotação guardada mais recente, sem pedir outra. Sem nenhuma tela pedindo `/quotes` do ticker, o preço do gráfico diário pode ficar até `market.candles.dailyOpenSeconds` atrás, com a hora dele em `Clock`.
+- As velas intraday do Yahoo usam `market.yahoo.quoteSeconds` (12 s, como antes); as demais, `market.yahoo.candlesSeconds`.
+- Fora da lista de donos, a 1A tocou `MarketProxyService.cs` (construtor, combinado com a 1D), `BrapiModels.cs` (preço de abertura da cotação) e criou `Infra/Settings/DefaultSettings.cs`, igual ao da 1D.
+
 ### Onda 1B · Orçamento e consumo
 
 Dono: `Infra/Market/Brapi/BrapiBudget.cs`, `BrapiBatcher.cs`, a parte de uso de `FirestoreSharedMarketRepository.cs` e o caso de uso de `GET /admin/usage/brapi`.
@@ -247,6 +256,15 @@ Dono: os pontos que leem `Portfolio:Maintenance`, `Portfolio:PauseImports`, `Por
 - Cada leitura passa a `ISettings`. A resposta de cada rota com a chave desligada continua a de hoje.
 - `flags.newsEnabled = false`: `/news` devolve a lista vazia com o motivo. `flags.aiEnabled = false`: as rotas de IA respondem como hoje sem chave configurada, e `GET /ai/status` informa desligada pelo administrador.
 - Limitador: as partições leem `limits.rate.*` ao abrir cada janela de um minuto. A fábrica é registrada na Onda 0; esta onda só troca a origem do número.
+
+Conferido no código na Onda 1C:
+
+- Notícias desligadas: `coverage.status` é `disabled` e `coverage.reason` é `disabled_by_admin`. O app trata `unavailable` como fonte fora do ar e oferece tentar de novo.
+- IA desligada: as três rotas de análise respondem `503` com `error`, e `GET /ai/status` mantém os campos de hoje com `configured` falso e `reason` `disabled_by_admin`. O bloco de IA de `GET /admin/system/status` continua dizendo só se há chave.
+- `flags.maintenance` é um aviso entregue ao app. Nenhuma rota da API fecha por ela.
+- O limitador roda antes da autorização e também na sonda, que não lê o banco. Por isso ele usa `ISettings.Known`, a foto em memória sem releitura. Uma mudança feita em outra instância vale a partir do primeiro pedido depois da releitura.
+- Mudar o limite abre uma contagem nova no mesmo minuto.
+- O resultado de Tesouro com a fonte desligada tem guarda própria, para a volta não esperar o prazo.
 
 Testes: ligar `flags.pauseImports` recusa a importação seguinte sem reinício; desligar volta; `limits.rate.aiPerMinute = 1` devolve `429` na segunda chamada do minuto.
 
@@ -281,6 +299,17 @@ Dono: `OAuthPkceService.cs`, `SystemAndAuthEndpoints.cs`, `FixedIncomeYieldEngin
 - **D1E.2 Reserva de CDI e IPCA.** `FixedIncomeYieldEngine.cs:34-35` passa a ler `finance.cdiFallbackPct` e `finance.ipcaFallbackPct`. Antes de trocar, listar em `validacao.md` os caminhos que usam a reserva e em que condição (fonte fora do ar, ativo sem referência gravada).
 
 Testes: e-mail em `allowed` entra sem nova revisão; removido, `/auth/me` devolve `403` após a releitura; administrador do deploy não pode ser rebaixado; tirar a si mesmo é recusado.
+
+Forma final, conferida no código na 1E:
+
+- As listas não passam por `ISettings`: são outro documento, com foto própria de 60 s em `AccessDirectory`, renovada na autorização de cada rota e na troca do código OAuth. Custo: mais 1 documento por minuto por instância com tráfego.
+- `PUT` recebe `{ baseRevision, allowed, admins }`, as duas listas inteiras. E-mail do deploy pode vir e não é copiado. Por isso o administrador do deploy pode omitir o próprio e-mail: ele não perde nada.
+- `errors[].key` é `allowed` ou `admins`. Códigos: `bad_format`, `too_many` (50 por lista), `self_removal` (novo) e `cross_check`, para administrador que não está liberado.
+- `409`: `revision_conflict`, ou `access_from_deploy` com `CONFIG_SOURCE=env`, que também faz a API ignorar `system/access`.
+- `403` com `ACCESS_REVOKED` quando quem pede já saiu das listas gravadas e a foto da instância ainda não sabia.
+- A lista é conferida a cada pedido. Com o Firestore respondendo, a saída vale em até 60 s mesmo com o token em curso. `tokenLifetimeSeconds` fica na resposta como prazo máximo prometido.
+- `named.rules` usa a lista do deploy (`render.cjs`, `ALLOWED_EMAILS`). Quem é liberado só pela plataforma usa a API e não acessa direto o banco nomeado. Mudar isso é mudar as regras do Firestore, fora desta onda.
+- D1E.2: o motor fica no Domain e não lê configuração. As duas chaves entram por quem monta o contexto. Os dois usos que continuam na constante estão em `validacao.md`.
 
 ## Onda 2 · Fecho (sozinha)
 

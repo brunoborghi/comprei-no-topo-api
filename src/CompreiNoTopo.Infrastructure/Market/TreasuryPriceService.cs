@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.Settings;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -18,7 +19,8 @@ public sealed partial class TreasuryPriceService(
     IMemoryCache cache,
     DadosDeMercadoService dadosDeMercadoService,
     ISharedMarketRepository? sharedMarketRepository = null,
-    ILogger<TreasuryPriceService>? logger = null) : ITreasuryPriceProvider, ITreasuryIndicatorReader
+    ILogger<TreasuryPriceService>? logger = null,
+    ISettings? settings = null) : ITreasuryPriceProvider, ITreasuryIndicatorReader
 {
     private const string TreasuryApiUrl =
         "https://www.tesourodireto.com.br/json/br/com/b3/tesourodireto/service/api/treasurybondsinfo.json";
@@ -217,16 +219,17 @@ public sealed partial class TreasuryPriceService(
 
     public async Task<(double CdiAnnualPct, double IpcaAnnualPct)> GetReferenceRatesAsync(CancellationToken ct)
     {
+        var fallback = FallbackRates.Read(settings);
         try
         {
             var macro = await dadosDeMercadoService.GetMacroAsync(ct);
-            var cdi = macro.CurrentRates.CdiPct > 0 ? macro.CurrentRates.CdiPct.Value : FixedIncomeYieldEngine.DefaultCdiAnnualPct;
-            var ipca = macro.CurrentRates.Ipca12mPct > 0 ? macro.CurrentRates.Ipca12mPct.Value : FixedIncomeYieldEngine.DefaultIpcaAnnualPct;
+            var cdi = macro.CurrentRates.CdiPct > 0 ? macro.CurrentRates.CdiPct.Value : fallback.CdiAnnualPct;
+            var ipca = macro.CurrentRates.Ipca12mPct > 0 ? macro.CurrentRates.Ipca12mPct.Value : fallback.IpcaAnnualPct;
             return (cdi, ipca);
         }
         catch
         {
-            return (FixedIncomeYieldEngine.DefaultCdiAnnualPct, FixedIncomeYieldEngine.DefaultIpcaAnnualPct);
+            return fallback;
         }
     }
 

@@ -219,18 +219,32 @@ public sealed class PortfolioExposureTests : IDisposable
     }
 
     [Fact]
-    public async Task ALastPageThatDoesNotComeCostsAllOfThemAgainAfterFiveMinutes()
+    public async Task ALastPageThatDoesNotComeCostsAllOfThemAgainOnlyAfterSixHours()
     {
         RecordTheGlobalFund();
         (_provider.Refusal, _provider.RefusedPage) = (HttpStatusCode.BadGateway, "21");
         var reader = Reader();
         Assert.Null(await reader.ReadAsync("WRLD11", default));
-        _clock.Now += TimeSpan.FromMinutes(4);
+        _clock.Now += TimeSpan.FromMinutes(359);
         Assert.Null(await reader.ReadAsync("WRLD11", default));
         Assert.Equal(21, _provider.All.Length);
         _clock.Now += TimeSpan.FromMinutes(2);
-        Assert.Null(await reader.ReadAsync("WRLD11", default));
+        _provider.Refusal = null;
+        Assert.NotNull(await reader.ReadAsync("WRLD11", default));
         Assert.Equal(42, _provider.All.Length);
+    }
+
+    [Fact]
+    public async Task AFirstPageThatDoesNotComeIsAskedAgainAfterFiveMinutes()
+    {
+        RecordTheGlobalFund();
+        _provider.Refusal = HttpStatusCode.BadGateway;
+        var reader = Reader();
+        Assert.Null(await reader.ReadAsync("WRLD11", default));
+        Assert.Single(_provider.All);
+        _clock.Now += TimeSpan.FromMinutes(6);
+        _provider.Refusal = null;
+        Assert.NotNull(await reader.ReadAsync("WRLD11", default));
     }
 
     [Fact]

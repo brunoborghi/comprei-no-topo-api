@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.Settings;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Enums;
 using CompreiNoTopo.Domain.Services;
@@ -15,7 +16,8 @@ public interface IPortfolioAlerts
 }
 
 public sealed class GetPortfolioUseCase(IPortfolioReader repository, IPortfolioAlerts? alerts = null,
-    IPortfolioOverview? overview = null, TimeProvider? clock = null, PortfolioReleases? releases = null)
+    IPortfolioOverview? overview = null, TimeProvider? clock = null, PortfolioReleases? releases = null,
+    ISettings? settings = null)
 {
     private readonly PortfolioReleases _releases = releases ?? PortfolioReleases.Empty;
 
@@ -34,7 +36,10 @@ public sealed class GetPortfolioUseCase(IPortfolioReader repository, IPortfolioA
         if (snapshot.ConsolidatedSummary is null && snapshot.Transactions.Count > 0)
         {
             var time = ConsolidationContextHelper.Capture(clock);
-            var context = PlanQuoteBook.Attach(snapshot, snapshot.Transactions, null);
+            // There is no market data here. The rates come after the quotes, which only join the contracts to a context that exists.
+            var (cdi, ipca) = FallbackRates.Read(settings);
+            var context = PlanQuoteBook.Attach(snapshot, snapshot.Transactions, null) ?? new ConsolidationMarketContext();
+            context = context with { CdiAnnualPct = cdi, IpcaAnnualPct = ipca };
             if (snapshot.Coverage!.Status == "legacy")
             {
                 var existing = snapshot.Assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);

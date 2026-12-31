@@ -17,7 +17,7 @@ public sealed class BrapiHoldingsReader(BrapiClient client, IMemoryCache cache, 
     // Below this part of the fund, in percentage points, a row keeps its weight and loses its name.
     private const double Dust = 0.01;
     private static readonly TimeSpan Fresh = TimeSpan.FromDays(30), Unknown = TimeSpan.FromDays(7), InMemory = TimeSpan.FromHours(24),
-        Retry = TimeSpan.FromMinutes(5);
+        Retry = TimeSpan.FromMinutes(5), RetryPages = TimeSpan.FromHours(6);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     // One reader of each fund at a time, and four funds in all: the prices share the requests in flight.
@@ -54,30 +54,31 @@ public sealed class BrapiHoldingsReader(BrapiClient client, IMemoryCache cache, 
         if (stored is { } list && list.At + (known is null ? Unknown : Fresh) - _clock.GetUtcNow() is var left && left > TimeSpan.Zero)
             return (known, left < InMemory ? left : InMemory);
 
-        var (answered, asked) = await AskAsync(code, ct);
-        if (!answered) return (known, Retry);
+        var (failed, asked) = await AskAsync(code, ct);
+        if (failed is { } wait) return (known, wait);
         // A fund that left the source does not erase what was known of it.
         if (asked is null && known is not null) return (known, InMemory);
         await SaveAsync(name, asked ?? new(code, null, []));
         return (asked, InMemory);
     }
 
-    /// Every page or none: half a composition must not pass for the whole.
-    private async Task<(bool Answered, FundComposition? Composition)> AskAsync(string code, CancellationToken ct)
+    /// Every page or none: half a composition must not pass for the whole. Failed is how long to wait before asking again,
+    /// longer once the first page came: a large fund has more than twenty, and all of them are asked again.
+    private async Task<(TimeSpan? Failed, FundComposition? Composition)> AskAsync(string code, CancellationToken ct)
     {
         var first = await PageAsync(1);
-        if (!first.Answered) return (false, null);
-        if (first.Fund is not { Holdings.Count: > 0 } fund) return (true, null);
+        if (!first.Answered) return (Retry, null);
+        if (first.Fund is not { Holdings.Count: > 0 } fund) return (null, null);
         var rows = new List<BrapiHolding>(fund.Holdings);
         // Beyond the last page read, the weight that is missing shows in the sum.
         var pages = fund.Pagination is { } p ? Math.Min(MaxPages, Math.Max(p.TotalPages, p.HasNextPage ? 2 : 1)) : 1;
         foreach (var batch in Enumerable.Range(2, pages - 1).Chunk(PagesAtOnce))
             foreach (var page in await Task.WhenAll(batch.Select(PageAsync)))
             {
-                if (page is not { Answered: true, Fund.Holdings: { } more }) return (false, null);
+                if (page is not { Answered: true, Fund.Holdings: { } more }) return (RetryPages, null);
                 rows.AddRange(more);
             }
-        return (true, new(code, BrapiDay.Of(fund.ReferenceDate)?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+        return (null, new(code, BrapiDay.Of(fund.ReferenceDate)?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             Compact(rows, fund.Summary?.Countries)));
 
         async Task<(bool Answered, BrapiFundComposition? Fund)> PageAsync(int page)

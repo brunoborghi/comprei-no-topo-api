@@ -1,3 +1,4 @@
+using CompreiNoTopo.Application;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Api.Contracts;
@@ -15,6 +16,27 @@ public static class MarketAndIntelligenceEndpoints
 
         MapIntelligenceRoutes(app, "/api/v1/intelligence", excludeFromOpenApi: false);
         MapIntelligenceRoutes(app, "/api/market", excludeFromOpenApi: true);
+    }
+
+    /// Its own status. The app takes "unavailable" as a source that failed, and offers to try again.
+    private static NewsPage NewsTurnedOff(DateOnly? from, DateOnly? to, int? page, int? limit, DateTimeOffset now)
+    {
+        var (safePage, safeLimit) = MarketFeedPaging.Normalize(page, limit);
+        return new([], safePage, safeLimit, 0, false, new
+        {
+            status = "disabled",
+            reason = "disabled_by_admin",
+            requestedFrom = from,
+            requestedTo = to,
+            effectiveFrom = from,
+            effectiveTo = to,
+            timeZone = "UTC",
+            accepted = Array.Empty<string>(),
+            ignored = Array.Empty<string>(),
+            successful = Array.Empty<string>(),
+            unavailable = Array.Empty<string>(),
+            limited = false
+        }, now.ToString("O"));
     }
 
     private static void MapMarketRoutes(WebApplication app, string prefix, bool excludeFromOpenApi)
@@ -171,7 +193,7 @@ public static class MarketAndIntelligenceEndpoints
         });
 
         group.MapGet("/news", async (string? tickers, DateOnly? from, DateOnly? to, int? feedVersion, int? page, int? limit,
-            int? minImportance, string? eventTypes, IMarketMedia newsAndLogo, CancellationToken ct) =>
+            int? minImportance, string? eventTypes, IMarketMedia newsAndLogo, ISettings settings, TimeProvider clock, CancellationToken ct) =>
         {
             var list = (tickers ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -185,6 +207,7 @@ public static class MarketAndIntelligenceEndpoints
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()];
                 if (types.Except(NewsEventTypes.All).Any()) return Results.BadRequest(new NewsRefusal("Tipo de evento fora da lista.", "eventTypes", NewsEventTypes.All));
             }
+            if (!settings.Bool("flags.newsEnabled")) return Results.Ok(NewsTurnedOff(from, to, page, limit, clock.GetUtcNow()));
             return Results.Ok(await newsAndLogo.ReadNewsAsync(
                 new(list, from, to, feedVersion ?? 1, feedVersion == 3 ? minImportance : null, types, page, limit), ct));
         });
