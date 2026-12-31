@@ -15,7 +15,7 @@ Primeira coleta de 100 execuções do repositório via GitHub Actions. Duração
 
 Nos [oito sucessos mais recentes](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/52969614920) da coleta, de 52955647636 a 52969614920, a mediana da soma dos tempos dos jobs foi 1.168 s. As medianas por job foram 254 s em build e unidade, 259 s em Recovery, 192 e 252 s nos dois grupos de carga e 161 s nos demais. O segundo passe com cobertura acrescentava 72 s em série. Em três publicações recentes, a etapa que compila, verifica e promove levou mediana de 149 s. Preservar as sondas e a reversão.
 
-Na base `08f2662`, há 255 arquivos C# em src, 15 acima de 500 linhas e nenhum acima de mil. Priorizar a separação por responsabilidade em `PortfolioConsolidationEngine.cs` (788), `FirestoreSharedMarketRepository.cs` (774), `GeminiAiService.cs` (752) e `TreasuryPriceService.cs` (696). Tamanho orienta revisão, não determina defeito. O inventário de dependências proibidas está zerado. A captura conjunta classifica 114 rotas. Políticas, contratos e corpos livres exigem revisão além da contagem.
+Na base `1182780`, há 258 arquivos C# em src, 15 acima de 500 linhas e nenhum acima de mil. Priorizar a separação por responsabilidade em `PortfolioConsolidationEngine.cs` (788), `FirestoreSharedMarketRepository.cs` (774), `GeminiAiService.cs` (752) e `TreasuryPriceService.cs` (699). Tamanho orienta revisão, não determina defeito. O inventário de dependências proibidas está zerado. A captura conjunta classifica 114 rotas. Políticas, contratos e corpos livres exigem revisão além da contagem.
 
 ## O que muda na execução
 
