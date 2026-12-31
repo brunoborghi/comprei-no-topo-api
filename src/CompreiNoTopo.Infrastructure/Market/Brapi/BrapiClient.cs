@@ -14,7 +14,7 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
 {
     public const string Upstream = "BrapiUpstream";
     private const string Api = "https://brapi.dev/api/v2/";
-    private const int TickerPage = 2000, FundPage = 100, MaxPages = 20;
+    private const int TickerPage = 2000, FundPage = 100, CompanyPage = 100, MaxPages = 20;
     private static readonly TimeSpan Total = TimeSpan.FromSeconds(10), Attempt = TimeSpan.FromSeconds(5);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly Func<string?> _token = token ?? MarketProxyService.GetBrapiToken;
@@ -135,7 +135,10 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
         ScreenAsync<BrapiScreenedStock>("stocks/screener", [], "sector", screen, ct);
 
     public Task<BrapiReply<BrapiScreenPage<BrapiScreenedFund>>> ScreenFundsAsync(BrapiScreen screen, CancellationToken ct) =>
-        ScreenAsync<BrapiScreenedFund>("funds/screener", [("assetType", "fii")], "segment", screen, ct);
+        ScreenFundsOfAsync("fii", screen, ct);
+
+    public Task<BrapiReply<BrapiScreenPage<BrapiScreenedFund>>> ScreenFundsOfAsync(string assetType, BrapiScreen screen, CancellationToken ct) =>
+        ScreenAsync<BrapiScreenedFund>("funds/screener", [("assetType", assetType)], "segment", screen, ct);
 
     private Task<BrapiReply<BrapiScreenPage<T>>> ScreenAsync<T>(string route, (string, string?)[] query, string sector, BrapiScreen screen,
         CancellationToken ct) =>
@@ -154,6 +157,59 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
         // The names of the bonds are in lower case, unlike every ticker.
         BrapiBatcher.RunAsync(bonds, batch => GetAsync("treasury/indicators", [("symbols", List(batch).ToLowerInvariant())],
             true, BrapiUse.Detail, root => Read<IReadOnlyList<BrapiTreasury>>(root, "results"), ct, []));
+
+    // News. The article belongs to the publisher: it is never asked for.
+
+    /// The newest fifty of each batch. The day at each end is of Brasília and whole.
+    public Task<BrapiBatch<BrapiNews>> NewsAsync(IEnumerable<string> tickers, DateOnly? from, DateOnly? to, CancellationToken ct) =>
+        BrapiBatcher.RunAsync(tickers, batch => NewsOfAsync("news", [("tickers", List(batch))], from, to, ct));
+
+    public Task<BrapiReply<IReadOnlyList<BrapiNews>>> MarketNewsAsync(DateOnly? from, DateOnly? to, CancellationToken ct) =>
+        NewsOfAsync("news/market", [], from, to, ct);
+
+    private Task<BrapiReply<IReadOnlyList<BrapiNews>>> NewsOfAsync(string route, (string, string?)[] query, DateOnly? from, DateOnly? to, CancellationToken ct) =>
+        GetAsync(route, [.. query, ("from", Day(from)), ("to", Day(to)), ("limit", "50"), ("includeArticle", "false")], true, BrapiUse.Detail,
+            root => Read<IReadOnlyList<BrapiNews>>(root, "results"), ct, []);
+
+    // Results calendar and owners of a company
+
+    public Task<BrapiBatch<BrapiEarnings>> EarningsCalendarAsync(IEnumerable<string> symbols, DateOnly from, DateOnly to, CancellationToken ct) =>
+        BrapiBatcher.RunAsync(symbols, batch => PagesAsync<BrapiEarnings>("stocks/earnings-calendar", "results",
+            [("symbols", List(batch)), ("from", Day(from)), ("to", Day(to))], CompanyPage, true, BrapiUse.Detail, ct,
+            root => Read<BrapiCount>(root, "pagination").HasMore));
+
+    /// One page of each company, newest first. Each row says whether its company has more.
+    public Task<BrapiBatch<BrapiRow<BrapiInsiders>>> InsiderTransactionsAsync(IEnumerable<string> symbols, DateOnly from, DateOnly to, int page,
+        CancellationToken ct) =>
+        RowsAsync<BrapiInsiders>("stocks/insider-transactions", symbols,
+            [("startDate", Day(from)), ("endDate", Day(to)), ("page", $"{page}"), ("limit", $"{CompanyPage}")], BrapiUse.Detail, ct);
+
+    public Task<BrapiBatch<BrapiRow<BrapiShareholders>>> ShareholdersAsync(IEnumerable<string> symbols, CancellationToken ct) =>
+        RowsAsync<BrapiShareholders>("stocks/shareholders", symbols, [], BrapiUse.Detail, ct);
+
+    // Options and futures. Without a session the provider answers its last one, which may differ between the chain and the analytics.
+
+    public Task<BrapiReply<BrapiOptionExpirations>> OptionExpirationsAsync(string underlying, CancellationToken ct) =>
+        OptionsAsync("options/expirations", underlying, [], new BrapiOptionExpirations(null, []), ct);
+
+    public Task<BrapiReply<BrapiOptionChain>> OptionChainAsync(string underlying, DateOnly expiration, DateOnly? session, CancellationToken ct) =>
+        OptionsAsync("options/chain", underlying, [("expirationDate", Day(expiration)), ("date", Day(session))], new BrapiOptionChain(null, null, []), ct);
+
+    public Task<BrapiReply<BrapiOptionAnalytics>> OptionAnalyticsAsync(string underlying, DateOnly expiration, DateOnly? session, CancellationToken ct) =>
+        OptionsAsync("options/analytics", underlying, [("expirationDate", Day(expiration)), ("date", Day(session)), ("limit", "500")],
+            new BrapiOptionAnalytics(null, null, []), ct);
+
+    private Task<BrapiReply<T>> OptionsAsync<T>(string route, string underlying, (string, string?)[] query, T none, CancellationToken ct) where T : class =>
+        GetAsync(route, [("underlying", List([BrapiSymbols.ToBrapi(underlying)])), .. query], true, BrapiUse.Detail, root => root.Deserialize<T>(Json), ct, none);
+
+    public Task<BrapiReply<IReadOnlyList<BrapiIvRank>>> IvRankAsync(string underlying, CancellationToken ct) =>
+        GetAsync("options/iv-rank", [("underlying", List([BrapiSymbols.ToBrapi(underlying)]))], true, BrapiUse.Detail,
+            root => Read<IReadOnlyList<BrapiIvRank>>(root, "results"), ct, []);
+
+    /// The open contracts of an asset, as DI1 (nominal rate) or DAP (real rate).
+    public Task<BrapiReply<BrapiTermStructure>> TermStructureAsync(string asset, CancellationToken ct) =>
+        GetAsync("futures/term-structure", [("asset", Text(asset))], true, BrapiUse.Detail, root => root.Deserialize<BrapiTermStructure>(Json), ct,
+            new(null, []));
 
     // Routes the provider does not count. All but the last are public and go without the key.
 
@@ -186,13 +242,14 @@ public sealed class BrapiClient(IHttpClientFactory http, BrapiBudget budget, Fun
             root => Read<IReadOnlyList<BrapiRow<T>>>(root, "results"), ct, []));
 
     private async Task<BrapiReply<IReadOnlyList<T>>> PagesAsync<T>(string route, string list, (string, string?)[] query, int size,
-        bool authorized, BrapiUse? use, CancellationToken ct)
+        bool authorized, BrapiUse? use, CancellationToken ct, Func<JsonElement, bool>? more = null)
     {
+        more ??= root => Read<BrapiPagination>(root, "pagination").HasNextPage;
         var rows = new List<T>();
         for (var page = 1; page <= MaxPages; page++)
         {
             var reply = await GetAsync(route, [.. query, ("page", $"{page}"), ("limit", $"{size}")], authorized, use,
-                root => new Page<T>(Read<IReadOnlyList<T>>(root, list), Read<BrapiPagination>(root, "pagination").HasNextPage), ct, new([], false));
+                root => new Page<T>(Read<IReadOnlyList<T>>(root, list), more(root)), ct, new([], false));
             if (reply is not { Answered: true, Value: { } value }) return new(reply.Outcome, null, reply.Status);
             rows.AddRange(value.Rows);
             if (!value.More) return new(BrapiOutcome.Answered, rows, reply.Status);

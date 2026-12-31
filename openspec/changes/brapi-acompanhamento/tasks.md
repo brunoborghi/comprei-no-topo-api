@@ -6,26 +6,27 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 0. Onda 0 · Contrato e rotas vazias (sozinha, depois de `brapi-fundamentos` Onda 0)
 
-- [ ] 0.1 Métodos e modelos do cliente BRAPI listados em `design.md`, com teste sobre as respostas gravadas na sondagem.
-- [ ] 0.2 DTOs, arquivos de rotas, classes vazias, registro e o workflow desligado.
-- [ ] 0.3 Conferir em `firestore-contract.json` do app os valores de `AlertRuleType` e como cada regra de valor usa `targetValue`; ajustar a tabela de regras de `design.md` se diferirem.
-- [ ] 0.4 `tools/firestore/named.rules` e `tools/firestore/rules.test.cjs` para `notices`, `devices` e as regras novas de `priceAlerts`.
-- [ ] 0.5 `access.csv`, captura do contrato e `openapi.yaml` no app.
-- [ ] 0.6 Aceite comum.
+- [x] 0.1 Métodos e modelos do cliente BRAPI listados em `design.md`, com teste sobre as respostas gravadas na sondagem. Notícias e curva de DI pedem a chave: teste sintético e caso na sondagem, ainda não executada.
+- [x] 0.2 DTOs, arquivos de rotas, classes vazias, registro e o workflow desligado.
+- [x] 0.3 Conferir em `firestore-contract.json` do app os valores de `AlertRuleType` e como cada regra de valor usa `targetValue`; ajustar a tabela de regras de `design.md` se diferirem.
+- [x] 0.4 `tools/firestore/named.rules` e `tools/firestore/rules.test.cjs` para `notices`, `devices` e as regras novas de `priceAlerts`.
+- [x] 0.5 `access.csv` e captura do contrato.
+- [ ] 0.5b `openapi.yaml` e `firestore-contract.json` no app.
+- [x] 0.6 Aceite comum.
 
 ## 1. Onda 1 · Notícias (em paralelo com 2 a 4)
 
-- [ ] 1.1 Testes de `design.md` Onda 1.
-- [ ] 1.2 `BrapiNewsReader` e a ordem das fontes em `NewsAndLogoService`.
-- [ ] 1.3 Aceite comum.
+- [x] 1.1 Testes de `design.md` Onda 1.
+- [x] 1.2 `BrapiNewsReader` e a ordem das fontes em `NewsAndLogoService`.
+- [x] 1.3 Aceite comum.
 
 ## 2. Onda 2 · Agenda, administradores e acionistas
 
-Depende de `brapi-fonte-principal` 1B para as subscrições; sem ela, a categoria fica vazia.
+As subscrições dependiam de `brapi-fonte-principal` 1B, que não gravou `sources.brapiSubscriptions`. A agenda consulta a BRAPI; ver "Onda 2 · Como ficou" em `design.md`.
 
-- [ ] 2.1 Testes de `design.md` Onda 2.
-- [ ] 2.2 Resultados e subscrições em `MarketCalendarService`; `BrapiOwnershipReader`.
-- [ ] 2.3 Aceite comum.
+- [x] 2.1 Testes de `design.md` Onda 2.
+- [x] 2.2 Resultados e subscrições em `MarketCalendarService`; `BrapiOwnershipReader`.
+- [x] 2.3 Aceite comum.
 
 ## 3. Onda 3 · Alertas no servidor
 
@@ -40,6 +41,6 @@ Depende de `brapi-fonte-principal` 1A e da permissão de FCM dada pelo titular.
 
 ## 4. Onda 4 · Opções e curva de juros
 
-- [ ] 4.1 Testes de `design.md` Onda 4.
-- [ ] 4.2 `BrapiOptionsReader` e `YieldCurves`.
-- [ ] 4.3 Aceite comum.
+- [x] 4.1 Testes de `design.md` Onda 4.
+- [x] 4.2 `BrapiOptionsReader` e `YieldCurves`.
+- [x] 4.3 Aceite comum.

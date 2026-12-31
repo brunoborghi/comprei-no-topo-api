@@ -41,7 +41,7 @@ A API SHALL servir, por FII, os indicadores do mês, o histórico mensal de P/VP
 - **AND** os indicadores e a alocação vêm preenchidos
 
 ### Requirement: Buscador de ativos no servidor
-A API SHALL filtrar e ordenar ações e FIIs da B3 por indicador, no servidor, com os limites recebidos em pontos percentuais, e SHALL recusar indicador fora da lista publicada.
+A API SHALL filtrar e ordenar ações, FIIs e Fundos Listados (FI-Infra, Fiagro, FIP e FIDC) da B3 por indicador, no servidor, com os limites recebidos em pontos percentuais, e SHALL recusar indicador fora da lista publicada.
 
 #### Scenario: Filtro por ROE
 - **GIVEN** um pedido de ações com ROE mínimo de 15
@@ -53,6 +53,12 @@ A API SHALL filtrar e ordenar ações e FIIs da B3 por indicador, no servidor, c
 - **GIVEN** um pedido com um filtro que não está na lista
 - **WHEN** a API valida o pedido
 - **THEN** a resposta é `400` com a lista de indicadores aceitos
+
+#### Scenario: Fundos Listados
+- **GIVEN** um pedido com `market=fundos-listados`
+- **WHEN** a API consulta a fonte
+- **THEN** só voltam FI-Infra, Fiagro, FIP e FIDC, com a classe `Fundos Listados` e o tipo no lugar do setor
+- **AND** sem a resposta de um dos tipos, a leitura inteira fica indisponível
 
 #### Scenario: Indicador restrito
 - **GIVEN** um ativo cujo P/L está restrito

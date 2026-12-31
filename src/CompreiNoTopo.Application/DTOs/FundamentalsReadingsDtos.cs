@@ -13,6 +13,8 @@ public static class ReadingReasons
     public const string NotApplicable = "not_applicable";
     public const string NoProperties = "no_properties";
     public const string HoldingsUnavailable = "holdings_unavailable";
+    /// The asset has no listed options.
+    public const string NoOptions = "no_options";
 }
 
 /// The reading or, without one, the reason.
@@ -52,7 +54,8 @@ public sealed record FiiAllocation(string AssetClass, double? ValueBn, double? S
 
 // Screener
 
-public enum ScreenerMarket { Stocks, RealEstateFunds }
+/// ListedFunds are the funds of B3 that are neither real estate ones nor ETFs. They have the indicators of the real estate funds.
+public enum ScreenerMarket { Stocks, RealEstateFunds, ListedFunds }
 
 /// Both ends are included.
 public sealed record ScreenerRange(double? Min, double? Max);

@@ -26,9 +26,9 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 3. Onda 3 · Buscador
 
-- [ ] 3.1 Testes de `design.md` Onda 3.
-- [ ] 3.2 `BrapiScreenerReader`.
-- [ ] 3.3 Aceite comum.
+- [x] 3.1 Testes de `design.md` Onda 3.
+- [x] 3.2 `BrapiScreenerReader`.
+- [x] 3.3 Aceite comum.
 
 ## 4. Onda 4 · Exposição real
 

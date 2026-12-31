@@ -23,6 +23,13 @@ public static class BrapiDay
         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day) ? day : null;
 }
 
+/// A number that comes as text. What cannot be read is absent, not zero.
+public static class BrapiNumber
+{
+    public static decimal? Of(string? text) => decimal.TryParse(text, System.Globalization.NumberStyles.AllowLeadingSign | System.Globalization.NumberStyles.AllowDecimalPoint,
+        System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : null;
+}
+
 /// RequestedSymbol is the one asked; Symbol is the one the data is about, different when the ticker was renamed.
 public sealed record BrapiRow<T>(string RequestedSymbol, string Symbol, bool Changed, T? Data);
 
@@ -166,6 +173,74 @@ public sealed record BrapiHolding(string? Symbol, string? Name, string? AssetCla
 
 /// Only in a row that is itself a fund (localFund, foreignFund, etfBdr) or a single asset, as gold. A fund that was opened is not a row.
 public sealed record BrapiHoldingNode(string? Kind);
+
+// News. The title and the summary are written by the provider's AI out of the sources.
+
+/// EventType is one of NewsEventTypes. Importance goes from 1 to 5. The instants are ISO 8601.
+public sealed record BrapiNews(string Id, string? Title, string? Summary, IReadOnlyList<string>? KeyPoints, string? EventType, BrapiSentiment? Sentiment,
+    int? Importance, IReadOnlyList<BrapiNewsAsset>? Assets, IReadOnlyList<BrapiNewsSource>? Sources, string? PublishedAt, string? UpdatedAt);
+
+/// Score goes from -1 to 1.
+public sealed record BrapiSentiment(string? Label, double? Score);
+
+/// Tickers has every class of the company.
+public sealed record BrapiNewsAsset(string? Ticker, IReadOnlyList<string>? Tickers, string? Name, string? Relevance);
+
+public sealed record BrapiNewsSource(string? Name, string? Url, string? PublishedAt);
+
+// Results calendar and owners
+
+/// The count of pages of the newer routes.
+public sealed record BrapiCount(int Page, int Limit, int Total, bool HasMore);
+
+/// Status is scheduled, published or overdue, and DateStatus is confirmed or estimated. FiscalPeriod is FY, Q1, Q2 or Q3.
+public sealed record BrapiEarnings(string Id, string? CompanyName, IReadOnlyList<string>? Tickers, int? FiscalYear, string? FiscalPeriod, string? PeriodEnd,
+    string? Date, string? DateStatus, string? Status, string? PlannedDate, string? ReportedDate, string? CallDate,
+    IReadOnlyList<System.Text.Json.JsonElement>? DateChanges);
+
+public sealed record BrapiInsiders(string? CompanyName, string? DisclosureLevel, string? FirstReportDate, string? LatestReportDate,
+    IReadOnlyList<BrapiInsiderTransaction>? Transactions, BrapiCount? Pagination);
+
+/// The numbers are text, read by BrapiNumber. Direction is credit or debit, and MovementType says of what:
+/// taking office (Posse) is a credit and leaving is a debit, so neither alone is a purchase or a sale.
+public sealed record BrapiInsiderTransaction(string Id, string? ReportDate, string? TransactionDate, string? CompanyRelation, string? RoleGroup,
+    string? Direction, string? MovementType, string? SecurityType, string? SecurityClass, string? UnitPrice, string? Volume, string? Quantity);
+
+/// The percentages are in percentage points.
+public sealed record BrapiShareholders(string? CompanyName, BrapiFiling? Filing, IReadOnlyList<BrapiShareholder>? Shareholders, BrapiStake? FreeFloat,
+    BrapiHolderCounts? HolderCounts);
+
+public sealed record BrapiFiling(string? ReferenceDate, string? FiledAt);
+
+public sealed record BrapiShareholder(string? Kind, string? Name, bool? IsController, double? CommonPercent, double? PreferredPercent, double? TotalPercent);
+
+public sealed record BrapiStake(double? CommonPercent, double? PreferredPercent, double? TotalPercent);
+
+public sealed record BrapiHolderCounts(long? Individuals, long? Companies, long? Institutions);
+
+// Options and futures. Volatility, rank and percentile are fractions of one.
+
+public sealed record BrapiOptionExpirations(string? Underlying, IReadOnlyList<string>? Expirations);
+
+public sealed record BrapiOptionChain(string? ExpirationDate, string? Date, IReadOnlyList<BrapiOptionSeries>? Series);
+
+/// Only the series that traded. Bid and Ask are zero when there is no offer.
+public sealed record BrapiOptionSeries(string Symbol, string? Side, string? OptionStyle, double? Strike, double? Close, double? Bid, double? Ask,
+    double? Trades, double? Volume, double? OpenInterest);
+
+public sealed record BrapiOptionAnalytics(string? ExpirationDate, string? Date, IReadOnlyList<BrapiOptionGreeks>? Analytics);
+
+/// Theta is for a year and Vega for 1.00 of volatility. With a NullReason, as in iv_not_converged, all the five are null.
+public sealed record BrapiOptionGreeks(string Symbol, string? Side, string? OptionStyle, double? Strike, double? UnderlyingPrice, double? OpenInterest,
+    double? ImpliedVolatility, double? Delta, double? Gamma, double? Theta, double? Vega, string? NullReason);
+
+/// Of the last 52 weeks. Reason says why there is no rank: not_available, no_data, insufficient_history or stale.
+public sealed record BrapiIvRank(string? Underlying, string? Date, double? Iv, double? IvRank, double? IvPercentile, int? WindowDays, string? Reason);
+
+public sealed record BrapiTermStructure(string? Asset, IReadOnlyList<BrapiFuture>? Contracts);
+
+/// Date is in Unix seconds. SettlementRate is a percentage a year and only comes in a contract of interest (QuotationType rate).
+public sealed record BrapiFuture(string Symbol, string? QuotationType, string? ExpirationDate, long? Date, double? Settlement, double? SettlementRate);
 
 /// Type is national_holiday, exchange_holiday or partial_session.
 public sealed record BrapiHoliday(string Date, string? Name, string? Type, string? SessionStart);

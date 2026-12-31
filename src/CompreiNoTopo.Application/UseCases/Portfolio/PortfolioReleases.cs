@@ -81,12 +81,18 @@ public sealed class PortfolioReleases
     public bool HasDailyPrices => daily.Value != null;
     public bool Applies(string ticker) => dividends.Value?.Contains(ticker) == true;
 
-    public bool Supplement(string ticker, List<HistoricalDividendEvent> events)
+    /// The doubts receive the ticker only when its source had events to confront with the archive.
+    public bool Supplement(string ticker, List<HistoricalDividendEvent> events, IDictionary<string, IReadOnlyList<IncomeDoubt>>? doubts = null)
     {
         var archive = dividends.Value;
         if (archive == null || !archive.Contains(ticker)) return false;
         var rows = archive[ticker].ToList();
-        foreach (var row in rows) DividendArchive.Reconcile(events, row, rows);
+        var answered = events.Count > 0;
+        var unconfirmed = new List<IncomeDoubt>();
+        foreach (var row in rows)
+            if (DividendArchive.Reconcile(events, row, rows) is not ("confirmed" or "completed"))
+                unconfirmed.Add(new(row.Record, row.Pay));
+        if (answered && doubts != null) doubts[ticker] = unconfirmed;
         return true; // Evidence of events alone never certifies interval completeness.
     }
 
@@ -140,6 +146,7 @@ public sealed class PortfolioReleases
         {
             CorporateDividendsByTicker = map,
             IncomeUnavailable = unavailable,
+            IncomeDoubts = collected?.IncomeDoubts,
             IncomeOverrides = collected?.IncomeOverrides
         };
     }

@@ -223,6 +223,24 @@ public sealed record NewsItemDto(
     public string? CanonicalUrl => Link;
     public string? Language { get; init; }
     public DateTimeOffset CollectedAt { get; init; } = DateTimeOffset.UtcNow;
+
+    // Only in an item whose source has them.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? EventType { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public NewsSentiment? Sentiment { get; init; }
+    /// From 1 to 5.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Importance { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Summary { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? KeyPoints { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<NewsSource>? Sources { get; init; }
+    /// True when AI wrote the title and the summary.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Generated { get; init; }
 }
 
 public sealed record LogoProxyResult(
@@ -324,8 +342,8 @@ public sealed record YieldCurvePoint(
     int MaturityMonths,
     string Label,
     double PreRatePct,
-    double IpcaRealRatePct,
-    double ImpliedInflationPct)
+    double? IpcaRealRatePct,
+    double? ImpliedInflationPct)
 {
     public Observation? Provenance { get; init; }
 }

@@ -18,6 +18,9 @@
     "GET /api/market/logo/{ticker}": "AllowlistedInvestor",
     "GET /api/market/macro": "AllowlistedInvestor",
     "GET /api/market/news": "AllowlistedInvestor",
+    "GET /api/market/options/{ticker}": "AllowlistedInvestor",
+    "GET /api/market/options/{ticker}/chain": "AllowlistedInvestor",
+    "GET /api/market/ownership/{ticker}": "AllowlistedInvestor",
     "GET /api/market/profile/{ticker}": "AllowlistedInvestor",
     "GET /api/market/quotes": "AllowlistedInvestor",
     "GET /api/market/screener": "AllowlistedInvestor",
@@ -44,6 +47,9 @@
     "GET /api/v1/market/fundamentals/{ticker}": "AllowlistedInvestor",
     "GET /api/v1/market/logo/{ticker}": "AllowlistedInvestor",
     "GET /api/v1/market/news": "AllowlistedInvestor",
+    "GET /api/v1/market/options/{ticker}": "AllowlistedInvestor",
+    "GET /api/v1/market/options/{ticker}/chain": "AllowlistedInvestor",
+    "GET /api/v1/market/ownership/{ticker}": "AllowlistedInvestor",
     "GET /api/v1/market/profile/{ticker}": "AllowlistedInvestor",
     "GET /api/v1/market/quotes": "AllowlistedInvestor",
     "GET /api/v1/market/screener": "AllowlistedInvestor",
@@ -69,6 +75,7 @@
     "POST /api/market/dumps/ingest": "AdminInvestor",
     "POST /api/oauth/authorize/issue": "AllowlistedInvestor",
     "POST /api/oauth/token": "no-policy",
+    "POST /api/v1/admin/alerts/evaluate": "MarketJob",
     "POST /api/v1/admin/market/dividends/{ticker}/confirm": "AdminInvestor",
     "POST /api/v1/admin/market/dividends/{ticker}/preview": "AdminInvestor",
     "POST /api/v1/admin/market/dumps/ingest": "AdminInvestor",
@@ -342,6 +349,38 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/alerts/evaluate": {
+      "post": {
+        "tags": [
+          "Administra\u00E7\u00E3o"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertsEvaluation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingUnavailable"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
           }
         }
       }
@@ -637,6 +676,25 @@
                 "string"
               ],
               "format": "int32"
+            }
+          },
+          {
+            "name": "minImportance",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "eventTypes",
+            "in": "query",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1030,6 +1088,146 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/ownership/{ticker}": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipReading"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/options/{ticker}": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsReading"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/options/{ticker}/chain": {
+      "get": {
+        "tags": [
+          "Mercado"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expiration",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "side",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionChainReading"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
           },
           "404": {
             "description": "Not Found",
@@ -2275,6 +2473,49 @@
             "string"
           ],
           "format": "double"
+        }
+      }
+    },
+    "AlertsEvaluation": {
+      "required": [
+        "evaluated",
+        "fired",
+        "pushed",
+        "failed"
+      ],
+      "type": "object",
+      "properties": {
+        "evaluated": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "fired": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "pushed": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "failed": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
         }
       }
     },
@@ -6185,6 +6426,66 @@
         }
       }
     },
+    "InsiderActivity": {
+      "required": [
+        "latestReportDate",
+        "months"
+      ],
+      "type": "object",
+      "properties": {
+        "latestReportDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "months": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/InsiderMonth"
+          }
+        }
+      }
+    },
+    "InsiderMonth": {
+      "required": [
+        "month",
+        "roleGroup",
+        "direction",
+        "quantity",
+        "volumeBrl"
+      ],
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "roleGroup": {
+          "type": "string"
+        },
+        "direction": {
+          "type": "string"
+        },
+        "quantity": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "volumeBrl": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
     "InstrumentChange": {
       "required": [
         "issuer",
@@ -7297,6 +7598,506 @@
         },
         "expired": {
           "type": "boolean"
+        }
+      }
+    },
+    "OptionChainReading": {
+      "required": [
+        "ticker",
+        "expiration",
+        "referenceDate",
+        "underlyingPrice",
+        "source",
+        "fetchedAt",
+        "reasons",
+        "series"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "expiration": {
+          "type": "string"
+        },
+        "referenceDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "underlyingPrice": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "source": {
+          "type": "string"
+        },
+        "fetchedAt": {
+          "type": "string"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OptionSeries"
+          }
+        }
+      }
+    },
+    "OptionSeries": {
+      "required": [
+        "symbol",
+        "side",
+        "style",
+        "strike",
+        "close",
+        "bid",
+        "ask",
+        "trades",
+        "volume",
+        "openInterest",
+        "impliedVolatilityPct",
+        "delta",
+        "gamma",
+        "theta",
+        "vega"
+      ],
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string"
+        },
+        "style": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "strike": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "close": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "bid": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "ask": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "trades": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "volume": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "openInterest": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "impliedVolatilityPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "delta": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "gamma": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "theta": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "vega": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "OptionsReading": {
+      "required": [
+        "ticker",
+        "referenceDate",
+        "underlyingPrice",
+        "source",
+        "fetchedAt",
+        "reasons",
+        "expirations",
+        "ivRank"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "referenceDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "underlyingPrice": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "source": {
+          "type": "string"
+        },
+        "fetchedAt": {
+          "type": "string"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expirations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ivRank": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OptionVolatilityRank"
+            }
+          ]
+        }
+      }
+    },
+    "OptionVolatilityRank": {
+      "required": [
+        "date",
+        "ivPct",
+        "ivRank",
+        "ivPercentile",
+        "windowDays"
+      ],
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "ivPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "ivRank": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "ivPercentile": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "windowDays": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
+    "OwnershipCounts": {
+      "required": [
+        "individuals",
+        "companies",
+        "institutions"
+      ],
+      "type": "object",
+      "properties": {
+        "individuals": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "companies": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "institutions": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        }
+      }
+    },
+    "OwnershipHolder": {
+      "required": [
+        "name",
+        "kind",
+        "isController",
+        "totalPct",
+        "commonPct",
+        "preferredPct"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "isController": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "totalPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "commonPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "preferredPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "OwnershipReading": {
+      "required": [
+        "ticker",
+        "companyName",
+        "source",
+        "fetchedAt",
+        "reasons",
+        "insiders",
+        "shareholders"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "companyName": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "fetchedAt": {
+          "type": "string"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "insiders": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/InsiderActivity"
+            }
+          ]
+        },
+        "shareholders": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OwnershipStructure"
+            }
+          ]
+        }
+      }
+    },
+    "OwnershipStructure": {
+      "required": [
+        "referenceDate",
+        "freeFloatPct",
+        "holders",
+        "holderCounts"
+      ],
+      "type": "object",
+      "properties": {
+        "referenceDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "freeFloatPct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "null",
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "holders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OwnershipHolder"
+          }
+        },
+        "holderCounts": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/OwnershipCounts"
+            }
+          ]
         }
       }
     },

@@ -354,3 +354,130 @@ test('Travessia: janela de quatro meses em cada mês e na virada do ano',async()
     }finally{await env.cleanup();}
   }
 });
+
+// Acompanhamento: priceAlerts com disparo, notices e devices em /users/{uid}.
+async function followUpEnvironment(project) {
+  const context = await journeyEnvironment(project);
+  await context.seed();
+  const clients = Object.fromEntries(['b','guest','outside','unverified'].map(k=>[k,context[k]]));
+  return {...context,others:Object.values(clients),
+    // Como o servidor grava: fora das regras.
+    server:(path,data) => context.env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(),path),data)),
+    // Ninguém além do titular chega ao documento, nem escrevendo o próprio ownerId.
+    async sealed(name,data,change) {
+      for(const client of Object.values(clients)) {
+        const ref = doc(client,`users/A/${name}/one`);
+        await assertFails(getDoc(ref));
+        for(const owner of ['A','B'])
+          await assertFails(getDocs(query(collection(client,'users/A/'+name),where('ownerId','==',owner),limit(1))));
+        await assertFails(updateDoc(ref,change));
+        await assertFails(deleteDoc(ref));
+        for(const owner of ['A','B']) await assertFails(setDoc(doc(client,`users/A/${name}/other`),{...data,ownerId:owner}));
+      }
+    }};
+}
+
+test('alerta aceita as regras novas e só o servidor grava o disparo',async()=>{
+  const {env,a,b,others,server,sealed}=await followUpEnvironment('alerts');
+  try {
+    const path = 'users/A/priceAlerts/one', ref = doc(a,path);
+    const alert = {ownerId:'A',ticker:'TEST3',ruleType:'above_price',targetValue:40,active:true,note:'',...stamp()};
+    for(const ruleType of ['below_price','above_price','below_bazin','below_graham','pvp_below','day_up_pct','day_down_pct','dividend_announced'])
+      await assertSucceeds(setDoc(doc(a,'users/A/priceAlerts/'+ruleType),{...alert,ruleType,targetValue:ruleType==='dividend_announced'?0:5}));
+    for(const ruleType of ['day_up','dividend','',null,1])
+      await assertFails(setDoc(doc(a,'users/A/priceAlerts/other'),{...alert,ruleType}));
+    for(const fired of [{lastFiredAt:serverTimestamp()},{firedValue:40.1},{lastFiredAt:null},{firedValue:null},{sentAt:serverTimestamp()}])
+      await assertFails(setDoc(ref,{...alert,...fired}));
+    await assertSucceeds(setDoc(ref,alert));
+    for(const fired of [{lastFiredAt:serverTimestamp()},{firedValue:40.1}])
+      await assertFails(updateDoc(ref,{...fired,updatedAt:serverTimestamp()}));
+
+    // Depois do disparo o titular lê, reativa e edita, sem tocar no que o servidor gravou.
+    const at = Timestamp.fromMillis(1700000000000);
+    await server(path,{...alert,active:false,createdAt:at,updatedAt:at,lastFiredAt:at,firedValue:40.12});
+    assert.equal((await assertSucceeds(getDoc(ref))).data().firedValue,40.12);
+    for(const change of [{firedValue:1},{firedValue:deleteField()},{lastFiredAt:serverTimestamp()},{lastFiredAt:deleteField()}])
+      await assertFails(updateDoc(ref,{...change,active:true,updatedAt:serverTimestamp()}));
+    await assertSucceeds(updateDoc(ref,{active:true,updatedAt:serverTimestamp()}));
+    await assertSucceeds(setDoc(ref,{...alert,createdAt:at,targetValue:42},{merge:true}));
+    const kept = (await getDoc(ref)).data();
+    assert.deepEqual([kept.targetValue,kept.firedValue,kept.lastFiredAt.toMillis()],[42,40.12,at.toMillis()]);
+    await sealed('priceAlerts',alert,{active:false,updatedAt:serverTimestamp()});
+    assert.equal(others.length,4);
+    await assertFails(getDoc(doc(b,path)));
+    await assertSucceeds(deleteDoc(ref));
+  }finally{await env.cleanup();}
+});
+
+test('aviso é criado só pelo servidor, e o titular lê, marca como lido e apaga',async()=>{
+  const {env,a,server,sealed}=await followUpEnvironment('notices');
+  try {
+    const at = Timestamp.fromMillis(1700000000000);
+    const notice = {ownerId:'A',kind:'above_price',ticker:'TEST3',title:'TEST3 acima de R$ 40,00',body:'R$ 40,12 às 14:35.',
+      price:40.12,tradedAt:at,alertId:'one',createdAt:at,readAt:null};
+    const path = 'users/A/notices/one', ref = doc(a,path), notices = collection(a,'users/A/notices');
+    await assertFails(setDoc(ref,notice));
+    await assertFails(setDoc(ref,{...notice,createdAt:serverTimestamp()}));
+    await assertSucceeds(getDoc(ref));
+    await server(path,notice);
+    assert.equal((await assertSucceeds(getDoc(ref))).data().price,40.12);
+    await sealed('notices',notice,{readAt:serverTimestamp()});
+
+    const mine = where('ownerId','==','A');
+    await assertSucceeds(getDocs(query(notices,mine,limit(200))));
+    await assertFails(getDocs(query(notices,mine,limit(201))));
+    await assertFails(getDocs(query(notices,mine)));
+    await assertFails(getDocs(query(notices,limit(10))));
+
+    for(const change of [{title:'outro'},{body:'outro'},{price:1},{ticker:'TEST4'},{kind:'x'},{alertId:'x'},{ownerId:'B'},
+      {createdAt:serverTimestamp()},{tradedAt:serverTimestamp()},{extra:1}]) {
+      await assertFails(updateDoc(ref,change));
+      await assertFails(updateDoc(ref,{...change,readAt:serverTimestamp()}));
+    }
+    for(const readAt of [at,'agora',true,deleteField()]) await assertFails(updateDoc(ref,{readAt}));
+    await assertSucceeds(updateDoc(ref,{readAt:serverTimestamp()}));
+    // Sem readAt no documento, marcar como lido também vale.
+    const {readAt,...unread} = notice;
+    await server(path,unread);
+    await assertSucceeds(updateDoc(ref,{readAt:serverTimestamp()}));
+    await assertSucceeds(deleteDoc(ref));
+
+    // Um aviso que o servidor gravasse com outro titular não aparece para ninguém.
+    await server(path,{...notice,ownerId:'B'});
+    await assertFails(getDoc(ref));
+    await assertFails(updateDoc(ref,{readAt:serverTimestamp()}));
+    await assertFails(deleteDoc(ref));
+  }finally{await env.cleanup();}
+});
+
+test('aparelho é gerenciado só pelo titular',async()=>{
+  const {env,a,b,server,sealed}=await followUpEnvironment('devices');
+  try {
+    const device = {ownerId:'A',token:'t'.repeat(163),platform:'android',updatedAt:serverTimestamp()};
+    const ref = doc(a,'users/A/devices/one'), devices = collection(a,'users/A/devices');
+    for(const bad of [{ownerId:'B'},{token:''},{token:'t'.repeat(4097)},{token:1},{platform:'windows'},{platform:null},
+      {updatedAt:Timestamp.fromMillis(1700000000000)},{name:'meu aparelho'}])
+      await assertFails(setDoc(ref,{...device,...bad}));
+    for(const field of Object.keys(device)) {
+      const {[field]:_,...partial} = device;
+      await assertFails(setDoc(ref,partial));
+    }
+    for(const platform of ['android','ios','web']) await assertSucceeds(setDoc(doc(a,'users/A/devices/'+platform),{...device,platform}));
+    await assertSucceeds(setDoc(ref,device));
+    await sealed('devices',device,{token:'x',updatedAt:serverTimestamp()});
+    await assertSucceeds(getDoc(ref));
+    await assertSucceeds(updateDoc(ref,{token:'novo',updatedAt:serverTimestamp()}));
+    await assertFails(updateDoc(ref,{token:'novo2'}));
+    await assertFails(updateDoc(ref,{ownerId:'B',updatedAt:serverTimestamp()}));
+    const mine = where('ownerId','==','A');
+    await assertSucceeds(getDocs(query(devices,mine,limit(20))));
+    await assertFails(getDocs(query(devices,mine,limit(21))));
+    await assertFails(getDocs(query(devices,mine)));
+    await assertSucceeds(deleteDoc(ref));
+    // Sem o perfil do titular não há registro de aparelho.
+    await assertFails(setDoc(doc(b,'users/B/devices/one'),{...device,ownerId:'B'}));
+    await server('users/A/devices/one',{...device,ownerId:'B'});
+    await assertFails(getDoc(ref));
+    await assertFails(setDoc(ref,device));
+  }finally{await env.cleanup();}
+});

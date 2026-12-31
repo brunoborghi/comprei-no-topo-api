@@ -107,8 +107,18 @@ public sealed record DailyTwr(string RdbSource, List<DailyTwrMonth> Months)
             .Select(r => (Month: ManagementIncome.Placed(r)?[..7], Symbol: r.Ticker.Trim().ToUpperInvariant())).ToHashSet();
         var uncollected = Symbols(t => PortfolioConstants.NormalizeAssetClass(t.AssetClass) is not
             ("Renda Fixa" or "Tesouro" or "Previdência / Outros" or "Cripto"));
-        uncollected.RemoveWhere(k => market.IncomeUnavailable?.Contains(k) != true && market.SplitFeedFailed?.Contains(k) != true &&
+        uncollected.RemoveWhere(k => (market.IncomeUnavailable?.Contains(k) != true || market.IncomeDoubts?.ContainsKey(k) == true) &&
+            market.SplitFeedFailed?.Contains(k) != true &&
             (market.CorporateDividendsByTicker?.ContainsKey(k) == true || market.SplitCoverageFrom?.ContainsKey(k) == true));
+        // What the archive did not confirm is in doubt in the month it was paid, for whoever had the right to it.
+        foreach (var (ticker, doubts) in market.IncomeDoubts ?? new Dictionary<string, IReadOnlyList<IncomeDoubt>>())
+        {
+            var symbol = ticker.Trim().ToUpperInvariant();
+            var ledger = rows.Where(t => string.Equals(t.Ticker?.Trim(), symbol, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var doubt in doubts)
+                if (doubt.Pay <= end && PortfolioProfitabilityEngine.ComputeQuantityUpToDate(ledger, doubt.Record) > 1e-8)
+                    waiting.Add((doubt.Pay.ToString("yyyy-MM", inv), symbol));
+        }
         var wealth = new List<WealthDay>();
         decimal index = 1;
         var months = new List<DailyTwrMonth>();

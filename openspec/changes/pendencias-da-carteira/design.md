@@ -131,6 +131,7 @@ A ordem é: mesmo dia e mesmo total; depois os pares em que o valor também casa
 ### D2.3 Estimativa é estimativa
 
 - `known_payments_only` só entra no mês que tem, para algum ativo em carteira, direito não resolvido ou coleta de proventos em falha. A regra vale para o retorno diário. A coleta em falha não diz de que mês é a lacuna, então marca todos os meses com o ativo em carteira.
+- Estar no arquivo de proventos não é falha de coleta. Quando a fonte respondeu com proventos, cada linha do arquivo é confrontada com ela. Se as duas concordam, ou se o arquivo só completa a data de pagamento, não há aviso. Se o arquivo acrescenta um provento, traz outro valor ou não casa com um único evento, o aviso vale só para o mês do pagamento, e só para quem tinha posição na data de registro. Sem resposta da fonte, valem todos os meses. Decisão de 31/12/2026, depois da contagem em `validacao.md`.
 - `tax` só entra quando a alíquota estimada é maior que zero.
 - `income_proof`, `bank_statement` e `closed_position` saem de `estimates`. `income_proof` e `bank_statement` passam para um mapa novo, `evidence`, ao lado de `estimates`, com a mesma contagem.
 - `ptax` só rotula o mês da compra convertida, no retorno diário e no resumo gerencial.
@@ -141,7 +142,7 @@ A ordem é: mesmo dia e mesmo total; depois os pares em que o valor também casa
 ### D2.4 `income_coverage`
 
 - A data de registro só é exigida de evento com data ex dentro de um período com posição no ativo.
-- `IncomeUnavailable` deixa de ser da carteira: vira o conjunto dos tickers afetados. O ticker que o arquivo de proventos completou continua no conjunto, como antes.
+- `IncomeUnavailable` deixa de ser da carteira: vira o conjunto dos tickers afetados. O ticker que o arquivo de proventos completou continua no conjunto, como antes. A regra por mês de D2.3 não entra aqui: fora do conjunto, um mês com provento e preço ajustado passaria de `income_coverage` para `unknown_basis`, que o resumo gerencial trata como sem resultado.
 - Direito com data de pagamento por D1.4 não bloqueia.
 
 Com D1.3 e D1.4, uma ação da B3 com brapi e uma ação dos EUA com evidência passam a poder limpar o bloqueio.

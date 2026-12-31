@@ -17,6 +17,7 @@ public static class JobIdentity
             "job:official" => "sync-official-market-data",
             "job:fundamentals" => "sync-portfolio-fundamentals",
             "job:investor-flow" => "sync-investor-flow",
+            "job:alerts" => "evaluate-alerts",
             _ => null
         };
         if (file is null || user.FindFirstValue("iss") != Issuer || user.FindFirstValue("aud") != Audience ||

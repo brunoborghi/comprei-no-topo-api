@@ -51,9 +51,9 @@ allocations { referenceDate, items[] { assetClass, valueBn, sharePct } }
 
 `GET /api/v1/market/screener`:
 
-- Parâmetros: `market` (`acoes`, `fiis`), `search`, `sector`, `sortBy`, `sortOrder`, `page`, `limit` (até 60) e `{chave}Min`, `{chave}Max`.
+- Parâmetros: `market` (`acoes`, `fiis`, `fundos-listados`), `search`, `sector`, `sortBy`, `sortOrder`, `page`, `limit` (até 60) e `{chave}Min`, `{chave}Max`.
 - Chaves de ações: `pl`, `pvp`, `dividendYieldPct`, `roePct`, `netMarginPct`, `ebitdaMarginPct`, `netDebtToEbitda`, `evEbitda`, `revenueGrowthPct`, `marketCapBn`.
-- Chaves de FIIs: `pvp`, `dividendYieldPct`, `lastDividend`, `equityBn`, `totalInvestors`, `dailyTradedValueMn`, `change12mPct`.
+- Chaves de FIIs e de Fundos Listados: `pvp`, `dividendYieldPct`, `lastDividend`, `equityBn`, `totalInvestors`, `dailyTradedValueMn`, `change12mPct`.
 - Chave fora da lista: `400` com a lista aceita.
 - Resposta: `items[] { symbol, name, assetClass, sector, price, changePct, metrics{chave: valor} }`, `totalCount`, `page`, `hasMore`, `sectors[]`, `source`, `fetchedAt`.
 
@@ -166,6 +166,25 @@ Dono: `Infra/Market/Brapi/BrapiScreenerReader.cs`.
 - Indicador oculto por `OfficialIndicators.Restricted` sai nulo em `metrics`, e o ativo não é devolvido quando o filtro é por esse indicador.
 
 Testes: filtro `roePctMin=15` envia `returnOnEquityMin=0.15`; chave desconhecida devolve `400`; mesma consulta em 15 min não chama a BRAPI; indicador restrito não vaza.
+
+### Como ficou (30/12/2026)
+
+- **O que vai à BRAPI.** Só os limites. O leitor pede todas as páginas do que passa por eles (`limit=200`, por `symbol`), e classe, setor, texto, ordem e página são resolvidos na API. Com uma página da BRAPI por página do app, o total contaria ativos retirados aqui e a ordem por um indicador restrito mostraria a posição dele.
+- **Guardado.** 15 min por mercado e limites, em cache próprio de 200 combinações, para não disputar as 512 entradas do cache comum. Mudar página, ordem, setor ou texto não consome cota. Pedidos simultâneos iguais dividem as chamadas.
+- **Cota.** Uma chamada por 200 linhas. Pelo catálogo público de 30/12/2026 (331 FIIs; 759 linhas de ações, das quais 389 fracionárias): 2 por consulta de FIIs e de 2 a 4 por consulta de ações sem limites; com limites, em geral 1. O número real depende de o buscador devolver ou não os fracionários.
+- **Do catálogo guardado:** classe, nome, setor da B3 e situação ativa. A linha da BRAPI só vale para o ativo que ainda não está no catálogo. **Da BRAPI:** preço, variação e indicadores.
+- **Setor de FII.** Nenhum dos 331 FIIs do catálogo tem setor da B3. `sector` e `sectors[]` de FII são o segmento da CVM, que vem em `fund.segment`. O desvio 7 continua valendo para ações.
+- **`sectors[]`** traz os setores do que passa pelos limites, antes do setor e do texto escolhidos.
+- **Falha.** Uma página sem resposta derruba a leitura inteira: `404 not_available`, com o motivo no log, e nada é guardado.
+- **Fundos Listados** (decisão do titular em 30/12/2026, depois da Onda 0): `market=fundos-listados`, com as chaves e a ordem padrão de FII. O leitor chama `funds/screener` uma vez por tipo (`fiinfra`, `fiagro`, `fip`, `fidc`): 4 chamadas por conjunto de limites, porque os 93 fundos cabem em uma página por tipo. Um tipo sem resposta derruba a leitura. Nenhum deles tem setor da B3, então `sector` e `sectors[]` são o tipo, com o nome do catálogo: `FI-INFRA`, `FI-AGRO`, `FIP`, `FIDC`. A captura do contrato não muda, porque `market` é texto nela; muda o `openapi.yaml` do app.
+
+### Conferido com a chave (31/12/2026)
+
+`BrapiLiveProbeTests`, rodado pelo titular depois da publicação. As respostas de PETR4 e HGLG11 estão em `Tests/Fixtures/brapi/v2/*-screener.*` e os testes do leitor passam a lê-las.
+
+- Busca sem resultado responde `200` com `results: []` e `totalItems: 0`. Os limites, `sortBy=symbol` e `limit=200` são aceitos, e os percentuais são frações.
+- **Tamanho sem limites:** 375 linhas de ações, das quais 4 fracionárias, em 2 páginas; 330 FIIs em 2 páginas; 34 FI-Infra, 40 Fiagro, 17 FIP e 1 FIDC, em uma página cada. O custo por consulta é de 2 chamadas em ações, 2 em FIIs e 4 em Fundos Listados.
+- **Sem dado na fonte:** nenhum FIP ou FIDC tem `priceToNav`, `equity` ou `totalInvestors`, então um limite por um deles exclui todos. `dividendYield` veio em 226 das 375 linhas de ações.
 
 ## Onda 4 · Exposição real
 

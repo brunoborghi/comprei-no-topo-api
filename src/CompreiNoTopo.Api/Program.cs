@@ -65,6 +65,7 @@ if (role is "worker" or "rehearsal")
         (await health.CheckHealthAsync(ct)).Status == Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy
             ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503)).AllowAnonymous();
     app.MapMarketJobs();
+    app.MapAlertsAdminEndpoints();
 }
 else
 {
@@ -95,11 +96,14 @@ else
     app.MapFinancialsEndpoints();
     app.MapFiiEndpoints();
     app.MapScreenerEndpoints();
+    app.MapOwnershipEndpoints();
+    app.MapOptionsEndpoints();
     app.MapPortfolioEndpoints();
     app.MapPortfolioExposureEndpoints();
     app.MapAiEndpoints();
     app.MapAdminEndpoints();
     app.MapFundamentalsComparisonEndpoints();
+    app.MapAlertsAdminEndpoints();
 }
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "5080";

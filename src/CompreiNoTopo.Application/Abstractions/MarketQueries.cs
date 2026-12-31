@@ -29,8 +29,7 @@ public sealed record NewsPage(IReadOnlyList<NewsItemDto> Items, int Page, int Li
 
 public interface IMarketMedia
 {
-    Task<NewsPage> ReadNewsAsync(string[] tickers, DateOnly? from, DateOnly? to, bool includeUnlinked,
-        int? page, int? limit, CancellationToken ct);
+    Task<NewsPage> ReadNewsAsync(NewsQuery query, CancellationToken ct);
     Task<LogoProxyResult> GetLogoAsync(string ticker, CancellationToken ct);
 }
 

@@ -2,10 +2,13 @@ using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Application.Abstractions;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Infrastructure.Intelligence;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace CompreiNoTopo.Infrastructure.Market;
@@ -25,6 +28,22 @@ public sealed record MarketCalendarItemDto(
     public string? PaymentDate { get; init; }
     public string? EventDate => string.IsNullOrEmpty(Date) ? null : Date;
     public DateTimeOffset CollectedAt { get; init; } = DateTimeOffset.UtcNow;
+
+    // Only in a result: scheduled, published or overdue, the period and the day of the call.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FiscalPeriod { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CallDate { get; init; }
+
+    // Only in a subscription, with the price in reais.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TradingStart { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TradingEnd { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? PriceUnit { get; init; }
 }
 
 public sealed class MarketCalendarService : IMarketCalendar
@@ -34,17 +53,23 @@ public sealed class MarketCalendarService : IMarketCalendar
     private readonly DadosDeMercadoService _ddm;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
+    private readonly BrapiClient? _brapi;
+    private readonly BrapiCatalog? _catalog;
 
     public MarketCalendarService(
         MarketProxyService market,
         DadosDeMercadoService ddm,
         IHttpClientFactory httpClientFactory,
-        IMemoryCache cache)
+        IMemoryCache cache,
+        BrapiClient? brapi = null,
+        BrapiCatalog? catalog = null)
     {
         _market = market;
         _ddm = ddm;
         _httpClientFactory = httpClientFactory;
         _cache = cache;
+        _brapi = brapi;
+        _catalog = catalog;
     }
 
     public async Task<object> GetCalendarAsync(
@@ -67,6 +92,9 @@ public sealed class MarketCalendarService : IMarketCalendar
         var bag = new System.Collections.Concurrent.ConcurrentBag<MarketCalendarItemDto>();
         var symbols = window.Accepted.Length == 0 && string.IsNullOrWhiteSpace(tickers) && !includeUndated
             ? _ddm.GetDumpEventTickers().ToArray() : window.Accepted;
+        var companies = await CompaniesAsync(window.Accepted, ct);
+        var results = ResultsAsync(companies, start, end, ct);
+        var subscriptions = SubscriptionsAsync(companies, ct);
         await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct }, async (ticker, token) =>
         {
             var remote = await window.Read("corporate:" + ticker, () => _market.GetCorporateEventsAsync(ticker, "1y", token), token, true);
@@ -74,10 +102,22 @@ public sealed class MarketCalendarService : IMarketCalendar
             if (dump.Count > 0) window.Success.Add("dump:" + ticker);
             foreach (var ev in remote.Concat(dump).OrderByDescending(e => e.Revision))
                 bag.Add(Corporate(ev));
+            if ((await results).Items.GetValueOrDefault(ticker) is { Count: > 0 } published)
+            {
+                window.Success.Add("earnings:" + ticker);
+                foreach (var ev in published) bag.Add(ev);
+                return;
+            }
             foreach (var ev in await window.Read("earnings:" + ticker, () => LoadEarningsEventsAsync(ticker, token), token))
                 bag.Add(ev with { Source = "yahoo", Confirmation = "estimated" });
         });
         items.AddRange(bag);
+        items.AddRange((await subscriptions).Items.Values.SelectMany(i => i));
+        if (companies.Length > 0)
+        {
+            ((await results).Missing ? window.Failed : window.Success).Add("brapi:earnings");
+            ((await subscriptions).Missing ? window.Failed : window.Success).Add("brapi:subscriptions");
+        }
         var filtered = SelectEvents(items, start, end, category, includeUndated);
         var (p, size) = MarketFeedPaging.Normalize(page, limit);
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -94,6 +134,138 @@ public sealed class MarketCalendarService : IMarketCalendar
             fetchedAt = DateTimeOffset.UtcNow.ToString("O")
         };
     }
+
+    // Results and subscriptions of the companies asked for, from brapi. Neither throws because the provider did not answer.
+
+    private static readonly TimeSpan OwnLimit = TimeSpan.FromSeconds(5), OwnRetry = TimeSpan.FromMinutes(5);
+    // Apart from the shared cache, which has few entries for everyone.
+    private readonly MemoryCache _own = new(new MemoryCacheOptions { SizeLimit = 2000 });
+    private readonly SemaphoreSlim _resultsGate = new(1, 1), _subscriptionsGate = new(1, 1);
+
+    /// Missing says that the provider did not answer for at least one company.
+    private sealed record Own(IReadOnlyDictionary<string, IReadOnlyList<MarketCalendarItemDto>> Items, bool Missing);
+
+    /// Items is null when the provider did not answer, to be asked again only after a while.
+    private sealed record Kept(IReadOnlyList<MarketCalendarItemDto>? Items);
+
+    /// Only companies: a fund in the route of the shares makes the provider refuse the whole batch.
+    private async Task<string[]> CompaniesAsync(string[] tickers, CancellationToken ct)
+    {
+        if (_brapi is null || tickers.Length == 0) return [];
+        var listed = _catalog is null ? null : await _catalog.PeekAsync(ct);
+        return [.. tickers.Where(t => BrapiOwnershipReader.IsCompany(t, listed?.Find(t)?.SubType))];
+    }
+
+    /// Whole years, so that every window inside them shares one answer, and no further than the provider takes at once.
+    private Task<Own> ResultsAsync(string[] companies, DateOnly start, DateOnly end, CancellationToken ct)
+    {
+        var year = DateTime.UtcNow.Year;
+        var (from, to) = (Math.Max(start.Year, year - 5), Math.Min(end.Year, year + 2));
+        if (from > to) return Task.FromResult(new Own(new Dictionary<string, IReadOnlyList<MarketCalendarItemDto>>(), false));
+        return OwnAsync($"results:{from}-{to}:", companies, CacheTtl, _resultsGate, async (asked, token) =>
+        {
+            var batch = await _brapi!.EarningsCalendarAsync(asked, new(from, 1, 1), new(to, 12, 31), token);
+            return (batch.Rows.Where(r => r is not null).SelectMany(r => (r.Tickers ?? []).Select(t => Result(BrapiSymbols.Canonical(t), r))), batch.Failed);
+        }, ct);
+    }
+
+    /// The route is the one of the dividends, and nothing else of its answer is read here: a subscription is not income.
+    private Task<Own> SubscriptionsAsync(string[] companies, CancellationToken ct) =>
+        OwnAsync("subscriptions:", companies, TimeSpan.FromHours(24), _subscriptionsGate, async (asked, token) =>
+        {
+            var batch = await _brapi!.DividendsAsync(asked, DateOnly.FromDateTime(DateTime.UtcNow).AddYears(-1), token);
+            return (batch.Rows.Where(r => r is not null).SelectMany(r => (r.Data?.Subscriptions ?? []).Select(s => Subscription(BrapiSymbols.Canonical(r.RequestedSymbol), s))),
+                batch.Failed);
+        }, ct);
+
+    private async Task<Own> OwnAsync(string scope, string[] companies, TimeSpan life, SemaphoreSlim gate,
+        Func<string[], CancellationToken, Task<(IEnumerable<MarketCalendarItemDto?> Items, IReadOnlyList<string> Failed)>> ask, CancellationToken ct)
+    {
+        string[] Unknown() => [.. companies.Where(c => !_own.TryGetValue(scope + c, out _))];
+        if (Unknown().Length > 0)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(OwnLimit);
+            try
+            {
+                await gate.WaitAsync(limit.Token);
+                try
+                {
+                    // Whoever had the gate may have asked for the same.
+                    var unknown = Unknown();
+                    if (unknown.Length > 0) await AskAsync(unknown, limit.Token);
+                }
+                finally { gate.Release(); }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+        var known = companies.ToDictionary(c => c, c => _own.Get<Kept>(scope + c)?.Items);
+        return new(known.Where(k => k.Value is not null).ToDictionary(k => k.Key, k => k.Value!), known.ContainsValue(null));
+
+        async Task AskAsync(string[] unknown, CancellationToken token)
+        {
+            ILookup<string?, MarketCalendarItemDto>? items = null;
+            IReadOnlyList<string> failed = unknown;
+            try
+            {
+                var answer = await ask(unknown, token);
+                items = answer.Items.OfType<MarketCalendarItemDto>().ToLookup(i => i.Ticker);
+                failed = answer.Failed;
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { }
+            foreach (var company in unknown)
+                if (items is null || failed.Contains(company)) _own.Store(scope + company, new Kept(null), OwnRetry);
+                else _own.Store(scope + company, new Kept([.. items[company]]), life);
+        }
+    }
+
+    /// Null without a date. Only what the source calls confirmed is confirmed.
+    private static MarketCalendarItemDto? Result(string ticker, BrapiEarnings row)
+    {
+        if (BrapiDay.Of(row.Date) is not { } day) return null;
+        var period = string.IsNullOrWhiteSpace(row.FiscalPeriod) ? null : row.FiscalPeriod.Trim() + row.FiscalYear?.ToString(CultureInfo.InvariantCulture);
+        var before = PreviousDate(row.DateChanges, day);
+        return new($"{ticker}-earnings-{(row.FiscalYear is null ? null : period) ?? Iso(day)}", Iso(day)!,
+            $"Balanço {ticker}" + (before is { } old ? $" (antes: {old.ToString(old.Year == day.Year ? "dd/MM" : "dd/MM/yyyy", CultureInfo.InvariantCulture)})" : ""),
+            "Balanços", ticker)
+        {
+            Source = "brapi",
+            Confirmation = row.DateStatus == "confirmed" ? "confirmed" : "estimated",
+            Status = row.Status is "scheduled" or "published" or "overdue" ? row.Status : null,
+            FiscalPeriod = period,
+            CallDate = Iso(BrapiDay.Of(row.CallDate))
+        };
+    }
+
+    /// The date the last change to the current one replaced. A change of the call is not one of the result.
+    private static DateOnly? PreviousDate(IReadOnlyList<JsonElement>? changes, DateOnly day)
+    {
+        static string? Text(JsonElement change, string name) =>
+            change.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        return (changes ?? []).Where(c => c.ValueKind == JsonValueKind.Object && Text(c, "field")?.Contains("call", StringComparison.OrdinalIgnoreCase) != true)
+            .Select(c => (From: BrapiDay.Of(Text(c, "from")), To: BrapiDay.Of(Text(c, "to")), At: Text(c, "announcedAt")))
+            .Where(c => c.To == day && c.From is not null && c.From != day)
+            .OrderBy(c => c.At, StringComparer.Ordinal).LastOrDefault().From;
+    }
+
+    /// Null without a date. It has no payment date, since nothing is received.
+    private static MarketCalendarItemDto? Subscription(string ticker, BrapiSubscription? row)
+    {
+        var (start, record) = (BrapiDay.Of(row?.TradingPeriodStart), BrapiDay.Of(row?.LastDatePrior));
+        if (row is null || (start ?? BrapiDay.Of(row.SubscriptionDate) ?? record) is not { } day) return null;
+        var price = row.PriceUnit is > 0 ? row.PriceUnit : null;
+        return new(string.Create(CultureInfo.InvariantCulture, $"{ticker}-subscription-{Iso(record ?? day)}-{row.Label?.Trim()}-{price}"), Iso(day)!,
+            $"Subscrição {ticker}", "Subscrições", ticker)
+        {
+            Source = "brapi",
+            RecordDate = Iso(record),
+            TradingStart = Iso(start),
+            TradingEnd = Iso(BrapiDay.Of(row.TradingPeriodEnd)),
+            PriceUnit = price
+        };
+    }
+
+    private static string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     public static MarketCalendarItemDto Corporate(ServerCorporateEvent ev)
     {
