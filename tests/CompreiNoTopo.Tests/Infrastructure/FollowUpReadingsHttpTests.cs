@@ -90,12 +90,6 @@ public sealed class FollowUpReadingsHttpTests
     [Fact]
     public Task OwnershipIsNotFilledYet() => NotFilledYet("/api/v1/market/ownership/TEST3");
 
-    [Fact]
-    public Task OptionsAreNotFilledYet() => NotFilledYet("/api/v1/market/options/TEST3");
-
-    [Fact]
-    public Task TheChainIsNotFilledYet() => NotFilledYet("/api/v1/market/options/TEST3/chain?expiration=2027-01-15");
-
     private sealed class Readers : IOwnershipReader, IOptionsReader
     {
         public List<string> Asked { get; } = [];

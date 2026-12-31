@@ -92,7 +92,8 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("futures-term-structure.DI1", "v2/futures/term-structure?asset=DI1"),
         ("futures-term-structure.DAP", "v2/futures/term-structure?asset=DAP"),
         ("options-expirations.sem-opcoes", "v2/options/expirations?underlying=MXRF11"),
-        ("options-iv-rank.sem-opcoes", "v2/options/iv-rank?underlying=MXRF11")
+        ("options-iv-rank.sem-opcoes", "v2/options/iv-rank?underlying=MXRF11"),
+        ("options-chain.sem-opcoes", "v2/options/chain?underlying=MXRF11&expirationDate=2027-01-15")
     ];
 
     private readonly record struct Answer(int Status, string Body, int? Remaining, int? Limit, string? Reset);
@@ -186,6 +187,47 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
             foreach (var field in rows.SelectMany(r => r.EnumerateObject()).GroupBy(f => f.Name))
                 output.WriteLine($"{route} {field.Key}: {field.Count(f => f.Value.ValueKind != JsonValueKind.Null)} com valor, {string.Join('/', field.Select(f => f.Value.ValueKind).Distinct())}");
             foreach (var type in rows.GroupBy(r => r.GetProperty("eventType").GetString())) output.WriteLine($"{route} eventType {type.Key}: {type.Count()}");
+        }
+    }
+
+    /// The options and the curve alone, in about twenty requests. The answers of DI1, DAP and of the asset without options are recorded; of the whole
+    /// chain of the public test ticker, too large to keep, only counts are written.
+    [IntegrationFact("BRAPI_TOKEN", null)]
+    public async Task TheOptionsAndTheCurveAnswerWithWhatTheReaderNeeds()
+    {
+        Assert.False(string.IsNullOrEmpty(Key), "BRAPI_TOKEN tem caractere inválido.");
+        using var http = Client(Key);
+        await RecordAsync(http, [.. Keyed.Where(k => k.File.StartsWith("options-", StringComparison.Ordinal) || k.File.StartsWith("futures-", StringComparison.Ordinal))]);
+
+        static double? Number(JsonElement row, string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : null;
+        static string? Text(JsonElement row, string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        static string? Date(Answer answer)
+        {
+            using var document = JsonDocument.Parse(answer.Body);
+            return Text(document.RootElement, "date");
+        }
+
+        foreach (var asset in new[] { "DI1", "DAP" })
+        {
+            var rows = Rows(await GetAsync(http, $"v2/futures/term-structure?asset={asset}"), "contracts").ToArray();
+            output.WriteLine($"{asset}: {rows.Length} contratos, {rows.Count(r => Number(r, "settlementRate") is not null)} com taxa, de {rows.Min(r => Number(r, "settlementRate"))} a {rows.Max(r => Number(r, "settlementRate"))}");
+            foreach (var day in rows.GroupBy(r => Number(r, "date")))
+                output.WriteLine($"{asset} pregão {(day.Key is { } at ? DateTimeOffset.FromUnixTimeSeconds((long)at).ToString("O") : "ausente")}: {day.Count()}");
+        }
+
+        using var listed = JsonDocument.Parse((await GetAsync(http, "v2/options/expirations?underlying=PETR4")).Body);
+        var expirations = listed.RootElement.GetProperty("expirations").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        output.WriteLine($"PETR4: {expirations.Length} vencimentos");
+        foreach (var expiration in expirations.Skip(1).Take(4))
+        {
+            var analytics = await GetAsync(http, $"v2/options/analytics?underlying=PETR4&expirationDate={expiration}&limit=500");
+            var chain = await GetAsync(http, $"v2/options/chain?underlying=PETR4&expirationDate={expiration}");
+            var same = await GetAsync(http, $"v2/options/chain?underlying=PETR4&expirationDate={expiration}&date={Date(analytics)}");
+            var known = Rows(analytics, "analytics").Select(a => Text(a, "symbol")).ToHashSet();
+            var series = Rows(same, "series").ToArray();
+            bool Traded(JsonElement s) => Number(s, "date") is { } at && DateTimeOffset.FromUnixTimeSeconds((long)at).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) == Date(analytics);
+            output.WriteLine($"{expiration}: análise {analytics.Status} de {Date(analytics)} com {known.Count}, grade {chain.Status} de {Date(chain)}, no mesmo pregão {same.Status} com {series.Length} séries e {same.Body.Length} caracteres");
+            output.WriteLine($"{expiration}: negociadas no pregão {series.Count(Traded)}, na análise sem negócio no pregão {series.Count(s => !Traded(s) && known.Contains(Text(s, "symbol")))}, com negócio e fora da análise {series.Count(s => Traded(s) && !known.Contains(Text(s, "symbol")))}");
         }
     }
 

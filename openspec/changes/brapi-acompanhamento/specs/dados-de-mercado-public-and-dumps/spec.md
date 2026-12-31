@@ -60,6 +60,16 @@ A API SHALL servir, por ativo da B3 com opções, os vencimentos, a posição da
 - **WHEN** o app pede a grade
 - **THEN** a série vem com preço e contratos em aberto, e com volatilidade e gregas ausentes
 
+#### Scenario: Série sem negócio no pregão de referência
+- **GIVEN** uma série cujo último negócio é de um pregão anterior ao de referência
+- **WHEN** o app pede a grade
+- **THEN** a série vem com os contratos em aberto, e com preço, ofertas, negócios e volume ausentes
+
+#### Scenario: Vencimento que o ativo não tem
+- **GIVEN** um ativo com opções
+- **WHEN** o app pede a grade de uma data que não é vencimento do ativo
+- **THEN** a resposta é `404` com o motivo `not_available`, sem consulta à fonte
+
 ### Requirement: Curva de juros pelos futuros
 A leitura macro SHALL trazer a curva de juros prefixada a partir dos contratos futuros de DI, com a data de referência, e SHALL trazer juro real e inflação implícita só nos prazos em que houver contrato de cupom de IPCA próximo.
 

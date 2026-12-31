@@ -184,6 +184,51 @@ Dono: `Infra/Market/Brapi/BrapiOptionsReader.cs`, `Infra/Intelligence/DadosDeMer
 
 Testes: ativo sem opções; série sem volatilidade implícita; curva ordenada por prazo; ponto sem DAP próximo fica sem inflação implícita.
 
+### Como ficou
+
+| Rota | Com dado | Sem dado |
+|---|---|---|
+| `/options/{ticker}` | `200` com vencimentos em aberto e `ivRank`; sem `ivRank`, `reasons` com `not_available` | ativo sem opções: `200`, lista vazia e `no_options`; fonte sem resposta, sem cota ou em formato inesperado: `404 not_available` |
+| `/options/{ticker}/chain` | `200` com as séries por preço de exercício | ativo sem opções: `404 not_applicable`; vencimento que o ativo não tem, grade vazia ou fonte sem resposta: `404 not_available` |
+| `/macro` | `yieldCurves` com um ponto por contrato de DI do último pregão | `yieldCurves` vazio ou a última curva, com `provenance.state` = `retained` |
+
+- `referenceDate` de `/options/{ticker}` é a data de `ivRank`. `underlyingPrice` fica nulo nessa rota: nenhuma das duas consultas o traz. Na grade ele vem da análise.
+- A data da grade é a da análise, pedida primeiro. A grade é pedida nessa data. Leituras de dois pregões nunca se juntam.
+- `side` filtra a resposta. As duas pontas vêm da mesma consulta e do mesmo cache.
+- Guardado em memória e na lista compartilhada (`options-{ticker}` e `options-{ticker}-{vencimento}`), para que outra instância ou um reinício não repita os pedidos. Uma leitura de documento por falta em memória e uma gravação por coleta. O documento de um vencimento passado não é apagado.
+- `maturityMonths` é a diferença de meses de calendário entre o pregão e o vencimento, que é única por contrato mensal de DI.
+- A curva entra em `/macro` depois da junção com a leitura anterior. A junção é por prazo, e o prazo de um contrato encolhe: o ponto de ontem ficaria ao lado do de hoje. O contrato de DAP só vale se for do mesmo pregão do DI.
+- `DISABLED_MARKET_ADAPTERS=curve` desliga a curva.
+
+### Custo em pedidos
+
+| Leitura | Por consulta sem cache | Por dia |
+|---|---|---|
+| `/options/{ticker}` | 2; ativo sem opções, 1 | 2 por ativo; 3 se a fonte atrasar o pregão |
+| `/options/{ticker}/chain` | 2 por vencimento, mais as 2 do ativo se ainda não guardadas | 2 por vencimento aberto; 4 se a fonte atrasar o pregão |
+| Curva em `/macro` | 2 (`DI1` e `DAP`) | 8 por instância |
+
+- O número de séries não muda o custo. Um ativo com 28 vencimentos, todos abertos no dia, custa 58 pedidos; com a fonte atrasada, 115.
+- O cliente repete uma vez depois de `500`, `503` ou tempo esgotado, e a repetição conta: o pior caso dobra (230 nesse ativo).
+- Com a fonte fora do ar, a nova tentativa espera 15 minutos. Se alguém consultar sem parar o dia todo: até 384 por vencimento e 384 pela curva, por instância.
+- Não há teto diário próprio desta onda. Cerca de 100 ativos com todos os vencimentos abertos no mesmo dia chegariam ao teto de 12.000. A classe é `detail`, cortada com a cota do mês abaixo de 10%.
+
+### Desvios do plano
+
+1. **Preço de pregão anterior.** Na grade, a fonte repete o último negócio da série que não negociou no pregão. Na gravação de 29/12, 15 de 32 séries são de 21 a 28/12. A data de cada série existe na fonte (`series[].date`), mas não no modelo do cliente nem no contrato, que são da Onda 0. A análise trouxe exatamente as 17 séries negociadas no dia. Por isso, preço, ofertas, negócios e volume só saem na série que está na análise. Nas demais saem ausentes, com contratos em aberto. Para mostrar o último negócio com a data dele, falta um campo no contrato.
+2. Sem a análise, as séries saem sem preço e com `reasons` = `not_available`. Depois de 15 minutos só a análise é pedida de novo.
+3. "Até as 21:30 do próximo pregão" ganhou uma exceção. Se a fonte ainda não tiver o último pregão, a leitura é refeita ao meio-dia. Sem isso, quem consultasse às 21:31 prenderia o pregão anterior por um dia.
+4. O dia sem pregão vem do calendário nacional do domínio. 24 e 31 de dezembro contam como pregão: custa uma coleta a mais e não altera a data mostrada.
+5. A análise traz no máximo 500 séries por vencimento. Acima disso a resposta leva `not_available` em `reasons`, e as séries de fora saem sem preço nem gregas.
+
+### Não verificado
+
+`DI1`, `DAP`, o ativo sem opções e o tamanho da grade inteira exigem a chave. O caso `TheOptionsAndTheCurveAnswerWithWhatTheReaderNeeds`, em `BrapiLiveProbeTests`, grava os três primeiros e escreve só contagens da grade. Não foi executado. Conferir:
+
+- `settlementRate` em % ao ano e `date` de `DI1` e `DAP` no mesmo pregão; se diferirem, juro real e inflação implícita ficam sempre ausentes.
+- `options/expirations` de ativo sem opções: `404` ou lista vazia. Outro status vira `not_available`, e não `no_options`.
+- "Com negócio e fora da análise" igual a zero, que é a regra do desvio 1, e análise abaixo de 500 séries.
+
 ## Validação
 
 O aceite comum de `brapi-fonte-principal/design.md`. Onda 3, com o pedido do titular: um alerta de teste em ativo de teste, disparo conferido em `notices` e no aparelho, registrado em `validacao.md` sem dado do titular.

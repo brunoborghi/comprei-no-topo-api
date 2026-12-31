@@ -10,6 +10,7 @@ using CompreiNoTopo.Application.DTOs;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using CompreiNoTopo.Infrastructure.Market.Brapi;
 
 namespace CompreiNoTopo.Infrastructure.Intelligence;
 
@@ -31,6 +32,7 @@ public sealed partial class DadosDeMercadoService : IMarketIntelligence
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
+    private readonly BrapiClient? _brapi;
 
     private readonly object _storeLock = new();
 
@@ -44,12 +46,13 @@ public sealed partial class DadosDeMercadoService : IMarketIntelligence
 
     public DadosDeMercadoService(IHttpClientFactory httpClientFactory, IMemoryCache cache,
         FirestoreInvestorFlowStore? flowStore = null, B3InvestorFlow? bdi = null,
-        ILogger<DadosDeMercadoService>? logger = null)
+        ILogger<DadosDeMercadoService>? logger = null, BrapiClient? brapi = null)
         : this(null, httpClientFactory, cache)
     {
         _flowStore = flowStore;
         _bdi = bdi;
         _logger = logger;
+        _brapi = brapi;
     }
 
     internal DadosDeMercadoService(string? dataDir, IHttpClientFactory httpClientFactory, IMemoryCache cache)
