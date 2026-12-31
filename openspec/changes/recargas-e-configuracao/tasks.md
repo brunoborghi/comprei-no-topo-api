@@ -61,8 +61,8 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 - [x] 1F.1 Testes de D1F.2 em `rules.test.cjs`, antes da regra.
 - [x] 1F.2 Testes e código de D1F.1, D1F.3 e D1F.4.
 - [x] 1F.3 Aceite comum, com Rules, Identity e Operations no emulador.
-- [ ] 1F.4 Antes do merge: o titular concede a `cnt-api-runtime` escrita no banco nomeado (`docs/E02.md`, seção 2).
-- [ ] 1F.5 Depois do deploy: publicar as regras no banco nomeado e conferir com uma conta liberada só pela tela, antes e depois de removê-la.
+- [x] 1F.4 Antes do merge: o titular concede a `cnt-api-runtime` escrita no banco nomeado (`docs/E02.md`, seção 2). Conferido em 31/12/2026, 18:43 UTC, antes de a revisão nova entrar em serviço: `roles/datastore.user` com condição limitada ao banco nomeado.
+- [x] 1F.5 Depois do deploy: publicar as regras no banco nomeado e conferir com uma conta liberada só pela tela, antes e depois de removê-la. Conferido em 31/12/2026: regras publicadas às 19:01 UTC, idênticas a `named.rules` de `main` fora a lista do deploy. A inclusão pela tela chegou à cópia na revisão 1 e a remoção na revisão 2, só com `revision` e `allowed`, sem falha no log. O titular testou o acesso da conta incluída e a perda dele depois da remoção. A mesma publicação levou ao ar as regras de `notices`, `devices` e `priceAlerts` da Onda 0 de `brapi-acompanhamento`.
 
 ## 2. Onda 2 · Fecho (sozinha, depois de todas as 1 e da Onda 2 do app)
 
