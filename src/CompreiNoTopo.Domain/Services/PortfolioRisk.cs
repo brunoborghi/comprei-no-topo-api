@@ -45,7 +45,9 @@ public sealed record RiskInputs(MonthlyIbov? Ibov, List<DurationObservation>? Du
 
 public static class PortfolioRisk
 {
-    public const int Window = 36, Minimum = 12, InstrumentLimit = 20;
+    public const int Window = 36, Minimum = 12;
+    /// Instruments in the correlation matrix, which grows with the square of this number. A row does not.
+    public const int InstrumentLimit = 20;
     private sealed record Sample(string Scope, string Key, decimal?[] Values, decimal?[] Cdi);
 
     public static PortfolioSnapshot Attach(PortfolioSnapshot snapshot, RiskInputs? inputs = null, bool enabled = true)
@@ -97,19 +99,29 @@ public static class PortfolioRisk
             Measure(s.Values, s.Cdi, Kind.Sharpe), Measure(s.Values, benchmark, Kind.Beta));
         var rows = new List<RiskRow>();
         var pairs = new List<RiskPair>();
-        void Append(IEnumerable<ReturnSeries> series)
+        void Append(IEnumerable<ReturnSeries> series, HashSet<string>? paired = null)
         {
             var samples = series.Select(Read).ToArray();
             for (int i = 0; i < samples.Length; i++)
             {
                 var left = samples[i];
                 rows.Add(Row(left));
+                if (paired?.Contains(left.Key) == false) continue;
                 for (int j = i; j < samples.Length; j++)
+                {
+                    if (paired?.Contains(samples[j].Key) == false) continue;
                     pairs.Add(new(left.Scope, left.Key, samples[j].Key, Measure(left.Values, samples[j].Values, Kind.Correlation)));
+                }
             }
         }
         Append(report.Classes);
-        Append(report.Instruments.OrderBy(s => s.Key, StringComparer.Ordinal).Take(InstrumentLimit));
+        // Every open position has a row. The largest ones enter the matrix, and closed positions only take the room left.
+        var open = report.Instruments.Where(s => IsOpen(s, report.Through)).OrderByDescending(Weight)
+            .ThenBy(s => s.Key, StringComparer.Ordinal).ToList();
+        var closed = report.Instruments.Except(open).OrderBy(s => s.Key, StringComparer.Ordinal)
+            .Take(Math.Max(0, InstrumentLimit - open.Count));
+        List<ReturnSeries> chosen = [.. open, .. closed];
+        Append(chosen.OrderBy(s => s.Key, StringComparer.Ordinal), chosen.Take(InstrumentLimit).Select(s => s.Key).ToHashSet());
         var portfolio = Row(Read(report.Portfolio));
         // Keep verified metrics where possible. Never splice Dietz and TWR within a sample.
         if (report.DailyTwr is { Months.Count: > 0 } daily && portfolio.Volatility.N < Window)
@@ -139,8 +151,14 @@ public static class PortfolioRisk
             };
         }
         return new(report.Revision, months[0], months[^1], Minimum, "modified_dietz_monthly/verified/BRL + CDI",
-            ibov?.Source, portfolio, rows, pairs, rates, Math.Max(0, report.Instruments.Count - InstrumentLimit));
+            ibov?.Source, portfolio, rows, pairs, rates, Math.Max(0, open.Count - InstrumentLimit));
     }
+
+    private static decimal? Weight(ReturnSeries series) => series.Points[^1].Input.Balance ?? series.Points[^1].Input.Capital;
+
+    /// The series of a closed position ends before the date of the report, or ends in zero.
+    private static bool IsOpen(ReturnSeries series, string through) => series.Points.Count > 0 &&
+        series.Points[^1].Input.Month == through[..7] && Weight(series) is null or > 0;
 
     private enum Kind { Volatility, Sharpe, Beta, Correlation }
     private static RiskMetric Measure(decimal?[] left, decimal?[] right, Kind kind)

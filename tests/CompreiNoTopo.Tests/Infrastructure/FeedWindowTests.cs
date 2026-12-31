@@ -131,4 +131,23 @@ public class FeedWindowTests
         Assert.Single(window.Ignored);
         Assert.Equal("partial", JsonSerializer.SerializeToElement(window.Coverage()).GetProperty("status").GetString());
     }
+
+    [Theory]
+    [InlineData("Dividend", "Dividendo")]
+    [InlineData("Dividendo", "Dividendo")]
+    [InlineData("DIVIDENDO", "Dividendo")]
+    [InlineData("dividends", "Dividendos")]
+    [InlineData("Dividendos", "Dividendos")]
+    [InlineData("RENDIMENTO", "Rendimento")]
+    [InlineData("RENDIMENTO FII (CVM)", "Rendimento FII (CVM)")]
+    [InlineData("Rendimento FII (CVM)", "Rendimento FII (CVM)")]
+    [InlineData("AMORTIZACAO", "Amortização")]
+    [InlineData("AMORTIZAÇÃO RF", "Amortização RF")]
+    [InlineData("JCP", "JCP")]
+    [InlineData("", "Dividendo TEST11")]
+    public void TheTitleOfAnIncomeEventIsInPortuguese(string label, string title)
+    {
+        var entry = new ServerCorporateEvent("id", "TEST11", "Dividend", "", null, 1, null, null, null, "BRL", "brapi", label);
+        Assert.Equal(title, MarketCalendarService.Corporate(entry).Title);
+    }
 }
