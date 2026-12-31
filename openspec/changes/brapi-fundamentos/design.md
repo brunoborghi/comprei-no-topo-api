@@ -204,7 +204,7 @@ Como ficou:
 - **Empresa.** Os papéis da B3 com os mesmos quatro primeiros caracteres são uma empresa. BDR e a ação estrangeira correspondente ficam separados: a fonte não os liga.
 - **Quem é fundo.** O catálogo da B3 decide antes da classe do livro. BDR de final 39 é de ETF e é consultado. Fundo de outra bolsa não é consultado e aparece sem composição.
 - **Setor.** O do catálogo da B3; sem ele, o da BRAPI traduzido; sem os dois, `Sem classificação`. Porta `IListedSectorReader`, com uma linha de registro.
-- **Fundo desconhecido da fonte:** nova consulta em 7 dias. Falha: 5 minutos, com a última composição guardada em uso.
+- **Fundo desconhecido da fonte:** nova consulta em 7 dias. Falha: 5 minutos, ou 6 horas depois da primeira página, com a última composição guardada em uso.
 - **Fundo grande.** Até 25 páginas de 500. Linha abaixo de 0,01% do fundo mantém peso, setor e país e perde o nome.
 - **`asOf` e `fetchedAt`** são da leitura publicada da carteira. A data de cada composição está em `funds[].referenceDate`.
 
@@ -226,12 +226,12 @@ As respostas reais estão em `Tests/Fixtures/brapi/v2/funds-holdings.*` e os tes
 |---|---|
 | Leitura sem nada guardado | 21 por esse fundo, 4 de cada vez; 1 por fundo de até 500 linhas |
 | Leituras seguintes, de qualquer titular ou instância | 0 por 30 dias |
-| Uma página não vem | até 21, sem guardar nada, e de novo depois de 5 minutos |
+| Uma página depois da primeira não vem | até 21, sem guardar nada, e de novo depois de 6 horas |
 
 - Em condição normal são 21 de 12.000 pedidos do dia, uma vez por mês: 0,2%.
-- Com a última página falhando e leituras contínuas, são 288 tentativas por dia, cerca de 6.050 pedidos por instância, metade do teto diário. A classe `detail` não tem parte própria no teto, então isso pode faltar às cotações.
-- Se quem pediu desiste no meio, as páginas já lidas se perdem, e a próxima leitura começa do zero, sem espera.
-- **Proposta, não implementada:** depois da primeira página, uma falha espera 6 horas em vez de 5 minutos (no máximo 84 pedidos por dia), e a coleta iniciada termina mesmo que o pedido seja cancelado.
+- **Falha depois da primeira página** (decisão do titular em 31/12/2026): nova tentativa em 6 horas, com a última composição guardada em uso, ou o fundo sem composição se não houver. São no máximo 4 tentativas por dia, 84 pedidos por instância. Com os 5 minutos de antes seriam 288 tentativas e cerca de 6.050 pedidos, metade do teto diário, que a classe `detail` divide com as cotações.
+- **Falha na primeira página:** continua em 5 minutos, com um pedido por tentativa.
+- **Em aberto:** se quem pediu desiste no meio, as páginas já lidas se perdem e a próxima leitura começa do zero, sem espera. Terminar a coleta mesmo assim não foi implementado.
 
 ## Onda 5 · Indicadores e relatório da raspagem
 
