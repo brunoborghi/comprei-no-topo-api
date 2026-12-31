@@ -117,6 +117,42 @@ Dono: `MarketProxyService.Dividends.cs`, o canonicalizador de eventos e `B3Offic
 
 Testes: FII pedido em `/stocks/dividends` nunca acontece; lote misto vira três chamadas; bonificação emite `bonus` com fator certo e não divide proventos anteriores; identificador estável; janela conciliada intacta com divergência registrada; `paymentDateIsDeadline` marca estimativa; amortização fora do DY.
 
+### Onda 1B · Revisão de 31/12/2026, antes de começar
+
+O texto acima é anterior à sondagem com a chave, a `pendencias-da-carteira` e a `brapi-acompanhamento`. Onde esta seção e ele diferem, vale esta.
+
+**Antes de começar.** A coleta oficial precisa ter respondido `synced=true` e `pending=[]` no executor com a correção do PR 106. A 1B mexe nesse job: sem a prova, uma falha depois dela não diz de quem é.
+
+**O que já existe e não se reescreve**
+
+- Cliente: `BrapiClient.DividendsAsync` (`/stocks/dividends`, com `rawRate`, `stockDividends` e `subscriptions`), `RealEstateDividendsAsync` (`/fii/dividends`) e `FundDividendsAsync` (`/funds/dividends`), em lotes, com os modelos `BrapiDividends`, `BrapiCashDividend`, `BrapiStockDividend` e `BrapiFundDividend`. A 1B não toca em `BrapiClient.cs` nem em `BrapiModels.cs`.
+- Tipo do ativo: `BrapiCatalog.Find` e `ListedKind`, da 1C. `tickers/coverage` fica só para o ativo fora do catálogo guardado.
+- Ordem das fontes: `MarketSourcePolicy.Order` já tem as linhas de `Dividends` e de `QuantityEvents`. A 1B só põe os dois em `Moved`.
+- Uma consulta de proventos à BRAPI por ativo por dia, orçamento por reconciliação e falha registrada por fonte (`pendencias-da-carteira` D1.3). Continuam valendo: o lote de 20 conta como a consulta do dia de cada ativo dele.
+- Identificador com a data de pagamento e parcelas por data de pagamento (`pendencias-da-carteira` D1.1), e a reposição escalonada por versão (D1.2). "Identificador" abaixo é esse.
+
+**Dono, como o código está.** `MarketProxyService.Brapi.cs` (só `ReadBrapiDividendsAsync` e `RequestBrapiDividendsAsync`, que hoje pedem a API antiga e leem o texto com `ParseBrapiCashDividends`), `MarketProxyService.Dividends.cs`, `MarketProxyService.CorporateEvents.cs` (só a ordem e a junção das fontes), `Domain/Services/CorporateDividendCanonicalizer.cs`, `B3OfficialMarketDataService.cs` (só a ordem), `DividendSourceReconciliationService.cs` (só o registro de divergência), `Jobs/OfficialMarketCollector.cs` (só o passo BRAPI) e `MarketSourcePolicy.cs` (só `Moved`).
+
+**Rota por tipo.** `fii` em `/fii/dividends`. `etf`, `fi-infra`, `fi-agro`, `fip` e `fidc` em `/funds/dividends`. O resto em `/stocks/dividends?includeRaw=true`. FII em `/funds/dividends` responde `400 FII_DIVIDENDS_MISUSE`: o teste garante que não acontece. O fracionário é pedido pelo código canônico, porque `tickers/coverage` nega `stockDividends` a ele.
+
+**Valor**
+
+- `rawRate`, com `RestatementRule = 2`.
+- A sondagem mediu em ITUB4: a regra 1 e o `rawRate` coincidem nos 307 proventos com registro a partir de 30/06/2008. Nos 186 anteriores a regra 1 dá 1,25 ou 2,5 vezes o `rawRate`, e não se sabe qual dos dois está certo. Para registro anterior a 30/06/2008, o evento novo leva o `rawRate` e o código `raw_rate_unchecked`, e nunca substitui um evento já guardado de outra fonte nem um conciliado: a diferença vai para `sources.divergences[]`.
+- JCP vem bruto (S2 confirmado). O caminho `gross_from_net` do texto acima não é implementado.
+
+**Identificador.** Ele muda em casos conhecidos: os de valor diferente antes de 2008 e dois em que o valor coincide e a quarta casa decimal não (09/12/2025 e 21/11/2008 em ITUB4; `BrapiRecordedDividendsTests` os guarda). O evento guarda o identificador anterior em `aliases`, só no documento compartilhado de eventos, e não na resposta de `/events`: a captura do contrato não muda. Ajuste manual, escolha administrativa e conciliação que apontam para um identificador antigo são resolvidos pelo `aliases` na leitura. Teste: ajuste manual gravado com o identificador antigo continua aplicado depois da reposição.
+
+**Datas de fundo.** `/fii/dividends` e `/funds/dividends` trazem `exDate` nulo. A data ex segue a regra que o código já usa para o evento que só tem a data de registro, sem regra nova. S12 ficou em aberto: nenhum `remarks` de relatório mensal apareceu em 249 rendimentos. A regra de "data aproximada pelo relatório mensal" do texto acima não é implementada; `verified = false` é guardado como `source_unverified` e não muda a precedência.
+
+**Subscrições.** A agenda de `brapi-acompanhamento` já as lê da BRAPI, com cache próprio de 24 horas. A 1B não guarda `sources.brapiSubscriptions` e não emite subscrição.
+
+**Coleta oficial.** O passo BRAPI entra em `OfficialMarketCollector`, antes do passo da B3, em lotes de 20 pelos tickers em carteira, dentro do orçamento de reconciliação. Falha da BRAPI entra em `Issues` como `brapi_dividends_unavailable` e não impede o passo da B3. `pending` só recebe `dividends` quando nenhuma fonte respondeu para o ticker: a 1B não pode voltar a deixar a coleta em `synced=false` por uma fonte que tem reserva.
+
+**Depois do merge.** O passo roda no executor de rotinas, que o deploy da API não atualiza: revisão nova do executor antes de medir. Retorno: `MARKET_B3_PRIMARY=yahoo` devolve a ordem anterior sem novo deploy de código; os documentos repostos com a regra 2 ficam.
+
+Testes a mais: fracionário pedido pelo canônico; lote com falha parcial não derruba os outros tickers; passo BRAPI falhando e B3 respondendo deixa `synced=true`; registro anterior a 30/06/2008 com `raw_rate_unchecked` e sem substituir evento guardado; ajuste manual por identificador antigo.
+
 ### Onda 1C · Catálogo, busca, perfil e logos
 
 Dono: `MarketProxyService.Catalog.cs`, `CatalogWindow.cs`, a parte de perfil de `MarketProxyService.Brapi.cs` (`KeptProfile`, `FetchBrapiDetailedQuoteAsync`) e a parte de logos de `NewsAndLogoService.cs` e `LogoPolicy.cs`.
