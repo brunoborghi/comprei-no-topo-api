@@ -54,11 +54,27 @@ Nenhum desses meses chegou a `verified`. Todos trazem `investidor10_payments` e 
 
 "Diferenças nos proventos" passou de 41 para 39 meses. A tarefa 2.7 não mexe nessa comparação, e a causa não foi investigada. As outras linhas da primeira tabela que a tela mostra não mudaram: 11 direitos sem data ou em revisão e 58 meses com preços incompletos.
 
+## Contagem depois da tarefa 2.8
+
+Relatório calculado em 31/12/2026 às 09:28, com a mudança publicada às 09:19 (horário de Brasília). Foram abertos os 12 meses de 2026.
+
+| Código | Antes, de 02 a 12 | Depois, de 01 a 12 |
+|---|---|---|
+| `investidor10_payments` | todos os meses | 03, 08 e 10 com 1; 11 com 3 |
+| `monthly_quote` ("Outros dados do cálculo") | todos os meses | só 12, mês sem cota de fechamento |
+| `rdb_gross_cdi` | todos os meses | todos os meses, com a mesma quantidade: 3 de 01 a 05, 5 de 06 a 12 |
+
+O aviso do arquivo aparece só nos meses com diferença na comparação, e o número é a soma das diferenças. "Outros dados do cálculo" sumiu onde há cota de fechamento, o que confirma que era `monthly_quote`.
+
+Nenhum RDB saiu da contagem. Nenhum deles tem, então, saldo do extrato nos dois fins de mês em 2026.
+
+Os retornos dos 12 meses são os mesmos da contagem anterior. Nenhum mês chegou a `verified`. Em 01 e 02 restam dois motivos: `rdb_gross_cdi` e oito cotações carregadas.
+
 ## Pendente
 
 - Medir as duas linhas do brapi, que dependem de leitura no servidor.
 - Identificar os 8 pagamentos do arquivo sem par desde 07/2024 e as 26 diferenças de valor. O app não diz qual pagamento diverge.
 - Causa de `known_payments_only`: confirmada em teste com dados sintéticos em 31/12/2026. Todo ativo presente no arquivo de proventos era marcado em todos os meses, mesmo quando o arquivo concordava com a fonte. Corrigida na tarefa 2.7 e contada de novo em 31/12/2026, acima.
 - Causa dos ativos que ainda trazem `known_payments_only` em 07, 09, 10 e 12/2026. A tela não diz quais são.
-- Contar de novo depois da tarefa 2.8, que trata `investidor10_payments`, `monthly_quote` e `rdb_gross_cdi`.
+- Extratos de fechamento dos RDBs: sem o saldo do fim de cada mês, `rdb_gross_cdi` continua em todos eles.
 - Os 9 direitos antigos sem data: não há evidência nem pagamento no arquivo que os resolva.
