@@ -46,7 +46,7 @@ public sealed record MarketCalendarItemDto(
     public double? PriceUnit { get; init; }
 }
 
-public sealed class MarketCalendarService : IMarketCalendar
+public sealed partial class MarketCalendarService : IMarketCalendar
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(6);
     private readonly MarketProxyService _market;
@@ -267,6 +267,15 @@ public sealed class MarketCalendarService : IMarketCalendar
 
     private static string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    [GeneratedRegex(@"\b(?:(?<dividend>dividendo?)|(?<income>rendimento)|(?<amortization>amortiza[cç][aã]o))(?<plural>s?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex IncomeWords();
+
+    /// The sources write the same event in English, in capitals and without accents. Only the title is rewritten:
+    /// the label kept with the event is compared by who reads it.
+    private static string Title(string label) => IncomeWords().Replace(label, word =>
+        (word.Groups["dividend"].Success ? "Dividendo" : word.Groups["income"].Success ? "Rendimento" : "Amortização") +
+        word.Groups["plural"].Value.ToLowerInvariant());
+
     public static MarketCalendarItemDto Corporate(ServerCorporateEvent ev)
     {
         var ex = NormalizeEventDate(ev.ExDate);
@@ -276,7 +285,7 @@ public sealed class MarketCalendarService : IMarketCalendar
         // Without a public identity, equal installments differ only in the payment date.
         var id = !string.IsNullOrWhiteSpace(ev.PublicEventId) ? ev.PublicEventId + ":" + ev.Installment
             : pay == null ? ev.Id : ev.Id + ":" + pay;
-        return new(id, pay ?? ex ?? record ?? "", label.Replace("Dividend", "Dividendo", StringComparison.OrdinalIgnoreCase), MapCategory(ev.Kind), ev.Ticker)
+        return new(id, pay ?? ex ?? record ?? "", Title(label), MapCategory(ev.Kind), ev.Ticker)
         { Source = ev.Source, RecordDate = record, ExDate = ex, PaymentDate = pay, Revision = ev.Revision };
     }
     public static List<MarketCalendarItemDto> SelectEvents(IEnumerable<MarketCalendarItemDto> items, DateOnly start, DateOnly end, string? category, bool undated)

@@ -119,12 +119,74 @@ public class PortfolioRiskTests
         Assert.Null(snapshot.Risk);
     }
 
+    /// A position of the given balance on the date of the report, with 12 verified months before it.
+    static ReturnSeries Held(string key, decimal? balance, decimal? capital = 100)
+    {
+        var series = Series(key, 11, 13);
+        series.Points[^1] = series.Points[^1] with { Input = series.Points[^1].Input with { Balance = balance, Capital = capital } };
+        return series;
+    }
+
+    [Fact]
+    public void EveryOpenPositionHasARowAndTheMatrixTakesTheLargest()
+    {
+        // Closed positions come first in the alphabet, and the largest position comes last.
+        var series = Enumerable.Range(0, 22).Select(i => Series($"AAA{i:00}"))
+            .Concat(Enumerable.Range(0, 24).Select(i => Held($"MMM{i:00}", 100 + i))).Append(Held("ZZZZ3", 9000)).ToArray();
+        var result = PortfolioRisk.Build(Report(series), [])!;
+        Assert.Equal(25, result.Rows.Count);
+        Assert.DoesNotContain(result.Rows, r => r.Key.StartsWith("AAA", StringComparison.Ordinal));
+        Assert.NotNull(result.Rows.Single(r => r.Key == "ZZZZ3").Volatility.Value);
+        var paired = result.Pairs.SelectMany(p => new[] { p.Left, p.Right }).ToHashSet();
+        Assert.Equal(Enumerable.Range(5, 19).Select(i => $"MMM{i:00}").Append("ZZZZ3").ToHashSet(), paired);
+        Assert.Equal(210, result.Pairs.Count);
+        Assert.Equal(5, result.OmittedInstruments);
+        // The order of the output does not reveal the weights.
+        Assert.Equal(result.Rows.Select(r => r.Key).Order(StringComparer.Ordinal), result.Rows.Select(r => r.Key));
+        Assert.All(result.Pairs, p => Assert.True(string.CompareOrdinal(p.Left, p.Right) <= 0));
+    }
+
+    [Fact]
+    public void ClosedPositionsOnlyFillTheRoomThatIsLeft()
+    {
+        var closed = Held("AAA00", 0, 0);
+        var small = PortfolioRisk.Build(Report(closed, Series("AAA01"), Held("ZZZZ3", 1)), [])!;
+        Assert.Equal(["AAA00", "AAA01", "ZZZZ3"], small.Rows.Select(r => r.Key));
+        Assert.Equal(0, small.OmittedInstruments);
+        var full = PortfolioRisk.Build(Report([closed, .. Enumerable.Range(0, 20).Select(i => Held($"ZZZ{i:00}", 1))]), [])!;
+        Assert.DoesNotContain(full.Rows, r => r.Key == "AAA00");
+        Assert.Equal(0, full.OmittedInstruments);
+    }
+
+    [Fact]
+    public void WithoutABalanceTheWeightIsTheCostAndThePositionIsStillOpen()
+    {
+        var series = Enumerable.Range(0, 20).Select(i => Held($"MMM{i:00}", 100)).Append(Held("ZZZ1", null, 500)).Append(Held("ZZZ2", null, null)).ToArray();
+        var result = PortfolioRisk.Build(Report(series), [])!;
+        Assert.Equal(22, result.Rows.Count);
+        Assert.Contains(result.Pairs, p => p.Right == "ZZZ1");
+        Assert.DoesNotContain(result.Pairs, p => p.Right == "ZZZ2");
+    }
+
+    [Fact]
+    public void MonthsWithoutConfirmedIncomeAreNotCountedAndTheReasonIsTheMissingMonths()
+    {
+        var held = Held("ZZZZ3", 9000);
+        for (int i = 0; i < held.Points.Count; i++)
+            held.Points[i] = held.Points[i] with { ReturnPct = null, Gap = "income_coverage", Input = held.Points[i].Input with { Gap = "income_coverage", Income = null } };
+        var index = held.Points.ToDictionary(p => p.Input.Month, _ => 1m);
+        var row = PortfolioRisk.Build(Report([Series("AAA"), held]), [], new("fixture", index))!.Rows.Single(r => r.Key == "ZZZZ3");
+        var missing = new RiskMetric(null, 0, "insufficient_overlap");
+        Assert.Equal((missing, missing, missing), (row.Volatility, row.Sharpe, row.Beta));
+    }
+
     [Fact]
     public void BoundedMatrix()
     {
         var r = Report(Enumerable.Range(0, 25).Select(i => Series($"T{i:00}", -12, 36)).ToArray());
         var result = PortfolioRisk.Build(r, [])!;
         Assert.Equal(210, result.Pairs.Count);
+        Assert.Equal(25, result.Rows.Count);
         Assert.Equal(5, result.OmittedInstruments);
         Assert.Equal(36, result.Portfolio.Volatility.N);
         var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result).Length;
