@@ -8,6 +8,7 @@ using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
+using CompreiNoTopo.Infrastructure.Settings;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace CompreiNoTopo.Infrastructure.Market;
@@ -63,9 +64,11 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly IMemoryCache _cache;
     private readonly ISharedMarketRepository? _sharedMarketRepository;
     private readonly B3OfficialMarketDataService? _b3OfficialService;
+    private readonly MarketSessions _sessions;
     private readonly BrapiClient _brapi;
     private readonly BrapiCatalog _tickers;
     private readonly TimeProvider _clock;
+    private readonly ISettings _settings;
 
     /// Which source is asked first for the data of B3.
     internal MarketSourcePolicy Sources { get; }
@@ -75,19 +78,22 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         IMemoryCache cache,
         ISharedMarketRepository? sharedMarketRepository = null,
         B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null,
+        ITradingCalendar? calendar = null,
         Func<string?>? brapiToken = null, Func<string?>? brapiBudget = null,
         Func<string?>? brapiDailyBudget = null, Func<string?>? brapiQuoteBudget = null,
-        BrapiClient? brapi = null, MarketSourcePolicy? sources = null, BrapiCatalog? tickers = null, TimeProvider? clock = null)
+        BrapiClient? brapi = null, MarketSourcePolicy? sources = null, BrapiCatalog? tickers = null, TimeProvider? clock = null, ISettings? settings = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _sharedMarketRepository = sharedMarketRepository;
         _b3OfficialService = b3OfficialService;
+        _sessions = new(settings ?? DefaultSettings.Instance, clock ?? TimeProvider.System, calendar);
         _catalogMode = catalogMode ?? (() => Environment.GetEnvironmentVariable("MARKET_CATALOG_MODE"));
         _brapi = brapi ?? new(httpClientFactory, new(cache, sharedMarketRepository, brapiDailyBudget, brapiQuoteBudget, brapiBudget), brapiToken);
         Sources = sources ?? new();
         _tickers = tickers ?? new(_brapi, sharedMarketRepository);
         _clock = clock ?? TimeProvider.System;
+        _settings = settings ?? DefaultSettings.Instance;
     }
 
     public bool IsBrapiTokenConfigured => _brapi.Configured;

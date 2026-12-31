@@ -85,7 +85,7 @@ public partial class PortfolioOperationTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(route + symbols + ",T106")).StatusCode);
         Assert.Empty(provider.Sizes);
         var result = await client.GetFromJsonAsync<JsonElement>(route + symbols + ",t1,xx..yy");
-        Assert.Equal(new[] { 35, 35, 35 }, provider.Sizes);
+        Assert.Equal(new[] { 105 }, provider.Sizes);
         Assert.Equal(105, result.GetProperty("requestedCount").GetInt32());
         Assert.Equal(105, result.GetProperty("liveCount").GetInt32());
         Assert.Equal(20, result.GetProperty("quotes").GetProperty("T1").GetProperty("price").GetDouble());

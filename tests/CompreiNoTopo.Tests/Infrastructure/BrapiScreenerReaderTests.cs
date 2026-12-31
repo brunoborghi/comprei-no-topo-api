@@ -2,10 +2,14 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
+using CompreiNoTopo.Infrastructure.Settings;
+using CompreiNoTopo.Tests.Settings;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
@@ -99,10 +103,10 @@ public sealed class BrapiScreenerReaderTests : IDisposable
         metrics = new { averageDailyTradedValue = traded, priceToNav = nav, dividendYield = 0.095, lastDividend = 0.8, equity = 1.5e9, totalInvestors = 1000, priceChange12m = -0.07 }
     };
 
-    private BrapiScreenerReader Reader()
+    private BrapiScreenerReader Reader(ISettings? settings = null)
     {
         var client = new BrapiClient(new StubHttpClientFactory(_net), new(_cache, _repo), () => "test-key");
-        var reader = new BrapiScreenerReader(client, new(client, clock: _clock), clock: _clock);
+        var reader = new BrapiScreenerReader(client, new(client, clock: _clock), clock: _clock, settings: settings);
         _readers.Add(reader);
         return reader;
     }
@@ -203,6 +207,24 @@ public sealed class BrapiScreenerReaderTests : IDisposable
         Assert.Equal("/api/v2/funds/screener?assetType=fii&sortBy=symbol&sortOrder=asc&page=1&limit=200&priceChange12mMin=0.01&priceChange12mMax=0.29" +
             "&averageDailyTradedValueMin=1000000&averageDailyTradedValueMax=29000000&dividendYieldMin=0.01&dividendYieldMax=0.29&equityMin=1000000000&equityMax=29000000000" +
             "&lastDividendMin=1&lastDividendMax=29&priceToNavMin=1&priceToNavMax=29&totalInvestorsMin=1&totalInvestorsMax=29", _net.Screens[^1]);
+    }
+
+    [Fact]
+    public async Task TheTimeAnAnswerIsKeptComesFromTheSettings()
+    {
+        _net.Rows = [Stock("AAAA3")];
+        var store = new MemorySettingsStore();
+        store.Set("market.screenerSeconds", 300m);
+        ISettings settings = new PlatformSettings(store, _ => null, _clock, NullLogger<PlatformSettings>.Instance);
+        settings.Accept(store.Stored);
+        var reader = Reader(settings);
+        await Read(reader, Query());
+        _clock.Now += TimeSpan.FromSeconds(299);
+        await Read(reader, Query());
+        Assert.Single(_net.Screens);
+        _clock.Now += TimeSpan.FromSeconds(1);
+        await Read(reader, Query());
+        Assert.Equal(2, _net.Screens.Length);
     }
 
     [Fact]

@@ -70,7 +70,7 @@ public sealed partial class MarketProxyService
                     DateTimeOffset.UtcNow.ToString("O"));
 
                 entry = Stamp(entry, meta, res0) with { Sparkline = QuoteSparkline(res0) };
-                _cache.Store(cacheKey, entry, TimeSpan.FromSeconds(12));
+                _cache.Store(cacheKey, entry, _settings.Seconds("market.yahoo.quoteSeconds"));
                 lock (result) result[clean] = entry;
                 return;
             }
@@ -86,7 +86,7 @@ public sealed partial class MarketProxyService
             {
                 if (await BrapiIndexQuoteAsync(clean, token) is { } index)
                 {
-                    _cache.Store(cacheKey, index, TimeSpan.FromSeconds(12));
+                    _cache.Store(cacheKey, index, _settings.Seconds("market.yahoo.quoteSeconds"));
                     lock (result) result[clean] = index;
                 }
                 return;
@@ -95,7 +95,7 @@ public sealed partial class MarketProxyService
             // Brapi fallback for B3 tickers
             if (await BrapiQuoteAsync(clean, token) is { } brapi)
             {
-                _cache.Store(cacheKey, brapi, TimeSpan.FromSeconds(12));
+                _cache.Store(cacheKey, brapi, _settings.Seconds("market.yahoo.quoteSeconds"));
                 lock (result) result[clean] = brapi;
             }
         });
@@ -263,7 +263,7 @@ public sealed partial class MarketProxyService
                 DateTimeOffset.UtcNow.ToString("O"));
 
             payload = Stamp(payload, meta, "yahoo");
-            var ttl = IntradayIntervals.Contains(interval) ? TimeSpan.FromSeconds(12) : TimeSpan.FromSeconds(60);
+            var ttl = _settings.Seconds(IntradayIntervals.Contains(interval) ? "market.yahoo.quoteSeconds" : "market.yahoo.candlesSeconds");
             _cache.Store(cacheKey, payload, ttl);
             return payload;
         }
@@ -279,7 +279,7 @@ public sealed partial class MarketProxyService
                 brapiCandles = _cache.Store(fallbackKey, await FetchBrapiIndexCandlesAsync(clean, range, interval, ct), BrapiIndexTtl);
             if (brapiCandles is not null)
             {
-                _cache.Store(cacheKey, brapiCandles, TimeSpan.FromSeconds(60));
+                _cache.Store(cacheKey, brapiCandles, _settings.Seconds("market.yahoo.candlesSeconds"));
                 return brapiCandles;
             }
         }

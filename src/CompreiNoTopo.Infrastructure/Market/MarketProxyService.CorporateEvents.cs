@@ -310,7 +310,7 @@ public sealed partial class MarketProxyService
                     await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, canonicalPersisted, null, CancellationToken.None);
                 }
                 var fresh = new CorporateEventsRead(canonicalPersisted, storedFrom, false);
-                _cache.Store(cacheKey, fresh, TimeSpan.FromHours(6));
+                _cache.Store(cacheKey, fresh, _settings.Seconds("market.eventsSeconds"));
                 if (brapiDue == true) return await AddBrapiAsync(clean, range, fresh, saved, ct);
                 return fresh with { Events = Within(canonicalPersisted, range) };
             }
@@ -378,7 +378,7 @@ public sealed partial class MarketProxyService
             Reaches(stored?.Events ?? [], "yahoo", reached.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) &&
             Reaches(stored?.Events ?? [], BrapiSource, brapiEvents.Select(e => e.ExDate).Min(StringComparer.Ordinal));
         // A failed collection is retried soon and never stands for "no events".
-        _cache.Store(cacheKey, read, feedAnswered ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(10));
+        _cache.Store(cacheKey, read, feedAnswered ? _settings.Seconds("market.eventsSeconds") : TimeSpan.FromMinutes(10));
         // A ticker nobody knows anything about gets no document, unless a request was spent on it.
         if (stored is not null || history.Count > 0 || brapi.Asked)
         {
@@ -418,7 +418,7 @@ public sealed partial class MarketProxyService
 
         IReadOnlyList<ServerCorporateEvent> before = stored is { Events.Count: > 0 } ? stored.Events : read.Events;
         var history = MergeCollectedHistory(clean, before, events, feedFrom: null);
-        _cache.Store($"events:{clean}", read with { Events = history }, read.Failed ? TimeSpan.FromMinutes(10) : TimeSpan.FromHours(6));
+        _cache.Store($"events:{clean}", read with { Events = history }, read.Failed ? TimeSpan.FromMinutes(10) : _settings.Seconds("market.eventsSeconds"));
         if (_sharedMarketRepository is not null && !before.SequenceEqual(history))
             await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, history, null, CancellationToken.None);
         return read with { Events = Within(history, range) };
