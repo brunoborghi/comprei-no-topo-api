@@ -21,7 +21,8 @@ public sealed class OfficialDividendCacheSyncService(
         return !string.IsNullOrWhiteSpace(document?.ChosenSource);
     }
 
-    public async Task<bool> SyncTickerAsync(string ticker, CancellationToken ct, JobPublication? publication = null)
+    public async Task<bool> SyncTickerAsync(string ticker, CancellationToken ct, JobPublication? publication = null,
+        Action<string>? onB3Refusal = null)
     {
         if (publication is { Completed: true }) return true;
         if (!sharedRepo.IsConfigured) return false;
@@ -36,23 +37,35 @@ public sealed class OfficialDividendCacheSyncService(
             if (probe.Status == "empty") return true;
             if (probe.Status != "ok")
             {
-                // Pending is a ticker no source answered about.
-                var covered = marketProxy.BrapiAnsweredToday(ticker);
+                var covered = Covered(probe.Status);
                 logger?.LogWarning("Suplemento de proventos da B3 pendente. {Status} {Covered}", probe.Status, covered);
                 return covered;
             }
 
             var b3Events = probe.Events;
-            if (adminChoice && MarketProxyService.CashEventsLackPaymentDate(b3Events)) return Refuse("missing_payment_date");
+            if (adminChoice && MarketProxyService.CashEventsLackPaymentDate(b3Events)) return RefuseB3("missing_payment_date");
             var merged = MarketProxyService.MergeOfficialDividendHistory(ticker, existing, b3Events,
                 // The official answer takes the whole window of a history chosen by hand.
                 brapiFirst: !adminChoice && marketProxy.Sources.BrapiFirst(MarketData.Dividends));
-            if (merged.Count > HistoryCap) return Refuse("history_cap");
+            if (merged.Count > HistoryCap) return RefuseB3("history_cap");
             if (existing.SequenceEqual(merged)) return true;
             await sharedRepo.PublishOfficialEventsAsync(ticker, merged, document?.Revision,
                 adminChoice ? new CorporateEventsCacheWriteMeta(null, null, null) : null, ct, publication);
             marketProxy.InvalidateCorporateEventsMemoryCache(ticker);
             return true;
+
+            // Pending is a ticker no source answered about. The reason is told either way.
+            bool Covered(string reason)
+            {
+                onB3Refusal?.Invoke(reason);
+                return marketProxy.BrapiAnsweredToday(ticker);
+            }
+
+            bool RefuseB3(string reason)
+            {
+                Refuse(reason);
+                return Covered(reason);
+            }
         }
 
         if (adminChoice)
@@ -83,7 +96,7 @@ public sealed class OfficialDividendCacheSyncService(
         return true;
     }
 
-    // The step stays pending. The reason goes to the log without the ticker.
+    // Nothing is stored. The reason goes to the log without the ticker.
     private bool Refuse(string reason)
     {
         logger?.LogWarning("Publicação de proventos recusada. {Reason}", reason);

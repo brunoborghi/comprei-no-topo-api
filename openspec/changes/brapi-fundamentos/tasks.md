@@ -57,6 +57,7 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 ## 6. Onda 6 · Desligar a raspagem (sozinha, 14 dias depois da Onda 5 e depois da 5B)
 
 - [ ] 6.1 Levar `fundamentals/compare` ao titular e registrar a decisão por indicador em `validacao.md`.
-- [ ] 6.2 `DISABLED_MARKET_ADAPTERS` nos scripts de deploy. Antes, criar os valores das três raspagens: a chave ainda não as desliga (ver "Como ficou" da Onda 5B).
+- [x] 6.2a Valores `fundamentus`, `investidor10` e `statusinvest` em `DISABLED_MARKET_ADAPTERS`, com teste de cada uma desligada sozinha. Falta copiar a captura e o SHA-256 para o app (campo `disabled` de `sync-fundamentals`).
+- [ ] 6.2b `DISABLED_MARKET_ADAPTERS` nos scripts de deploy, inclusive em `tools/deploy/render_worker.py`, que ainda não a repassa ao executor. Desligar uma raspagem de cada vez e conferir a coleta seguinte antes da próxima.
 - [ ] 6.3 Sete dias depois: remover o código das três raspagens e a vacância manual.
 - [ ] 6.4 Aceite comum.

@@ -178,3 +178,17 @@ A API `.NET 10` MUST consultar os endpoints públicos oficiais da B3 para divide
 - **GIVEN** o ticker `HGRU11` com rendimentos na BRAPI e na B3
 - **WHEN** a API sincroniza os eventos corporativos
 - **THEN** os rendimentos persistidos têm a BRAPI como fonte, e a B3 é usada para conferir valor e datas
+
+### Requirement: Recusa da B3 com a BRAPI respondida
+A coleta oficial SHALL deixar proventos em `pending` só quando nenhuma fonte respondeu sobre o ativo. A recusa da B3 SHALL aparecer em `partitions` com a fonte e o motivo, sem identificar o ativo.
+
+#### Scenario: BRAPI respondeu e a B3 foi recusada
+- **GIVEN** um ativo da B3 com os proventos do dia respondidos pela BRAPI
+- **WHEN** a resposta da B3 falha, vem sem data de pagamento em histórico escolhido pelo administrador ou passa do limite do histórico
+- **THEN** o histórico salvo permanece e `pending` não traz `dividends`
+- **AND** `partitions` traz `b3.dividends` com o motivo
+
+#### Scenario: Nenhuma fonte respondeu
+- **GIVEN** a BRAPI sem resposta no dia
+- **WHEN** a resposta da B3 é recusada
+- **THEN** `pending` traz `dividends` e `partitions` traz o motivo

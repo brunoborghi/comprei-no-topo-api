@@ -35,7 +35,7 @@ Depende de `pendencias-da-carteira` Onda 2 publicada.
 - [x] 1B.3 Testes de `split` e `bonus` a partir de `stockDividends`; amortização fora da renda.
 - [x] 1B.4 Testes de precedência, janela conciliada intacta e `sources.divergences`; `aliases` e ajuste manual por identificador antigo; registro anterior a 30/06/2008; coleta com a BRAPI fora e a B3 respondendo.
 - [x] 1B.5 Código; passo BRAPI em `sync-official`; padrão de proventos e eventos para `brapi`.
-- [ ] 1B.6 Aceite comum. Em produção, com o pedido do titular: reconciliação e contagem de eventos por fonte antes e depois em `validacao.md`, sem valores do titular.
+- [ ] 1B.6 Aceite comum. Em produção, com o pedido do titular: reconciliação e contagem de eventos por fonte antes e depois em `validacao.md`, sem valores do titular. Com a contagem, rever a tolerância da duplicata (3 dias e 1%, decisão de 31/12/2026).
 - [ ] 1B.7 Depois do merge: revisão nova do executor de rotinas, e só então a medição de 1B.6.
 
 ### 1C · Catálogo, busca, perfil e logos

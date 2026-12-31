@@ -103,6 +103,15 @@ A API SHALL obter o CNPJ de uma ação, nesta ordem, dos tickers fixados, do doc
 - **WHEN** o app lê os indicadores do ativo
 - **THEN** o CNPJ devolvido é o da CVM, com a identidade em conflito
 
+### Requirement: Raspagem desligável uma por uma
+A API SHALL permitir desligar cada raspagem de fundamentos sem afetar as outras fontes e SHALL informar a ausência como escolha, e não como falha.
+
+#### Scenario: Uma raspagem desligada
+- **GIVEN** `investidor10` em `DISABLED_MARKET_ADAPTERS`
+- **WHEN** a coleta de fundamentos executa
+- **THEN** nenhum pedido vai ao Investidor10 e as outras fontes são coletadas
+- **AND** a resposta traz `investidor10` em `disabled` e não conta a posição como faltante por isso
+
 ### Requirement: Raspagem desligada depois da comparação
 A API SHALL comparar por pelo menos 14 dias os indicadores da BRAPI com os da raspagem, sem que a raspagem alimente a resposta, e SHALL deixar de raspar depois da decisão registrada do titular.
 
