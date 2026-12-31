@@ -99,6 +99,18 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
         ("options-chain.sem-opcoes", "v2/options/chain?underlying=MXRF11&expirationDate=2027-01-15")
     ];
 
+    /// What the calendar and the reading of the owners ask, as they ask it. Recorded by a test of its own.
+    private static readonly (string File, string Path)[] Companies =
+    [
+        ("stocks-earnings-calendar.lote", "v2/stocks/earnings-calendar?symbols=PETR4,VALE3,ITUB4,MGLU3&from=2026-01-01&to=2027-12-31&page=1&limit=100"),
+        ("stocks-insider-transactions.PETR4.24-meses", "v2/stocks/insider-transactions?symbols=PETR4&startDate=2025-01-01&endDate=2026-12-31&page=1&limit=100"),
+        ("stocks-insider-transactions.PETR4.24-meses.2", "v2/stocks/insider-transactions?symbols=PETR4&startDate=2025-01-01&endDate=2026-12-31&page=2&limit=100"),
+        ("stocks-shareholders.MGLU3", "v2/stocks/shareholders?symbols=MGLU3"),
+        // MGLU3 had a private issue in the first months of 2024. The second start is after it.
+        ("stocks-dividends.MGLU3.subscricoes", "v2/stocks/dividends?symbols=MGLU3&startDate=2023-01-01&includeRaw=true"),
+        ("stocks-dividends.MGLU3.depois", "v2/stocks/dividends?symbols=MGLU3&startDate=2025-01-01&includeRaw=true")
+    ];
+
     private readonly record struct Answer(int Status, string Body, int? Remaining, int? Limit, string? Reset);
 
     /// The routes the provider answers without a key: BRAPI_PROBE=1.
@@ -249,6 +261,42 @@ public sealed class BrapiLiveProbeTests(ITestOutputHelper output)
             output.WriteLine($"{expiration}: análise {analytics.Status} de {Date(analytics)} com {known.Count}, grade {chain.Status} de {Date(chain)}, no mesmo pregão {same.Status} com {series.Length} séries e {same.Body.Length} caracteres");
             output.WriteLine($"{expiration}: negociadas no pregão {series.Count(Traded)}, na análise sem negócio no pregão {series.Count(s => !Traded(s) && known.Contains(Text(s, "symbol")))}, com negócio e fora da análise {series.Count(s => Traded(s) && !known.Contains(Text(s, "symbol")))}");
         }
+    }
+
+    /// Results, administrators, owners and subscriptions. The test tickers are recorded; of twenty units and of the whole
+    /// calendar only counts are written: no ticker and no answer is kept.
+    [IntegrationFact("BRAPI_TOKEN", null)]
+    public async Task TheCompanyRoutesAnswerWithTheFieldsTheReaderNeeds()
+    {
+        Assert.False(string.IsNullOrEmpty(Key), "BRAPI_TOKEN tem caractere inválido.");
+        using var http = Client(Key);
+        await RecordAsync(http, Companies);
+
+        static string Text(JsonElement row, string name) => row.TryGetProperty(name, out var value) ? value.ToString() : "ausente";
+        void Count(string title, IEnumerable<string> values)
+        {
+            foreach (var value in values.GroupBy(v => v)) output.WriteLine($"{title} {value.Key}: {value.Count()}");
+        }
+
+        var today = DateTime.UtcNow;
+        var calendar = await GetAsync(http, $"v2/stocks/earnings-calendar?from={today.AddMonths(-3):yyyy-MM-dd}&to={today.AddMonths(6):yyyy-MM-dd}&dateStatus=estimated&page=1&limit=100");
+        var moved = await GetAsync(http, $"v2/stocks/earnings-calendar?from={today.AddMonths(-3):yyyy-MM-dd}&to={today.AddMonths(6):yyyy-MM-dd}&dateStatus=confirmed&page=1&limit=100");
+        output.WriteLine($"resultados: estimados {calendar.Status}, confirmados {moved.Status}");
+        var results = Rows(calendar, "results").Concat(Rows(moved, "results")).ToArray();
+        Count("resultados dateStatus/status", results.Select(r => $"{Text(r, "dateStatus")}/{Text(r, "status")}"));
+        var changes = results.Where(r => r.TryGetProperty("dateChanges", out var c) && c.ValueKind == JsonValueKind.Array)
+            .SelectMany(r => r.GetProperty("dateChanges").EnumerateArray().Select(c => (Row: r, Change: c))).ToArray();
+        Count("remarcação field", changes.Select(c => Text(c.Change, "field")));
+        output.WriteLine($"remarcação que chega à data atual: {changes.Count(c => Text(c.Change, "to").StartsWith(Text(c.Row, "date"), StringComparison.Ordinal))} de {changes.Length}");
+        output.WriteLine($"resultados de um FII: {(await GetAsync(http, "v2/stocks/earnings-calendar?symbols=MXRF11&from=2026-01-01&to=2026-12-31")).Status}");
+
+        var units = string.Join(',', Rows(await GetAsync(http, "v2/tickers?subType=unit&limit=20"), "results").Select(t => t.GetProperty("symbol").GetString()));
+        var trades = await GetAsync(http, $"v2/stocks/insider-transactions?symbols={units}&startDate={today.AddMonths(-23):yyyy-MM}-01&endDate={today:yyyy-MM-dd}&page=1&limit=100");
+        output.WriteLine($"administradores: {trades.Status}");
+        var data = Rows(trades, "results").Select(r => r.GetProperty("data")).Where(d => d.ValueKind == JsonValueKind.Object).ToArray();
+        Count("administradores, páginas por companhia:", data.Select(d => $"{Math.Ceiling(d.GetProperty("pagination").GetProperty("total").GetInt32() / 100.0)}"));
+        var rows = data.SelectMany(d => d.GetProperty("transactions").EnumerateArray()).ToArray();
+        foreach (var field in new[] { "movementType", "securityType", "companyRelation", "roleGroup" }) Count("administradores " + field, rows.Select(r => Text(r, field)));
     }
 
     private sealed class Replay(string body) : HttpMessageHandler

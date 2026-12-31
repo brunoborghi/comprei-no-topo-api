@@ -79,24 +79,6 @@ public sealed class FollowUpReadingsHttpTests
     private static void Form(JsonElement item, params string[] fields) =>
         Assert.Equal(fields.Order(StringComparer.Ordinal), item.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
 
-    /// Each route has a test of its own that calls this. Whoever fills the route removes that test, and only that one.
-    private static async Task NotFilledYet(string route)
-    {
-        var upstream = new Upstream();
-        using var host = Host(upstream: upstream);
-        using var anonymous = host.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(route)).StatusCode);
-        using var client = Client(host);
-        var body = await Body(client, route, HttpStatusCode.NotFound);
-        Form(body, "reason", "error");
-        Assert.Equal("not_available", body.GetProperty("reason").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("error").GetString()));
-        Assert.Equal(0, upstream.Total);
-    }
-
-    [Fact]
-    public Task OwnershipIsNotFilledYet() => NotFilledYet("/api/v1/market/ownership/TEST3");
-
     private sealed class Readers : IOwnershipReader, IOptionsReader
     {
         public List<string> Asked { get; } = [];
@@ -130,6 +112,20 @@ public sealed class FollowUpReadingsHttpTests
         services.AddSingleton<IOwnershipReader>(readers);
         services.AddSingleton<IOptionsReader>(readers);
     });
+
+    [Theory]
+    [InlineData("ownership/TEST3")]
+    [InlineData("options/TEST3")]
+    [InlineData("options/TEST3/chain?expiration=2027-01-15")]
+    public async Task WithoutACredentialNoReaderIsAsked(string route)
+    {
+        var readers = new Readers();
+        using var host = Filled(readers);
+        using var anonymous = host.CreateClient();
+        foreach (var prefix in new[] { "/api/v1/market/", "/api/market/" })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(prefix + route)).StatusCode);
+        Assert.Empty(readers.Asked);
+    }
 
     [Theory]
     [InlineData("/api/v1/market")]
