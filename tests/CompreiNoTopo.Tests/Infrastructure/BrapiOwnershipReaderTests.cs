@@ -9,7 +9,7 @@ using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
 
-// Who owns a company and what its administrators bought and sold. The answers about PETR4, the public test ticker, are the
+// Who owns a company and what its administrators bought and sold. The answers about PETR4 and MGLU3, public test tickers, are the
 // recorded ones; every other company is synthetic.
 public sealed class BrapiOwnershipReaderTests : IDisposable
 {
@@ -136,6 +136,46 @@ public sealed class BrapiOwnershipReaderTests : IDisposable
         // 24 months, the current one included.
         Assert.Equal(["stocks/insider-transactions?symbols=PETR4&startDate=2025-01-01&endDate=2026-12-30&page=1&limit=100",
             "stocks/shareholders?symbols=PETR4"], _net.Asked);
+    }
+
+    [Fact]
+    public async Task TheRecordedTwoYearsComeInTwoPagesAndEveryMonthIsSummed()
+    {
+        _net.Answers[Trades] = page => Recorded("stocks-insider-transactions.PETR4.24-meses" + (page == 2 ? ".2" : ""));
+        var reading = Read(await Instance().ReadAsync("PETR4", default));
+        Assert.Equal(2, _net.Asked.Count(a => a.StartsWith(Trades, StringComparison.Ordinal)));
+        Assert.DoesNotContain("insiders_partial", reading.Reasons);
+        var months = reading.Insiders!.Months;
+        Assert.Equal(("2025-01", "2026-11", 26), (months[0].Month, months[^1].Month, months.Count));
+        Assert.Equal(new InsiderMonth("2025-01", "board", "credit", 41, 1513.31), months[0]);
+        Assert.True(months.Single(m => m.Month == "2026-05") is { RoleGroup: "controller", Direction: "debit", Quantity: 102387151, VolumeBrl: > 4_601_094_202 and < 4_601_094_203 });
+        Assert.Equal(new InsiderMonth("2026-03", "board", "debit", 20000, 896807.76), months.Single(m => m is { Month: "2026-03", RoleGroup: "board" }));
+        // No administrator traded in these.
+        Assert.DoesNotContain(months, m => m.Month is "2025-05" or "2025-06" or "2025-10" or "2025-12" or "2026-08" or "2026-10");
+    }
+
+    [Fact]
+    public async Task TheRecordedPurchaseWithoutAPriceHasNoVolumeInsteadOfZero()
+    {
+        _net.Answers[Trades] = page => Recorded("stocks-insider-transactions.PETR4.24-meses" + (page == 2 ? ".2" : ""));
+        var months = Read(await Instance().ReadAsync("PETR4", default)).Insiders!.Months;
+        // The source writes 0.0000000000 as the price and the volume it was not told.
+        Assert.Equal([("2025-04", 1150d, null), ("2025-11", 2, null), ("2026-02", 135, null)],
+            months.Where(m => m.VolumeBrl is null).Select(m => (m.Month, m.Quantity!.Value, m.VolumeBrl)));
+        Assert.DoesNotContain(months, m => m.VolumeBrl == 0);
+    }
+
+    [Fact]
+    public async Task TheRecordedOwnersOfACompanyWithOnlyCommonShares()
+    {
+        _net.Answers[Holders] = _ => Recorded("stocks-shareholders.MGLU3");
+        var reading = Read(await Instance().ReadAsync("MGLU3", default));
+        Assert.Equal("MAGAZINE LUIZA S.A.", reading.CompanyName);
+        var owners = reading.Shareholders!;
+        Assert.True(owners is { ReferenceDate: "2026-12-31", FreeFloatPct: 50.419, Holders.Count: 9, HolderCounts: { Individuals: 318038, Companies: 1556, Institutions: 232 } });
+        Assert.True(owners.Holders[0] is { Kind: "company", IsController: true, TotalPct: 45.043, CommonPct: 45.043, PreferredPct: 0 });
+        Assert.True(owners.Holders[1] is { Kind: "company", IsController: false, TotalPct: 5.034 });
+        Assert.Equal(owners.Holders.Select(h => h.TotalPct).OrderDescending(), owners.Holders.Select(h => h.TotalPct));
     }
 
     [Fact]

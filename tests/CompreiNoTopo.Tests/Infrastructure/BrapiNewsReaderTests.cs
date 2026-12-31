@@ -1,6 +1,8 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Market;
@@ -10,8 +12,8 @@ using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
 
-// The news of the main source and the order of the sources in the third version of the feed. Every answer is synthetic:
-// the route asks for a key and follows the schema the provider publishes.
+// The news of the main source and the order of the sources in the third version of the feed. The answers are synthetic, but for the two
+// recorded with the key, in which every text of the publishers is only its length and every ticker but the public test one is TEST3.
 public sealed class BrapiNewsReaderTests : IDisposable
 {
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 1000 });
@@ -81,6 +83,51 @@ public sealed class BrapiNewsReaderTests : IDisposable
         """;
 
     private void Answers(params string[] stories) => _net.News = _ => (HttpStatusCode.OK, $$"""{"results":[{{string.Join(',', stories)}}]}""");
+
+    private static string Recorded(string name, [CallerFilePath] string source = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(source)!, "..", "Fixtures", "brapi", "v2", name + ".json"));
+
+    /// The identifiers were recorded as their length, all the same. Here each is its place in the list.
+    private void AnswerRecorded(string name)
+    {
+        var root = JsonNode.Parse(Recorded(name))!;
+        foreach (var (story, i) in root["results"]!.AsArray().Select((s, i) => (s!, i))) story["id"] = $"n{i}";
+        var body = root.ToJsonString();
+        _net.News = _ => (HttpStatusCode.OK, body);
+    }
+
+    [Fact]
+    public async Task TheRecordedNewsOfACompanyAreAllRead()
+    {
+        AnswerRecorded("news.PETR4");
+        var read = await Reader().ReadAsync(["PETR4"], null, null, default);
+        Assert.True(read is { Complete: true, Items.Count: 50 });
+        Assert.All(read.Items, n =>
+        {
+            Assert.True(n is { Source: "brapi", Category: "Carteira", Generated: true, Importance: >= 2 and <= 5, EventType: not null, Sentiment.Score: >= -0.4 and <= 0.6 });
+            Assert.True(n is { Title.Length: > 0, Publisher.Length: > 0, CanonicalUrl: not null, PublishedAt: not null, Summary: not null, KeyPoints.Count: > 0, Sources.Count: > 0 });
+            Assert.Contains("PETR4", n.RelatedTickers);
+        });
+        var first = read.Items[0];
+        // The hour is of the provider, in UTC. PETR3 is the code of the company in the story, and PETR4 is the one asked for.
+        Assert.Equal(("earnings", "mixed", -0.1, 3, "2026-12-31T12:56:43.0000000+00:00"),
+            (first.EventType, first.Sentiment!.Label, first.Sentiment.Score, first.Importance, first.PublishedAt));
+        Assert.Equal(["PETR3", "PETR4", "TEST3"], first.RelatedTickers);
+        Assert.Equal(12, read.Items.Count(n => n.EventType == "operations"));
+        Assert.Equal(10, read.Items.Max(n => n.Sources!.Count));
+    }
+
+    [Fact]
+    public async Task TheRecordedNewsOfTheMarketMayNameNoCompany()
+    {
+        AnswerRecorded("news-market");
+        var read = await Reader().ReadAsync([], null, null, default);
+        Assert.True(read is { Complete: true, Items.Count: 50 });
+        Assert.Equal(20, read.Items.Count(n => n is { Category: "Macro", EventType: "macro" }));
+        Assert.Equal(30, read.Items.Count(n => n.Category == "Brasil / B3"));
+        Assert.Contains(read.Items, n => n.RelatedTickers.Count == 0);
+        Assert.All(read.Items, n => Assert.True(n is { EventType: not null, Importance: >= 2 and <= 4, Sentiment: not null, PublishedAt: not null, CanonicalUrl: not null }));
+    }
 
     [Fact]
     public async Task AStoryTheFeedAlsoHasIsOneItemWithTheSourcesItCites()
