@@ -237,8 +237,36 @@ Fica fora desta onda, porque os arquivos não são dela, e precisa ser resolvido
 - `GET /profile/{ticker}` (`QueryAssetProfile`) prefere o cálculo próprio à BRAPI quando os dois existem. É a rota que o app usa.
 - O CNPJ que liga a ação à CVM vem do Investidor10, fora os onze tickers fixados no código. `stocks/profile` traz o CNPJ, e o modelo do cliente ainda não o lê.
 
+## Onda 5B · Tirar a raspagem do caminho do CNPJ e das rotas do app (sozinha, antes da Onda 6)
+
+Fecha os três itens que a Onda 5 deixou de fora. Sem ela, desligar a raspagem tira o CNPJ de quase todas as ações, e com ele a conferência contra a CVM, e muda o que `/profile` e `/portfolio/fundamentals` respondem.
+
+Dono: `Infra/Market/Brapi/BrapiModels.cs` e `BrapiClient.cs` (só o CNPJ de `stocks/profile`), `Infra/Jobs/BrapiIndicators.cs`, `Infra/Jobs/PortfolioFundamentalsWorker.cs`, `Infra/Jobs/OfficialMarketCollector.cs`, `Application/UseCases/Market/QueryAssetProfile*.cs` e `ConsolidatedMarket.cs`.
+
+**CNPJ**
+
+- Ordem das fontes do CNPJ de uma ação: os tickers fixados no código, depois o documento já conciliado com a CVM (`official.IssuerId`), depois `stocks/profile` da BRAPI, e a página raspada por último. Com a raspagem desligada, a quarta fonte some e nada mais muda.
+- O CNPJ da BRAPI passa pela mesma validação de dígitos de `MarketPage.ValidCnpj` e pela mesma normalização de `BrapiIndicators.Cnpj`. CNPJ inválido é ausente. `ValidCnpj` é privado em `MarketPage`, que sai na Onda 6: a validação muda para um lugar que fica, sem mudar a regra.
+- Guardado junto do complemento por posição (`marketFundamentals/brapi-complements`), com a mesma validade de 7 dias. O CNPJ de uma empresa não muda: um pedido por ativo a cada 7 dias, dentro do orçamento de fundamentos, sem pedido novo quando o complemento já foi lido na janela.
+- Conflito: CNPJ da BRAPI diferente do conciliado com a CVM não troca a identidade. Vale o da CVM, e `IdentityStatus` fica `conflict`, como hoje acontece entre páginas.
+- Medida antes de desligar: `fundamentals/compare` ganha `identity`, com a contagem das posições de ação por origem do CNPJ (`pinned`, `official`, `brapi`, `page`, `missing`) e a lista dos tickers em que a BRAPI e a página diferem. A Onda 6 só começa com `page` em zero e `missing` igual ao de hoje ou menor.
+
+**Rotas que o app usa**
+
+- `GET /profile/{ticker}`: para os indicadores que a Onda 5 já serve pela BRAPI, a ordem passa a ser a de `/fundamentals/{ticker}`: BRAPI na frente, cálculo próprio como conferência. Indicador retido continua retido. Os campos e os nomes da resposta não mudam.
+- `GET /portfolio/fundamentals`: mesma ordem, e ganha `checks` por posição, no formato de `/fundamentals/{ticker}`, para o app marcar o divergente nas colunas. É campo novo: captura, SHA-256 e `openapi.yaml` no app no mesmo ciclo.
+- DY e EV/EBITDA deixam de ser completados pelo Investidor10 nas duas rotas. Sem BRAPI e sem cálculo próprio, o indicador é ausente, com motivo.
+- P/VP e valor patrimonial por cota de FII em `/profile/{ticker}` vêm de `indicators.pvp` e `indicators.navPerShare` da leitura de FII, e deixam de depender da base consolidada das últimas 24 horas.
+
+**Testes**
+
+- CNPJ: cada degrau da ordem, CNPJ inválido, conflito com a CVM, e a raspagem desligada por `DISABLED_MARKET_ADAPTERS` sem perder o CNPJ de um ticker fora dos fixados.
+- Rotas: BRAPI e cálculo próprio presentes, só um deles, nenhum, indicador retido e divergente; FII com e sem a leitura de FII.
+- A resposta de `/profile/{ticker}` para um ticker dos EUA e para cripto não muda.
+
 ## Onda 6 · Desligar a raspagem (sozinha, depois do relatório)
 
+- Só depois da Onda 5B publicada, com `identity.page` em zero no relatório.
 - Com o relatório lido pelo titular: `DISABLED_MARKET_ADAPTERS` com as três raspagens, nos dois scripts de deploy.
 - Depois de 7 dias sem uso: sai o código de Fundamentus, Investidor10 e Status Invest, os clientes `MarketPages` e `Fundamentus`, e a vacância manual de `appsettings.json`.
 - Indicador com mediana de diferença acima de 5% no relatório não troca de fonte sem decisão escrita do titular em `validacao.md`.
