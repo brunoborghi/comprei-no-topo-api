@@ -58,11 +58,13 @@ public sealed record OptionSeries(string Symbol, string Side, string? Style, dou
 
 // Alerts
 
-/// Failed is how many pushes were not delivered. The notice of each one stays.
+/// Fired is how many notices were saved. Failed is how many pushes were not delivered, whose notices stay, and how many alerts could not be
+/// saved, which wait for the next run. A device the service said no longer exists is forgotten and is in neither.
 public sealed record AlertsEvaluation(int Evaluated, int Fired, int Pushed, int Failed);
 
 /// Only public market data: never a balance, a quantity, a result or a name.
-public sealed record PushMessage(string Title, string Body, string AlertId);
+/// Ticker and NoticeId tell the app where a touch leads.
+public sealed record PushMessage(string Title, string Body, string AlertId, string? Ticker = null, string? NoticeId = null);
 
 /// InvalidTokens are the ones the service said no longer exist.
 public sealed record PushResult(int Sent, IReadOnlyList<string> InvalidTokens);

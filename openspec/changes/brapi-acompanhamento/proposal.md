@@ -33,7 +33,7 @@ O estudo está em `openspec/changes/brapi-fonte-principal/estudo.md`.
 - `brapi-fonte-principal` Onda 0 e 1A (cotações em lote) publicadas.
 - `brapi-fundamentos` Onda 0 publicada: esta mudança mexe nos mesmos arquivos de contrato e de registro, depois dela.
 - App: mudança de mesmo nome.
-- Do titular, antes da Onda 3: permissão de envio de mensagens (FCM) para a conta de serviço do Cloud Run. A chave APNs da Apple é tarefa do app.
+- Do titular, antes da Onda 3: permissão de envio de mensagens (FCM) para a conta de serviço do executor e os demais itens da Onda 3 em `design.md`. O iOS fica fora por decisão de 31/12/2026, então a chave APNs da Apple não é pré-requisito.
 
 ## Riscos
 

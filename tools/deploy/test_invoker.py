@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 import unittest
 
@@ -21,8 +22,10 @@ class PrivateInvocationTests(unittest.TestCase):
                 self.assertNotIn("GCP_SERVICE_ACCOUNT", workflow)
                 self.assertNotIn("credentials_json", workflow)
 
-    def test_alerts_have_no_schedule_until_they_are_evaluated(self):
+    def test_alerts_have_their_schedule_ready_and_off(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/evaluate-alerts.yml").read_text(encoding="utf-8")
         triggers = workflow.split("\non:\n", 1)[1].split("\n\n", 1)[0]
-        self.assertEqual("  workflow_dispatch:", triggers)
+        active = [line for line in triggers.splitlines() if not line.lstrip().startswith("#")]
+        self.assertEqual(["  workflow_dispatch:"], active)
+        self.assertEqual(["*/5 13-21 * * 1-5", "30 23 * * *"], re.findall(r"#\s+- cron: '([^']+)'", triggers))
         self.assertIn("/api/v1/admin/alerts/evaluate", workflow)

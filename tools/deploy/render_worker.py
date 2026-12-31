@@ -8,7 +8,7 @@ from cloud_run import trusted_peers
 
 
 PUBLIC_SETTINGS = {
-    "FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID", "Market__BdiEnabled", "Market__PauseOfficialPublication",
+    "FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID", "FIREBASE_PROJECT_ID", "Market__BdiEnabled", "Market__PauseOfficialPublication",
     "Portfolio__Maintenance", "Portfolio__ResetEnabled", "Portfolio__ApprovedRetentionDays",
     "Fundamentals__Enabled", "DISABLED_FUNDAMENTALS",
     "DIVIDEND_ARCHIVE_SHA256", "DIVIDEND_ARCHIVE_DIR", "INSTRUMENT_ARCHIVE_SHA256", "TWR_PRIVATE_SHA256",

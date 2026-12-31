@@ -250,6 +250,58 @@ Dono: `Infra/Jobs/AlertsWorker.cs`, `Infra/Notifications/PushSender.cs`, `Infra/
 
 Testes: cruzamento dispara uma vez; segunda execução não repete; cotação não operacional não dispara; provento novo dispara e o mesmo evento não repete; token inválido é apagado; nenhum texto contém saldo ou quantidade.
 
+### Revisão de 31/12/2026
+
+**Escopo.** Só Web e Android. O iOS fica fora: não há chave APNs. O envio cobre aparelhos `web` e `android` e pula, sem erro e sem apagar, o de qualquer outra plataforma. A lista de pré-requisitos acima vale sem a chave APNs.
+
+**O que o código já tinha.** Rota, política de acesso, DTOs, cliente HTTP do push, `NamedAlertStore` com a conexão, regras testadas, calendário de pregão, lotes de cotação e trava de job. Esta onda preenche as três classes e não muda a rota nem a captura do contrato HTTP.
+
+**Quando avalia o quê.** O servidor decide pela hora, não pelo gatilho:
+
+- Regra de preço: dia com pregão na B3 e mercado do ativo aberto.
+- Provento: B3 fechada, inclusive em dia sem pregão. As execuções depois do fechamento e a das 23:30 UTC cobrem.
+- Uma execução por janela de 5 minutos. Repetir na mesma janela devolve o recibo, sem reavaliar.
+
+**Identificador do aviso**
+
+| Regra | Identificador | Por quê |
+|---|---|---|
+| dispara uma vez | `{alertId}_{updatedAt em ms}` | Só com a data, um alerta reativado no mesmo dia nunca mais dispararia naquele dia |
+| por pregão | `{alertId}_{AAAAMMDD}` | Uma vez por pregão |
+| provento | `{alertId}_{resumo do evento}` | Um por evento |
+| limite de 50 | `alerts_limit` | Um por titular |
+
+**Desvios do plano**
+
+1. **Memória dos proventos.** O titular pode apagar um aviso, e a mesma história de proventos é regravada por outra fonte com outro identificador. O aviso sozinho não impede a repetição. Coleção nova `users/{uid}/alertReceipts/{alertId}`, só do servidor, com `ownerId`, `events` (até 60) e `updatedAt`. Nenhuma regra a libera, então o app não a lê. O documento `alerts.limit` guarda que o aviso de limite já foi dado. O mesmo evento é mesmo tipo, data-com a até 5 dias e valor a até 2%.
+2. **Corte do provento.** Vale o anúncio a partir do dia de `updatedAt` do alerta, e não de `lastFiredAt`. A fonte só dá o dia: dois proventos anunciados no mesmo dia e coletados em dias diferentes perderiam o segundo. Usar `updatedAt` evita que trocar o ativo ou reativar o alerta despeje anúncios antigos. O anúncio tem de ser dos últimos 30 dias. Evento sem data de anúncio não dispara.
+3. **P/VP.** É o preço operacional dividido pelo valor patrimonial por cota ou ação já coletado. Sem esse valor, não dispara.
+4. **`firedValue`** é o número comparado com o alvo: preço, variação em %, P/VP ou valor do provento. O preço da cotação fica em `price` do aviso.
+5. **`failed`** soma os envios não entregues e os alertas que não puderam ser gravados. Token inválido é apagado e não conta: é rotina, e deixaria o workflow vermelho.
+6. **`PushMessage`** ganhou `Ticker` e `NoticeId`, opcionais, para o toque abrir o ativo.
+7. **Trava em outro banco.** A trava fica no banco da API e os alertas no banco nomeado, e não há transação entre os dois. A proteção é a transação do banco nomeado: relê o alerta e só grava se ele estiver ativo e igual ao que foi lido. Uma edição do titular no meio adia o disparo para a próxima execução.
+8. **`FIREBASE_PROJECT_ID` no executor.** `tools/deploy/render_worker.py` não o levava. Sem ele o aviso é gravado e o push não sai.
+
+**Limites conhecidos**
+
+- O push sai depois da gravação e não é repetido. Se o processo cair entre os dois, fica só o aviso.
+- `dividend_announced` só vê o que a coleta já guardou. Ativo que ninguém tem em carteira nem abriu no app não tem história guardada.
+- Em feriado da B3 nenhum preço é avaliado, nem o de ativo dos EUA ou cripto. Fora da agenda, cripto também não.
+
+**Custo por execução**
+
+| Item | Firestore | BRAPI |
+|---|---|---|
+| Autorização, trava e recibo | 6 leituras e 5 gravações | 0 |
+| Alertas ativos | 1 leitura por alerta, em páginas de 500 e até 5.000; mínimo 1 | 0 |
+| Cotações | 0, fora a cópia diária que já existe | 1 pedido por lote de 20 ativos distintos, e só com o lote vencido. A minigrafia vem junto no mesmo caminho, com validade própria |
+| P/VP | até 4 por ativo, guardado 1 h | 0 |
+| Proventos | 1 por ativo com alerta, e 1 por alerta com anúncio recente | 0 |
+| Cada disparo | 2 leituras e 2 gravações; provento, mais 1 gravação | 0 |
+| Cada titular com disparo | até 20 leituras de aparelhos e 1 contagem | 0 |
+
+A agenda dá 109 execuções por dia útil. Cada uma deixa um recibo em `jobRuns`, que hoje não expira.
+
 ## Onda 4 · Opções e curva de juros
 
 Dono: `Infra/Market/Brapi/BrapiOptionsReader.cs`, `Infra/Intelligence/DadosDeMercadoService.Macro.cs` (só `YieldCurves`).

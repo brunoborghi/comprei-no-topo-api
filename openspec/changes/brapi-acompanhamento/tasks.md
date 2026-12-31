@@ -32,12 +32,12 @@ As subscrições dependiam de `brapi-fonte-principal` 1B, que não gravou `sourc
 
 ## 3. Onda 3 · Alertas no servidor
 
-Depende de `brapi-fonte-principal` 1A e da permissão de FCM dada pelo titular.
+Só Web e Android: o iOS fica fora por decisão de 31/12/2026, sem chave APNs. O código não depende do titular. Ligar a agenda (3.3) e o alerta de teste (3.5) dependem dos pré-requisitos de `design.md` e de uma revisão nova do executor.
 
-- [ ] 3.1 Testes de `design.md` Onda 3.
-- [ ] 3.2 `AlertsWorker`, `PushSender` e a rota de avaliação.
+- [x] 3.1 Testes de `design.md` Onda 3.
+- [x] 3.2 `AlertsWorker`, `PushSender` e a rota de avaliação.
 - [ ] 3.3 Ligar a agenda em `evaluate-alerts.yml`.
-- [ ] 3.4 Aceite comum.
+- [x] 3.4 Aceite comum.
 - [ ] 3.5 Depois de publicado, com o pedido do titular: alerta de teste e registro em `validacao.md`.
 - [ ] 3.6 Uma semana depois: medir o atraso do agendador; acima de 15 minutos, abrir a tarefa de Cloud Scheduler.
 
