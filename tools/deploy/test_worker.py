@@ -43,6 +43,11 @@ class WorkerManifestTests(unittest.TestCase):
         env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
         self.assertEqual({v["name"]: v["value"] for v in env if v["name"] in chosen}, chosen)
 
+    def test_worker_knows_the_project_that_sends_the_push(self):
+        self.api["containers"][0]["env"].append({"name": "FIREBASE_PROJECT_ID", "value": "demo-push"})
+        env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
+        self.assertIn({"name": "FIREBASE_PROJECT_ID", "value": "demo-push"}, env)
+
     def test_worker_ignores_the_platform_when_the_api_does(self):
         self.api["containers"][0]["env"].append({"name": "CONFIG_SOURCE", "value": "env"})
         env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]

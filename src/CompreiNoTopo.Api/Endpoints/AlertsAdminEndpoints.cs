@@ -13,7 +13,7 @@ public static class AlertsAdminEndpoints
             context.Response.Headers.CacheControl = "private, no-store";
             try
             {
-                return (await alerts.EvaluateAsync(ct)).ToResult("A avaliação de alertas ainda não está ligada.");
+                return (await alerts.EvaluateAsync(ct)).ToResult("Avaliação de alertas indisponível.");
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
