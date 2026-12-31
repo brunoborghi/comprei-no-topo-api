@@ -23,6 +23,12 @@ A CI MUST distribuir os oito cenários de carga sem repetição entre grupos, ex
 - **THEN** o caso entra em um grupo por padrão
 - **AND** a ausência do relatório desse grupo bloqueia o aceite
 
+#### Scenario: Recuperação distribuída
+- **GIVEN** o inventário completo de recuperação
+- **WHEN** a CI isola a massa de 20 mil registros
+- **THEN** os dois filtros são complementares, os nomes coincidem com a execução integral e a amostra HTTP vem do grupo com os testes de contrato
+- **AND** a ausência do caso grande ou de um relatório impede o aceite
+
 #### Scenario: Comparação antes e depois
 - **GIVEN** execuções de PR com o mesmo conjunto de controles
 - **WHEN** há amostras suficientes após a mudança

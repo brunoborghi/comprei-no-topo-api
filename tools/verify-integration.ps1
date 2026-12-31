@@ -7,10 +7,12 @@ param(
     # Zero executa a carga inteira. O CI compara os resultados das três partes.
     [ValidateSet(0,1,2,3)][int] $Part = 0,
     [string] $Output = 'artifacts/integration',
-    [string] $DistributionFile
+    [string] $DistributionFile,
+    [ValidateSet('All','Large','Rest')][string] $RecoverySet = 'All'
 )
 $ErrorActionPreference = 'Stop'
 if ($Part -and $Suite -ne 'Workload') { throw 'Use -Part somente com -Suite Workload.' }
+if ($RecoverySet -ne 'All' -and $Suite -ne 'Recovery') { throw 'Use -RecoverySet somente com -Suite Recovery.' }
 $jar = (Resolve-Path -LiteralPath $EmulatorJar).Path
 if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '05FC86A1B77FD2C2CB145B54A23755A48FDD990699AFF2916B8D560BFF55867A') {
     throw 'Use o Firestore Emulator 1.23.0 verificado.'
@@ -107,6 +109,12 @@ foreach ($name in $groups.Keys) {
         }
         $filter = "Suite=$name"
         $trx = "$name.trx"
+        if ($RecoverySet -ne 'All') {
+            # O xUnit expõe cada tamanho pelo nome. O complemento inclui casos novos.
+            $filter += if ($RecoverySet -eq 'Large') { '&DisplayName~20000' } else { '&DisplayName!~20000' }
+            $trx = "Recovery-$RecoverySet.trx"
+            $minimum = if ($RecoverySet -eq 'Large') { 1 } else { $minimum - 1 }
+        }
         if ($Part) {
             # O grupo 2 recolhe também os novos cenários sem marca.
             $filter += if ($Part -eq 2) { '&Part!=1&Part!=3' } else { "&Part=$Part" }
@@ -119,6 +127,14 @@ foreach ($name in $groups.Keys) {
         $counts = $result.TestRun.ResultSummary.Counters
         if ([int]$counts.passed -lt $minimum -or $counts.passed -ne $counts.total) {
             throw "Integrações obrigatórias ausentes, ignoradas ou com falha em $name."
+        }
+        if ($RecoverySet -ne 'All') {
+            $large = @($result.TestRun.Results.UnitTestResult | Where-Object {
+                $_.testName -match '\.PortfolioBackupTests\.BackupAndRecovery\(size: 20000\)$'
+            })
+            if ($large.Count -ne [int]($RecoverySet -eq 'Large')) {
+                throw "O teste de recuperação de 20 mil registros não está na partição esperada."
+            }
         }
         if ($name -eq 'Distribution') {
             node "$PSScriptRoot/compare-portfolio-distribution.cjs" $DistributionFile $dir "$dir/distribution-blocks-optimized.json"
