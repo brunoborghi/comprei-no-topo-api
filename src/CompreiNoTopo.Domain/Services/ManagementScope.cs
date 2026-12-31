@@ -13,12 +13,17 @@ public sealed record ManagementMonth(string Month, decimal? ReturnPct, decimal? 
     public Dictionary<string, int> Evidence { get; init; } = [];
 }
 
+/// The estimated rate of a month the observed series leaves empty. Reason is the gap of that series and
+/// Estimates says what the rate assumes. It never enters the portfolio, a class or the risk.
+public sealed record ManagementInstrumentMonth(string Month, decimal ReturnPct, string Quality, string Reason, List<string> Estimates);
+
 /// Cumulative management return of one held instrument. A blocker leaves the rate empty.
 public sealed record ManagementInstrument(string Key, decimal? LinkedPct, string LinkedQuality,
     string? From, int Months, Dictionary<string, int> Estimates, string? Blocker, string? BlockerMonth)
 {
     // Marks backed by a document: a proof or a bank statement. They never lower the quality.
     public Dictionary<string, int> Evidence { get; init; } = [];
+    public List<ManagementInstrumentMonth> EstimatedMonths { get; init; } = [];
 }
 
 /// Cumulative management return of an asset class. A blocked month is skipped, counted and
