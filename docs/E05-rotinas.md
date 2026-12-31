@@ -55,6 +55,20 @@ Se `compatibility` já concluiu a versão na janela atual, registrar o horário 
 
 Para comprovar execução nova, verificar uma versão ainda não processada na janela seguinte, iniciada à 00h, 06h, 12h ou 18h UTC. Usar a agenda existente ou uma execução manual fora dos disparos automáticos. Conferir `role=worker`, geração atual, `startedAt` após o corte, `status=completed`, cobertura e efeitos esperados. A coleta de fundamentos tem recibos separados para tabelas, posições e manutenção. O histórico mensal depende da versão do livro. Dados válidos e ainda recentes podem dispensar nova gravação. Não apagar recibos nem alterar o universo de símbolos para forçar reexecução.
 
+## Desligar uma fonte de mercado
+
+O valor fica em um lugar só: a variável de repositório `DISABLED_MARKET_ADAPTERS` (GitHub, Settings, Secrets and variables, Actions, aba Variables). Não é segredo. Aceita, separados por vírgula, `rates`, `focus`, `curve`, `treasury`, `flow`, `fundamentus`, `investidor10` e `statusinvest`. Vazia ou ausente, nenhuma fonte fica desligada. Um nome desconhecido interrompe o deploy da API antes de criar a revisão, e também a geração do manifesto do executor, com o nome recusado e a lista aceita. A variável do repositório manda: um valor posto à mão no serviço da API é substituído no deploy seguinte.
+
+Os dois serviços precisam de revisão nova, nesta ordem. Mudar só a API não para a raspagem agendada, porque quem a executa é o executor.
+
+1. Mudar a variável e publicar a API, com um novo `workflow_dispatch` de `deploy-cloudrun.yml` em `main`.
+2. Gerar o manifesto do executor com `render_worker.py` a partir da descrição dessa revisão nova da API, com `--role worker`, e publicá-lo. O valor é copiado como está na revisão. Um manifesto gerado antes do passo 1 leva o valor antigo.
+3. Na próxima execução de `sync-portfolio-fundamentals.yml`, conferir no log a linha `disabled`, que é o campo da resposta de `sync-fundamentals`: precisa listar as raspagens desligadas, por exemplo `["investidor10"]`. A execução continua falhando quando `missing` não é zero. `disabled: null` quer dizer executor com imagem anterior a esse campo. `disabled` só mostra `fundamentus`, `investidor10` e `statusinvest`. As outras cinco não aparecem ali.
+
+**A configuração da plataforma vem antes.** Se o administrador salvou `market.disabledAdapters`, inclusive como lista vazia, esse valor vale nos dois serviços e a variável é ignorada. A plataforma é relida a cada 60 segundos, sem revisão nova. Só `CONFIG_SOURCE=env` faz valer a variável nesse caso. Se `disabled` não bater com a variável, conferir primeiro essa chave.
+
+Para voltar, retirar o nome da variável, ou apagá-la, e repetir os três passos. A raspagem religada volta na coleta seguinte. Voltar o tráfego para uma revisão anterior também devolve o valor que ela tinha.
+
 ## Reversão
 
 Interromper novos acionamentos durante a janela. Executar `dotnet CompreiNoTopo.Api.dll jobs-switch worker drained` antes de reativar a origem anterior. Conferir bloqueio dos tokens antigos e ausência de tarefas em execução. Repor a API compatível da E05 com `Jobs__Role=compatibility`, restaurar a variável de origem anterior ou remover `JOBS_BASE_URL` para usar `API_BASE_URL`. Só então executar `dotnet CompreiNoTopo.Api.dll jobs-switch drained compatibility`. Confirmar a geração e um ciclo único por rotina. As transições recusam troca direta entre escritores.

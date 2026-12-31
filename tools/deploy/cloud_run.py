@@ -20,7 +20,11 @@ KEYS = (
     "BRAPI_MAX_CONCURRENCY", "BRAPI_MONTHLY_QUOTA", "MARKET_B3_PRIMARY",
     # "env" ignores what the administrator saved in the platform.
     "CONFIG_SOURCE",
+    # Empty turns no source off.
+    "DISABLED_MARKET_ADAPTERS",
 )
+# The choices of market.disabledAdapters in SettingsCatalog.cs. The service ignores any other name without failing.
+ADAPTERS = ("rates", "focus", "curve", "treasury", "flow", "fundamentus", "investidor10", "statusinvest")
 
 
 def require(condition, message):
@@ -41,6 +45,13 @@ def gcloud(*args):
 def plain_env(container):
     return {v["name"]: v.get("value", "") for v in container.get("env", [])
             if "valueFrom" not in v}
+
+
+def check_adapters(value):
+    # Read as the service reads it: any case, spaces around the names and empty items are accepted.
+    names = [item.strip().lower() for item in value.split(",")]
+    unknown = [name for name in names if name and name not in ADAPTERS]
+    require(not unknown, f"Invalid DISABLED_MARKET_ADAPTERS: unknown {', '.join(unknown)}. Accepted: {', '.join(ADAPTERS)}")
 
 
 def trusted_peers(value):
@@ -80,6 +91,8 @@ def settings(container, env):
             require(value in ("", "brapi", "yahoo"), f"Invalid {key}")
         if key == "CONFIG_SOURCE":
             require(value in ("", "platform", "env"), f"Invalid {key}")
+        if key == "DISABLED_MARKET_ADAPTERS":
+            check_adapters(value)
         values[key] = value
     require(values["ALLOWED_EMAILS"].strip(), "Empty investor list")
     origins = [item.strip() for item in values["CORS_ALLOWED_ORIGINS"].split(",")]
