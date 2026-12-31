@@ -36,6 +36,14 @@ gh run view <id> --json jobs
 
 Comparar execuções com mesma revisão de workflow e identificar cache frio, novas suítes e concorrência. Uma execução verde comprova o funcionamento. Só a série permite concluir sobre tempo. Se houver perda de cobertura, bloquear o merge e corrigir. Se a divisão piorar, reunir a carga sem partição, ajustar a lista de TRX em conjunto e devolver a cobertura ao fim da suíte sem instrumentação. Reverter via PR, sem tocar em produção, segredos ou banco.
 
+## Experimento com a recuperação
+
+A [primeira execução](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/52996157668) passou em 276 s, com 1.823 testes unitários aprovados. Unidade e cobertura levaram 183 s e 153 s em paralelo. As cargas levaram 150, 207 e 164 s. Recovery terminou por último em 251 s. A soma de jobs foi de 1.264 s.
+
+Na [segunda execução](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/52998910800) a massa de 20 mil registros ficou em runner próprio e as outras oito provas foram para a fila de Workload 1. O emulador local confirmou os mesmos nove nomes e as três amostras. No GitHub a CI passou em 315 s, com 271 s em Recovery. A soma chegou a 1.379 s, 18% acima da referência de 1.168 s. A variação de máquina impede atribuir a diferença à divisão. Sem ganho observado, retiramos esse filtro por nome de teste e mantivemos a suíte integral.
+
+Próxima medição proposta para a tarefa 1.5. Separar preparação, prévias, limpeza, restauração e leitura final pelos marcadores existentes no TRX. Em uma execução local isolada, as quatro prévias levaram juntas cerca de 93 s. Comparar com Linux antes de alterar a estratégia. Preservar tamanhos, ordem das retenções, interrupções e recibos.
+
 ## Limite do controle
 
 Uma regra no próprio repositório também pode ser editada por quem propõe o PR. Nomes de check estáveis não comprovam sozinhos o conteúdo executado. Revisar separadamente alterações em workflows, verificadores, referências, permissões ou exceções. Avaliar verificação gerenciada fora do ramo proposto com o mantenedor, sem impor um segundo revisor no fluxo individual. Um resultado sintético não encerra homologação em conta ou aparelho real.
