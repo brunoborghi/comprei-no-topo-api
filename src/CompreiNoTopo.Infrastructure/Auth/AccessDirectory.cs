@@ -1,14 +1,161 @@
+using System.Globalization;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.Settings;
+using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using Microsoft.Extensions.Logging;
 
 namespace CompreiNoTopo.Infrastructure.Auth;
 
-/// Only the lists of the deploy, which the platform does not change yet.
-public sealed class AccessDirectory(OAuthPkceService oauth) : IAccessDirectory
+/// The document system/access. Each member throws FirestoreUnavailableException when the store does not answer.
+internal interface IAccessListStore
 {
-    public Task<AccessListsResponse> ReadAsync(CancellationToken ct) =>
-        Task.FromResult(new AccessListsResponse(0, Deploy(oauth.DeployAllowed), Deploy(oauth.DeployAdmins), null, null, 60, 3600));
+    bool IsConfigured { get; }
+    Task<StoredAccess> ReadAsync(CancellationToken ct);
+    /// Null when the stored revision is not the one before it.
+    Task<StoredAccess?> SaveAsync(StoredAccess next, CancellationToken ct);
+}
 
-    private static AccessEntry[] Deploy(IEnumerable<string> emails) =>
-        [.. emails.Order(StringComparer.Ordinal).Select(e => new AccessEntry(e, "deploy"))];
+/// Keeps in OAuthPkceService what the platform added to the lists of the deploy, with the same photo of a minute as the settings.
+/// The deploy never depends on this: without a document or a store, only its lists decide.
+public sealed class AccessDirectory : IAccessDirectory
+{
+    private static readonly TimeSpan Keep = TimeSpan.FromSeconds(60);
+    // A request waits this long for a renewal. The read goes on without it.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(5);
+
+    private readonly OAuthPkceService _oauth;
+    private readonly IAccessListStore _store;
+    private readonly ISettings _settings;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<AccessDirectory> _logger;
+    private readonly Lock _turn = new();
+    private DateTimeOffset _due = DateTimeOffset.MinValue;
+    private Task _reading = Task.CompletedTask;
+    private int _saves;
+
+    public AccessDirectory(OAuthPkceService oauth, FirestoreDbFactory factory, ISettings settings, TimeProvider clock, ILogger<AccessDirectory> logger)
+        : this(oauth, new FirestoreAccessListStore(factory), settings, clock, logger) { }
+
+    internal AccessDirectory(OAuthPkceService oauth, IAccessListStore store, ISettings settings, TimeProvider clock, ILogger<AccessDirectory> logger) =>
+        (_oauth, _store, _settings, _clock, _logger) = (oauth, store, settings, clock, logger);
+
+    /// CONFIG_SOURCE=env is the way back when the platform has a wrong list.
+    private bool Ignored => _settings.Current.Source == SettingsSource.Env;
+
+    public async Task RefreshAsync(CancellationToken ct)
+    {
+        if (Ignored) return;
+        var reading = Renew();
+        if (reading.IsCompleted) return;
+        await Task.WhenAny(reading, Task.Delay(Patience, ct));
+        ct.ThrowIfCancellationRequested();
+    }
+
+    /// The read in flight, or a new one when the photo is due. The task never fails.
+    private Task Renew()
+    {
+        lock (_turn)
+        {
+            if (!_reading.IsCompleted || _clock.GetUtcNow() < _due) return _reading;
+            // Counted from here also when it fails, so that a store that is down is asked once a minute.
+            _due = _clock.GetUtcNow() + Keep;
+            var saves = _saves;
+            return _reading = Task.Run(async () =>
+            {
+                try
+                {
+                    if (!_store.IsConfigured) return;
+                    using var limit = new CancellationTokenSource(ReadLimit);
+                    Use(await _store.ReadAsync(limit.Token), saves);
+                }
+                catch (Exception error)
+                {
+                    _logger.LogWarning("Listas de acesso da plataforma não lidas. Valem as últimas conhecidas. {Kind}", error.GetType().Name);
+                }
+            });
+        }
+    }
+
+    private void Use(StoredAccess read, int saves)
+    {
+        // A slow read does not undo what was saved after it began.
+        lock (_turn) if (saves == _saves) _oauth.UsePlatform(read);
+    }
+
+    private async Task<StoredAccess> ReadStoredAsync(CancellationToken ct)
+    {
+        int saves;
+        lock (_turn) saves = _saves;
+        var stored = await _store.ReadAsync(ct);
+        Use(stored, saves);
+        return stored;
+    }
+
+    public async Task<AccessListsResponse> ReadAsync(CancellationToken ct) =>
+        Describe(Ignored ? StoredAccess.Empty : await ReadStoredAsync(ct));
+
+    public async Task<AccessSaved> SaveAsync(int baseRevision, IReadOnlyList<string?> allowed, IReadOnlyList<string?> admins,
+        string actor, CancellationToken ct)
+    {
+        if (Ignored)
+            return new AccessSaved.Conflict(new("access_from_deploy", "CONFIG_SOURCE=env: valem só as listas do deploy nesta revisão do serviço.", null));
+        var stored = await ReadStoredAsync(ct);
+        // The request was authorized by a photo that may be a minute old.
+        if (!_oauth.IsAdminEmail(actor, stored)) return new AccessSaved.Revoked();
+        if (stored.Revision != baseRevision) return Outdated(stored.Revision);
+
+        var errors = new List<SettingError>();
+        var next = new StoredAccess(stored.Revision + 1, Accept("allowed", allowed, _oauth.IsDeployAllowed, errors),
+            Accept("admins", admins, _oauth.IsDeployAdmin, errors), actor, _clock.GetUtcNow());
+        if (errors.Count == 0)
+        {
+            if (!_oauth.IsEmailAllowed(actor, next)) errors.Add(new("allowed", "self_removal"));
+            else if (!_oauth.IsAdminEmail(actor, next)) errors.Add(new("admins", "self_removal"));
+            // One without access would become an administrator again as soon as somebody let them in.
+            if (next.Admins.Any(e => !_oauth.IsEmailAllowed(e, next))) errors.Add(new("admins", "cross_check"));
+        }
+        if (errors.Count > 0) return new AccessSaved.Refused(errors);
+        if (Same(stored.Allowed, next.Allowed) && Same(stored.Admins, next.Admins)) return new AccessSaved.Done(Describe(stored));
+
+        if (await _store.SaveAsync(next, ct) is not { } saved) return Outdated((await ReadStoredAsync(ct)).Revision);
+        lock (_turn)
+        {
+            _saves++;
+            _oauth.UsePlatform(saved);
+        }
+        return new AccessSaved.Done(Describe(saved));
+    }
+
+    /// The ones of the deploy may come in the request, and are not copied: leaving the deploy takes them out.
+    private static string[] Accept(string list, IReadOnlyList<string?> sent, Func<string, bool> deploy, List<SettingError> errors)
+    {
+        var emails = sent.Select(AccessEmail.Read).ToArray();
+        if (emails.Contains(null))
+        {
+            errors.Add(new(list, "bad_format"));
+            return [];
+        }
+        string[] own = [.. emails.OfType<string>().Where(e => !deploy(e)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        if (own.Length > AccessEmail.Limit) errors.Add(new(list, "too_many", 0, AccessEmail.Limit));
+        return own;
+    }
+
+    private static bool Same(IReadOnlyList<string> a, IReadOnlyList<string> b) => a.ToHashSet(StringComparer.Ordinal).SetEquals(b);
+
+    private static AccessSaved.Conflict Outdated(int revision) =>
+        new(new("revision_conflict", "As listas de acesso mudaram desde a leitura. Leia de novo e revise as alterações.", revision));
+
+    private AccessListsResponse Describe(StoredAccess stored) => new(stored.Revision,
+        Entries(_oauth.DeployAllowed, stored.Allowed, stored), Entries(_oauth.DeployAdmins, stored.Admins, stored), stored.UpdatedBy,
+        stored.UpdatedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), (int)Keep.TotalSeconds, OAuthPkceService.TokenSeconds);
+
+    /// Only who really has access: being an administrator is worth nothing without it.
+    private AccessEntry[] Entries(IEnumerable<string> deploy, IEnumerable<string> platform, StoredAccess stored)
+    {
+        string[] first = [.. deploy.Where(e => _oauth.IsEmailAllowed(e, stored)).Order(StringComparer.Ordinal)];
+        return [.. first.Select(e => new AccessEntry(e, "deploy")), .. platform.Except(first).Where(e => _oauth.IsEmailAllowed(e, stored))
+            .Order(StringComparer.Ordinal).Select(e => new AccessEntry(e, "platform"))];
+    }
 }

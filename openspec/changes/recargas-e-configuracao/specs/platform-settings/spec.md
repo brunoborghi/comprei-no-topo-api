@@ -82,6 +82,15 @@ A API SHALL aceitar e-mails liberados e administradores gravados na plataforma, 
 - **WHEN** a plataforma grava uma lista de administradores sem ele
 - **THEN** ele continua administrador
 
+#### Scenario: Administrador sem acesso liberado
+- **WHEN** o administrador grava em administradores um e-mail que não está liberado
+- **THEN** a API responde `422` com `cross_check` e a lista não muda
+
+#### Scenario: Listas da plataforma ausentes ou ilegíveis
+- **GIVEN** uma instância que ainda não leu as listas da plataforma
+- **WHEN** o documento não existe ou não pode ser lido
+- **THEN** valem só as listas do deploy
+
 ### Requirement: Histórico de consumo
 A API SHALL guardar por 90 dias o consumo diário da BRAPI por classe de uso e o uso diário da IA por rota e modelo, e SHALL NOT guardar texto enviado à IA nem recebido dela.
 
