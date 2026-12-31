@@ -8,9 +8,8 @@ public sealed record BrapiBatch<T>(IReadOnlyList<T> Rows, IReadOnlyList<string> 
 
 public static class BrapiBatcher
 {
-    private const int PlanSize = 20;
-
-    public static int Size => Math.Max(1, BrapiBudget.Limit(Environment.GetEnvironmentVariable("BRAPI_BATCH_SIZE"), PlanSize));
+    /// The most the provider takes in one request. How many go is brapi.batchSize, which the client gives.
+    public const int Size = 20;
 
     /// Every symbol once, in the order given, as the provider writes it.
     public static IReadOnlyList<string[]> Split(IEnumerable<string> symbols, int? size = null) =>
@@ -18,7 +17,7 @@ public static class BrapiBatcher
 
     /// The batches leave together: the budget holds how many are in flight.
     public static async Task<BrapiBatch<T>> RunAsync<T>(IEnumerable<string> symbols,
-        Func<string[], Task<BrapiReply<IReadOnlyList<T>>>> ask, int? size = null)
+        Func<string[], Task<BrapiReply<IReadOnlyList<T>>>> ask, int size)
     {
         var batches = Split(symbols, size);
         var replies = await Task.WhenAll(batches.Select(ask));

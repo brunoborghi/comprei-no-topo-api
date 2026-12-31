@@ -31,8 +31,8 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 
 ### 1B · Orçamento e consumo
 
-- [ ] 1B.1 Testes e código de D1B.1.
-- [ ] 1B.2 Testes e código de D1B.2: virada do dia, corte em 90, rota de uso.
+- [x] 1B.1 Testes e código de D1B.1.
+- [x] 1B.2 Testes e código de D1B.2: virada do dia, corte em 90, rota de uso.
 - [ ] 1B.3 Aceite comum. Em produção, no dia seguinte: `days` tem o dia anterior.
 
 ### 1C · Chaves e limites
@@ -43,9 +43,9 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 
 ### 1D · IA, listas e conteúdo
 
-- [ ] 1D.1 Testes e código de D1D.1.
-- [ ] 1D.2 Testes e código de D1D.2. Conferir no teste que nenhum texto de entrada ou saída é gravado.
-- [ ] 1D.3 Testes e código de D1D.3.
+- [x] 1D.1 Testes e código de D1D.1.
+- [x] 1D.2 Testes e código de D1D.2. Conferir no teste que nenhum texto de entrada ou saída é gravado.
+- [x] 1D.3 Testes e código de D1D.3.
 - [ ] 1D.4 Aceite comum.
 
 ### 1E · Acesso e financeiros

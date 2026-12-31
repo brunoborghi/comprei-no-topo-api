@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Infrastructure.Caching;
+using CompreiNoTopo.Infrastructure.Settings;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
@@ -11,15 +13,16 @@ namespace CompreiNoTopo.Infrastructure.Market.Brapi;
 /// Answered: at least one batch came. Complete: all of them did. No news in a complete reading means that there is none.
 public sealed record BrapiNewsReading(IReadOnlyList<NewsItemDto> Items, bool Answered, bool Complete, bool Cached);
 
-/// The news of the main source as items of the feed. Each batch of tickers is kept half an hour, only in this process:
+/// The news of the main source as items of the feed. Each batch of tickers is kept for market.newsSeconds, only in this process:
 /// together they tell what someone holds.
 public sealed partial class BrapiNewsReader(BrapiClient client, BrapiCatalog catalog, IMemoryCache cache,
-    ILogger<BrapiNewsReader>? logger = null, TimeProvider? clock = null)
+    ILogger<BrapiNewsReader>? logger = null, TimeProvider? clock = null, ISettings? settings = null)
 {
     private const string Market = "market";
-    private static readonly TimeSpan Kept = TimeSpan.FromMinutes(30), Retry = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan Retry = TimeSpan.FromMinutes(5);
     private static readonly string[] Sentiments = ["positive", "negative", "neutral", "mixed"];
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly ISettings _settings = settings ?? DefaultSettings.Instance;
     // Shared by the batches that fall in the same one, so that their number has a limit.
     private readonly SemaphoreSlim[] _gates = [.. Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1, 1))];
 
@@ -84,7 +87,7 @@ public sealed partial class BrapiNewsReader(BrapiClient client, BrapiCatalog cat
         Held Keep(IReadOnlyList<BrapiNews>? rows)
         {
             var now = _clock.GetUtcNow();
-            var life = rows is null ? Retry : Kept;
+            var life = rows is null ? Retry : _settings.Seconds("market.newsSeconds");
             return cache.Store(key, new Held(now, now + life, rows), life);
         }
     }
