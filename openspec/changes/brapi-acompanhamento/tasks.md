@@ -22,11 +22,11 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 ## 2. Onda 2 · Agenda, administradores e acionistas
 
-Depende de `brapi-fonte-principal` 1B para as subscrições; sem ela, a categoria fica vazia.
+As subscrições dependiam de `brapi-fonte-principal` 1B, que não gravou `sources.brapiSubscriptions`. A agenda consulta a BRAPI; ver "Onda 2 · Como ficou" em `design.md`.
 
-- [ ] 2.1 Testes de `design.md` Onda 2.
-- [ ] 2.2 Resultados e subscrições em `MarketCalendarService`; `BrapiOwnershipReader`.
-- [ ] 2.3 Aceite comum.
+- [x] 2.1 Testes de `design.md` Onda 2.
+- [x] 2.2 Resultados e subscrições em `MarketCalendarService`; `BrapiOwnershipReader`.
+- [x] 2.3 Aceite comum.
 
 ## 3. Onda 3 · Alertas no servidor
 

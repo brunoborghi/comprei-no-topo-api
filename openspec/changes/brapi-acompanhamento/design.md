@@ -61,7 +61,7 @@ Cada onda retira de `FollowUpReadingsHttpTests` só o teste "ainda não preenchi
 | Onda 1 | `news?tickers=PETR4`, `news/market` |
 | Onda 4 | `futures/term-structure?asset=DI1`, `asset=DAP`; `options/expirations` e `options/iv-rank` de um ativo sem opções (`MXRF11`) |
 
-As ondas 2 e 3 não têm consulta pendente.
+A Onda 2 tem as suas em "Onda 2 · Como ficou". A Onda 3 não tem consulta pendente.
 
 ### Formas
 
@@ -173,6 +173,51 @@ Dono: `Infra/Market/MarketCalendarService.cs` (só resultados e subscrições), 
 - Guardado 7 dias em `market/shared/ownership/{ticker}`. Só ações da B3; outras classes: `404` com `not_applicable`.
 
 Testes: data estimada e confirmada; ticker sem resposta da BRAPI cai no Yahoo; soma mensal por grupo; texto numérico inválido vira ausente, não zero.
+
+### Onda 2 · Como ficou (31/12/2026)
+
+**Resultados**
+
+- Só para as ações e units do pedido, pela classe do catálogo guardado; sem o código nele, só os de final 3 a 8. FII, BDR e ativo estrangeiro seguem no Yahoo. Sem `tickers`, nada é pedido à BRAPI.
+- A consulta cobre anos inteiros, de 5 anos atrás a 2 à frente, para que janelas diferentes usem a mesma resposta.
+- `confirmed` só quando a fonte diz `confirmed`. Outro valor ou campo ausente sai `estimated`. Os itens do Yahoo continuam `estimated`.
+- `fiscalPeriod` junta período e ano: `FY2026`, `Q12027`.
+- Remarcação: vale a última mudança que chega à data atual, sem limite de idade; mudança da teleconferência não conta. O título traz o ano quando ele difere do da data nova.
+- Sem data, o resultado é ignorado e o Yahoo responde por aquele ativo.
+
+**Subscrições**
+
+- Desvio: `sources.brapiSubscriptions` não existe, e gravá-lo mexeria em arquivos de outra onda. A agenda usa `DividendsAsync`, que já existe no cliente, com os últimos 12 meses, e lê só `subscriptions`. Os proventos dessa resposta são ignorados.
+- O item fica na data de início da negociação; sem ela, na data de subscrição ou na data-com. `recordDate` é a data-com. `paymentDate` e `exDate` ficam nulos. `confirmation` é `unknown`: a fonte não informa.
+
+**Falha.** BRAPI sem resposta, sem cota, em formato inesperado ou acima de 5 s deixa a parte nova vazia. O motivo aparece em `coverage.unavailable`, como `brapi:earnings` ou `brapi:subscriptions`, e o `status` vira `partial`. Nova tentativa em 5 minutos.
+
+**Administradores e acionistas**
+
+- Dois blocos, cada um com a própria hora de coleta. O que falha sai como estava, ou ausente com `not_available` em `reasons`, e é pedido de novo, sozinho, depois de 5 minutos. Sem nenhum dos dois: `404 not_available`. `fetchedAt` é o mais antigo dos blocos mostrados.
+- Desvio: guardado na lista compartilhada `ownership-{ticker}`, como nas outras leituras, e não em `market/shared/ownership/{ticker}`, que exigiria método novo no repositório.
+- Entram movimentos que começam por `Compra` ou `Venda`, de título que começa por `Ações`, da própria companhia. Negócio com título de controladora ou controlada fica fora.
+- Um número ilegível deixa ausente a soma daquele mês, grupo e sentido. Somar o resto daria um total menor que o real.
+- Até 10 páginas de 100. Acima disso, o mês mais antigo lido pode estar cortado: ele sai, e `reasons` traz `insiders_partial`. Página sem resposta descarta o bloco.
+- Grupo de cargo ausente na fonte sai como `unknown`.
+
+**Custo em pedidos (classe entre parênteses)**
+
+| Leitura | Pedidos | Validade |
+|---|---|---|
+| Resultados (`Detail`) | 1 por lote de 20 ativos e página de 100 linhas; em geral 1 página com janela em um ano e 2 em dois anos | 6 h, em memória, por ativo e anos |
+| Subscrições (`Events`) | 1 por lote de 20 ativos | 24 h, em memória, por ativo |
+| Administradores (`Detail`) | 1 por página, até 10 | 7 dias, compartilhado |
+| Acionistas (`Detail`) | 1 | 7 dias, compartilhado |
+
+Pior caso de um pedido de agenda com o máximo de 105 ativos e janela em dois anos: 6 lotes × 2 páginas × 4 vezes ao dia + 6 = 54 pedidos por dia, por instância e por conjunto de ativos. Em `ownership`, até 11 por ativo a cada 7 dias. O cliente repete uma vez após 500, 503 ou tempo esgotado, o que pode dobrar esses números. Com a fonte fora do ar há nova tentativa a cada 5 minutos enquanto houver leitura. Em todos os casos vale o teto diário de 12.000 do `BrapiBudget`. A memória de cada instância se perde na reinicialização. Nada roda depois da resposta e não há índice novo.
+
+**Não verificado.** Nenhuma resposta gravada traz data estimada, `dateChanges` preenchido ou subscrição: esses casos são sintéticos. `BrapiLiveProbeTests.TheCompanyRoutesAnswerWithTheFieldsTheReaderNeeds` grava as respostas reais e não foi executado. Conferir nele:
+
+- os nomes em `dateChanges[].field` e se `to` coincide com `date`;
+- se `startDate` corta as subscrições: comparar os dois arquivos `stocks-dividends.MGLU3.*`;
+- os valores de `movementType` e `securityType`, sobretudo como as units aparecem;
+- quantas páginas uma companhia ocupa em 24 meses.
 
 ## Onda 3 · Alertas no servidor
 

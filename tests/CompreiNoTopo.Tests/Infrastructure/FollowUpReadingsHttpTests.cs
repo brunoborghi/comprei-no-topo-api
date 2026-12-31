@@ -95,9 +95,6 @@ public sealed class FollowUpReadingsHttpTests
     }
 
     [Fact]
-    public Task OwnershipIsNotFilledYet() => NotFilledYet("/api/v1/market/ownership/TEST3");
-
-    [Fact]
     public Task OptionsAreNotFilledYet() => NotFilledYet("/api/v1/market/options/TEST3");
 
     [Fact]
