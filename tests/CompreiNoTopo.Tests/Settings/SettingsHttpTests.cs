@@ -262,6 +262,16 @@ public sealed class SettingsHttpTests : IDisposable
     }
 
     [Fact]
+    public async Task TheBudgetOfTheHostUsesWhatWasSaved()
+    {
+        var host = Host();
+        using var client = Client(host);
+        var budget = host.Services.GetRequiredService<CompreiNoTopo.Infrastructure.Market.Brapi.BrapiBudget>();
+        await Read(await Put(client, 0, new Dictionary<string, object?> { ["brapi.batchSize"] = 7, ["brapi.reconcileBudget"] = 17 }));
+        Assert.Equal((7, 17), (budget.BatchSize, budget.Reconcile));
+    }
+
+    [Fact]
     public async Task UsageAndAccessAnswerInTheirFinalForm()
     {
         using var client = Client(Host());
