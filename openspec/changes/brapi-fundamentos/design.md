@@ -178,6 +178,14 @@ Testes: filtro `roePctMin=15` envia `returnOnEquityMin=0.15`; chave desconhecida
 - **Falha.** Uma página sem resposta derruba a leitura inteira: `404 not_available`, com o motivo no log, e nada é guardado.
 - **Fundos Listados** (decisão do titular em 30/12/2026, depois da Onda 0): `market=fundos-listados`, com as chaves e a ordem padrão de FII. O leitor chama `funds/screener` uma vez por tipo (`fiinfra`, `fiagro`, `fip`, `fidc`): 4 chamadas por conjunto de limites, porque os 93 fundos cabem em uma página por tipo. Um tipo sem resposta derruba a leitura. Nenhum deles tem setor da B3, então `sector` e `sectors[]` são o tipo, com o nome do catálogo: `FI-INFRA`, `FI-AGRO`, `FIP`, `FIDC`. A captura do contrato não muda, porque `market` é texto nela; muda o `openapi.yaml` do app.
 
+### Conferido com a chave (31/12/2026)
+
+`BrapiLiveProbeTests`, rodado pelo titular depois da publicação. As respostas de PETR4 e HGLG11 estão em `Tests/Fixtures/brapi/v2/*-screener.*` e os testes do leitor passam a lê-las.
+
+- Busca sem resultado responde `200` com `results: []` e `totalItems: 0`. Os limites, `sortBy=symbol` e `limit=200` são aceitos, e os percentuais são frações.
+- **Tamanho sem limites:** 375 linhas de ações, das quais 4 fracionárias, em 2 páginas; 330 FIIs em 2 páginas; 34 FI-Infra, 40 Fiagro, 17 FIP e 1 FIDC, em uma página cada. O custo por consulta é de 2 chamadas em ações, 2 em FIIs e 4 em Fundos Listados.
+- **Sem dado na fonte:** nenhum FIP ou FIDC tem `priceToNav`, `equity` ou `totalInvestors`, então um limite por um deles exclui todos. `dividendYield` veio em 226 das 375 linhas de ações.
+
 ## Onda 4 · Exposição real
 
 Dono: `App/UseCases/Portfolio/PortfolioExposure.cs`, `Infra/Market/Brapi/BrapiHoldingsReader.cs`.
