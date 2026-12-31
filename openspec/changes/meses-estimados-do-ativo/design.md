@@ -38,11 +38,34 @@ Por isso, o produto dos meses só repete `linkedPct` quando nenhum mês ficou de
 
 Medido com 40 ativos e 60 meses, todos sem cobertura (2.400 meses): o documento gravado passa de 208 kB para 277 kB, com limite de 900 kB. O relatório em JSON passa de 1,20 MB para 1,56 MB. Nenhuma leitura ou consulta nova.
 
-## Decisões em aberto
+## Risco do ativo
 
-Enquanto não houver decisão, vale a opção conservadora:
+`risk.rows[]` com `scope = instrument`, em `volatility`, `sharpe` e `beta`:
 
-1. O mês estimado entra na contagem de meses positivos e negativos? Hoje, a API não publica essa contagem. Orientação ao app: não entra.
-2. O mês estimado entra em volatilidade, Sharpe e beta do ativo? Hoje, não entra.
-3. O mês a custo deve aparecer, com outra marca? Hoje, não aparece.
-4. A posição encerrada deve ter meses estimados? Hoje, não tem.
+| Campo | Tipo | Exemplo | Significado |
+|---|---|---|---|
+| `n` | inteiro | `14` | Meses da amostra, confirmados e estimados |
+| `estimate` | string ou ausente | `"estimated_months"` | Valor novo no campo que a carteira já usa. A amostra tem mês estimado |
+| `estimatedN` | inteiro, ausente sem mês estimado | `5` | Quantos dos `n` meses são estimados |
+
+`neutralEstimate` repete o valor de `estimate`, como já faz na carteira.
+
+**Quando completa.** Com 12 meses confirmados ou mais na medida, só eles contam, e nada muda. Com menos, entram também os estimados. O mínimo de 12 vale para a soma. Se nem a soma chega a 12, o valor vem nulo com `reason = insufficient_overlap`, e `n` e `estimatedN` dizem o que há. A conta é feita por medida, porque o CDI ou o Ibovespa pode faltar em um mês.
+
+**O que é mês estimado na amostra.** Vale só para ativo que tem `estimatedMonths`:
+
+- os meses de `estimatedMonths`;
+- os meses que têm taxa na série confirmada, mas que ela mesma marca como estimados (`quality = estimated`, por exemplo, provento comprovado pelo arquivo oficial), e o mês que abre sobre um deles. A tela já mostra essas taxas. Sem eles, a amostra pularia os meses com a melhor evidência.
+
+Mês a custo não tem taxa publicada e fica fora. Posição encerrada não está em `managementScope.instruments` e fica fora. Título de curva não tem `estimatedMonths` e continua só com meses confirmados.
+
+**Diferença para a carteira.** A carteira também usa os confirmados quando eles bastam. Quando não bastam, ela troca a amostra inteira pela cota diária (`estimate = daily_twr_with_rdb`), que já inclui meses com estimativa e exclui os bloqueados e o provisório. Ela não mistura os dois métodos e não informa `estimatedN`. O ativo não tem cota diária, por isso completa a amostra mês a mês.
+
+**Correlação.** Continua só com meses confirmados. Um par com meses estimados precisaria da marca dos dois ativos, e a decisão não trata dela.
+
+## Decisões do titular (31/12/2026)
+
+1. O mês estimado conta em "Meses positivos" e "Pior mês", com marca. É do app.
+2. O mês estimado entra em volatilidade, Sharpe e beta do ativo, com o resultado marcado.
+3. O mês a custo continua sem taxa.
+4. A posição encerrada não ganha meses estimados.

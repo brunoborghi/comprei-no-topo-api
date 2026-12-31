@@ -180,6 +180,88 @@ public class PortfolioRiskTests
         Assert.Equal((missing, missing, missing), (row.Volatility, row.Sharpe, row.Beta));
     }
 
+    /// The first months of a position without confirmed income: the observed series is empty and the management view has the rate.
+    static (ReturnSeries Observed, ManagementInstrument Management) Uncovered(string key, int months, int count = 14)
+    {
+        var series = Series(key, 24 - count, count);
+        var rates = series.Points.Take(months).Select(p => new ManagementInstrumentMonth(p.Input.Month, p.ReturnPct!.Value, "estimated", "income_coverage", ["known_payments_only"])).ToList();
+        for (int i = 0; i < months; i++)
+            series.Points[i] = series.Points[i] with { ReturnPct = null, Gap = "income_coverage", Input = series.Points[i].Input with { Gap = "income_coverage", Income = null } };
+        return (series, new(key, null, "estimated", null, count, [], null, null) { EstimatedMonths = rates });
+    }
+
+    static ReturnReport With(ReturnReport report, params ManagementInstrument[] instruments) =>
+        report with { ManagementScope = new([]) { Instruments = [.. instruments] } };
+
+    [Fact]
+    public void EstimatedMonthsCompleteTheSampleOfTheInstrumentAndAreCounted()
+    {
+        var full = Series("ZZZZ3", 10, 14);
+        var (observed, management) = Uncovered("ZZZZ3", 5);
+        // The first month has no reference: it is out of the beta alone.
+        var ibov = new MonthlyIbov("fixture", full.Points.Skip(1).ToDictionary(p => p.Input.Month, p => p.ReturnPct!.Value / 2));
+        var expected = PortfolioRisk.Build(Report(Series("AAA"), full), [], ibov)!.Rows.Single(r => r.Key == "ZZZZ3");
+        var result = PortfolioRisk.Build(With(Report(Series("AAA"), observed), management), [], ibov)!;
+        var row = result.Rows.Single(r => r.Key == "ZZZZ3");
+        Assert.Equal(expected.Volatility with { Estimate = "estimated_months", EstimatedN = 5 }, row.Volatility);
+        Assert.Equal(expected.Sharpe with { Estimate = "estimated_months", EstimatedN = 5 }, row.Sharpe);
+        Assert.Equal(expected.Beta with { Estimate = "estimated_months", EstimatedN = 4 }, row.Beta);
+        Assert.Equal((14, 14, 13), (row.Volatility.N, row.Sharpe.N, row.Beta.N));
+
+        // The correlation, the other rows and the portfolio keep the confirmed months alone.
+        Assert.Equal(9, result.Pairs.Single(p => p.Left == "ZZZZ3").Correlation.N);
+        Assert.Null(result.Pairs.Single(p => p.Left == "ZZZZ3").Correlation.Estimate);
+        var before = PortfolioRisk.Build(Report(Series("AAA"), observed), [], ibov)!;
+        Assert.Equal(before.Portfolio, result.Portfolio);
+        Assert.Equal(before.Rows[0], result.Rows[0]);
+        Assert.Equal(before.Pairs, result.Pairs);
+
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(row, System.Text.Json.JsonSerializerOptions.Web);
+        Assert.Equal(5, json.GetProperty("volatility").GetProperty("estimatedN").GetInt32());
+        Assert.False(System.Text.Json.JsonSerializer.SerializeToElement(result.Rows[0], System.Text.Json.JsonSerializerOptions.Web)
+            .GetProperty("volatility").TryGetProperty("estimatedN", out _));
+    }
+
+    [Theory]
+    [InlineData(2, 14, 12, null)] // Twelve confirmed months are enough.
+    [InlineData(3, 14, 14, 3)]
+    [InlineData(5, 12, 12, 5)]
+    [InlineData(5, 11, 11, 5)]
+    public void ConfirmedMonthsComeFirstAndTheMinimumCountsBoth(int estimated, int count, int n, int? marked)
+    {
+        var (observed, management) = Uncovered("ZZZZ3", estimated, count);
+        var metric = PortfolioRisk.Build(With(Report(observed), management), [])!.Rows.Single().Volatility;
+        Assert.Equal((n, marked, marked == null ? null : "estimated_months"), (metric.N, metric.EstimatedN, metric.Estimate));
+        Assert.Equal(n >= 12, metric.Value != null);
+        Assert.Equal(n >= 12 ? null : "insufficient_overlap", metric.Reason);
+    }
+
+    [Fact]
+    public void AMonthTheObservedSeriesAlreadyEstimatesCountsAsEstimated()
+    {
+        // An income proven by the official file: the observed series has the rate and calls it estimated.
+        var (observed, management) = Uncovered("ZZZZ3", 5);
+        observed.Points[8] = observed.Points[8] with { Input = observed.Points[8].Input with { Estimate = "distribution" } };
+        var metric = PortfolioRisk.Build(With(Report(observed), management), [])!.Rows.Single().Volatility;
+        // The month and the one that opens on it.
+        Assert.Equal((14, 7), (metric.N, metric.EstimatedN));
+        // An instrument without published months, as a contract on its curve, keeps the confirmed months alone.
+        var alone = PortfolioRisk.Build(With(Report(observed), management with { EstimatedMonths = [] }), [])!.Rows.Single().Volatility;
+        Assert.Equal((7, null, null), (alone.N, alone.EstimatedN, alone.Estimate));
+    }
+
+    [Fact]
+    public void AMonthAtCostOrOfAClosedPositionStaysOut()
+    {
+        var (observed, management) = Uncovered("ZZZZ3", 5);
+        // The months at cost and their closed neighbours are not published as estimated.
+        var metric = PortfolioRisk.Build(With(Report(observed), management with { EstimatedMonths = [.. management.EstimatedMonths.Skip(2)] }), [])!.Rows.Single().Volatility;
+        Assert.Equal((12, 3), (metric.N, metric.EstimatedN));
+        // A closed position is not in the management view.
+        var closed = PortfolioRisk.Build(With(Report(observed)), [])!.Rows.Single().Volatility;
+        Assert.Equal(new RiskMetric(null, 9, "insufficient_overlap"), closed);
+    }
+
     [Fact]
     public void BoundedMatrix()
     {
