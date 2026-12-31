@@ -1,5 +1,7 @@
 # Comprei no Topo · instruções para a API
 
+Leia [Como entregar uma mudança](CONTRIBUTING.md) antes de implementar. O mesmo aceite vale para pessoas e qualquer assistente. Vincule cenário, risco, prova e reversão no PR. O [plano de qualidade](openspec/changes/acelerar-esteira-e-padronizar-entregas/design.md) distingue os controles atuais das propostas.
+
 Estas regras valem para alterações humanas e automatizadas. O produto ativo é a API .NET 10 com o cliente Flutter para Web, Android e iOS. O protótipo React/Node foi retirado do escopo. Preservar os dados existentes e a compatibilidade dos consumidores suportados. A [E10](docs/E10.md) encerrou o congelamento em 27/12/2026. Preserve os controles de aceite nas próximas entregas.
 
 ## Antes de editar
