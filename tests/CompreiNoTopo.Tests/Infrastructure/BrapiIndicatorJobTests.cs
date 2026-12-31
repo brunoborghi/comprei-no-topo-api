@@ -92,6 +92,7 @@ public sealed class BrapiIndicatorJobTests
         private readonly IConfiguration _config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["Market:OfficialOwners"] = "owner" }).Build();
         private readonly List<MemoryCache> _caches = [];
+        public readonly LiveSettings Live = new();
 
         public Job()
         {
@@ -111,12 +112,12 @@ public sealed class BrapiIndicatorJobTests
             var cache = new MemoryCache(new MemoryCacheOptions());
             _caches.Add(cache);
             var brapi = new BrapiClient(Sources, new(cache), () => "test-key");
-            var tables = new FundamentalsWorker(Factory, Sources, _config, LiveSettings.Defaults, NullLogger<FundamentalsWorker>.Instance, brapi);
+            var tables = new FundamentalsWorker(Factory, Sources, _config, Live.Settings, NullLogger<FundamentalsWorker>.Instance, brapi);
             var official = new OfficialMarketCollector(Factory, new BrazilDisclosures(Sources, cache), new EdgarDisclosures(Sources, _config, cache),
                 new B3OfficialMarketDataService(Sources, cache), new TreasuryPriceService(Sources, cache, new DadosDeMercadoService(Sources, cache)),
-                new MarketProxyService(Sources, cache), Sources, cache, _config, LiveSettings.Defaults, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty, tables);
-            var market = new MarketEnrichment(tables, Factory, Sources, cache, _config, LiveSettings.Defaults, NullLogger<MarketEnrichment>.Instance, official);
-            return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, LiveSettings.Defaults, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs), official);
+                new MarketProxyService(Sources, cache), Sources, cache, _config, Live.Settings, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty, tables);
+            var market = new MarketEnrichment(tables, Factory, Sources, cache, _config, Live.Settings, NullLogger<MarketEnrichment>.Instance, official);
+            return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, Live.Settings, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs), official);
         }
 
         public Task Hold(string ticker, string category, CancellationToken ct) => Db.Document($"users/owner/assets/{ticker}").SetAsync(
@@ -217,6 +218,50 @@ public sealed class BrapiIndicatorJobTests
         await run.Positions.Sweep(ct);
         Assert.Equal(asked, job.Sources.Asked.Count);
         Assert.Equal(55, (await report.ReadAsync(ct)).Value!.Indicators.Single(i => i.Indicator == "pl").Compared);
+    }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", "127.0.0.1:18631")]
+    public async Task EachPageIsTurnedOffAloneAndTheRestGoesOn()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        string[] pages = ["fundamentus", "investidor10", "statusinvest"];
+        foreach (var off in pages)
+        {
+            using var job = new Job();
+            await job.Hold("TEST12", "Ações BR", ct);
+            await job.Hold("FUND12", "FIIs", ct);
+            job.Live.Set("market.disabledAdapters", new object[] { off });
+            var run = job.Start();
+            Assert.True(await run.Tables.Collect(job.Jobs, ct));
+            Assert.Equal((2, 0), await run.Positions.Sweep(ct));
+            Assert.All(pages, p => Assert.Equal(p == off ? 0 : 2, job.Sources.Count(p)));
+            var share = (await run.Market.Find("TEST12", null, ct))!;
+            Assert.Equal((10, 14), (share.Data.Pl, share.Data.RoicPct));
+            var lease = await job.Jobs.ReserveAsync("read", "v1", TimeSpan.FromSeconds(30), ct);
+            var read = (await run.Market.Collect("TEST12", "Ações BR", lease.Step("pages"), ct))!;
+            Assert.Equal(pages.Where(p => p != off), read.Sources.Select(s => s.Source));
+            Assert.Equal([off + "_disabled"], read.Unavailable);
+
+            // On again in the same window: nothing waits for what was off.
+            job.Live.Set("market.disabledAdapters", Array.Empty<object>());
+            Assert.True(await run.Tables.Collect(job.Jobs, ct));
+            lease = await job.Jobs.ReserveAsync("read-on", "v1", TimeSpan.FromSeconds(30), ct);
+            read = (await run.Market.Collect("TEST12", "Ações BR", lease.Step("pages"), ct))!;
+            Assert.Equal(pages, read.Sources.Select(s => s.Source));
+            Assert.Empty(read.Unavailable);
+
+            // Off again: what is stored is not read either, and nothing is asked.
+            var asked = job.Sources.Asked.Count;
+            job.Live.Set("market.disabledAdapters", new object[] { "fundamentus", "investidor10", "statusinvest" });
+            await job.NextCycle(ct);
+            await job.Db.Document("marketFundamentals/stock-TEST12").DeleteAsync(cancellationToken: ct);
+            run = job.Start();
+            Assert.True(await run.Tables.Collect(job.Jobs, ct));
+            Assert.Equal((2, 0), await run.Positions.Sweep(ct));
+            Assert.DoesNotContain(job.Sources.Asked.Skip(asked), u => pages.Any(u.Contains));
+        }
     }
 
     [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]

@@ -51,7 +51,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
         var verified = await tables.Collect(jobs, token);
         var result = await positions.Sweep(token);
         if (!verified) logger.LogWarning("Tabelas de fundamentos pendentes.");
-        return verified && result is { } batch ? new FundamentalsSyncResponse(batch.Total, batch.Missing) : null;
+        return verified && result is { } batch ? new FundamentalsSyncResponse(batch.Total, batch.Missing, tables.DisabledPages) : null;
     }
 
     public async Task<RoutineOutcome> Official(SyncOfficialMarketDataRequest? body, CancellationToken ct)
@@ -181,13 +181,14 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                     partitions.Add(new { source = "brapi.dividends", tickers = brapi.Tickers, gaps = brapi.Gaps, issues = brapi.Issues });
                     if (brapi.Gaps > 0) logger.LogWarning("Proventos da Brapi incompletos na coleta oficial. {Gaps} {Tickers}", brapi.Gaps, brapi.Tickers);
                 }
+                var refusals = new System.Collections.Concurrent.ConcurrentBag<string>();
                 using var sem = new SemaphoreSlim(2);
                 var divTasks = tickers.Select(async ticker =>
                 {
                     await sem.WaitAsync(ct);
                     try
                     {
-                        var synced = await dividendSync.SyncTickerAsync(ticker, ct, lease.Step("dividends/" + ticker));
+                        var synced = await dividendSync.SyncTickerAsync(ticker, ct, lease.Step("dividends/" + ticker), refusals.Add);
                         if (synced) Interlocked.Increment(ref dividendsTickersSynced);
                         else pending.Add("dividends");
                     }
@@ -202,6 +203,15 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                     }
                 });
                 await Task.WhenAll(divTasks);
+                // Beside the step of brapi, and not in pending: that is only for what no source answered.
+                if (!refusals.IsEmpty)
+                    partitions.Add(new
+                    {
+                        source = "b3.dividends",
+                        tickers = tickers.Count(MarketProxyService.IsBrazilianExchangeTicker),
+                        refused = refusals.Count,
+                        issues = refusals.Distinct().Order(StringComparer.Ordinal).ToArray()
+                    });
             }
 
             var cvmFiiTickersSynced = 0;

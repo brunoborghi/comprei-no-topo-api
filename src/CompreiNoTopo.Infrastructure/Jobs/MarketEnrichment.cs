@@ -17,7 +17,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     Task<ConsolidatedMarket?> IConsolidatedMarketReader.ReadAsync(string ticker, string? category, CancellationToken ct)
         => Find(ticker, category, ct);
 
-    private sealed record Pages(MarketReading[] Readings, string[] Unavailable, DateTimeOffset RetryAt);
+    private sealed record Pages(MarketReading[] Readings, string[] Unavailable, DateTimeOffset RetryAt, string[]? Disabled = null);
     private readonly SemaphoreSlim[] locks = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1)).ToArray();
 
     private bool Reads(string ticker, string? category) => Regex.IsMatch(ticker, @"^[A-Z0-9]{4}[0-9]{1,2}$") &&
@@ -65,6 +65,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     };
 
     /// The three pages of one ticker, for the job: the identity of the issuer and the values to compare.
+    /// One that is turned off comes in Unavailable as "<page>_disabled".
     public async Task<ConsolidatedMarket?> Collect(string ticker, string category, JobPublication publication, CancellationToken ct)
     {
         if (!Reads(ticker, category)) return null;
@@ -79,8 +80,8 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             var readings = new List<MarketReading>();
             if (baseline is { } b) readings.Add(new("fundamentus", b.CollectedAt, b.Data));
             readings.AddRange(pages.Readings);
-            return readings.Count == 0 ? null : ConsolidatedMarket.Merge(category, readings.ToArray(), pages.Unavailable,
-                DateTimeOffset.UtcNow, config["DISABLED_FUNDAMENTALS"]);
+            return readings.Count == 0 ? null : ConsolidatedMarket.Merge(category, readings.ToArray(),
+                [.. pages.Unavailable, .. worker.DisabledPages.Select(p => p + "_disabled")], DateTimeOffset.UtcNow, config["DISABLED_FUNDAMENTALS"]);
         }
         finally { gate.Release(); }
     }
@@ -94,19 +95,24 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     private async Task<Pages> Load(string key, string ticker, bool fund, CancellationToken ct, JobPublication publication)
     {
         var now = DateTimeOffset.UtcNow;
-        var sources = new[] { "investidor10", "statusinvest" };
+        string[] all = ["investidor10", "statusinvest"];
+        var off = all.Where(s => FundamentalsWorker.Disabled(settings, s)).ToArray();
+        var sources = all.Except(off).ToArray();
         var pages = new Pages([], sources, now.AddMinutes(10));
         var doc = factory.GetRequiredDb().Collection("marketFundamentals").Document(key);
         var saved = await doc.GetSnapshotAsync(ct);
         if (saved.Exists && saved.TryGetValue<string>("json", out var json))
             pages = JsonSerializer.Deserialize<Pages>(json) ?? throw new InvalidDataException();
-        bool Legacy(MarketReading row) => row.Source == "investidor10" && row.Cash == null;
-        if (!publication.Completed && (!saved.Exists || pages.RetryAt <= now || pages.Readings.Any(Legacy)))
+        bool Legacy(MarketReading row) => row.Source == "investidor10" && row.Cash == null && sources.Contains(row.Source);
+        // Off in the last collection and on now: its absence is not a failure, so it does not wait for the retry.
+        bool Back(string source) => pages.Disabled?.Contains(source) == true;
+        if (sources.Length > 0 && !publication.Completed &&
+            (!saved.Exists || pages.RetryAt <= now || pages.Readings.Any(Legacy) || sources.Any(Back)))
         {
             async Task<MarketReading?> Fetch(string source)
             {
                 var old = pages.Readings.FirstOrDefault(x => x.Source == source);
-                if (old == null && saved.Exists && pages.RetryAt > now) return null;
+                if (old == null && saved.Exists && pages.RetryAt > now && !Back(source)) return null;
                 if (old != null && !Legacy(old) && old.CollectedAt.AddDays(1) > now) return old;
                 if (cache.TryGetValue("blocked:" + source, out _)) return old;
                 var path = source == "investidor10"
@@ -131,7 +137,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             var missing = sources.Except(rows.Where(x => x.CollectedAt.AddDays(1) > now).Select(x => x.Source)).ToArray();
             var retry = rows.Where(x => x.CollectedAt.AddDays(1) > now).Select(x => x.CollectedAt.AddDays(1))
                 .Append(now.AddHours(missing.Length > 0 ? 6 : 24)).Min();
-            pages = new(rows, missing, retry);
+            pages = new(rows, missing, retry, off.Length > 0 ? off : null);
             var values = new Dictionary<string, object>
             {
                 ["ticker"] = ticker,
@@ -141,6 +147,10 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             };
             await JobDocuments.SaveAsync(saved, values, publication, ct);
         }
-        return pages;
+        return pages with
+        {
+            Readings = [.. pages.Readings.Where(r => sources.Contains(r.Source))],
+            Unavailable = [.. pages.Unavailable.Intersect(sources)]
+        };
     }
 }

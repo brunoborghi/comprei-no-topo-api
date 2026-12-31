@@ -137,7 +137,7 @@ public sealed partial class MarketProxyService
         var factsTask = company ? CompanyAsync(clean, ct) : Task.FromResult<JsonDocument?>(null);
         var quoteTask = GetQuotesAsync([clean], ct);
         var barsTask = GetCandlesAsync(clean, "1y", "1d", ct);
-        var eventsTask = GetCorporateEventsAsync(clean, "5y", ct);
+        var eventsTask = ProfileEventsAsync(clean, ct);
         await Task.WhenAll(factsTask, quoteTask, barsTask, eventsTask);
         using var facts = await factsTask;
         var quote = (await quoteTask).GetValueOrDefault(clean);

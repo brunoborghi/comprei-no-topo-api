@@ -18,7 +18,8 @@ public interface IPortfolioIndicators
     Task<IReadOnlyList<OfficialIndicators>> Portfolio(PortfolioSnapshot snapshot, CancellationToken ct);
 }
 
-public sealed record FundamentalsSyncResponse(int Total, int Missing);
+/// Disabled has the scraped pages the settings turned off: absent by choice, and not a failure.
+public sealed record FundamentalsSyncResponse(int Total, int Missing, IReadOnlyList<string> Disabled);
 public sealed record SyncOfficialMarketDataRequest(
     List<string>? Tickers = null,
     List<int>? Years = null,
