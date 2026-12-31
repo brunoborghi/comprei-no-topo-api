@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.Services;
@@ -5,10 +6,11 @@ using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
 
+// The collections write in batches at the same time, and the real store takes that: this one has to as well.
 internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CorporateEventsCacheDocument> _docs = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, IReadOnlyDictionary<string, double>> _monthly = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, double>> _monthly = new(StringComparer.OrdinalIgnoreCase);
 
     public Task<IReadOnlyDictionary<string, double>?> GetCachedMonthlyClosesAsync(string ticker, TimeSpan maxAge, CancellationToken ct) =>
         Task.FromResult(_monthly.GetValueOrDefault(ticker));
@@ -19,7 +21,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         return Task.CompletedTask;
     }
 
-    public Dictionary<string, IReadOnlyDictionary<string, double>> BrapiMonthly { get; } = [];
+    public ConcurrentDictionary<string, IReadOnlyDictionary<string, double>> BrapiMonthly { get; } = [];
 
     public Task<bool> SaveBrapiMonthlyClosesAsync(string ticker, IReadOnlyDictionary<string, double> monthly, CancellationToken ct)
     {
@@ -27,20 +29,20 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         return Task.FromResult(true);
     }
 
-    public Dictionary<string, DailyCloses> Daily { get; } = [];
+    public ConcurrentDictionary<string, DailyCloses> Daily { get; } = [];
     public List<string[]> DailyReads { get; } = [];
     public List<string[]> DailyWrites { get; } = [];
 
     public Task<IReadOnlyDictionary<string, DailyCloses>> GetDailyClosesAsync(IReadOnlyCollection<string> symbols, CancellationToken ct)
     {
-        DailyReads.Add([.. symbols]);
+        lock (DailyReads) DailyReads.Add([.. symbols]);
         return Task.FromResult<IReadOnlyDictionary<string, DailyCloses>>(
             symbols.Where(Daily.ContainsKey).ToDictionary(s => s, s => Daily[s]));
     }
 
     public Task SaveDailyClosesAsync(IReadOnlyCollection<DailyCloses> documents, CancellationToken ct)
     {
-        if (documents.Count > 0) DailyWrites.Add([.. documents.Select(d => d.Symbol).Order()]);
+        if (documents.Count > 0) lock (DailyWrites) DailyWrites.Add([.. documents.Select(d => d.Symbol).Order()]);
         foreach (var document in documents) Daily[document.Symbol] = document;
         return Task.CompletedTask;
     }
@@ -57,8 +59,9 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     }
 
     public bool IsConfigured => true;
-    public int SaveCount { get; private set; }
-    public int SnapshotWrites { get; private set; }
+    private int _saveCount, _snapshotWrites;
+    public int SaveCount => _saveCount;
+    public int SnapshotWrites => _snapshotWrites;
 
     public void Seed(CorporateEventsCacheDocument document) =>
         _docs[document.Ticker] = document;
@@ -77,7 +80,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
 
     public Task SaveSnapshotAsync(SharedMarketSnapshot snapshot, CancellationToken ct)
     {
-        SnapshotWrites++;
+        Interlocked.Increment(ref _snapshotWrites);
         LastWrite = snapshot;
         return Task.CompletedTask;
     }
@@ -93,7 +96,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     public List<SharedCatalogEntry> CatalogWrites { get; } = [];
     public Task UpsertCatalogEntryAsync(SharedCatalogEntry entry, CancellationToken ct)
     {
-        CatalogWrites.Add(entry);
+        lock (CatalogWrites) CatalogWrites.Add(entry);
         return Task.CompletedTask;
     }
 
@@ -132,7 +135,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
         CancellationToken ct,
         CorporateEventsCacheWriteMeta? meta)
     {
-        SaveCount++;
+        Interlocked.Increment(ref _saveCount);
         Write(ticker, events, meta);
         return Task.CompletedTask;
     }
@@ -159,7 +162,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
 
     public Task<IReadOnlyDictionary<string, IReadOnlyList<DividendDivergence>>> GetDividendDivergencesAsync(IReadOnlyCollection<string> tickers, CancellationToken ct)
     {
-        DivergenceReads.Add([.. tickers]);
+        lock (DivergenceReads) DivergenceReads.Add([.. tickers]);
         if (DivergenceFailure is { } failure) throw failure;
         return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<DividendDivergence>>>(
             tickers.Where(t => Peek(t) is not null).ToDictionary(t => t, t => Peek(t)!.Divergences ?? []));
@@ -234,7 +237,7 @@ internal sealed class InMemorySharedMarketRepository : ISharedMarketRepository
     public Task SaveCorporateEventHistoryAsync(string ticker, IReadOnlyList<ServerCorporateEvent> events,
         DateOnly? coveredFrom, CancellationToken ct, int? restatement = null)
     {
-        SaveCount++;
+        Interlocked.Increment(ref _saveCount);
         Write(ticker, events, null);
         if (restatement is { } version) _docs[ticker.Trim().ToUpperInvariant()] = _docs[ticker.Trim().ToUpperInvariant()] with
         { Restatement = version };
