@@ -39,9 +39,26 @@ O retorno dos nove meses conferidos, de 01 a 09/2026, é o mesmo nas duas leitur
 
 `known_payments_only` agora conta ativos: 19 em 02/2026 e 20 em 12/2026. A causa não aparece na tela. A hipótese é o conjunto `IncomeUnavailable`, que mantém todo ativo completado pelo arquivo de proventos (D2.4). Enquanto for assim, esses meses não chegam a `verified`.
 
+## Contagem depois da tarefa 2.7
+
+Relatório calculado em 31/12/2026 às 08:54, com a correção publicada às 08:04 (horário de Brasília).
+
+| Mês de 2026 | `known_payments_only` antes | Depois |
+|---|---|---|
+| 02 | 19 | 0 |
+| 12 | 20 | 2 |
+
+Nos 11 meses conferidos, de 02 a 12/2026, o código ficou em zero em 02, 03, 04, 05, 06, 08 e 11, em um ativo em 07, 09 e 10, e em dois em 12. O retorno de 01 a 09/2026 é o mesmo de antes.
+
+Nenhum desses meses chegou a `verified`. Todos trazem `investidor10_payments` e `rdb_gross_cdi`, e mais um código que o app mostra como "Outros dados do cálculo". Pelo código, o mais provável é `monthly_quote`, que o app não traduz.
+
+"Diferenças nos proventos" passou de 41 para 39 meses. A tarefa 2.7 não mexe nessa comparação, e a causa não foi investigada. As outras linhas da primeira tabela que a tela mostra não mudaram: 11 direitos sem data ou em revisão e 58 meses com preços incompletos.
+
 ## Pendente
 
 - Medir as duas linhas do brapi, que dependem de leitura no servidor.
 - Identificar os 8 pagamentos do arquivo sem par desde 07/2024 e as 26 diferenças de valor. O app não diz qual pagamento diverge.
-- Causa de `known_payments_only`: confirmada em teste com dados sintéticos em 31/12/2026. Todo ativo presente no arquivo de proventos era marcado em todos os meses, mesmo quando o arquivo concordava com a fonte. Corrigida na tarefa 2.7. Falta contar de novo depois de publicada, para saber quantos ativos vinham daí.
+- Causa de `known_payments_only`: confirmada em teste com dados sintéticos em 31/12/2026. Todo ativo presente no arquivo de proventos era marcado em todos os meses, mesmo quando o arquivo concordava com a fonte. Corrigida na tarefa 2.7 e contada de novo em 31/12/2026, acima.
+- Causa dos ativos que ainda trazem `known_payments_only` em 07, 09, 10 e 12/2026. A tela não diz quais são.
+- Contar de novo depois da tarefa 2.8, que trata `investidor10_payments`, `monthly_quote` e `rdb_gross_cdi`.
 - Os 9 direitos antigos sem data: não há evidência nem pagamento no arquivo que os resolva.
