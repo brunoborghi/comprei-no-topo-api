@@ -314,11 +314,13 @@ public sealed class FollowUpReadingsHttpTests
     }
 
     [Fact]
-    public async Task TheSenderHasNowhereToSendYet()
+    public async Task WithoutAProjectTheSenderSendsNothing()
     {
         var upstream = new Upstream();
         using var host = Host(upstream: upstream);
         var result = await host.Services.GetRequiredService<IPushSender>().SendAsync(new("Synthetic", "Synthetic", "alert-1"), ["token"], default);
         Assert.Equal((0, 0, 0), (result.Sent, result.InvalidTokens.Count, upstream.Total));
+        using var scope = host.Services.CreateScope();
+        Assert.IsType<CompreiNoTopo.Infrastructure.Jobs.AlertsWorker>(scope.ServiceProvider.GetRequiredService<IAlertsEvaluator>());
     }
 }
