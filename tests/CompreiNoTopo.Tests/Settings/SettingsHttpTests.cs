@@ -27,6 +27,13 @@ public sealed class SettingsHttpTests : IDisposable
             Task.FromResult(new BrapiUsage(true, "2026-12-31", 42, 12000, 400_000, 500_000, "2027-01-01T00:00:00.0000000Z", null));
     }
 
+    private sealed class AiUsage : IAiUsageReader
+    {
+        public Task RecordAsync(IReadOnlyList<AiUsageEntry> entries, CancellationToken ct) => Task.CompletedTask;
+        public Task<IReadOnlyList<AiUsageDay>> ReadAsync(int days, CancellationToken ct) => Task.FromResult<IReadOnlyList<AiUsageDay>>(
+            [new("2026-12-31", [new("market-briefing", "gemini-4-hydrogen", days, 0, 1, 1200, null)])]);
+    }
+
     private WebApplicationFactory<Program> Host(string? source = null)
     {
         var root = new WebApplicationFactory<Program>();
@@ -41,6 +48,7 @@ public sealed class SettingsHttpTests : IDisposable
                 services.AddSingleton<IAccountStatus, ActiveAccount>();
                 services.AddSingleton<ISettingsStore>(_store);
                 services.AddSingleton<IBrapiUsageReader, Usage>();
+                services.AddSingleton<IAiUsageReader, AiUsage>();
             });
         });
         _open.Add(host);
@@ -267,7 +275,8 @@ public sealed class SettingsHttpTests : IDisposable
 
         var ai = await Read(await client.GetAsync("/api/v1/admin/usage/ai?days=90"));
         Assert.Equal(["days", "timezone"], Fields(ai));
-        Assert.Empty(ai.GetProperty("days").EnumerateArray());
+        Assert.Equal("""[{"day":"2026-12-31","entries":[{"route":"market-briefing","model":"gemini-4-hydrogen","calls":90,"fallbacks":0,"failures":1,"promptTokens":1200,"outputTokens":null}]}]""",
+            ai.GetProperty("days").GetRawText());
 
         var access = await Read(await client.GetAsync("/api/v1/admin/access"));
         Assert.Equal(["admins", "allowed", "revision", "takesEffectSeconds", "tokenLifetimeSeconds", "updatedAt", "updatedBy"], Fields(access));

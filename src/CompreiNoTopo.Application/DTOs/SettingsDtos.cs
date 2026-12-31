@@ -39,7 +39,9 @@ public sealed record BrapiUsageDay(string Day, BrapiUsageByUse? Sent, BrapiUsage
 public sealed record BrapiUsageResponse(IReadOnlyList<BrapiUsageDay> Days, BrapiUsageDay? Today, long? MonthRemaining, long? MonthLimit,
     string? MonthReset, string Timezone);
 
-/// Tokens are null when the provider did not inform them.
+/// Calls is how many requests went to the model, with the repeated ones. Failures is how many of them gave no usable answer.
+/// Fallbacks is how many analyses went to this model as the reserve. Tokens are null when the provider did not inform them,
+/// and the output has the ones of the reasoning, which are charged as output.
 public sealed record AiUsageEntry(string Route, string Model, int Calls, int Fallbacks, int Failures, long? PromptTokens, long? OutputTokens);
 
 public sealed record AiUsageDay(string Day, IReadOnlyList<AiUsageEntry> Entries);

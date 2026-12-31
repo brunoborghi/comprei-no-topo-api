@@ -1,5 +1,6 @@
 using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
+using CompreiNoTopo.Infrastructure.Settings;
 using CompreiNoTopo.Application;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.Abstractions;
@@ -150,10 +151,12 @@ public sealed partial class NewsAndLogoService : IMarketMedia
 
     private readonly BrapiCatalog? _tickers;
     private readonly BrapiNewsReader? _brapi;
+    private readonly ISettings _settings;
 
-    public NewsAndLogoService(IHttpClientFactory httpClientFactory, IMemoryCache cache, BrapiCatalog? tickers = null, BrapiNewsReader? brapi = null)
+    public NewsAndLogoService(IHttpClientFactory httpClientFactory, IMemoryCache cache, BrapiCatalog? tickers = null, BrapiNewsReader? brapi = null, ISettings? settings = null)
     {
         _brapi = brapi;
+        _settings = settings ?? DefaultSettings.Instance;
         _tickers = tickers;
         _httpClientFactory = httpClientFactory;
         _cache = cache;
@@ -204,9 +207,8 @@ public sealed partial class NewsAndLogoService : IMarketMedia
 
     public async Task<(List<NewsItemDto> Items, bool Cached)> GetNewsAsync(FeedWindow window, CancellationToken ct)
     {
-        var queries = new List<(string Provider, string Query)>{
-            ("rss","Ibovespa OR Selic OR Boletim Focus OR dividendos B3"),
-            ("rss","Fundos Imobiliarios FII IFIX OR Copom"),("yahoo","^BVSP"),("yahoo","AAPL")};
+        var queries = _settings.List("lists.newsQueries").Select(q => (Provider: "rss", Query: q)).ToList();
+        queries.AddRange([("yahoo", "^BVSP"), ("yahoo", "AAPL")]);
         queries.AddRange(window.Accepted.Select(t => ("yahoo", B3ExchangeTickerRegex().IsMatch(t) ? t + ".SA" : t)));
         var requests = queries.Distinct().ToArray();
         var results = new List<NewsItemDto>[requests.Length];

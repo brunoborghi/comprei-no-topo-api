@@ -246,6 +246,15 @@ Dono: `Infra/Ai/GeminiAiService.cs`, `NewsAndLogoService.cs`, `BrapiNewsReader.c
 - **D1D.2 Uso da IA.** `market/shared/usage/ai/days/{yyyy-MM-dd}`: por rota (`analyze-asset`, `market-briefing`, `analyze-import`) e por modelo, `calls`, `fallbacks`, `failures`, `promptTokens` e `outputTokens` (de `usageMetadata`, quando vier). 90 dias. Nenhum texto de entrada ou saída é guardado.
 - **D1D.3** `lists.discovery` e `lists.newsQueries` no lugar das listas fixas. Prazos de notícias e macro pela configuração.
 
+Conferido no código na 1D:
+
+- A pausa é do modelo que falhou. Trocar `ai.primaryModel` durante a pausa vale na chamada seguinte.
+- `calls` conta cada requisição enviada ao modelo, com as repetidas. `failures` conta as que não deram resposta aproveitável, inclusive a recusada pela conferência dos campos. `fallbacks` conta, no modelo de reserva, as análises que foram a ele. `outputTokens` soma os tokens de raciocínio (`thoughtsTokenCount`). Sem `usageMetadata`, os tokens vêm nulos.
+- O dia é UTC. Cada análise faz 1 gravação com soma no servidor, sem leitura, esperada por até 2 s; falha na contagem não muda a análise. No primeiro uso do dia em cada instância, uma consulta de até 10 documentos corta os dias além de 90.
+- `IAiUsageReader` ganhou `RecordAsync`, para o registro em `ServiceCollectionExtensions.cs` não mudar. `GET /admin/usage/ai` responde `503` sem Firestore, em vez de uma lista vazia.
+- `market.newsSeconds` vale para as notícias da BRAPI. RSS e Yahoo continuam em 5 min e a nova tentativa após falha também, como em `levantamento.md` seção 2. `market.macroSeconds` vale para a leitura montada; a curva (6 h) e o SGS (30 min) continuam fixos.
+- `lists.discovery`: um símbolo sem ficha no código aparece com o próprio código no nome, e um ETF dos EUA sem ficha cai em "Stocks EUA". Índice (`^`) e câmbio (`=`) são aceitos na escrita e ficam fora da descoberta.
+
 Testes: trocar `ai.primaryModel` muda a URL da chamada seguinte; nome fora do formato é recusado no `PUT`; chamada com reserva conta 1 em `fallbacks`; `lists.newsQueries` com um item faz 1 consulta.
 
 ### Onda 1E · Acesso e financeiros
