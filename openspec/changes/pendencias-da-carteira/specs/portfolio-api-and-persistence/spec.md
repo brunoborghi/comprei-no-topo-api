@@ -82,6 +82,16 @@ Os mapas `estimates` MUST conter apenas códigos de aproximação. Dia sem preg�
 - **WHEN** o retorno diário é calculado
 - **THEN** o mês não traz `known_payments_only`
 
+#### Scenario: Arquivo de proventos que concorda com a fonte
+- **GIVEN** um ativo cuja fonte respondeu e cujas linhas no arquivo de proventos são iguais aos eventos da fonte, ou só completam a data de pagamento
+- **WHEN** o retorno diário é calculado
+- **THEN** nenhum mês traz `known_payments_only` por causa desse ativo
+
+#### Scenario: Provento que só o arquivo tem
+- **GIVEN** um ativo cuja fonte respondeu e uma linha do arquivo de proventos que a fonte não tem ou traz com outro valor
+- **WHEN** o retorno diário é calculado
+- **THEN** só o mês do pagamento dessa linha traz `known_payments_only`, e só se havia posição na data de registro
+
 #### Scenario: Última PTAX
 - **GIVEN** uma série da PTAX carregada até a véspera e nenhuma conversão recente na carteira
 - **WHEN** o retorno diário é calculado

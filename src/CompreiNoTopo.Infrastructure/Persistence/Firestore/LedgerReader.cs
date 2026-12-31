@@ -27,6 +27,7 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
             .Select(t => t.Ticker!.Trim().ToUpperInvariant()).Distinct();
         var events = new System.Collections.Concurrent.ConcurrentDictionary<string, List<HistoricalDividendEvent>>();
         var missing = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var doubts = new System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<IncomeDoubt>>(StringComparer.OrdinalIgnoreCase);
         await Parallel.ForEachAsync(tickers, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
             async (ticker, token) =>
             {
@@ -56,13 +57,14 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                         ev.AmountPerShare.Value, ev.Currency, kind == "jcp", payment, ev.Source, ev.Label,
                         ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate));
                 }
-                if ((releases ?? PortfolioReleases.Empty).Supplement(ticker, list)) missing[ticker] = true;
+                // An event dropped above is a gap of the source, in a month nobody knows.
+                if ((releases ?? PortfolioReleases.Empty).Supplement(ticker, list, missing.ContainsKey(ticker) ? null : doubts)) missing[ticker] = true;
                 events[ticker] = CorporateDividendCanonicalizer.Canonicalize(list, ticker: ticker);
             });
         var usd = events.Values.SelectMany(v => v).Any(v => v.Currency == "USD");
         var fx = usd ? await treasury.GetHistoricalMonthlyPtaxUsdBrlAsync(ct) : null;
         return PlanQuoteBook.Attach(data, data.Transactions, (releases ?? PortfolioReleases.Empty).PaymentSources(data.Transactions,
             new(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx, IncomeOverrides: data.CorporateEventOverrides,
-                DailyPtaxSales: usd ? await treasury.GetDailyPtaxSalesAsync(ct) : null, IncomeUnavailable: missing.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase))))!;
+                DailyPtaxSales: usd ? await treasury.GetDailyPtaxSalesAsync(ct) : null, IncomeUnavailable: missing.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), IncomeDoubts: doubts)))!;
     }
 }
