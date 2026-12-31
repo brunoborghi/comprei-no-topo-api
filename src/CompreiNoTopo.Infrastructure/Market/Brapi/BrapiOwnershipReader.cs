@@ -138,7 +138,7 @@ public sealed partial class BrapiOwnershipReader(BrapiClient client, BrapiCatalo
             .Select(t => (t.Month, t.Row, Direction: DirectionOf(t.Row.MovementType))).Where(t => t.Direction is not null)
             .GroupBy(t => (t.Month, Group: Text(t.Row.RoleGroup) ?? "unknown", t.Direction))
             .OrderBy(g => g.Key.Month, StringComparer.Ordinal).ThenBy(g => g.Key.Group, StringComparer.Ordinal).ThenBy(g => g.Key.Direction, StringComparer.Ordinal)
-            .Select(g => new InsiderMonth(g.Key.Month!, g.Key.Group, g.Key.Direction!, Sum(g.Select(t => t.Row.Quantity)), Sum(g.Select(t => t.Row.Volume))))];
+            .Select(g => new InsiderMonth(g.Key.Month!, g.Key.Group, g.Key.Direction!, Sum(g.Select(t => t.Row.Quantity)), Sum(g.Select(t => VolumeOf(t.Row)))))];
     }
 
     private static string? DirectionOf(string? movement) => movement?.Trim() switch
@@ -147,6 +147,10 @@ public sealed partial class BrapiOwnershipReader(BrapiClient client, BrapiCatalo
         { } m when m.StartsWith("Venda", StringComparison.OrdinalIgnoreCase) => "debit",
         _ => null
     };
+
+    /// The source writes zero as the volume of a trade whose price it was not told.
+    private static string? VolumeOf(BrapiInsiderTransaction trade) =>
+        BrapiNumber.Of(trade.Volume) == 0 && BrapiNumber.Of(trade.Quantity) != 0 ? null : trade.Volume;
 
     /// One number that cannot be read leaves the sum absent: without it the total would look smaller than it is.
     private static double? Sum(IEnumerable<string?> numbers)
