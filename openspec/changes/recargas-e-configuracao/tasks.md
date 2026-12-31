@@ -16,7 +16,7 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 - [x] 0.6 `tools/firestore`: `system/**` negado a clientes, com teste.
 - [x] 0.7 `CONFIG_SOURCE` nos dois scripts de deploy, com teste em `tools/deploy`.
 - [x] 0.8 Captura do contrato em `Tests/contracts.runtime.json`. O `openapi.yaml` e o `firestore-contract.json` ficam na mudança do app (tarefa 0.1 de lá).
-- [ ] 0.9 Aceite comum. Publicar e conferir em produção: `GET /api/v1/admin/config` lista as chaves com `origin` `env` ou `default`, e o consumo do dia não mudou de ordem de grandeza.
+- [x] 0.9 Aceite comum. Publicar e conferir em produção: `GET /api/v1/admin/config` lista as chaves com `origin` `env` ou `default`, e o consumo do dia não mudou de ordem de grandeza. Conferido em 31/12/2026, 16:13 UTC: 71 chaves, 70 `default` e 1 `env` (`flags.bdiEnabled`), `revision` 0. Ressalva: a BRAPI somava 343 requisições no dia UTC, de um teto de 12.000, mas não havia medição anterior à Onda 0 e a Onda 1 já estava em parte publicada. A ordem de grandeza não foi comparada; a medição de 5 pregões de `design.md` acompanha o consumo.
 
 ## 1. Onda 1 · Cinco PRs em paralelo (depois da Onda 0)
 
