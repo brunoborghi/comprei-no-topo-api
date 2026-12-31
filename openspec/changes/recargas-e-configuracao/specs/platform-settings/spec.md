@@ -91,6 +91,33 @@ A API SHALL aceitar e-mails liberados e administradores gravados na plataforma, 
 - **WHEN** o documento não existe ou não pode ser lido
 - **THEN** valem só as listas do deploy
 
+### Requirement: Acesso direto ao banco do app
+As regras do banco do app SHALL aceitar a conta com e-mail verificado que esteja na lista do deploy ou na lista de liberados da plataforma, sempre limitada aos próprios dados. Nenhum cliente SHALL ler ou gravar as listas de acesso ou a configuração.
+
+#### Scenario: Liberado só pela plataforma
+- **GIVEN** um e-mail verificado fora da lista do deploy
+- **WHEN** o administrador o inclui em liberados
+- **THEN** essa conta lê e grava os próprios dados no banco do app
+- **AND** continua sem acesso aos dados de outro titular
+
+#### Scenario: Removido da plataforma
+- **GIVEN** uma conta liberada só pela plataforma
+- **WHEN** o administrador a remove e a API confirma
+- **THEN** o pedido seguinte dessa conta ao banco do app é negado, mesmo com o token em curso
+
+#### Scenario: Remoção sem resposta do banco do app
+- **GIVEN** o banco do app indisponível para a API
+- **WHEN** o administrador remove um e-mail de liberados
+- **THEN** a API responde `503` e a lista não muda
+
+#### Scenario: Lista ausente no banco do app
+- **WHEN** a lista da plataforma não existe no banco do app ou não tem o campo de liberados
+- **THEN** vale só a lista do deploy
+
+#### Scenario: Cliente altera as listas
+- **WHEN** qualquer conta tenta ler ou gravar `system/access` ou `system/config` pelo SDK
+- **THEN** o pedido é negado
+
 ### Requirement: Histórico de consumo
 A API SHALL guardar por 90 dias o consumo diário da BRAPI por classe de uso e o uso diário da IA por rota e modelo, e SHALL NOT guardar texto enviado à IA nem recebido dela.
 
