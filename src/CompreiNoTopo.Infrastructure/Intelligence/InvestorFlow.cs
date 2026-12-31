@@ -102,7 +102,7 @@ public sealed partial class DadosDeMercadoService
         if (publication is { Completed: true }) return previous;
         var source = "b3_bdi";
         List<InvestorFlowPoint> points = [];
-        if (_bdi != null)
+        if (_bdi is { Enabled: true })
         {
             try
             {

@@ -8,6 +8,9 @@ namespace CompreiNoTopo.Application.Abstractions;
 public interface ISettings
 {
     SettingsView Current { get; }
+    /// The same photo, without renewing it. For what also runs in the public routes, which never read the store.
+    /// Whoever renews on reading has its own. The others have only one photo.
+    SettingsView Known => Current;
 
     int Int(string key) => Current.Int(key);
     bool Bool(string key) => Current.Bool(key);

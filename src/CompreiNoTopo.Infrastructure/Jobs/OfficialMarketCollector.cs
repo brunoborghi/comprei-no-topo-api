@@ -19,7 +19,7 @@ namespace CompreiNoTopo.Infrastructure.Jobs;
 internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, BrazilDisclosures brazil,
     EdgarDisclosures sec, B3OfficialMarketDataService b3, ITreasuryIndicatorReader treasury,
     ILiveQuoteProvider quotes, IHttpClientFactory clients,
-    IMemoryCache cache, IConfiguration config, ILogger<OfficialMarketCollector> logger,
+    IMemoryCache cache, IConfiguration config, ISettings settings, ILogger<OfficialMarketCollector> logger,
     PortfolioReleases releases) : IOfficialIndicatorsReader, IPortfolioIndicators
 {
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
@@ -55,7 +55,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
 
     public async Task<OfficialIndicators?> Read(string ticker, string category, CancellationToken ct)
     {
-        if (Private(category) || !factory.IsConfigured || !config.GetValue("Fundamentals:Enabled", true)) return null;
+        if (Private(category) || !factory.IsConfigured || !settings.Bool("flags.fundamentalsEnabled")) return null;
         var key = Key(ticker, category);
         if (cache.TryGetValue<OfficialIndicators>("official:" + key, out var cached) && cached != null) return Filter(cached);
         var doc = await factory.GetRequiredDb().Collection("officialIndicators").Document(key).GetSnapshotAsync(ct);
@@ -292,7 +292,7 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
 
     public async Task<IReadOnlyList<OfficialIndicators>> Portfolio(PortfolioSnapshot snapshot, CancellationToken ct)
     {
-        if (!config.GetValue("Fundamentals:Enabled", true)) return [];
+        if (!settings.Bool("flags.fundamentalsEnabled")) return [];
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, Zone).DateTime);
         var personal = await PersonalBatch(snapshot, today, ct);
         var result = new List<OfficialIndicators>();
