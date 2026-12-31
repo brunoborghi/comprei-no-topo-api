@@ -11,10 +11,10 @@ public static class SettingsCatalog
     // The default is what the code does today. The delivery that starts to use a key changes its default here.
     public static readonly IReadOnlyList<SettingDefinition> All =
     [
-        Seconds("market.quote.openSeconds", 120, 60, 900),
+        Seconds("market.quote.openSeconds", 300, 60, 900),
         Seconds("market.quote.closedSeconds", 1800, 300, 86400),
-        Seconds("market.candles.intradaySeconds", 120, 60, 900),
-        Seconds("market.candles.dailyOpenSeconds", 120, 300, 21600),
+        Seconds("market.candles.intradaySeconds", 300, 60, 900),
+        Seconds("market.candles.dailyOpenSeconds", 1800, 120, 21600),
         Seconds("market.sparklineSeconds", 3600, 900, 86400),
         Seconds("market.yahoo.quoteSeconds", 12, 5, 300),
         Seconds("market.yahoo.candlesSeconds", 60, 12, 900),

@@ -6,6 +6,7 @@ using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Domain.Enums;
 using CompreiNoTopo.Infrastructure.Caching;
+using CompreiNoTopo.Infrastructure.Settings;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
@@ -15,11 +16,13 @@ namespace CompreiNoTopo.Infrastructure.Market.Brapi;
 /// The class, the sector, the text, the order and the page are decided here, over the catalog kept in the shared store:
 /// only so the total is exact and an indicator that is restricted does not show through the order.
 public sealed class BrapiScreenerReader(BrapiClient client, BrapiCatalog catalog, ILogger<BrapiScreenerReader>? logger = null,
-    TimeProvider? clock = null) : IScreenerReader, IDisposable
+    TimeProvider? clock = null, ISettings? settings = null) : IScreenerReader, IDisposable
 {
     private const int PageSize = 200, MaxPages = 10, MaxKept = 200;
-    private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(15), Total = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan Total = TimeSpan.FromSeconds(25);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly ISettings _settings = settings ?? DefaultSettings.Instance;
+    private TimeSpan Fresh => _settings.Seconds("market.screenerSeconds");
     // Apart from the shared cache, so that many combinations do not push out the prices.
     private readonly MemoryCache _kept = new(new MemoryCacheOptions { SizeLimit = MaxKept });
     private readonly ConcurrentDictionary<string, Lazy<Task<Answer?>>> _running = new();

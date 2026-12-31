@@ -26,7 +26,7 @@ public sealed partial class MarketProxyService
         }
 
         if (IsBrazilianExchangeTicker(clean) && Sources.BrapiFirst(MarketData.Profile))
-            return await B3ProfileAsync(clean, fieldPolicy, ct) is { } listed ? _cache.Store(cacheKey, listed, TimeSpan.FromMinutes(10)) : null;
+            return await B3ProfileAsync(clean, fieldPolicy, ct) is { } listed ? _cache.Store(cacheKey, listed, _settings.Seconds("market.profileSeconds")) : null;
 
         var yahooTask = FetchYahooEventsAndMetaAsync(clean, "5y", ct);
         var brapiTask = BrapiProfileAsync(clean, ct);
@@ -131,7 +131,7 @@ public sealed partial class MarketProxyService
             brapiEl.HasValue,
             livePrice is null && brapiAt is not null ? brapiAt : DateTimeOffset.UtcNow.ToString("O"));
 
-        _cache.Store(cacheKey, profile, TimeSpan.FromMinutes(10));
+        _cache.Store(cacheKey, profile, _settings.Seconds("market.profileSeconds"));
         return profile;
     }
 
