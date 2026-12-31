@@ -12,8 +12,7 @@ namespace CompreiNoTopo.Tests.Infrastructure;
 // Which source gives the monthly returns of each index.
 public sealed class BenchmarkSourcesTests : IDisposable
 {
-    private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-3));
-    private static readonly DateOnly Month = new DateOnly(Today.Year, Today.Month, 1).AddMonths(-1);
+    private static readonly DateOnly Month = new(2026, 11, 1);
     private static readonly string Key = Month.ToString("yyyy-MM");
     private readonly MemoryCache _cache = new(new MemoryCacheOptions());
     private readonly Table _table = new();
@@ -22,6 +21,11 @@ public sealed class BenchmarkSourcesTests : IDisposable
     {
         _cache.Dispose();
         _table.Dispose();
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 12, 16, 15, 0, 0, TimeSpan.Zero);
     }
 
     private sealed class Quotes(string? source, string currency = "BRL", Func<string, string>? resolved = null) : OfflineQuoteProvider
@@ -58,7 +62,7 @@ public sealed class BenchmarkSourcesTests : IDisposable
     }
 
     private BenchmarkHistory History(Quotes quotes, string? primary = null) =>
-        new(quotes, _table, _cache, NullLogger<BenchmarkHistory>.Instance, new MarketSourcePolicy(() => primary));
+        new(quotes, _table, _cache, NullLogger<BenchmarkHistory>.Instance, new MarketSourcePolicy(() => primary), new Clock());
 
     private static async Task<decimal?> Of(BenchmarkHistory history, string symbol) =>
         (await history.AllAsync(default)).Single(i => i.Symbol == symbol).ReturnsPct.TryGetValue(Key, out var value) ? value : null;

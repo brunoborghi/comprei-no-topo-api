@@ -82,7 +82,7 @@ public sealed class BrapiDailyClosesTests : IDisposable
         string[] tickers = [.. Enumerable.Range(0, 20).Select(i => $"TS{(char)('A' + i)}T3")];
         _net.Bars = _ => [(new(2026, 12, 14), 10, 10)];
         await Market().CollectDailyClosesAsync(tickers, default);
-        Assert.Equal(4, _net.Asked.Count);
+        Assert.Equal((4, 20), (_net.Asked.Count, _store.Daily.Count));
 
         _net.Asked.Clear();
         _net.Bars = _ => [(new(2026, 12, 14), 10, 10), (Last, 11, 11)];
