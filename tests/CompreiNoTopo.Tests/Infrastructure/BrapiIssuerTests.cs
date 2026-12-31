@@ -219,6 +219,26 @@ public sealed class BrapiIssuerTests
         Assert.Equal((3, null), ((await Profile(market, "TEST11")).Fundamentals.Pvp, (await Profile(market, "TEST11")).Fundamentals.Vpa));
     }
 
+    [Fact]
+    public async Task TheProfileOfAFundHasTheYieldOfItsIndicatorsWhateverTheirAge()
+    {
+        var market = new Market(Listed("TEST11", "FIIs", dy: 7)) { Fund = new("2026-12-30", 100, 110, 0.91, 9.9, null, null, null) };
+        market.Item = ConsolidatedMarket.WithFundYield(Answer("TEST11", None with { Pvp = 2 }, null, category: "FIIs"), "TEST11",
+            (await ((IRealEstateFundReader)market).ReadAsync("TEST11", default)).Value, null);
+        var profile = await Profile(market, "TEST11");
+        Assert.Equal((9.9, 9.9, "2026-12-30"), (profile.Dy12m, profile.Fundamentals.DividendYieldPct, profile.DividendYieldOrigin!.ReferenceDate));
+        Assert.Equal("yahoo+brapi", profile.Source);
+
+        // The indicators of the ticker still answer the old one, so the profile does not differ.
+        market.Item = MarketEnrichment.Answer("TEST11", "FIIs", new("brapi", Now.AddDays(-2), None with { Pvp = 2, DividendYieldPct = 5 }), null, Now, null);
+        profile = await Profile(market, "TEST11");
+        Assert.Equal((5, 5, 0.91), (profile.Dy12m, profile.Fundamentals.DividendYieldPct, profile.Fundamentals.Pvp));
+        Assert.Null(profile.DividendYieldOrigin);
+
+        market.Item = null;
+        Assert.Equal((7, 7), ((await Profile(market, "TEST11")).Dy12m, (await Profile(market, "TEST11")).Fundamentals.DividendYieldPct));
+    }
+
     [Theory]
     [InlineData("TEST", "Stocks EUA")]
     [InlineData("BTC", "Cripto")]

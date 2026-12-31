@@ -5942,6 +5942,38 @@
         }
       }
     },
+    "FinancialVacancy": {
+      "required": [
+        "valuePct",
+        "referenceMonth",
+        "validUntil",
+        "source",
+        "document"
+      ],
+      "type": "object",
+      "properties": {
+        "valuePct": {
+          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double"
+        },
+        "referenceMonth": {
+          "type": "string"
+        },
+        "validUntil": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "document": {
+          "type": "string"
+        }
+      }
+    },
     "FireGoal": {
       "required": [
         "monthlyIncomeBrl",
@@ -7332,6 +7364,29 @@
             "null",
             "string"
           ]
+        }
+      }
+    },
+    "IndicatorOrigin": {
+      "required": [
+        "source",
+        "referenceDate",
+        "collectedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "referenceDate": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     },
@@ -12423,6 +12478,12 @@
         },
         "fundamentals": {
           "$ref": "#/components/schemas/FundamentusRow"
+        },
+        "financialVacancy": {
+          "$ref": "#/components/schemas/FinancialVacancy"
+        },
+        "dividendYieldOrigin": {
+          "$ref": "#/components/schemas/IndicatorOrigin"
         },
         "ticker": {
           "type": "string"

@@ -51,7 +51,9 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
         _ => throw new InvalidOperationException("Private instrument")
     };
 
-    private OfficialIndicators Filter(OfficialIndicators report) => report.Filter(config["DISABLED_FUNDAMENTALS"]);
+    /// A report stored before the two vacancies were told apart has the one of the manager under the name of the other.
+    private OfficialIndicators Filter(OfficialIndicators report) => report.Filter(config["DISABLED_FUNDAMENTALS"] + ",vacancyPct") with
+    { Issues = [.. report.Issues.Where(i => i != "manager_vacancy_required")] };
 
     private string? Pinned(string ticker) => config["Fundamentals:Cnpj:" + ticker] ?? Issuers.GetValueOrDefault(ticker);
 
@@ -212,11 +214,6 @@ internal sealed class OfficialMarketCollector(FirestoreDbFactory factory, Brazil
             report.Add("vpa", fund.Book, "BRL", "CVM monthly book per unit", "reported");
             if (prices.TryGetValue(ticker, out var price))
                 report.Add("pvp", price / fund.Book, "x", "B3 close / CVM monthly book per unit");
-            var manager = config.GetSection("Fundamentals:ManagerReports:" + ticker);
-            if (manager["Cnpj"] == fund.Id && manager["Month"] == fund.Period.ToString("yyyy-MM") &&
-                manager["Document"] is { Length: > 0 } url && manager.GetValue<double?>("VacancyPct") is >= 0 and <= 100 and double vacancy)
-                report.Add("vacancyPct", vacancy, "%", "Manager report " + url, "reviewed");
-            else if (ticker == "BTLG11") report.Issues.Add("manager_vacancy_required");
         }
         else
         {

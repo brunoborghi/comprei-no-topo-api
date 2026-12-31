@@ -224,6 +224,10 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
         return null;
     }
 
+    /// Why Provided had nothing, from what it has just read: the collection is not there, or it does not have the ticker.
+    public string Missing(string assetClass) => (assetClass == "FIIs" ? brapiFunds : brapiStocks).Current == null
+        ? ConsolidatedMarket.NotCollected : ConsolidatedMarket.NotListed;
+
     private MarketReading? Reading(string ticker, Screened market)
     {
         if (!market.Rows.TryGetValue(ticker, out var row)) return null;

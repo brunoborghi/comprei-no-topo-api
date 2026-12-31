@@ -1,3 +1,6 @@
+using System.Globalization;
+using CompreiNoTopo.Application.DTOs;
+
 namespace CompreiNoTopo.Application.UseCases.Market;
 
 public sealed record MarketReading(string Source, DateTimeOffset CollectedAt, FundamentusRow Values,
@@ -7,6 +10,10 @@ public sealed record MarketReading(string Source, DateTimeOffset CollectedAt, Fu
 public sealed record CashObservation(DateOnly Record, DateOnly Payment, double Gross, bool Jcp);
 
 public sealed record IndicatorCheck(string Selected, string Status, Dictionary<string, double> Values);
+
+/// Where an indicator completed by another reading came from. ReferenceDate is of the number, and CollectedAt of the reading.
+public sealed record IndicatorOrigin(string Source, string? ReferenceDate, DateTimeOffset CollectedAt);
+
 public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset CollectedAt, FundamentusRow Data,
     string? Name, string? Cnpj, string? LegalName, string IdentityStatus,
     Dictionary<string, IndicatorCheck> Checks, MarketReading[] Sources, string[] Unavailable)
@@ -14,7 +21,39 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
     /// The provider whose value goes out before the own calculation.
     public const string Provider = "brapi";
 
+    /// Why nothing of the provider is here, next to its name in Unavailable.
+    public const string NotCollected = "brapi_not_collected", NotListed = "brapi_not_listed";
+    /// The collection of the provider is over a day old. What the own calculation could not replace may have left.
+    public const string Old = "brapi_stale";
+
     public OfficialIndicators? Official { get; init; }
+
+    public FinancialVacancy? FinancialVacancy { get; init; }
+
+    /// Only when the yield came from the reading of the fund.
+    public IndicatorOrigin? DividendYieldOrigin { get; init; }
+
+    /// The yield of a fund that nothing else has, from its own reading. One that is there, withheld or turned off stays as it is.
+    public static ConsolidatedMarket? WithFundYield(ConsolidatedMarket? item, string ticker, FiiReading? fund, string? disabled)
+    {
+        const string key = "dividendYieldPct";
+        if (item?.Data.DividendYieldPct != null || fund?.Indicators is not { } indicators || OfficialIndicators.Restricted(ticker, key)) return item;
+        var values = new FundamentusRow(null, null, null, indicators.DividendYield12mPct, null, null, null, null).Filter(disabled);
+        if (values.DividendYieldPct is not double value) return item;
+        if (Digits(item?.Cnpj) is { } known && Digits(fund.Cnpj) is { } other && known != other) return item;
+        var at = DateTimeOffset.Parse(fund.FetchedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+        item ??= new("FIIs", at, new(null, null, null, null, null, null, null, null), fund.Name, fund.Cnpj, null,
+            fund.Cnpj == null ? "missing" : "single", [], [], [Provider]);
+        return item with
+        {
+            Data = item.Data with { DividendYieldPct = value },
+            Checks = new(item.Checks) { [key] = new(Provider, "single", new() { [Provider] = value }) },
+            DividendYieldOrigin = new(Provider, indicators.AsOfDate, at)
+        };
+    }
+
+    /// The sources write a CNPJ with and without its marks.
+    public static string? Digits(string? cnpj) => cnpj == null ? null : string.Concat(cnpj.Where(char.IsAsciiDigit));
 
     /// Where the values that go out came from, the provider first.
     public string Origin
