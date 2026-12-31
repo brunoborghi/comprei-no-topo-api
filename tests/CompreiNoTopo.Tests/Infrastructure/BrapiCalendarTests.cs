@@ -25,6 +25,8 @@ public sealed class BrapiCalendarTests
         public Dictionary<string, string> Answers { get; } = [];
         public HttpStatusCode Otherwise { get; set; } = HttpStatusCode.NotFound;
         public bool Hangs { get; set; }
+        /// The rights of the calendar have a window. The income, which has its own reader, is asked for without one.
+        public string[] AskedForRights() => [.. Asked(Dividends).Where(a => a.Contains("startDate=", StringComparison.Ordinal))];
         public string[] Asked(string text) { lock (_asked) return [.. _asked.Where(a => a.Contains(text, StringComparison.Ordinal))]; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -247,7 +249,7 @@ public sealed class BrapiCalendarTests
         // The income in the same answer is not read from here.
         Assert.DoesNotContain(page.GetProperty("items").EnumerateArray(), i => Text(i, "date") == $"{Year}-06-10");
         Assert.Equal(rights.Select(r => Text(r, "id")), Items(await Calendar(host, $"tickers=TEST3{Whole}&category=Subscrições"), "Subscrições").Select(r => Text(r, "id")));
-        Assert.Single(upstream.Asked(Dividends));
+        Assert.Single(upstream.AskedForRights());
     }
 
     [Fact]
@@ -258,9 +260,9 @@ public sealed class BrapiCalendarTests
         await Calendar(host, "tickers=FUND11,TEST34,AAPL,BTC" + Whole);
         await Calendar(host, Whole[1..]);
         Assert.Empty(upstream.Asked("/stocks/earnings"));
-        Assert.Empty(upstream.Asked(Dividends));
+        Assert.Empty(upstream.AskedForRights());
         await Calendar(host, "tickers=" + string.Join(',', Enumerable.Range(0, 21).Select(i => $"T{i:000}3")) + Whole);
-        Assert.Equal((2, 2), (upstream.Asked("/stocks/earnings").Length, upstream.Asked(Dividends).Length));
+        Assert.Equal((2, 2), (upstream.Asked("/stocks/earnings").Length, upstream.AskedForRights().Length));
     }
 
     [Fact]

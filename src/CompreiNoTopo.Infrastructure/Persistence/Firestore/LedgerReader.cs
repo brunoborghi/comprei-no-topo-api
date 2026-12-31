@@ -55,7 +55,8 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                     if (ex < since) continue;
                     list.Add(new(ex,
                         ev.AmountPerShare.Value, ev.Currency, kind == "jcp", payment, ev.Source, ev.Label,
-                        ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate));
+                        ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate)
+                    { Aliases = ev.Aliases });
                 }
                 // An event dropped above is a gap of the source, in a month nobody knows.
                 if ((releases ?? PortfolioReleases.Empty).Supplement(ticker, list, missing.ContainsKey(ticker) ? null : doubts)) missing[ticker] = true;

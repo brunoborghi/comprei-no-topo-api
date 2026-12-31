@@ -190,6 +190,8 @@ public interface ISharedMarketRepository
     /// Only the instants given are written.
     Task SaveCorporateEventSourcesAsync(string ticker, IReadOnlyDictionary<string, SourceCollection> sources,
         string? brapiDividends, CancellationToken ct);
+    /// Replaces the list of differences between the settled events and brapi. Nothing else in the document changes.
+    Task SaveDividendDivergencesAsync(string ticker, IReadOnlyList<DividendDivergence> divergences, CancellationToken ct);
     /// Counts one request to brapi before it is sent, across every instance. False when the day has no room.
     /// Throws when the count cannot be read or written.
     /// Seen is the last quota of the month this instance read, stored along with the count, and so is what is pending.

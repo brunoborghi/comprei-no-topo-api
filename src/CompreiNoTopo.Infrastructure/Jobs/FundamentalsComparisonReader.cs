@@ -15,13 +15,17 @@ public sealed class FundamentalsComparisonReader(FirestoreDbFactory factory) : I
     public async Task<SourceReading<FundamentalsComparison>> ReadAsync(CancellationToken ct)
     {
         if (!factory.IsConfigured) return new(ReadingReasons.NotAvailable);
-        return ComparisonDays.Report(await ComparisonDays.Read(factory.GetRequiredDb(), ct)) is { } report
+        var (pairs, issuers) = await ComparisonDays.Read(factory.GetRequiredDb(), ct);
+        return ComparisonDays.Report(pairs, issuers) is { } report
             ? report : new SourceReading<FundamentalsComparison>(ReadingReasons.NotAvailable);
     }
 }
 
 /// One indicator of one ticker in one scraped page, against brapi, on the day the page was read.
 internal sealed record ComparedPair(string Indicator, string Source, string Ticker, DateOnly Day, double DiffPct);
+
+/// Where the CNPJ of one share in a portfolio came from, and whether brapi and a page name different companies.
+internal sealed record IssuerSource(string Ticker, string Origin, bool Differs);
 
 /// One document for each day, under marketFundamentals/_compare. A page is read once a day, and a second
 /// reading on the same day takes the place of the first.
@@ -53,7 +57,7 @@ internal static class ComparisonDays
     }
 
     /// Null when nothing was compared.
-    public static FundamentalsComparison? Report(IEnumerable<ComparedPair> pairs)
+    public static FundamentalsComparison? Report(IEnumerable<ComparedPair> pairs, IReadOnlyCollection<IssuerSource>? issuers = null)
     {
         var known = pairs.ToLookup(p => p.Indicator);
         var rows = Indicators.Where(i => known.Contains(i.Key)).Select(i =>
@@ -64,7 +68,15 @@ internal static class ComparisonDays
                     .OrderByDescending(t => t.Diff).ThenBy(t => t.Key, StringComparer.Ordinal).Select(t => t.Key)],
                 Id(all.Min(p => p.Day)), Id(all.Max(p => p.Day)));
         }).ToArray();
-        return rows.Length == 0 ? null : new(rows);
+        if (rows.Length == 0 && issuers is not { Count: > 0 }) return null;
+        return new(rows) { Identity = issuers is { Count: > 0 } ? Origins(issuers) : null };
+    }
+
+    private static IssuerOrigins Origins(IReadOnlyCollection<IssuerSource> issuers)
+    {
+        int Of(string origin) => issuers.Count(i => i.Origin == origin);
+        return new(Of(IssuerIdentity.Pinned), Of(IssuerIdentity.Official), Of(IssuerIdentity.Provider), Of(IssuerIdentity.Page), Of(IssuerIdentity.Missing),
+            [.. issuers.Where(i => i.Differs).Select(i => i.Ticker).Order(StringComparer.Ordinal)]);
     }
 
     private static double Median(IEnumerable<ComparedPair> pairs)
@@ -73,30 +85,46 @@ internal static class ComparisonDays
         return Math.Round((sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2, 2);
     }
 
-    public static async Task Save(FirestoreDb db, IEnumerable<ComparedPair> pairs, JobLease lease, CancellationToken ct)
+    /// The issuers are of today. A later run of the day takes the place of each ticker it has.
+    public static async Task Save(FirestoreDb db, IReadOnlyCollection<ComparedPair> pairs, IReadOnlyCollection<IssuerSource> issuers,
+        JobLease lease, CancellationToken ct)
     {
-        foreach (var day in pairs.GroupBy(p => p.Day))
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var byDay = pairs.ToLookup(p => p.Day);
+        foreach (var date in pairs.Select(p => p.Day).Concat(issuers.Count > 0 ? [today] : []).Distinct())
         {
-            var saved = await Collection(db).Document(Id(day.Key)).GetSnapshotAsync(ct);
+            var day = byDay[date];
+            var saved = await Collection(db).Document(Id(date)).GetSnapshotAsync(ct);
             var kept = Stored(saved).ToDictionary(p => (p.Indicator, p.Source, p.Ticker));
             foreach (var pair in day) kept[(pair.Indicator, pair.Source, pair.Ticker)] = pair;
             var json = kept.Values.GroupBy(p => p.Indicator).ToDictionary(i => i.Key, i => i.GroupBy(p => p.Source)
                 .ToDictionary(s => s.Key, s => s.ToDictionary(p => p.Ticker, p => p.DiffPct)));
-            await JobDocuments.SaveAsync(saved, new()
+            var values = new Dictionary<string, object>
             {
                 ["json"] = JsonSerializer.Serialize(json),
                 ["count"] = kept.Count,
                 ["updatedAt"] = DateTime.UtcNow
-            }, lease.Step("compare/" + saved.Id), ct);
+            };
+            if (date == today && issuers.Count > 0)
+            {
+                var known = Issuers(saved).ToDictionary(i => i.Ticker);
+                foreach (var issuer in issuers) known[issuer.Ticker] = issuer;
+                values["issuers"] = JsonSerializer.Serialize(known.Values);
+            }
+            await JobDocuments.SaveAsync(saved, values, lease.Step("compare/" + saved.Id), ct);
         }
     }
 
-    public static async Task<IReadOnlyList<ComparedPair>> Read(FirestoreDb db, CancellationToken ct)
+    public static async Task<(IReadOnlyList<ComparedPair> Pairs, IReadOnlyList<IssuerSource> Issuers)> Read(FirestoreDb db, CancellationToken ct)
     {
         var since = Id(DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-Days));
         var days = await Collection(db).WhereGreaterThanOrEqualTo(FieldPath.DocumentId, since).Limit(Days + 1).GetSnapshotAsync(ct);
-        return [.. days.Documents.SelectMany(Stored)];
+        return ([.. days.Documents.SelectMany(Stored)],
+            days.Documents.OrderByDescending(d => d.Id, StringComparer.Ordinal).Select(Issuers).FirstOrDefault(i => i.Length > 0) ?? []);
     }
+
+    private static IssuerSource[] Issuers(DocumentSnapshot saved) =>
+        saved.Exists && saved.TryGetValue<string>("issuers", out var json) ? JsonSerializer.Deserialize<IssuerSource[]>(json) ?? [] : [];
 
     private static IEnumerable<ComparedPair> Stored(DocumentSnapshot saved)
     {

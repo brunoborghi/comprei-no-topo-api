@@ -49,8 +49,16 @@ public static partial class PortfolioProfitabilityEngine
             var ordered = txs.Where(t => t.Status is not ("Cancelado" or "Cancelada" or "A Receber")).ToList();
             var held = new List<(HistoricalDividendEvent Event, double Quantity, string Kind, string Id, CorporateEventOverride[] Overrides,
                 DateOnly? Pay, double Unit, double Gross)>();
-            foreach (var ev in CorporateDividendCanonicalizer.WithoutSettled(
-                         CorporateDividendCanonicalizer.Canonicalize(events!, assetClass, ticker)))
+            var payments = CorporateDividendCanonicalizer.WithoutSettled(
+                CorporateDividendCanonicalizer.Canonicalize(events!, assetClass, ticker));
+            // A previous identifier that several installments had works as theirs does: without a number, it is the first.
+            var shared = payments.SelectMany(e => e.Aliases ?? Enumerable.Empty<string>()).GroupBy(a => a, StringComparer.Ordinal)
+                .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+            bool Names(string? saved, HistoricalDividendEvent ev, string id) => !string.IsNullOrEmpty(saved) &&
+                (saved == $"{id}#{ev.Installment}" || ev.Installment == "1" && saved == id || ev.Aliases?.Any(alias =>
+                    shared.Contains(alias) ? saved == $"{alias}#{ev.Installment}" || ev.Installment == "1" && saved == alias
+                        : saved == alias || saved == $"{alias}#1" || saved == $"{alias}#{ev.Installment}") == true);
+            foreach (var ev in payments)
             {
                 var record = ev.RecordDate ?? ev.ExDate;
                 if (ev.RecordDate == null) complete = false;
@@ -61,10 +69,8 @@ public static partial class PortfolioProfitabilityEngine
                 var id = string.IsNullOrWhiteSpace(ev.EventId)
                     ? FormattableString.Invariant($"{ticker}|{kind}|{ev.ExDate:yyyyMMdd}|{ev.PaymentDate:yyyyMMdd}|{ev.AmountPerShare:R}|{ev.Currency}")
                     : ev.EventId;
-                var key = $"{id}#{ev.Installment}";
                 var overrides = (marketContext.IncomeOverrides ?? []).Where(o => o.OwnerId == txs[0].OwnerId &&
-                    o.Ticker.Equals(ticker, StringComparison.OrdinalIgnoreCase) && (o.EventKey == key ||
-                    ev.Installment == "1" && o.EventKey == id)).ToArray();
+                    o.Ticker.Equals(ticker, StringComparison.OrdinalIgnoreCase) && Names(o.EventKey, ev, id)).ToArray();
                 var ov = overrides.Length == 1 ? overrides[0] : null;
                 var pay = ev.PaymentDate;
                 if (ev.Source.Equals("cvm", StringComparison.OrdinalIgnoreCase)) pay = null;
@@ -74,8 +80,7 @@ public static partial class PortfolioProfitabilityEngine
             }
             // An ignored or ambiguous right does not look for a date. One linked by hand has the date of its receipt.
             DateOnly? Linked(int i) => manual.FirstOrDefault(m => m.Tx.Type == held[i].Kind &&
-                (m.Tx.ExternalId == $"{held[i].Id}#{held[i].Event.Installment}" ||
-                held[i].Event.Installment == "1" && m.Tx.ExternalId == held[i].Id)).Tx is { } tx
+                Names(m.Tx.ExternalId, held[i].Event, held[i].Id)).Tx is { } tx
                 ? DateOnly.ParseExact(tx.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
             var asking = Enumerable.Range(0, held.Count).Where(i => held[i].Overrides is [] or [{ Action: not ("ignore" or "delete") }]).ToArray();
             var dates = PaymentDates.Resolve(ticker, txs[0].OwnerId, asking.Select(i => new PaymentRight(held[i].Event.ExDate,
@@ -98,8 +103,7 @@ public static partial class PortfolioProfitabilityEngine
                 if (usd && month != null && marketContext.MonthlyUsdBrl?.TryGetValue(month, out var quote) == true && quote > 0)
                     fx = quote;
                 double? total = ov?.TotalOverrideBrl ?? (fx.HasValue ? Math.Round(net * fx.Value, 2) : null);
-                var links = manual.Where(m => m.Tx.Type == kind && (m.Tx.ExternalId == key ||
-                    ev.Installment == "1" && m.Tx.ExternalId == id)).ToArray();
+                var links = manual.Where(m => m.Tx.Type == kind && Names(m.Tx.ExternalId, ev, id)).ToArray();
                 if (links.Length == 0 && pay.HasValue && total.HasValue)
                     links = manual.Where(m => m.Tx.Type == kind && string.IsNullOrWhiteSpace(m.Tx.ExternalId) &&
                         m.Tx.Date == Iso(pay.Value) && m.Entry.NetTotalBrl == total.Value).ToArray();

@@ -3,10 +3,13 @@ using CompreiNoTopo.Domain.Enums;
 
 namespace CompreiNoTopo.Domain.Services;
 
+/// Index is the event that stands for the payment, and Absorbed the others that were the same one.
+public sealed record CanonicalPayment(int Index, DateOnly? PaymentDate, IReadOnlyList<int> Absorbed);
+
 /// <summary>
 /// Collapses multi-source cash dividends into one economic payment per ticker.
 /// Stocks/BDRs match by kind, nearby ex-date and amount. FIIs collapse by competence month.
-/// Source rank: b3 &gt; brapi &gt; yahoo &gt; cvm.
+/// Source rank: brapi &gt; b3 &gt; yahoo &gt; cvm when brapi comes first, and b3 &gt; brapi &gt; yahoo &gt; cvm otherwise.
 /// </summary>
 public static class CorporateDividendCanonicalizer
 {
@@ -71,8 +74,8 @@ public static class CorporateDividendCanonicalizer
         if (indexed.Count == 0) return [];
 
         var kept = UsesFiiCompetenceCollapse(assetClass, ticker)
-            ? CollapseFiis(indexed)
-            : CollapseListed(indexed);
+            ? CollapseFiis(indexed, brapiFirst: false)
+            : CollapseListed(indexed, brapiFirst: false);
 
         return kept
             .OrderBy(x => x.Event.ExDate)
@@ -141,68 +144,83 @@ public static class CorporateDividendCanonicalizer
     public static List<int> SelectCanonicalIndices(
         IReadOnlyList<HistoricalDividendEvent> events,
         string? assetClass = null,
-        string? ticker = null)
-    {
-        if (events.Count == 0) return [];
+        string? ticker = null) => SelectCanonical(events, assetClass, ticker).Select(p => p.Index).ToList();
 
+    /// <summary>
+    /// The payments left, by the index of the event that stands for each, with the events it stands for.
+    /// With brapi first, an event without a payment date takes the one of the best source that has it.
+    /// </summary>
+    public static List<CanonicalPayment> SelectCanonical(
+        IReadOnlyList<HistoricalDividendEvent> events,
+        string? assetClass = null,
+        string? ticker = null,
+        bool brapiFirst = false)
+    {
         var indexed = events
             .Select((ev, index) => (Event: ev, Index: index))
             .Where(x => x.Event.AmountPerShare > 0)
             .ToList();
 
-        if (indexed.Count == 0) return [];
-        if (indexed.Count == 1) return [indexed[0].Index];
-
         var kept = UsesFiiCompetenceCollapse(assetClass, ticker)
-            ? CollapseFiis(indexed)
-            : CollapseListed(indexed);
+            ? CollapseFiis(indexed, brapiFirst)
+            : CollapseListed(indexed, brapiFirst);
 
         return kept
             .OrderBy(x => x.Event.ExDate)
             .ThenBy(x => x.Event.PaymentDate ?? x.Event.ExDate)
-            .Select(x => x.Index)
+            .Select(x => new CanonicalPayment(x.Index, x.Event.PaymentDate, x.Absorbed))
             .ToList();
     }
 
-    private static List<(HistoricalDividendEvent Event, int Index)> CollapseFiis(
-        List<(HistoricalDividendEvent Event, int Index)> events)
+    private sealed class Kept(HistoricalDividendEvent ev, int index)
     {
-        return events
-            .GroupBy(x => CompetenceKey(x.Event), StringComparer.Ordinal)
-            .Select(group => PickWinner(group.ToList()))
-            .ToList();
+        public HistoricalDividendEvent Event { get; private set; } = ev;
+        public int Index { get; } = index;
+        public List<int> Absorbed { get; } = [];
+
+        public void Absorb((HistoricalDividendEvent Event, int Index) other, bool takeDate)
+        {
+            Absorbed.Add(other.Index);
+            if (takeDate && Event.PaymentDate is null) Event = Event with { PaymentDate = other.Event.PaymentDate };
+        }
     }
 
-    private static List<(HistoricalDividendEvent Event, int Index)> CollapseListed(
-        List<(HistoricalDividendEvent Event, int Index)> events)
+    private static List<Kept> CollapseFiis(List<(HistoricalDividendEvent Event, int Index)> events, bool brapiFirst) =>
+        events
+            .GroupBy(x => CompetenceKey(x.Event), StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var ordered = group
+                    .OrderByDescending(x => SourceRank(x.Event.Source, brapiFirst))
+                    .ThenByDescending(x => x.Event.PaymentDate.HasValue)
+                    .ThenBy(x => x.Index)
+                    .ToList();
+                var winner = new Kept(ordered[0].Event, ordered[0].Index);
+                foreach (var other in ordered.Skip(1)) winner.Absorb(other, brapiFirst);
+                return winner;
+            })
+            .ToList();
+
+    private static List<Kept> CollapseListed(List<(HistoricalDividendEvent Event, int Index)> events, bool brapiFirst)
     {
         var ordered = events
-            .OrderByDescending(x => SourceRank(x.Event.Source))
+            .OrderByDescending(x => SourceRank(x.Event.Source, brapiFirst))
             .ThenBy(x => x.Event.ExDate)
             .ThenBy(x => x.Index)
             .ToList();
 
-        var kept = new List<(HistoricalDividendEvent Event, int Index)>();
+        var kept = new List<Kept>();
         foreach (var candidate in ordered)
         {
-            if (kept.Any(existing => SameListedPayment(existing.Event, candidate.Event)))
-            {
-                continue;
-            }
-
-            kept.Add(candidate);
+            // The one with the very same payment date, when there is more than one it could be.
+            var same = kept.Where(existing => SameListedPayment(existing.Event, candidate.Event))
+                .OrderByDescending(existing => existing.Event.PaymentDate == candidate.Event.PaymentDate).FirstOrDefault();
+            if (same is null) kept.Add(new(candidate.Event, candidate.Index));
+            else same.Absorb(candidate, brapiFirst);
         }
 
         return kept;
     }
-
-    private static (HistoricalDividendEvent Event, int Index) PickWinner(
-        List<(HistoricalDividendEvent Event, int Index)> group) =>
-        group
-            .OrderByDescending(x => SourceRank(x.Event.Source))
-            .ThenByDescending(x => x.Event.PaymentDate.HasValue)
-            .ThenBy(x => x.Index)
-            .First();
 
     private static string CompetenceKey(HistoricalDividendEvent ev)
     {
@@ -235,13 +253,13 @@ public static class CorporateDividendCanonicalizer
         return scale > 0 && delta / scale <= 0.01;
     }
 
-    private static int SourceRank(string? source)
+    private static int SourceRank(string? source, bool brapiFirst)
     {
         var key = (source ?? string.Empty).Trim().ToLowerInvariant();
         return key switch
         {
-            "b3" => 4,
-            "brapi" => 3,
+            "b3" => brapiFirst ? 3 : 4,
+            "brapi" => brapiFirst ? 4 : 3,
             "yahoo" => 2,
             "cvm" => 1,
             _ => 0

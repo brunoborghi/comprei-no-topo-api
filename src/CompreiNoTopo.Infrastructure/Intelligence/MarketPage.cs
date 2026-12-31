@@ -7,21 +7,6 @@ namespace CompreiNoTopo.Infrastructure.Intelligence;
 
 public static class MarketPage
 {
-    private static bool ValidCnpj(string formatted)
-    {
-        var digits = formatted.Where(char.IsAsciiDigit).Select(c => c - '0').ToArray();
-        if (digits.Length != 14 || digits.Distinct().Count() == 1) return false;
-        for (var length = 12; length <= 13; length++)
-        {
-            var sum = 0;
-            for (var i = 0; i < length; i++)
-                sum += digits[i] * (2 + (length - 1 - i) % 8);
-            var remainder = sum % 11;
-            if (digits[length] != (remainder < 2 ? 0 : 11 - remainder)) return false;
-        }
-        return true;
-    }
-
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.Singleline;
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(1);
     private static string Text(string html) => Regex.Replace(WebUtility.HtmlDecode(
@@ -70,7 +55,7 @@ public static class MarketPage
         var legal = Capture(@"(?:Nome da Empresa|Razão Social):? (.{2,180}?) CNPJ");
         var firm = i10 && !fund ? Capture(@"Valor de firma \? R\$ [^?]{1,50}?R\$ (\d{1,3}(?:\.\d{3})+)(?: |$)") : null;
         return new(source, now, values, title.Length is > 0 and <= 180 ? title : null,
-            id != null && ValidCnpj(id) ? id : null, legal, i10 ? CashTable(text) : null,
+            id != null && IssuerIdentity.Valid(id) ? id : null, legal, i10 ? CashTable(text) : null,
             long.TryParse(firm?.Replace(".", ""), out var value) && value > 0 ? value : null);
     }
 

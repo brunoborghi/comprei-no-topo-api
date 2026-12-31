@@ -205,4 +205,33 @@ public class IncomeBookTests
         Assert.Equal(57, result.Total12mBrl);
         Assert.Equal(157, result.TotalAllTimeBrl);
     }
+
+    // The identifier of an event changed with its source. What was saved by hand points to the previous one.
+    [Theory]
+    [InlineData("old")]
+    [InlineData("old#1")]
+    [InlineData("abc")]
+    public void AnAdjustmentSavedWithThePreviousIdentifierStillApplies(string key)
+    {
+        var ev = Ev() with { Aliases = TextSet.Of("old") };
+        DividendsConsolidatedSummary With(params HistoricalDividendEvent[] events) => PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(
+            [Tx("buy", "2024-01-01", "Compra")], [], new(2024, 4, 30),
+            new(CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>> { { "TEST3", [.. events] } },
+                IncomeOverrides: [new("o", "u", key, "TEST3", "dividend", "override", "2024-02-28", null, 5, null, null, null, null, "")]));
+        Assert.Equal(("o", 5d), (Assert.Single(With(ev).IncomeBook!.Rights).OverrideId, Assert.Single(With(ev).IncomeBook!.Rights).UnitNative));
+        // Two installments that shared the identifier: without a number it was always the first.
+        var both = With(ev, ev with { Installment = "2", PaymentDate = Ex.AddDays(20) }).IncomeBook!.Rights;
+        Assert.Equal("1", Assert.Single(both, r => r.OverrideId == "o").Installment);
+        // One payment of B3 that became the second installment here.
+        if (key != "abc")
+            Assert.Equal("2", Assert.Single(With(Ev(), Ev("2") with { PaymentDate = Ex.AddDays(20), Aliases = TextSet.Of("old") }).IncomeBook!.Rights,
+                r => r.OverrideId == "o").Installment);
+    }
+
+    [Fact]
+    public void AReceiptLinkedToThePreviousIdentifierStaysLinked()
+    {
+        var right = Assert.Single(Build([Ev() with { Aliases = TextSet.Of("old") }], Tx("m", "2024-03-04", "Dividendo", 17, "old#1")).IncomeBook!.Rights);
+        Assert.Equal(("linked", "m"), (right.Status, right.TransactionId));
+    }
 }

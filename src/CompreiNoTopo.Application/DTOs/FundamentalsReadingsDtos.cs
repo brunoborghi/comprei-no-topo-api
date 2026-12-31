@@ -108,6 +108,13 @@ public sealed record FundHolding(string? Symbol, string? Name, string AssetClass
 
 // Comparison of the indicators of two sources
 
-public sealed record FundamentalsComparison(IReadOnlyList<IndicatorComparison> Indicators);
+public sealed record FundamentalsComparison(IReadOnlyList<IndicatorComparison> Indicators)
+{
+    /// Of the last day it was counted. Null before the first.
+    public IssuerOrigins? Identity { get; init; }
+}
+
+/// The shares in portfolios by where the CNPJ of the company came from, and the tickers in which brapi and a page differ.
+public sealed record IssuerOrigins(int Pinned, int Official, int Brapi, int Page, int Missing, IReadOnlyList<string> Divergent);
 
 public sealed record IndicatorComparison(string Indicator, int Compared, double? MedianDiffPct, IReadOnlyList<string> Above5Pct, string? Since, string? Until);

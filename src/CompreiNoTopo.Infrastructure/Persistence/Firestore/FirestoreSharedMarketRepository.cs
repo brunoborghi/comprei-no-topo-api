@@ -301,7 +301,8 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             {
                 Sources = ParseSources(data),
                 BrapiDividends = data.GetValueOrDefault("brapiDividends") as string,
-                Restatement = ParseRestatement(data)
+                Restatement = ParseRestatement(data),
+                Divergences = ParseDivergences(data)
             };
         }
         catch
@@ -541,30 +542,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             var db = factory.GetRequiredDb();
             var clean = ticker.Trim().ToUpperInvariant();
             var docRef = CorporateEventsCollection(db).Document(PortfolioConsolidationEngine.SanitizeDocId(clean));
-            var serialized = events.Select(e =>
-            {
-                var d = new Dictionary<string, object>
-                {
-                    ["id"] = e.Id,
-                    ["ticker"] = e.Ticker,
-                    ["kind"] = e.Kind,
-                    ["exDate"] = e.ExDate,
-                    ["currency"] = e.Currency,
-                    ["source"] = e.Source,
-                    ["label"] = e.Label
-                };
-                if (!string.IsNullOrWhiteSpace(e.PaymentDate)) d["paymentDate"] = e.PaymentDate;
-                if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
-                if (e.PublicEventId != null) d["publicEventId"] = e.PublicEventId;
-                d["installment"] = e.Installment;
-                d["revision"] = e.Revision;
-                if (e.Announcement != null) d["announcement"] = e.Announcement.Value.ToString("yyyy-MM-dd");
-                if (e.RecordDate != null) d["recordDate"] = e.RecordDate.Value.ToString("yyyy-MM-dd");
-                if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
-                if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
-                if (!string.IsNullOrWhiteSpace(e.SplitRatio)) d["splitRatio"] = e.SplitRatio;
-                return d;
-            }).ToList();
+            var serialized = events.Select(EventPayload).ToList();
 
             var payload = new Dictionary<string, object>
             {
@@ -632,7 +610,8 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
             if (review.AppliedAt == null || stored.ContainsField("restoredAt") ||
                 !current.TryGetValue<string>("chosenAt", out var applied) || applied != review.AppliedAt ||
                 events.Count != current.GetValue<int>("eventsCount") ||
-                !events.Where(Inside).SequenceEqual(preview.ProposedEvents.Where(Inside)))
+                // The stored review does not have what the document keeps besides the event.
+                !events.Where(Inside).Select(e => e with { Aliases = null, Marks = null }).SequenceEqual(preview.ProposedEvents.Where(Inside)))
                 throw new DividendReconciliationException("Janela alterada. Restauração recusada.", 409);
             var before = review.Before;
             var restored = events.Where(e => !Inside(e)).Concat((before?.Events ?? []).Where(Inside))
@@ -658,32 +637,80 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         }, cancellationToken: ct);
     }
 
+    internal static Dictionary<string, object> EventPayload(ServerCorporateEvent e)
+    {
+        var d = new Dictionary<string, object>
+        {
+            ["id"] = e.Id,
+            ["ticker"] = e.Ticker,
+            ["kind"] = e.Kind,
+            ["exDate"] = e.ExDate,
+            ["currency"] = e.Currency,
+            ["source"] = e.Source,
+            ["label"] = e.Label
+        };
+        if (!string.IsNullOrWhiteSpace(e.PaymentDate)) d["paymentDate"] = e.PaymentDate;
+        if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
+        if (e.PublicEventId != null) d["publicEventId"] = e.PublicEventId;
+        d["installment"] = e.Installment;
+        d["revision"] = e.Revision;
+        if (e.Announcement != null) d["announcement"] = e.Announcement.Value.ToString("yyyy-MM-dd");
+        if (e.RecordDate != null) d["recordDate"] = e.RecordDate.Value.ToString("yyyy-MM-dd");
+        if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
+        if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
+        if (!string.IsNullOrWhiteSpace(e.SplitRatio)) d["splitRatio"] = e.SplitRatio;
+        if (e.Aliases != null) d["aliases"] = e.Aliases.ToList<object>();
+        if (e.Marks != null) d["marks"] = e.Marks.ToList<object>();
+        return d;
+    }
+
+    private static TextSet? ParseTexts(object? value) => value is IEnumerable<object> items ? TextSet.Of(items.OfType<string>()) : null;
+
+    public async Task SaveDividendDivergencesAsync(string ticker, IReadOnlyList<DividendDivergence> divergences, CancellationToken ct)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(ticker)) return;
+        try
+        {
+            await CorporateEventsCollection(factory.GetRequiredDb())
+                .Document(PortfolioConsolidationEngine.SanitizeDocId(ticker.Trim().ToUpperInvariant()))
+                .SetAsync(DivergencesPayload(divergences), SetOptions.MergeAll, ct);
+        }
+        catch
+        {
+            // Non-blocking cache write
+        }
+    }
+
+    /// The list sits next to the state of each source, and the merge keeps those.
+    internal static Dictionary<string, object> DivergencesPayload(IReadOnlyList<DividendDivergence> divergences) => new()
+    {
+        ["sources"] = new Dictionary<string, object>
+        {
+            ["divergences"] = divergences.Select(object (d) =>
+            {
+                var row = new Dictionary<string, object> { ["exDate"] = d.ExDate, ["kind"] = d.Kind, ["reason"] = d.Reason };
+                if (d.StoredSource != null) row["storedSource"] = d.StoredSource;
+                if (d.Stored is { } stored) row["stored"] = stored;
+                if (d.Brapi is { } brapi) row["brapi"] = brapi;
+                if (d.StoredPayment != null) row["storedPayment"] = d.StoredPayment;
+                if (d.BrapiPayment != null) row["brapiPayment"] = d.BrapiPayment;
+                return row;
+            }).ToList()
+        }
+    };
+
+    internal static IReadOnlyList<DividendDivergence>? ParseDivergences(IReadOnlyDictionary<string, object> data) =>
+        data.GetValueOrDefault("sources") is IDictionary<string, object> sources && sources.TryGetValue("divergences", out var raw) &&
+        raw is IEnumerable<object> rows
+            ? [.. rows.OfType<Dictionary<string, object>>().Select(m => new DividendDivergence(
+                m.GetValueOrDefault("exDate") as string ?? "", m.GetValueOrDefault("kind") as string ?? "", m.GetValueOrDefault("reason") as string ?? "",
+                m.GetValueOrDefault("storedSource") as string, TryConvertDouble(m, "stored"), TryConvertDouble(m, "brapi"),
+                m.GetValueOrDefault("storedPayment") as string, m.GetValueOrDefault("brapiPayment") as string))]
+            : null;
+
     private static Dictionary<string, object> DividendPayload(string clean, IReadOnlyList<ServerCorporateEvent> events, CorporateEventsCacheWriteMeta? meta)
     {
-        var serialized = events.Select(e =>
-        {
-            var d = new Dictionary<string, object>
-            {
-                ["id"] = e.Id,
-                ["ticker"] = e.Ticker,
-                ["kind"] = e.Kind,
-                ["exDate"] = e.ExDate,
-                ["currency"] = e.Currency,
-                ["source"] = e.Source,
-                ["label"] = e.Label
-            };
-            if (!string.IsNullOrWhiteSpace(e.PaymentDate)) d["paymentDate"] = e.PaymentDate;
-            if (e.AmountPerShare.HasValue) d["amountPerShare"] = e.AmountPerShare.Value;
-            if (e.PublicEventId != null) d["publicEventId"] = e.PublicEventId;
-            d["installment"] = e.Installment;
-            d["revision"] = e.Revision;
-            if (e.Announcement != null) d["announcement"] = e.Announcement.Value.ToString("yyyy-MM-dd");
-            if (e.RecordDate != null) d["recordDate"] = e.RecordDate.Value.ToString("yyyy-MM-dd");
-            if (e.Numerator.HasValue) d["numerator"] = e.Numerator.Value;
-            if (e.Denominator.HasValue) d["denominator"] = e.Denominator.Value;
-            if (!string.IsNullOrWhiteSpace(e.SplitRatio)) d["splitRatio"] = e.SplitRatio;
-            return d;
-        }).ToList();
+        var serialized = events.Select(EventPayload).ToList();
 
         var payload = new Dictionary<string, object>
         {
@@ -702,7 +729,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         return payload;
     }
 
-    private static List<ServerCorporateEvent> ParseCorporateEvents(string ticker, Dictionary<string, object> data)
+    internal static List<ServerCorporateEvent> ParseCorporateEvents(string ticker, Dictionary<string, object> data)
     {
         if (!data.TryGetValue("events", out var rawList) || rawList is not IEnumerable<object> items)
             return [];
@@ -734,7 +761,11 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
                 Installment: m.GetValueOrDefault("installment")?.ToString() ?? "1",
                 Revision: Convert.ToInt32(m.GetValueOrDefault("revision") ?? 1),
                 Announcement: DateOnly.TryParseExact(m.GetValueOrDefault("announcement")?.ToString(), "yyyy-MM-dd", out var announced) ? announced : null,
-                RecordDate: DateOnly.TryParseExact(m.GetValueOrDefault("recordDate")?.ToString(), "yyyy-MM-dd", out var recordDay) ? recordDay : null));
+                RecordDate: DateOnly.TryParseExact(m.GetValueOrDefault("recordDate")?.ToString(), "yyyy-MM-dd", out var recordDay) ? recordDay : null)
+            {
+                Aliases = ParseTexts(m.GetValueOrDefault("aliases")),
+                Marks = ParseTexts(m.GetValueOrDefault("marks"))
+            });
         }
 
         return list;

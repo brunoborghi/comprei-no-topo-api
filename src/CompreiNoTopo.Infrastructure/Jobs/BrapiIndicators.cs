@@ -8,7 +8,8 @@ namespace CompreiNoTopo.Infrastructure.Jobs;
 internal sealed record BrapiIndicatorRow(FundamentusRow Values, string? Name = null, string? Cnpj = null);
 
 /// What the screeners do not have and is asked by ticker, only for what is in a portfolio.
-internal sealed record BrapiComplement(DateTimeOffset CollectedAt, double? RoicPct, double? VacancyPct);
+/// CnpjAt is when the company was asked, with or without an answer about it. It is asked less often than the rest.
+internal sealed record BrapiComplement(DateTimeOffset CollectedAt, double? RoicPct, double? VacancyPct, string? Cnpj = null, DateTimeOffset? CnpjAt = null);
 
 internal static partial class BrapiIndicators
 {
@@ -35,6 +36,9 @@ internal static partial class BrapiIndicators
         return Ticker().IsMatch(ticker) && values != new FundamentusRow(null, null, null, null, null, null, null, null)
             ? (ticker, new(values, name, Cnpj(cnpj))) : null;
     }
+
+    /// The company of a share, as the own calculation writes it. A number that does not close is absent.
+    public static string? Issuer(string? raw) => Cnpj(raw) is { } cnpj && IssuerIdentity.Valid(cnpj) ? cnpj : null;
 
     private static string? Cnpj(string? raw)
     {
