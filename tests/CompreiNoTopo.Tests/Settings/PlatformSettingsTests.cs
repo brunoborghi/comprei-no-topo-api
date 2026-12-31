@@ -32,7 +32,10 @@ public sealed class PlatformSettingsTests
         _env["BRAPI_DAILY_BUDGET"] = "9000";
         settings = Settings();
         Assert.Equal((9000, SettingOrigin.Env), (settings.Int("brapi.dailyBudget"), settings.Find("brapi.dailyBudget").Origin));
+        // The reads above already started a renewal. It ends before the platform changes.
+        await settings.RefreshAsync(default);
         _store.Set("brapi.dailyBudget", 8000m);
+        _clock.Now += TimeSpan.FromMinutes(1);
         await settings.RefreshAsync(default);
         Assert.Equal((8000, SettingOrigin.Platform), (settings.Int("brapi.dailyBudget"), settings.Find("brapi.dailyBudget").Origin));
         Assert.Equal(TimeSpan.FromSeconds(120), settings.Seconds("market.quote.openSeconds"));
