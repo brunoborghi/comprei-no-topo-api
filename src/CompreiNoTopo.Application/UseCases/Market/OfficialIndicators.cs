@@ -98,7 +98,6 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
     public bool VerifiedException(string key) => Metrics.ContainsKey(key) && key switch
     {
         "pl" or "lpa" or "roePct" => Metrics.GetValueOrDefault("netIncome")?.Status == "cross_checked",
-        "vacancyPct" => Metrics[key].Status == "reviewed",
         _ => false
     };
 
@@ -107,7 +106,6 @@ public sealed record OfficialIndicators(string Ticker, string AssetClass, string
         ("KLBN11" or "KLBN4", "pl" or "lpa" or "roePct") => true,
         ("ITSA4" or "BBAS3" or "BBSE3" or "ROXO34", "evEbitda" or "roicPct") => true,
         ("B3SA3", "roicPct") => true,
-        ("BTLG11", "vacancyPct") => true,
         _ => false
     };
 }

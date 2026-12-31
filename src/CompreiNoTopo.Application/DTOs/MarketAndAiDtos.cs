@@ -263,7 +263,12 @@ public sealed record DynamicAssetProfilePayload(
     List<ServerCorporateEvent> Events,
     string Source,
     bool BrapiEnhanced,
-    string FetchedAt);
+    string FetchedAt)
+{
+    /// Only in a fund whose yield was completed by its own reading.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UseCases.Market.IndicatorOrigin? DividendYieldOrigin { get; init; }
+}
 
 public sealed record NewsItemDto(
     string Id,

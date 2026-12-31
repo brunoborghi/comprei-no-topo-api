@@ -32,6 +32,10 @@ public sealed record ConsolidatedFundamentalsResponse : TickerFundamentalsRespon
     public MarketReading[] Sources { get; }
     public string[] Unavailable { get; }
     public FundamentusRow Fundamentals { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FinancialVacancy? FinancialVacancy { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IndicatorOrigin? DividendYieldOrigin { get; }
 
     public ConsolidatedFundamentalsResponse(string ticker, ConsolidatedMarket item, DateTimeOffset now)
         : base(ticker, item.Origin,
@@ -44,6 +48,8 @@ public sealed record ConsolidatedFundamentalsResponse : TickerFundamentalsRespon
         Sources = item.Sources;
         Unavailable = item.Unavailable;
         Fundamentals = item.Data;
+        FinancialVacancy = item.FinancialVacancy;
+        DividendYieldOrigin = item.DividendYieldOrigin;
     }
 }
 

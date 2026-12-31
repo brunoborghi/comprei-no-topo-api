@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Api.Contracts;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Jobs;
@@ -83,14 +84,35 @@ public sealed class BrapiIndicatorJobTests
         }
     }
 
+    private sealed class Funds : IRealEstateFundReader
+    {
+        public readonly ConcurrentQueue<string> Asked = [];
+        public bool Broken;
+        public Task<SourceReading<FiiReading>> ReadAsync(string ticker, CancellationToken ct)
+        {
+            Asked.Enqueue(ticker);
+            if (Broken) throw new HttpRequestException();
+            return Task.FromResult<SourceReading<FiiReading>>(new FiiReading(ticker, null, null, null, null, null, "brapi", DateTime.UtcNow.ToString("O"), [],
+                new("2026-12-30", null, null, null, 9.9, null, null, null), [], null, [], [], null));
+        }
+    }
+
     private sealed class Job : IDisposable
     {
         public readonly FirestoreDb Db;
         public readonly Sources Sources = new();
         public readonly FirestoreDbFactory Factory;
         public readonly JobReservations Jobs;
+        /// The declared month is not the one of the stored report, which does not matter to it.
         private readonly IConfiguration _config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        { ["Market:OfficialOwners"] = "owner" }).Build();
+        {
+            ["Market:OfficialOwners"] = "owner",
+            ["Fundamentals:ManagerReports:FUND12:Cnpj"] = "11.222.333/0001-81",
+            ["Fundamentals:ManagerReports:FUND12:Month"] = DateTime.UtcNow.AddMonths(-1).ToString("yyyy-MM"),
+            ["Fundamentals:ManagerReports:FUND12:VacancyPct"] = "1.1",
+            ["Fundamentals:ManagerReports:FUND12:Document"] = "https://example.com/report"
+        }).Build();
+        public readonly Funds Readings = new();
         private readonly List<MemoryCache> _caches = [];
         public readonly LiveSettings Live = new();
 
@@ -116,7 +138,7 @@ public sealed class BrapiIndicatorJobTests
             var official = new OfficialMarketCollector(Factory, new BrazilDisclosures(Sources, cache), new EdgarDisclosures(Sources, _config, cache),
                 new B3OfficialMarketDataService(Sources, cache), new TreasuryPriceService(Sources, cache, new DadosDeMercadoService(Sources, cache)),
                 new MarketProxyService(Sources, cache), Sources, cache, _config, Live.Settings, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty, tables);
-            var market = new MarketEnrichment(tables, Factory, Sources, cache, _config, Live.Settings, NullLogger<MarketEnrichment>.Instance, official);
+            var market = new MarketEnrichment(tables, Factory, Sources, cache, _config, Live.Settings, NullLogger<MarketEnrichment>.Instance, official, Readings);
             return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, Live.Settings, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs), official);
         }
 
@@ -314,6 +336,57 @@ public sealed class BrapiIndicatorJobTests
         Assert.Equal(2, job.Sources.Count("stocks/profile"));
         Assert.Equal("11.222.333/0001-81", (await job.Start().Market.Find("TEST12", null, ct))!.Cnpj);
         Assert.Equal(1, (await Identity()).Brapi);
+    }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", "127.0.0.1:18631")]
+    public async Task AFundHasItsTwoVacanciesAndAYieldWithAndWithoutTheCollection()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        using var job = new Job();
+        await job.Hold("FUND12", "FIIs", ct);
+        // As it was stored before: the vacancy of the manager under the name of the other.
+        foreach (var ticker in new[] { "FUND12", "GONE11" })
+        {
+            var own = new OfficialIndicators(ticker, "FIIs", "CVM+B3", DateTimeOffset.UtcNow) { IssuerId = "11.222.333/0001-81", Issues = ["manager_vacancy_required", "no_b3_events"] };
+            own.Add("pvp", 1.5, "x", "own");
+            own.Add("vacancyPct", 1.1, "%", "Manager report", "reviewed");
+            await job.Db.Document("officialIndicators/fund-" + ticker).SetAsync(
+                new Dictionary<string, object> { ["json"] = System.Text.Json.JsonSerializer.Serialize(own) }, cancellationToken: ct);
+        }
+        Task<ConsolidatedMarket?> Read(string ticker, string? category = null) => ((IConsolidatedMarketReader)job.Start().Market).ReadAsync(ticker, category, ct);
+
+        // Nothing collected yet: the physical one is absent, and the other is not in its place.
+        var before = (await Read("FUND12"))!;
+        Assert.Equal((null, 9.9, 1.1), (before.Data.VacancyPct, before.Data.DividendYieldPct, before.FinancialVacancy!.ValuePct));
+        Assert.Equal(["brapi", "brapi_not_collected"], before.Unavailable);
+        Assert.Equal("2026-12-30", before.DividendYieldOrigin!.ReferenceDate);
+        Assert.DoesNotContain("vacancyPct", before.Official!.Metrics.Keys);
+        Assert.Equal(["no_b3_events"], before.Official.Issues);
+        job.Readings.Broken = true;
+        Assert.Null((await Read("FUND12"))!.Data.DividendYieldPct);
+        job.Readings.Broken = false;
+
+        var run = job.Start();
+        Assert.True(await run.Tables.Collect(job.Jobs, ct));
+        Assert.Equal((1, 0), await run.Positions.Sweep(ct));
+        job.Readings.Asked.Clear();
+        var after = (await Read("FUND12"))!;
+        Assert.Equal((2.5, 8, 1.1), (after.Data.VacancyPct, after.Data.DividendYieldPct, after.FinancialVacancy!.ValuePct));
+        Assert.Empty(after.Unavailable);
+        Assert.Null(after.DividendYieldOrigin);
+        // The provider has the yield, and a share has no reading of a fund.
+        await Read("TEST12");
+        Assert.Empty(job.Readings.Asked);
+
+        // A fund that is not in the collection, and one that nobody knows but the profile says is a fund.
+        var gone = (await Read("GONE11"))!;
+        Assert.Equal((1.5, 9.9), (gone.Data.Pvp, gone.Data.DividendYieldPct));
+        Assert.Equal(["brapi", "brapi_not_listed"], gone.Unavailable);
+        Assert.Null(gone.FinancialVacancy);
+        Assert.Null(await Read("NONE11"));
+        Assert.Equal(9.9, (await Read("NONE11", "FIIs"))!.Data.DividendYieldPct);
     }
 
     [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]

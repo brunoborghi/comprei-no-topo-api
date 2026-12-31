@@ -12,16 +12,45 @@ using Microsoft.Extensions.Caching.Memory;
 namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFactory factory, IHttpClientFactory clients,
-    IMemoryCache cache, IConfiguration config, ISettings settings, ILogger<MarketEnrichment> logger, OfficialMarketCollector? collector = null) : IConsolidatedMarketReader
+    IMemoryCache cache, IConfiguration config, ISettings settings, ILogger<MarketEnrichment> logger, OfficialMarketCollector? collector = null,
+    IRealEstateFundReader? funds = null) : IConsolidatedMarketReader
 {
     Task<ConsolidatedMarket?> IConsolidatedMarketReader.ReadAsync(string ticker, string? category, CancellationToken ct)
-        => Find(ticker, category, ct);
+        => Serve(ticker, category, ct);
+
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
 
     private sealed record Pages(MarketReading[] Readings, string[] Unavailable, DateTimeOffset RetryAt, string[]? Disabled = null);
     private readonly SemaphoreSlim[] locks = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1)).ToArray();
 
     private bool Reads(string ticker, string? category) => Regex.IsMatch(ticker, @"^[A-Z0-9]{4}[0-9]{1,2}$") &&
         category is (null or "FIIs" or "Ações BR") && settings.Bool("flags.fundamentalsEnabled") && factory.IsConfigured;
+
+    /// What the routes answer: the same as the jobs read, with what only a fund has.
+    private async Task<ConsolidatedMarket?> Serve(string ticker, string? category, CancellationToken ct)
+    {
+        var item = await Find(ticker, category, ct);
+        if ((item?.AssetClass ?? category) != "FIIs" || !Reads(ticker, category)) return item;
+        var disabled = config["DISABLED_FUNDAMENTALS"];
+        // The reading of a fund asks the provider. Only a fund without a yield is worth it.
+        if (funds != null && item?.Data.DividendYieldPct == null)
+        {
+            try { item = ConsolidatedMarket.WithFundYield(item, ticker, (await funds.ReadAsync(ticker, ct)).Value, disabled); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { logger.LogWarning("Fund reading failed: {Kind}", ex.GetType().Name); }
+        }
+        return item == null ? null : item with { FinancialVacancy = Declared(ticker, item.Cnpj, disabled) };
+    }
+
+    /// Kept by hand in Fundamentals:ManagerReports. It does not depend on the month CVM has published.
+    private FinancialVacancy? Declared(string ticker, string? cnpj, string? disabled)
+    {
+        var manager = config.GetSection("Fundamentals:ManagerReports:" + ticker);
+        if (cnpj == null || ConsolidatedMarket.Digits(manager["Cnpj"]) != ConsolidatedMarket.Digits(cnpj)) return null;
+        var value = new FundamentusRow(null, null, null, null, null, null, null, manager.GetValue<double?>("VacancyPct")).Filter(disabled).VacancyPct;
+        return FinancialVacancy.Of(value, manager["Month"], manager["Document"],
+            DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, Zone).DateTime));
+    }
 
     /// What goes out: the provider, then the own calculation. The pages are collected only to be compared.
     public async Task<ConsolidatedMarket?> Find(string ticker, string? category, CancellationToken ct)
@@ -43,17 +72,21 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
             { logger.LogWarning("Indicators read failed: {Kind}", ex.GetType().Name); }
         }
         if (category == null) return null;
-        return Answer(ticker, category, provided?.Reading, primary, DateTimeOffset.UtcNow, config["DISABLED_FUNDAMENTALS"]);
+        return Answer(ticker, category, provided?.Reading, primary, DateTimeOffset.UtcNow, config["DISABLED_FUNDAMENTALS"],
+            provided == null ? worker.Missing(category) : null);
     }
 
     /// One order for the ticker, the profile and the portfolio. Null without the provider and without a report of the last day.
     internal static ConsolidatedMarket? Answer(string ticker, string category, MarketReading? provided, OfficialIndicators? primary,
-        DateTimeOffset now, string? disabled)
+        DateTimeOffset now, string? disabled, string? missing = null)
     {
-        if (provided != null) return ConsolidatedMarket.Merge(category, [provided], [], now, disabled).Prefer(ticker, primary, now);
+        if (provided != null)
+            return ConsolidatedMarket.Merge(category, [provided], provided.CollectedAt.AddDays(1) > now ? [] : [ConsolidatedMarket.Old], now, disabled)
+                .Prefer(ticker, primary, now);
         if (primary == null || primary.CollectedAt.AddDays(1) <= now) return null;
         return new ConsolidatedMarket(category, primary.CollectedAt, new(null, null, null, null, null, null, null, null),
-            primary.Name, primary.IssuerId, primary.Name, "single", [], [], [ConsolidatedMarket.Provider]).Prefer(ticker, primary, now);
+            primary.Name, primary.IssuerId, primary.Name, "single", [], [],
+            missing == null ? [ConsolidatedMarket.Provider] : [ConsolidatedMarket.Provider, missing]).Prefer(ticker, primary, now);
     }
 
     /// The own report completes some indicators with a page. Those stay in the report and out of this answer.
