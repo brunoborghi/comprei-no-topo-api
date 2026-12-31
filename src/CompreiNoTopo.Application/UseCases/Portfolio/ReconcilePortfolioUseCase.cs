@@ -43,6 +43,7 @@ public sealed class ReconcilePortfolioUseCase(
             if (listedTickers.Count > 0)
             {
                 var incomplete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var doubts = new Dictionary<string, IReadOnlyList<IncomeDoubt>>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
                     using var enrichCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -101,7 +102,7 @@ public sealed class ReconcilePortfolioUseCase(
                                 }
                             }
                         }
-                        if (_releases.Supplement(ticker, divs)) incomplete.Add(ticker);
+                        if (_releases.Supplement(ticker, divs, doubts)) incomplete.Add(ticker);
                         if (evList.Count > 0 || divs.Count > 0)
                         {
                             divByTicker[ticker] = CorporateDividendCanonicalizer.Canonicalize(divs, ticker: ticker);
@@ -126,6 +127,7 @@ public sealed class ReconcilePortfolioUseCase(
                     {
                         CorporateDividendsByTicker = divByTicker,
                         IncomeUnavailable = incomplete,
+                        IncomeDoubts = doubts,
                         CorporateSplitsByTicker = splitsByTicker,
                         MonthlyClosesByTicker = (await closesTask),
                         SplitAdjustedCloses = true,

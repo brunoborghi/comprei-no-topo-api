@@ -43,5 +43,5 @@ O retorno dos nove meses conferidos, de 01 a 09/2026, é o mesmo nas duas leitur
 
 - Medir as duas linhas do brapi, que dependem de leitura no servidor.
 - Identificar os 8 pagamentos do arquivo sem par desde 07/2024 e as 26 diferenças de valor. O app não diz qual pagamento diverge.
-- Confirmar a causa dos ativos em `known_payments_only`.
+- Causa de `known_payments_only`: confirmada em teste com dados sintéticos em 31/12/2026. Todo ativo presente no arquivo de proventos era marcado em todos os meses, mesmo quando o arquivo concordava com a fonte. Corrigida na tarefa 2.7. Falta contar de novo depois de publicada, para saber quantos ativos vinham daí.
 - Os 9 direitos antigos sem data: não há evidência nem pagamento no arquivo que os resolva.
