@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Retrato da carteira para o widget
-A API SHALL servir `GET /api/v1/portfolio/widget` com a variação do dia e da semana da carteira, o estado do pregão, os últimos 30 dias da série de patrimônio, o maior patrimônio, a maior alta e a maior queda do dia, os proventos a receber e os cartões do dia, sem consultar fonte de mercado na chamada.
+A API SHALL servir `GET /api/v1/portfolio/widget` com a variação do dia e da semana da carteira, o estado do pregão, os últimos 30 dias da série de patrimônio, o maior patrimônio, a maior alta e a maior queda do dia, os proventos a receber e os cartões do dia, lendo a cotação pelo mesmo cache de `GET /api/market/quotes`.
 
 #### Scenario: Pregão aberto
 - **GIVEN** uma carteira com cotações do dia e o pregão aberto
@@ -16,7 +16,7 @@ A API SHALL servir `GET /api/v1/portfolio/widget` com a variação do dia e da s
 - **THEN** `session.state` é `closed` e `cards` contém `income`, com `income.upcomingTotalBrl` igual ao de `GET /api/v1/portfolio`
 
 #### Scenario: Dia sem pregão
-- **GIVEN** um sábado, domingo ou feriado da B3
+- **GIVEN** um sábado, domingo ou dia sem pregão na B3, inclusive 24 e 31 de dezembro
 - **WHEN** o cliente lê o retrato
 - **THEN** `session.state` é `holiday`, `day` se refere ao último pregão e `cards` contém `week`
 
@@ -31,15 +31,20 @@ A API SHALL servir `GET /api/v1/portfolio/widget` com a variação do dia e da s
 - **THEN** a resposta é `403`, como nas demais rotas da carteira
 
 ### Requirement: Variação do dia da carteira
-A API SHALL calcular a variação do dia da carteira no domínio, descontado o fluxo líquido do dia, e SHALL marcar `partial` quando faltar cotação do dia para algum ativo com peso.
+A API SHALL calcular a variação do dia da carteira no domínio, descontado o fluxo líquido do dia, e SHALL marcar `partial` quando faltar cotação do dia para um ativo que deveria tê-la.
 
 #### Scenario: Aporte no dia
 - **GIVEN** uma carteira que recebeu um aporte hoje
 - **WHEN** a variação do dia é calculada
 - **THEN** o aporte não conta como ganho
 
+#### Scenario: Renda fixa na carteira
+- **GIVEN** uma carteira com ações cotadas hoje e um título sem cotação diária
+- **WHEN** a variação do dia é calculada
+- **THEN** o título entra com o saldo da base e `day.partial` é falso
+
 #### Scenario: Cotação parcial
-- **GIVEN** uma carteira em que um ativo com peso não tem cotação do dia
+- **GIVEN** uma carteira em que um ativo que deveria ter cotação do dia não tem
 - **WHEN** a variação do dia é calculada
 - **THEN** `day.partial` é verdadeiro
 
