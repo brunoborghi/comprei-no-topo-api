@@ -13,7 +13,7 @@ namespace CompreiNoTopo.Infrastructure.Jobs;
 
 
 public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFactory clients, IMemoryCache cache, ILogger<BenchmarkHistory> logger,
-    MarketSourcePolicy? sources = null) : IBenchmarkHistory
+    MarketSourcePolicy? sources = null, TimeProvider? clock = null) : IBenchmarkHistory
 {
     private sealed record Index(string Symbol, string Name, string Currency)
     {
@@ -28,6 +28,7 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
         new("IDIV", "IDIV", "BRL"), new("SMLL", "Small Caps", "BRL")
     ];
     private readonly MarketSourcePolicy sources = sources ?? new();
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
 
     public Task<IndexHistory[]> AllAsync(CancellationToken ct) =>
         Task.WhenAll(indices.Select(index => ReadAsync(index, ct)));
@@ -53,7 +54,7 @@ public sealed class BenchmarkHistory(ILiveQuoteProvider quotes, IHttpClientFacto
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
-                var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-3));
+                var today = TradingSessions.DayOf(clock.GetUtcNow());
                 if (index.Symbol != "IFIX") returns = await CandlesAsync(index, today, false, timeout.Token);
                 else if (sources.BrapiFirst(MarketData.Candles))
                 {
