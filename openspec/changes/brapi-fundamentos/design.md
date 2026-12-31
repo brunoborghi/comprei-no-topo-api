@@ -210,6 +210,29 @@ Como ficou:
 
 Testes com carteira sintética: ação direta mais ETF que a contém somam; fundo sem composição reduz a cobertura; nenhuma requisição à BRAPI carrega peso ou valor.
 
+### Conferido com a chave (31/12/2026)
+
+As respostas reais estão em `Tests/Fixtures/brapi/v2/funds-holdings.*` e os testes passam a lê-las. As de `WRLD11` (páginas 1 e 20) foram reduzidas de 500 para 22 e 13 linhas, inteiras e na ordem, sem mudar mais nada: ficaram as maiores, as menores, as de peso zero, as sem código, as do Brasil e as de código repetido.
+
+- **Certo.** Pesos em pontos percentuais, somando 100; dívida negativa; data de referência; nome do país. ETF de ações, fundo de debêntures e ETF global abrem inteiros.
+- **Sem composição.** FII, BDR de ETF e código desconhecido respondem `200` com `funds: []`, e não `404`. Saem como fundo não coberto e só são pedidos de novo em 7 dias.
+- **Corrigido: FII informado como ação.** `XFIX11` traz 44 linhas, 31% do fundo, com `assetClass: equity`, sem código, e nome como "Ações - BTLG11" ou "Recibo - KNSC13". Apareciam como empresas. O código passa a ser lido do nome, e o catálogo diz que é FII. Vale também para a composição já guardada.
+- **Corrigido: código repetido entre países.** No ETF global, `SU` é de Schneider (França) e Suncor (Canadá), e `BN` é de Danone e Brookfield. Eram somadas como uma empresa. Quando o mesmo fundo mostra o código em dois países, o país passa a separar. Uma ação em carteira com um desses códigos fica separada das duas, porque a fonte não diz de qual é.
+- **Sem exemplo real:** posição confidencial com peso, `node` de tipo `etfBdr` ou `foreignFund`, linha sem peso ou sem classe, data de referência ausente.
+
+**Custo de um fundo grande.** `WRLD11` tem 10.177 posições em 21 páginas; as 500 maiores somam 73%.
+
+| Situação | Pedidos |
+|---|---|
+| Leitura sem nada guardado | 21 por esse fundo, 4 de cada vez; 1 por fundo de até 500 linhas |
+| Leituras seguintes, de qualquer titular ou instância | 0 por 30 dias |
+| Uma página não vem | até 21, sem guardar nada, e de novo depois de 5 minutos |
+
+- Em condição normal são 21 de 12.000 pedidos do dia, uma vez por mês: 0,2%.
+- Com a última página falhando e leituras contínuas, são 288 tentativas por dia, cerca de 6.050 pedidos por instância, metade do teto diário. A classe `detail` não tem parte própria no teto, então isso pode faltar às cotações.
+- Se quem pediu desiste no meio, as páginas já lidas se perdem, e a próxima leitura começa do zero, sem espera.
+- **Proposta, não implementada:** depois da primeira página, uma falha espera 6 horas em vez de 5 minutos (no máximo 84 pedidos por dia), e a coleta iniciada termina mesmo que o pedido seja cancelado.
+
 ## Onda 5 · Indicadores e relatório da raspagem
 
 Dono: `Infra/Jobs/FundamentalsWorker.cs`, `Infra/Jobs/PortfolioFundamentalsWorker.cs`, `Infra/Jobs/MarketEnrichment.cs`, a leitura de `/fundamentals/{ticker}` e `Infra/Jobs/FundamentalsComparisonReader.cs`.

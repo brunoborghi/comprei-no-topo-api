@@ -52,16 +52,9 @@ Cada onda retira de `FollowUpReadingsHttpTests` só o teste "ainda não preenchi
 9. `DadosDeMercadoService.Macro.cs` fica em `Infra/Intelligence/`, e `yieldCurves[].provenance` é o objeto `Observation` já existente: `b3_di1` vai em `source`, com `referenceDate`.
 10. `sources.brapiSubscriptions` ainda não existe no código. Sem ela, a categoria `Subscrições` fica vazia.
 
-### Não verificado
+### Respostas reais
 
-`news`, `news/market` e `term-structure` de `DI1` e `DAP` exigem a chave. O leitor delas segue o esquema publicado pela BRAPI, com resposta sintética no teste. Os casos estão em `BrapiLiveProbeTests` e não foram executados. O de notícias só escreve contagens: o texto é dos veículos e não entra no repositório público.
-
-| Antes de publicar | Consultar com a chave |
-|---|---|
-| Onda 1 | `news?tickers=PETR4`, `news/market` |
-| Onda 4 | `futures/term-structure?asset=DI1`, `asset=DAP`; `options/expirations` e `options/iv-rank` de um ativo sem opções (`MXRF11`) |
-
-A Onda 2 tem as suas em "Onda 2 · Como ficou". A Onda 3 não tem consulta pendente.
+A sondagem com a chave rodou em 31/12/2026. O que ela confirmou está na seção de cada onda. A Onda 3 não tem consulta pendente.
 
 ### Formas
 
@@ -159,7 +152,16 @@ Limites:
 
 - A repetição só é percebida pelo endereço. Os endereços do Google são de redirecionamento (`news.google.com`) e nunca coincidem com os da BRAPI: na prática a regra tira as repetições vindas do Yahoo. Comparar pelo título da matéria citada (`sources[].title`) exige um campo que o modelo do cliente não lê, e o cliente é da Onda 0.
 - Cada lote traz as 50 notícias mais novas. Em um período longo as mais antigas ficam só no feed.
-- A resposta real ainda não foi lida. `TheNewsAnswerWithTheFieldsTheReaderNeeds` passa a resposta pelo leitor e grava `news.PETR4.json` e `news-market.json` sem os textos dos veículos e sem outros tickers.
+
+### Conferido com a chave (31/12/2026)
+
+`news.PETR4.json` e `news-market.json` trazem 50 notícias cada, sem os textos dos veículos: cada texto virou o seu tamanho e cada ticker que não é de teste virou `TEST3`. Os identificadores também, e o teste os refaz pela posição. O leitor entrega as 100, sem correção.
+
+- Toda notícia traz título, resumo, pontos, data em UTC, tipo e importância do contrato, sentimento e ao menos uma fonte com endereço. Uma cita dez fontes.
+- `article` vem nulo com `includeArticle=false`.
+- Nenhum endereço é do Google ou do Yahoo, então a repetição entre as duas fontes só é percebida quando o feed traz o endereço do veículo.
+- As do mercado podem não citar nenhum ativo. `assets[]` inclui índice, moeda e BDR.
+- **Sem exemplo real:** notícia sem fonte, sem data ou de tipo fora do esquema; importância 1; pedido com `startDate` e `endDate`.
 
 ## Onda 2 · Agenda, administradores e acionistas
 
@@ -212,12 +214,15 @@ Testes: data estimada e confirmada; ticker sem resposta da BRAPI cai no Yahoo; s
 
 Pior caso de um pedido de agenda com o máximo de 105 ativos e janela em dois anos: 6 lotes × 2 páginas × 4 vezes ao dia + 6 = 54 pedidos por dia, por instância e por conjunto de ativos. Em `ownership`, até 11 por ativo a cada 7 dias. O cliente repete uma vez após 500, 503 ou tempo esgotado, o que pode dobrar esses números. Com a fonte fora do ar há nova tentativa a cada 5 minutos enquanto houver leitura. Em todos os casos vale o teto diário de 12.000 do `BrapiBudget`. A memória de cada instância se perde na reinicialização. Nada roda depois da resposta e não há índice novo.
 
-**Não verificado.** Nenhuma resposta gravada traz data estimada, `dateChanges` preenchido ou subscrição: esses casos são sintéticos. `BrapiLiveProbeTests.TheCompanyRoutesAnswerWithTheFieldsTheReaderNeeds` grava as respostas reais e não foi executado. Conferir nele:
+### Conferido com a chave (31/12/2026)
 
-- os nomes em `dateChanges[].field` e se `to` coincide com `date`;
-- se `startDate` corta as subscrições: comparar os dois arquivos `stocks-dividends.MGLU3.*`;
-- os valores de `movementType` e `securityType`, sobretudo como as units aparecem;
-- quantas páginas uma companhia ocupa em 24 meses.
+- **Resultados.** O lote de quatro companhias trouxe 32 resultados, 16 publicados e 16 agendados, todos `confirmed`, em uma página. Há duas remarcações reais, com `field` igual a `date` e a `callDate`, e `to` coincide com a data atual. O leitor mostra a data anterior e ignora a da teleconferência. Sem correção.
+- **Subscrições.** A de `MGLU3` em 2024 tem período, preço e data-com, lidos certos. `startDate` corta as subscrições: com início em 2025 a lista vem vazia. O preço é o da época, sem ajuste pelo grupamento posterior.
+- **Administradores.** 24 meses de `PETR4` são 182 movimentos em 2 páginas. `movementType`: `Compra à vista`, `Compra`, `Venda à vista`, `Venda`, `Posse`, `Desligamento/saída` e empréstimo (contratação e devolução). `securityType`: `Ações`, `Debêntures`, `Opção de Venda` e `Outros`. A regra de prefixo separa certo.
+- **Corrigido: volume não informado.** A fonte escreve `0.0000000000` no preço e no volume que não recebeu. Três compras de ações de `PETR4` vieram assim e saíam como R$ 0 ou reduziam a soma. O volume daquele mês, grupo e sentido passa a sair ausente; a quantidade continua. O que já está guardado muda na próxima coleta, em até 7 dias.
+- **Valor estranho da fonte, mantido.** Uma compra de 4.670.000 ações a R$ 0,39, em fevereiro de 2025. Parece erro do documento, e o leitor não corrige número da fonte.
+- **Acionistas.** `MGLU3` tem 9 acionistas, só com ações ordinárias, lidos certos.
+- **Sem exemplo real:** data estimada, resultado `overdue`, `dateChanges` com outro campo, subscrição em aberto, companhia com mais de 10 páginas em 24 meses e o `securityType` das units.
 
 ## Onda 3 · Alertas no servidor
 
@@ -293,13 +298,12 @@ Testes: ativo sem opções; série sem volatilidade implícita; curva ordenada p
 4. O dia sem pregão vem do calendário nacional do domínio. 24 e 31 de dezembro contam como pregão: custa uma coleta a mais e não altera a data mostrada.
 5. A análise traz no máximo 500 séries por vencimento. Acima disso a resposta leva `not_available` em `reasons`, e as séries de fora saem sem preço nem gregas.
 
-### Não verificado
+### Conferido com a chave (31/12/2026)
 
-`DI1`, `DAP`, o ativo sem opções e o tamanho da grade inteira exigem a chave. O caso `TheOptionsAndTheCurveAnswerWithWhatTheReaderNeeds`, em `BrapiLiveProbeTests`, grava os três primeiros e escreve só contagens da grade. Não foi executado. Conferir:
-
-- `settlementRate` em % ao ano e `date` de `DI1` e `DAP` no mesmo pregão; se diferirem, juro real e inflação implícita ficam sempre ausentes.
-- `options/expirations` de ativo sem opções: `404` ou lista vazia. Outro status vira `not_available`, e não `no_options`.
-- "Com negócio e fora da análise" igual a zero, que é a regra do desvio 1, e análise abaixo de 500 séries.
+- **Curva.** `DI1` tem 42 contratos e `DAP` 20, todos do pregão de 30/12, com `settlementRate` em % ao ano. A curva sai com 42 pontos, 22 deles com juro real e inflação implícita. Contrato sem negócio no pregão (2 de `DI1`, 7 de `DAP`) traz a taxa de ajuste e entra. Sem correção.
+- **Taxa real curta.** Os contratos de `DAP` de até 6 meses variam de 0,86% a 3,95%, e a inflação implícita desses prazos oscila junto. É o dado da fonte.
+- **Ativo sem opções.** `options/expirations` responde `200` com lista vazia, `options/iv-rank` uma linha com tudo nulo e `reason: no_data`, e só `options/chain` responde `404`, com `{ error, message, code: NOT_FOUND }`. O leitor para na lista vazia, com `no_options` e um pedido. Sem correção.
+- **Não conferido aqui:** o tamanho da grade inteira e a contagem "com negócio e fora da análise", que a sondagem só escreve na saída e não grava. `analytics` de ativo sem opções não foi consultado.
 
 ## Validação
 

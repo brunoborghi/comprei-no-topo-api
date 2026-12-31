@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
@@ -15,8 +16,8 @@ using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
 
-// A synthetic portfolio crossed with what synthetic funds hold. The answers of the provider follow the schema it
-// publishes: the route asks for a key and was not recorded yet.
+// A synthetic portfolio crossed with what funds hold: synthetic ones, and the public test funds as the provider answered with the key.
+// The two recordings of WRLD11 keep only some of the 500 rows of each page, whole and in order, with the count of the pages as it was.
 public sealed class PortfolioExposureTests : IDisposable
 {
     private const string Owner = "synthetic-owner";
@@ -40,6 +41,7 @@ public sealed class PortfolioExposureTests : IDisposable
     {
         private readonly List<Sent> _sent = [];
         public Dictionary<string, object[]> Pages { get; } = [];
+        public Dictionary<string, Func<int, string>> Whole { get; } = [];
         public HttpStatusCode? Refusal { get; set; }
         public string? RefusedPage { get; set; }
         public Sent[] All { get { lock (_sent) return [.. _sent]; } }
@@ -50,6 +52,9 @@ public sealed class PortfolioExposureTests : IDisposable
                 string.Join('\n', request.Headers.Select(h => $"{h.Key}: {string.Join(',', h.Value)}")), request.Content is not null));
             var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri!.Query);
             if (Refusal is { } status && (RefusedPage is null || RefusedPage == query["page"])) return Task.FromResult(new HttpResponseMessage(status));
+            if (Whole.TryGetValue(query["symbols"].ToString(), out var whole))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent(whole(int.Parse(query["page"].ToString())), Encoding.UTF8, "application/json") });
             if (!Pages.TryGetValue(query["symbols"].ToString(), out var pages)) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             var body = JsonSerializer.Serialize(new { funds = new[] { pages[int.Parse(query["page"].ToString()) - 1] } });
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
@@ -115,6 +120,142 @@ public sealed class PortfolioExposureTests : IDisposable
         Assert.Equal(answer.Value!.CoveragePct ?? 0, answer.Value.Sectors.Sum(s => s.WeightPct), 2);
         Assert.Equal(answer.Value.CoveragePct ?? 0, answer.Value.Countries.Sum(s => s.WeightPct), 2);
         return answer.Value;
+    }
+
+    private static string Recorded(string name, [CallerFilePath] string source = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(source)!, "..", "Fixtures", "brapi", "v2", name + ".json"));
+
+    private void Record(string symbol) => _provider.Whole[symbol] = _ => Recorded("funds-holdings." + symbol);
+
+    /// The first page and the twentieth are the recorded ones. The twentieth, all of it below the names kept, stands for the others.
+    private void RecordTheGlobalFund() => _provider.Whole["WRLD11"] = page => Recorded(page == 1 ? "funds-holdings.WRLD11" : "funds-holdings.WRLD11.last");
+
+    [Fact]
+    public async Task TheRecordedFundOfSharesOpensWhole()
+    {
+        Record("BOVA11");
+        var composition = (await Reader().ReadAsync("BOVA11", default))!;
+        Assert.Equal(("BOVA11", "2026-11-30", 82), (composition.Symbol, composition.ReferenceDate, composition.Holdings.Count));
+        Assert.Equal(new FundHolding("ITUB4", "ITAUUNIBANCO", "equity", "Brasil", "Finance", 9.2468), composition.Holdings[0]);
+        // The percentages are of the fund, from 0 to 100, and the debts are negative.
+        Assert.Equal(99.9998, composition.Holdings.Sum(h => h.WeightPct), 4);
+        Assert.Equal(-2.5188, composition.Holdings.Single(h => h.AssetClass == "payable").WeightPct);
+        // A fund the source did not open, a future and the cash have a name and no code.
+        Assert.Equal(["cash", "derivative", "fund", "payable", "receivable", "repo"], composition.Holdings.Where(h => h.Symbol is null).Select(h => h.AssetClass).Order());
+
+        var reading = await Read(new(Asset("ITUB4", "Ações BR", 100), Asset("BOVA11", "ETFs", 100)));
+        Assert.Empty(reading.Reasons);
+        Assert.True(reading.Companies[0] is { Symbol: "ITUB4", DirectPct: 50, IndirectPct: 4.6234 });
+        Assert.Equal(99.9205, reading.CoveragePct!.Value, 3);
+    }
+
+    [Fact]
+    public async Task TheRecordedFundOfRealEstateFundsHasNoCompanies()
+    {
+        Record("XFIX11");
+        var composition = (await Reader().ReadAsync("XFIX11", default))!;
+        Assert.Equal(100, composition.Holdings.Sum(h => h.WeightPct), 3);
+        // Quotas the source calls shares, with the code only in the name: 44 rows and 31% of the fund.
+        Assert.Contains(new FundHolding(null, "Ações - BTLG11", "equity", "Brasil", null, 3.7837), composition.Holdings);
+        var funds = composition.Holdings.Select(h => h.Symbol ?? h.Name?[^6..]).OfType<string>().Where(c => c.EndsWith("11", StringComparison.Ordinal)).Distinct();
+
+        var reading = await Read(new(Asset("XFIX11", "ETFs", 100)), new(funds.ToDictionary(c => c, _ => "fii")));
+        Assert.Empty(reading.Companies);
+        // Three of them weigh so little that the reader kept no name.
+        Assert.Equal(["Caixa", "FIIs", "Renda Fixa"], reading.Sectors.Where(s => s.WeightPct > 0.01 || s.WeightPct < 0).Select(s => s.Name).Order());
+        Assert.InRange(reading.Sectors.Single(s => s.Name == "FIIs").WeightPct, 98.7, 98.8);
+        // One fund without a code, of 1.03%, stays closed.
+        Assert.Equal([PortfolioExposure.HoldingsPartial], reading.Reasons);
+    }
+
+    [Fact]
+    public async Task TheRecordedFundOfDebenturesIsFixedIncome()
+    {
+        Record("KDIF11");
+        var reading = await Read(new(Asset("KDIF11", "Fundos Listados", 100)));
+        Assert.Empty(reading.Companies);
+        Assert.Empty(reading.Reasons);
+        // More than the whole, which the debts bring back to it.
+        Assert.Equal(101.171, reading.Sectors.Single(s => s.Name == "Renda Fixa").WeightPct, 3);
+        Assert.Contains(reading.Sectors, s => s is { Name: "Caixa", WeightPct: < 0 });
+        Assert.Contains(reading.Sectors, s => s is { Name: "Derivativos", WeightPct: < 0 });
+    }
+
+    [Theory]
+    [InlineData("HGLG11", "HGLG11")]
+    [InlineData("BIVB39", "BIVB39")]
+    [InlineData("ZZZZ11", "desconhecido")]
+    public async Task TheRecordedFundWithoutACompositionIsNotOpenedAndNotAskedAgain(string symbol, string recording)
+    {
+        _provider.Whole[symbol] = _ => Recorded("funds-holdings." + recording);
+        var reading = await Read(new(Asset(symbol, symbol.EndsWith("39", StringComparison.Ordinal) ? "BDRs" : "ETFs", 100)));
+        Assert.Equal((0, new ExposureFund(symbol, null, false)), (reading.CoveragePct, Assert.Single(reading.Funds)));
+        Assert.Equal([ReadingReasons.HoldingsUnavailable], reading.Reasons);
+        _clock.Now += TimeSpan.FromDays(6);
+        using var other = new MemoryCache(new MemoryCacheOptions());
+        Assert.Null(await Reader(other).ReadAsync(symbol, default));
+        Assert.Single(_provider.All);
+    }
+
+    [Fact]
+    public async Task TheRecordedGlobalFundCostsItsTwentyOnePagesOnceAMonth()
+    {
+        RecordTheGlobalFund();
+        var composition = (await Reader().ReadAsync("WRLD11", default))!;
+        Assert.Equal(Enumerable.Range(1, 21), _provider.All.Select(s => int.Parse(s.Url.Split("&page=")[1])).Order());
+        // A company of another exchange may come without a code, and what weighs nothing is not kept.
+        Assert.Contains(new FundHolding(null, "Air Liquide SA", "equity", "França", null, 0.0486), composition.Holdings);
+        Assert.Contains(new FundHolding("2330", "Taiwan Semiconductor Manufacturing Co Ltd", "equity", "Taiwan", null, 1.5136), composition.Holdings);
+        Assert.DoesNotContain(composition.Holdings, h => h.WeightPct == 0 || h.Symbol is not null && h.WeightPct < 0.01);
+
+        _clock.Now += TimeSpan.FromDays(29);
+        using var other = new MemoryCache(new MemoryCacheOptions());
+        await Reader(other).ReadAsync("WRLD11", default);
+        Assert.Equal(21, _provider.All.Length);
+        _clock.Now += TimeSpan.FromDays(2);
+        using var later = new MemoryCache(new MemoryCacheOptions());
+        await Reader(later).ReadAsync("WRLD11", default);
+        Assert.Equal(42, _provider.All.Length);
+    }
+
+    [Fact]
+    public async Task ALastPageThatDoesNotComeCostsAllOfThemAgainAfterFiveMinutes()
+    {
+        RecordTheGlobalFund();
+        (_provider.Refusal, _provider.RefusedPage) = (HttpStatusCode.BadGateway, "21");
+        var reader = Reader();
+        Assert.Null(await reader.ReadAsync("WRLD11", default));
+        _clock.Now += TimeSpan.FromMinutes(4);
+        Assert.Null(await reader.ReadAsync("WRLD11", default));
+        Assert.Equal(21, _provider.All.Length);
+        _clock.Now += TimeSpan.FromMinutes(2);
+        Assert.Null(await reader.ReadAsync("WRLD11", default));
+        Assert.Equal(42, _provider.All.Length);
+    }
+
+    [Fact]
+    public async Task TwoCompaniesOfTheRecordedFundWithOneCodeAreNotOne()
+    {
+        // SU is of Paris and of Toronto, and so is BN.
+        RecordTheGlobalFund();
+        var companies = (await Read(new(Asset("WRLD11", "ETFs", 100)))).Companies;
+        Assert.Equal([("Schneider Electric SE", 0.1315), ("Suncor Energy Inc", 0.0836)], companies.Where(c => c.Symbol == "SU").Select(c => (c.Name, c.WeightPct)));
+        Assert.Equal([("Brookfield Corp", 0.0714), ("Danone SA", 0.0411)], companies.Where(c => c.Symbol == "BN").Select(c => (c.Name, c.WeightPct)));
+
+        // One held under such a code is of neither: the source does not tell of which it is. Any other code still adds up.
+        companies = (await Read(new(Asset("WRLD11", "ETFs", 100), Asset("SU", "Stocks EUA", 50, "USD"), Asset("AAPL", "Stocks EUA", 50, "USD"), Asset("PETR4", "Ações BR", 100)))).Companies;
+        Assert.True(companies.Single(c => c is { Symbol: "SU", DirectPct: > 0 }) is { IndirectPct: 0 });
+        Assert.True(companies.Single(c => c.Symbol == "AAPL") is { DirectPct: > 0, IndirectPct: > 0 });
+        Assert.True(companies.Single(c => c.Symbol == "PETR4") is { DirectPct: > 0, IndirectPct: > 0 });
+    }
+
+    [Fact]
+    public async Task ACodeWrittenInTheNameIsReadWithTheKindTheCatalogHas()
+    {
+        Fund("TEST11", Row(40, null, name: "Ações - ABCD3"), Row(30, null, name: "Ações - FIIX11"), Row(10, null, name: "Recibo - FIIX13"), Row(20, "FIIY11"));
+        var reading = await Read(new(Asset("ABCD4", "Ações BR", 100), Asset("TEST11", "ETFs", 100)), new(new() { ["FIIX11"] = "fii", ["FIIY11"] = "fii" }));
+        Assert.True(Assert.Single(reading.Companies) is { Symbol: "ABCD4", DirectPct: 50, IndirectPct: 20 });
+        Assert.Contains(new("FIIs", 30), reading.Sectors);
     }
 
     [Fact]

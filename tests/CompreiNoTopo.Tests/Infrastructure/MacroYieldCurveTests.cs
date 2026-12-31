@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Intelligence;
@@ -8,7 +9,7 @@ using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
 
-// The curve of interest from the futures. The answers are synthetic: the routes of DI1 and DAP ask for a key.
+// The curve of interest from the futures: synthetic contracts, and those of DI1 and DAP recorded with the key.
 public sealed class MacroYieldCurveTests : IDisposable
 {
     private const string Collected = "2026-12-30T12:00:00.0000000Z";
@@ -100,6 +101,32 @@ public sealed class MacroYieldCurveTests : IDisposable
         Assert.Equal("mixed", macro.Source);
         Assert.True(Assert.Single(macro.YieldCurves) is { Label: "DI1F28", PreRatePct: 13.5, IpcaRealRatePct: 8 });
         Assert.Equal(["?asset=DAP", "?asset=DI1"], _net.Asked.Order(StringComparer.Ordinal));
+    }
+
+    private static string Recorded(string name, [CallerFilePath] string source = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(source)!, "..", "Fixtures", "brapi", "v2", name + ".json"));
+
+    [Fact]
+    public async Task TheRecordedContractsMakeTheCurveOfOneSession()
+    {
+        _net.Nominal = Recorded("futures-term-structure.DI1");
+        _net.Real = Recorded("futures-term-structure.DAP");
+        var curve = (await Service().GetMacroAsync(default)).YieldCurves;
+
+        Assert.Equal(42, curve.Count);
+        Assert.Equal(curve.Select(p => p.MaturityMonths).Distinct().Order(), curve.Select(p => p.MaturityMonths));
+        // The day of the session is in seconds, at midnight UTC.
+        Assert.All(curve, p => Assert.True(p.Provenance is { Source: "b3_di1", ReferenceDate: "2026-12-30", State: "observed" }));
+        Assert.Equal((1, "DI1F27", 13.655), (curve[0].MaturityMonths, curve[0].Label, curve[0].PreRatePct));
+        Assert.Equal((169, "DI1F41", 13.676), (curve[^1].MaturityMonths, curve[^1].Label, curve[^1].PreRatePct));
+        // Percentages a year. Both assets are of the same session, so the real rate is there.
+        Assert.All(curve, p => Assert.InRange(p.PreRatePct, 13, 14));
+        Assert.True(curve.Single(p => p.Label == "DI1F28") is { IpcaRealRatePct: 6, ImpliedInflationPct: > 6.940 and < 6.941 });
+        // Nobody traded this one in the session, and it has the settlement all the same.
+        Assert.Equal(13.204, curve.Single(p => p.Label == "DI1X28").PreRatePct);
+        // The nearest real contract is seven months away.
+        Assert.True(curve[^1] is { IpcaRealRatePct: null, ImpliedInflationPct: null });
+        Assert.Equal(22, curve.Count(p => p.IpcaRealRatePct is not null));
     }
 
     [Fact]

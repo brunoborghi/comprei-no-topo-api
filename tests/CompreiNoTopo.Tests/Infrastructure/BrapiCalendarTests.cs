@@ -12,7 +12,7 @@ using Xunit;
 namespace CompreiNoTopo.Tests.Infrastructure;
 
 // The results and the subscriptions of the calendar, through the route and with the services as the host registers them.
-// The answer about PETR4, the public test ticker, is the recorded one; the rest is synthetic.
+// The answers about PETR4, VALE3, ITUB4 and MGLU3, public test tickers, are the recorded ones; the rest is synthetic.
 public sealed class BrapiCalendarTests
 {
     private const string Results = "/api/v2/stocks/earnings-calendar", Dividends = "/api/v2/stocks/dividends";
@@ -121,6 +121,37 @@ public sealed class BrapiCalendarTests
         Assert.Empty(upstream.Asked("calendarEvents"));
         await Calendar(host, "tickers=PETR4&from=2026-05-01&to=2027-01-31");
         Assert.Single(upstream.Asked("earnings-calendar"));
+    }
+
+    [Fact]
+    public async Task TheRecordedBatchHasEveryCompanyAndTheResultsThatWereMoved()
+    {
+        var upstream = new Upstream { Answers = { [Results] = Recorded("stocks-earnings-calendar.lote") } };
+        using var host = Host(upstream);
+        var results = Items(await Calendar(host, "tickers=PETR4,VALE3,ITUB4,MGLU3&from=2026-01-01&to=2027-12-31&limit=100"), "Balanços");
+        // Eight periods of each. The other class of the company, in the same row, was not asked for.
+        Assert.Equal([("ITUB4", 8), ("MGLU3", 8), ("PETR4", 8), ("VALE3", 8)], results.GroupBy(r => Text(r, "ticker")!).Select(g => (g.Key, g.Count())).Order());
+        Assert.All(results, r => Assert.Equal("confirmed", Text(r, "confirmation")));
+        Assert.Equal((16, 16), (results.Count(r => Text(r, "status") == "published"), results.Count(r => Text(r, "status") == "scheduled")));
+        // The day of the call moved too, and is not the day of the result.
+        Assert.Equal([("2026-03-12", "Balanço MGLU3 (antes: 05/03)", "FY2025", "2026-03-13"), ("2026-11-09", "Balanço MGLU3 (antes: 05/11)", "Q32026", "2026-11-10")],
+            results.Where(r => Text(r, "title")!.Contains("antes", StringComparison.Ordinal))
+                .Select(r => (Text(r, "date")!, Text(r, "title")!, Text(r, "fiscalPeriod")!, Text(r, "callDate")!)));
+        Assert.Empty(upstream.Asked("calendarEvents"));
+    }
+
+    [Fact]
+    public async Task TheRecordedSubscriptionHasItsPeriodAndItsPriceAndTheStartCutsIt()
+    {
+        const string Asked = "tickers=MGLU3&from=2024-01-01&to=2024-12-31&limit=100";
+        using var host = Host(new Upstream { Answers = { [Dividends] = Recorded("stocks-dividends.MGLU3.subscricoes") } });
+        var item = Assert.Single(Items(await Calendar(host, Asked), "Subscrições"));
+        Assert.Equal(("2024-02-01", "2024-02-01", "2024-02-27", "2024-01-31", "unknown"),
+            (Text(item, "date"), Text(item, "tradingStart"), Text(item, "tradingEnd"), Text(item, "recordDate"), Text(item, "confirmation")));
+        Assert.Equal((1.95, "Subscrição MGLU3"), (item.GetProperty("priceUnit").GetDouble(), Text(item, "title")));
+
+        using var later = Host(new Upstream { Answers = { [Dividends] = Recorded("stocks-dividends.MGLU3.depois") } });
+        Assert.Empty(Items(await Calendar(later, Asked), "Subscrições"));
     }
 
     [Theory]
