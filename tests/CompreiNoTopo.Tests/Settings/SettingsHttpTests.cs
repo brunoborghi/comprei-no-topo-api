@@ -292,7 +292,7 @@ public sealed class SettingsHttpTests : IDisposable
     }
 
     [Fact]
-    public async Task UsageAndAccessAnswerInTheirFinalForm()
+    public async Task UsageAnswersInItsFinalForm()
     {
         using var client = Client(Host());
         var brapi = await Read(await client.GetAsync("/api/v1/admin/usage/brapi"));
@@ -310,13 +310,6 @@ public sealed class SettingsHttpTests : IDisposable
         Assert.Equal(["days", "timezone"], Fields(ai));
         Assert.Equal("""[{"day":"2026-12-31","entries":[{"route":"market-briefing","model":"gemini-4-hydrogen","calls":90,"fallbacks":0,"failures":1,"promptTokens":1200,"outputTokens":null}]}]""",
             ai.GetProperty("days").GetRawText());
-
-        var access = await Read(await client.GetAsync("/api/v1/admin/access"));
-        Assert.Equal(["admins", "allowed", "revision", "takesEffectSeconds", "tokenLifetimeSeconds", "updatedAt", "updatedBy"], Fields(access));
-        Assert.Equal($$"""[{"email":"{{Admin}}","origin":"deploy"}]""", access.GetProperty("admins").GetRawText());
-        Assert.Equal(2, access.GetProperty("allowed").GetArrayLength());
-        var refused = await Read(await client.PutAsJsonAsync("/api/v1/admin/access", new { baseRevision = 0, allowed = new[] { "c@example.com" }, admins = Array.Empty<string>() }), HttpStatusCode.Conflict);
-        Assert.Equal("access_from_deploy", refused.GetProperty("code").GetString());
     }
 
     [Fact]

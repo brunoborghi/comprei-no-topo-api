@@ -1,4 +1,5 @@
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.Settings;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -46,6 +47,8 @@ public sealed class OAuthPkceService : IInvestorSignIn
     private readonly HashSet<string> _allowedEmails;
     private readonly HashSet<string> _adminEmails;
     private readonly HashSet<string> _allowedOrigins;
+    // What the platform added to the two lists above. AccessDirectory renews it. Empty until then.
+    private volatile StoredAccess _platform = StoredAccess.Empty;
 
     public string FirebaseProjectId { get; }
     public string FirebaseWebApiKey { get; }
@@ -99,17 +102,27 @@ public sealed class OAuthPkceService : IInvestorSignIn
 
     public SymmetricSecurityKey SigningKey => _signingKey;
 
+    internal const int TokenSeconds = 3600;
+
     internal IEnumerable<string> DeployAllowed => _allowedEmails;
-    /// An administrator who is not in the first list has no access at all.
-    internal IEnumerable<string> DeployAdmins => _adminEmails.Where(_allowedEmails.Contains);
+    internal IEnumerable<string> DeployAdmins => _adminEmails;
+    internal bool IsDeployAllowed(string email) => _allowedEmails.Contains(email);
+    internal bool IsDeployAdmin(string email) => _adminEmails.Contains(email);
 
-    public bool IsEmailAllowed(string? email) =>
-        !string.IsNullOrWhiteSpace(email) && _allowedEmails.Contains(email.Trim().ToLowerInvariant());
+    internal void UsePlatform(StoredAccess access) => _platform = access;
 
-    public bool IsAdminEmail(string? email) =>
-        !string.IsNullOrWhiteSpace(email) &&
-        IsEmailAllowed(email) &&
-        _adminEmails.Contains(email.Trim().ToLowerInvariant());
+    public bool IsEmailAllowed(string? email) => IsEmailAllowed(email, _platform);
+    public bool IsAdminEmail(string? email) => IsAdminEmail(email, _platform);
+
+    internal bool IsEmailAllowed(string? email, StoredAccess platform) => In(_allowedEmails, platform.Allowed, email);
+
+    /// An administrator who is not allowed has no access at all.
+    internal bool IsAdminEmail(string? email, StoredAccess platform) =>
+        IsEmailAllowed(email, platform) && In(_adminEmails, platform.Admins, email);
+
+    private static bool In(HashSet<string> deploy, IReadOnlyList<string> platform, string? email) =>
+        !string.IsNullOrWhiteSpace(email) && email.Trim().ToLowerInvariant() is var clean &&
+        (deploy.Contains(clean) || platform.Contains(clean, StringComparer.Ordinal));
 
     public bool IsAdmin(ClaimsPrincipal user)
     {
@@ -213,7 +226,7 @@ public sealed class OAuthPkceService : IInvestorSignIn
             audience: "comprei-no-topo-api",
             claims: claims,
             notBefore: _clock.GetUtcNow().UtcDateTime,
-            expires: _clock.GetUtcNow().UtcDateTime.AddHours(1),
+            expires: _clock.GetUtcNow().UtcDateTime.AddSeconds(TokenSeconds),
             signingCredentials: new SigningCredentials(_signingKey, SecurityAlgorithms.HmacSha256));
 
         var encoded = new JwtSecurityTokenHandler().WriteToken(token);

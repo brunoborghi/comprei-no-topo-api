@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Text.Json;
+using CompreiNoTopo.Domain.Services;
 using static CompreiNoTopo.Application.Settings.SettingType;
 
 namespace CompreiNoTopo.Application.Settings;
@@ -91,8 +92,8 @@ public static class SettingsCatalog
         new("limits.rate.aiPerMinute", Int, 30, "limites") { Min = 1, Max = 120 },
         new("limits.priceAlerts", Int, 100, "limites", true) { Min = 10, Max = 200 },
 
-        Finance("finance.cdiFallbackPct", 12.15m, 0, 40),
-        Finance("finance.ipcaFallbackPct", 4.5m, 0, 40),
+        Finance("finance.cdiFallbackPct", (decimal)FixedIncomeYieldEngine.DefaultCdiAnnualPct, 0, 40),
+        Finance("finance.ipcaFallbackPct", (decimal)FixedIncomeYieldEngine.DefaultIpcaAnnualPct, 0, 40),
         Finance("finance.fire.monthlyIncome", 8000, 500, 40000),
         Finance("finance.fire.withdrawalPct", 4, 3, 7),
         Finance("finance.fire.contribution", 3000, 0, 30000),

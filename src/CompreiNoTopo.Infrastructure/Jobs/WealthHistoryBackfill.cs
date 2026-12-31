@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.Settings;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
@@ -10,7 +11,8 @@ namespace CompreiNoTopo.Infrastructure.Jobs;
 // Legacy reports persisted monthly returns without their closing marks.
 // Only migrate the chart projection. Never republish the ledger or return series.
 internal sealed class WealthHistoryBackfill(IPortfolioMaintenance maintenance, JobReservations jobs,
-    ITreasuryPriceProvider treasury, ILiveQuoteProvider quotes, ILogger<WealthHistoryBackfill> logger, PortfolioReleases releases)
+    ITreasuryPriceProvider treasury, ILiveQuoteProvider quotes, ILogger<WealthHistoryBackfill> logger, PortfolioReleases releases,
+    ISettings settings)
 {
     public async Task Recover(PortfolioSnapshot book, CancellationToken ct)
     {
@@ -31,7 +33,8 @@ internal sealed class WealthHistoryBackfill(IPortfolioMaintenance maintenance, J
     private async Task<bool> RebuildAsync(PortfolioSnapshot book, PortfolioConsolidatedSummary summary,
         ReturnReport report, DailyTwr daily, DividendsConsolidatedSummary income, JobPublication publication, CancellationToken ct)
     {
-        var context = releases.Attach(book.Transactions, new ConsolidationMarketContext(
+        var (cdi, ipca) = FallbackRates.Read(settings);
+        var context = releases.Attach(book.Transactions, new ConsolidationMarketContext(cdi, ipca,
             HistoricalDailyCdiPct: await treasury.GetHistoricalDailyCdiPctAsync(ct),
             DailyPtaxSales: await treasury.GetDailyPtaxSalesAsync(ct)));
         context = PlanQuoteBook.Attach(book, book.Transactions, context)!;

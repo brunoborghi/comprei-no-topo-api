@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Security.Claims;
+using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Infrastructure.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
@@ -51,7 +52,7 @@ public static class AccessMatrix
 
 public sealed record OperationRequirement(string Policy) : IAuthorizationRequirement;
 
-public sealed class OperationHandler(OAuthPkceService oauth, IAccountStatus accounts, IJobReceipts jobs,
+public sealed class OperationHandler(OAuthPkceService oauth, IAccountStatus accounts, IJobReceipts jobs, IAccessDirectory access,
     TimeProvider time, ILogger<OperationHandler> log) : AuthorizationHandler<OperationRequirement>
 {
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, OperationRequirement requirement)
@@ -75,6 +76,7 @@ public sealed class OperationHandler(OAuthPkceService oauth, IAccountStatus acco
             var email = user.FindFirstValue("email") ?? user.FindFirstValue(ClaimTypes.Email);
             if (uid == null || user.FindFirstValue("iss") is not { } issuer ||
                 (issuer != oauth.FirebaseIssuer && issuer != "comprei-no-topo-oauth")) return;
+            await access.RefreshAsync(http.RequestAborted);
             if (!string.Equals(user.FindFirstValue("email_verified"), "true", StringComparison.OrdinalIgnoreCase)
                 || !oauth.IsEmailAllowed(email))
             {

@@ -300,6 +300,17 @@ Dono: `OAuthPkceService.cs`, `SystemAndAuthEndpoints.cs`, `FixedIncomeYieldEngin
 
 Testes: e-mail em `allowed` entra sem nova revisão; removido, `/auth/me` devolve `403` após a releitura; administrador do deploy não pode ser rebaixado; tirar a si mesmo é recusado.
 
+Forma final, conferida no código na 1E:
+
+- As listas não passam por `ISettings`: são outro documento, com foto própria de 60 s em `AccessDirectory`, renovada na autorização de cada rota e na troca do código OAuth. Custo: mais 1 documento por minuto por instância com tráfego.
+- `PUT` recebe `{ baseRevision, allowed, admins }`, as duas listas inteiras. E-mail do deploy pode vir e não é copiado. Por isso o administrador do deploy pode omitir o próprio e-mail: ele não perde nada.
+- `errors[].key` é `allowed` ou `admins`. Códigos: `bad_format`, `too_many` (50 por lista), `self_removal` (novo) e `cross_check`, para administrador que não está liberado.
+- `409`: `revision_conflict`, ou `access_from_deploy` com `CONFIG_SOURCE=env`, que também faz a API ignorar `system/access`.
+- `403` com `ACCESS_REVOKED` quando quem pede já saiu das listas gravadas e a foto da instância ainda não sabia.
+- A lista é conferida a cada pedido. Com o Firestore respondendo, a saída vale em até 60 s mesmo com o token em curso. `tokenLifetimeSeconds` fica na resposta como prazo máximo prometido.
+- `named.rules` usa a lista do deploy (`render.cjs`, `ALLOWED_EMAILS`). Quem é liberado só pela plataforma usa a API e não acessa direto o banco nomeado. Mudar isso é mudar as regras do Firestore, fora desta onda.
+- D1E.2: o motor fica no Domain e não lê configuração. As duas chaves entram por quem monta o contexto. Os dois usos que continuam na constante estão em `validacao.md`.
+
 ## Onda 2 · Fecho (sozinha)
 
 - `README.md` e `docs/E05-rotinas.md`: a tabela de variáveis ganha a coluna "editável na plataforma".
