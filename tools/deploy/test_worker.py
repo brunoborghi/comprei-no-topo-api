@@ -48,6 +48,23 @@ class WorkerManifestTests(unittest.TestCase):
         env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
         self.assertIn({"name": "FIREBASE_PROJECT_ID", "value": "demo-push"}, env)
 
+    def test_worker_keeps_the_disabled_adapters_of_the_api(self):
+        source = self.api["containers"][0]["env"]
+        for value in ("investidor10", "", " Flow , StatusInvest,"):
+            with self.subTest(value=value):
+                chosen = {"name": "DISABLED_MARKET_ADAPTERS", "value": value}
+                self.api["containers"][0]["env"] = [*source, chosen]
+                env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
+                self.assertEqual([v for v in env if v["name"] == chosen["name"]], [chosen])
+
+    def test_worker_turns_nothing_off_when_the_api_does_not(self):
+        self.assertNotIn("DISABLED_MARKET_ADAPTERS", str(manifest(self.api, "worker@test.invalid")))
+
+    def test_unknown_adapter_set_by_hand_in_the_api_blocks_the_manifest(self):
+        self.api["containers"][0]["env"].append({"name": "DISABLED_MARKET_ADAPTERS", "value": "flow,investidor"})
+        with self.assertRaisesRegex(RuntimeError, "DISABLED_MARKET_ADAPTERS.*investidor.*investidor10"):
+            manifest(self.api, "worker@test.invalid")
+
     def test_worker_ignores_the_platform_when_the_api_does(self):
         self.api["containers"][0]["env"].append({"name": "CONFIG_SOURCE", "value": "env"})
         env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]

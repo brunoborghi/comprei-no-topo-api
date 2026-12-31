@@ -1,6 +1,8 @@
 import json
+import re
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import cloud_run as deploy
@@ -70,6 +72,31 @@ class DeploymentTests(unittest.TestCase):
         for value in ("ENV", "firestore"):
             with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "CONFIG_SOURCE"):
                 deploy.settings({"env": []}, dict(self.env, CONFIG_SOURCE=value))
+
+    def test_disabled_adapters_reach_the_service_as_written(self):
+        existing = {"env": [{"name": "DISABLED_MARKET_ADAPTERS", "value": "flow"}]}
+        for value in ("investidor10", "fundamentus,statusinvest", " Flow , StatusInvest,", "", "  "):
+            with self.subTest(value=value):
+                result = deploy.settings(existing, dict(self.env, DISABLED_MARKET_ADAPTERS=value))
+                self.assertEqual(result["DISABLED_MARKET_ADAPTERS"], value)
+
+    def test_unknown_adapter_blocks_the_deploy_by_name(self):
+        for value in ("investidor", "flow,investidor", "flow;treasury", "none"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                    RuntimeError, "DISABLED_MARKET_ADAPTERS.*" + value.split(",")[-1] + ".*investidor10"):
+                deploy.settings({"env": []}, dict(self.env, DISABLED_MARKET_ADAPTERS=value))
+
+    def test_adapters_are_the_ones_of_the_settings_catalog(self):
+        root = Path(__file__).resolve().parents[2]
+        catalog = (root / "src/CompreiNoTopo.Application/Settings/SettingsCatalog.cs").read_text(encoding="utf-8")
+        choices = re.search(r'Choices = \[([^\]]*)\], Env = "DISABLED_MARKET_ADAPTERS"', catalog).group(1)
+        self.assertEqual(set(re.findall('"([^"]+)"', choices)), set(deploy.ADAPTERS))
+
+    def test_every_setting_comes_from_the_workflow(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/deploy-cloudrun.yml").read_text(encoding="utf-8")
+        self.assertEqual([key for key in deploy.KEYS if not re.search(rf"^ +{key}: ", workflow, re.M)], [])
+        self.assertIn("DISABLED_MARKET_ADAPTERS: ${{ vars.DISABLED_MARKET_ADAPTERS }}", workflow)
 
     def test_quoted_list_and_absent_origin_block_deploy(self):
         for key, value in [("ADMIN_EMAILS", '"a@example.test"'),

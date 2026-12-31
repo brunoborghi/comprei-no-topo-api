@@ -51,4 +51,4 @@ jobs:
           api="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
           curl --fail --silent --show-error --max-time 290 \
             -X POST "${api%/}/api/v1/admin/market/sync-fundamentals" \
-            "${edge[@]}" -H "Authorization: Bearer $token" | jq -e '.missing == 0'
+            "${edge[@]}" -H "Authorization: Bearer $token" | jq -e '"disabled: " + (.disabled | tojson), .missing == 0'

@@ -58,6 +58,7 @@ Aceite comum: o bloco "Validação" de `brapi-fonte-principal/design.md`.
 
 - [ ] 6.1 Levar `fundamentals/compare` ao titular e registrar a decisão por indicador em `validacao.md`.
 - [x] 6.2a Valores `fundamentus`, `investidor10` e `statusinvest` em `DISABLED_MARKET_ADAPTERS`, com teste de cada uma desligada sozinha. Falta copiar a captura e o SHA-256 para o app (campo `disabled` de `sync-fundamentals`).
-- [ ] 6.2b `DISABLED_MARKET_ADAPTERS` nos scripts de deploy, inclusive em `tools/deploy/render_worker.py`, que ainda não a repassa ao executor. Desligar uma raspagem de cada vez e conferir a coleta seguinte antes da próxima.
+- [x] 6.2b `DISABLED_MARKET_ADAPTERS` nos scripts de deploy: `cloud_run.py` a leva da variável de repositório à API e `render_worker.py` a copia para o executor. Nome desconhecido interrompe os dois.
+- [ ] 6.2c Desligar uma raspagem de cada vez e conferir a coleta seguinte antes da próxima.
 - [ ] 6.3 Sete dias depois: remover o código das três raspagens e a vacância manual.
 - [ ] 6.4 Aceite comum.

@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from cloud_run import trusted_peers
+from cloud_run import check_adapters, trusted_peers
 
 
 PUBLIC_SETTINGS = {
@@ -15,7 +15,7 @@ PUBLIC_SETTINGS = {
     "TWR_PRIVATE_DIR", "RETURN_EQUITY_SHA256", "RETURN_PRICE_SHA256", "RETURN_MONTH_SHA256", "DAILY_BRL_SHA256",
     "BRAPI_DAILY_BUDGET", "BRAPI_QUOTE_DAILY_BUDGET", "BRAPI_RECONCILE_BUDGET", "BRAPI_BATCH_SIZE",
     "BRAPI_MAX_CONCURRENCY", "BRAPI_MONTHLY_QUOTA", "MARKET_B3_PRIMARY",
-    "CONFIG_SOURCE",
+    "CONFIG_SOURCE", "DISABLED_MARKET_ADAPTERS",
 }
 
 
@@ -31,6 +31,9 @@ def manifest(spec, runtime, role="rehearsal", *, known_proxies=""):
     if any(not any(v["name"] == key and v.get("value") for v in config)
            for key in ("FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID")):
         raise ValueError("The API database must be explicit")
+    for item in config:
+        if item["name"] == "DISABLED_MARKET_ADAPTERS":
+            check_adapters(item.get("value", ""))
     peers = trusted_peers(known_proxies)
     if peers:
         config.append({"name": "Proxy__KnownProxies", "value": peers})

@@ -96,6 +96,7 @@ jobs:
           BRAPI_MONTHLY_QUOTA: ${{ vars.BRAPI_MONTHLY_QUOTA }}
           MARKET_B3_PRIMARY: ${{ vars.MARKET_B3_PRIMARY }}
           CONFIG_SOURCE: ${{ vars.CONFIG_SOURCE }}
+          DISABLED_MARKET_ADAPTERS: ${{ vars.DISABLED_MARKET_ADAPTERS }}
         run: |
           set -euo pipefail
           source_dir=$(mktemp -d "$RUNNER_TEMP/cnt-source.XXXXXXXX")
