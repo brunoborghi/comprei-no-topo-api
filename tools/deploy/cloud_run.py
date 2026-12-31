@@ -18,6 +18,8 @@ KEYS = (
     # Empty means the default in the code. The worker takes them from the serving revision.
     "BRAPI_DAILY_BUDGET", "BRAPI_QUOTE_DAILY_BUDGET", "BRAPI_RECONCILE_BUDGET", "BRAPI_BATCH_SIZE",
     "BRAPI_MAX_CONCURRENCY", "BRAPI_MONTHLY_QUOTA", "MARKET_B3_PRIMARY",
+    # "env" ignores what the administrator saved in the platform.
+    "CONFIG_SOURCE",
 )
 
 
@@ -76,6 +78,8 @@ def settings(container, env):
             require(re.fullmatch("[0-9]*", value), f"Invalid {key}")
         if key == "MARKET_B3_PRIMARY":
             require(value in ("", "brapi", "yahoo"), f"Invalid {key}")
+        if key == "CONFIG_SOURCE":
+            require(value in ("", "platform", "env"), f"Invalid {key}")
         values[key] = value
     require(values["ALLOWED_EMAILS"].strip(), "Empty investor list")
     origins = [item.strip() for item in values["CORS_ALLOWED_ORIGINS"].split(",")]

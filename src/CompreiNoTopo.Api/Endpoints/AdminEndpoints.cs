@@ -1,7 +1,10 @@
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Api.Contracts;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
 using CompreiNoTopo.Application.DTOs;
+using CompreiNoTopo.Application.UseCases.Settings;
 using CompreiNoTopo.Domain.Entities;
 
 namespace CompreiNoTopo.Api.Endpoints;
@@ -98,8 +101,95 @@ public static class AdminEndpoints
             }
         });
 
+        MapSettingsAdmin(adminGroup);
         app.MapMarketJobs();
     }
+
+    private static void MapSettingsAdmin(RouteGroupBuilder group)
+    {
+        group.MapGet("/config", async (HttpContext context, ManageSettings settings, CancellationToken ct) =>
+        {
+            NoStore(context);
+            return Results.Ok(await settings.ReadAsync(ct));
+        }).Produces<AdminSettingsResponse>().Produces(503);
+
+        group.MapPut("/config", async (SaveSettingsRequest body, HttpContext context, ManageSettings settings,
+            ILogger<ManageSettings> logger, CancellationToken ct) =>
+        {
+            NoStore(context);
+            if (body.BaseRevision is not { } revision || body.Changes is not { } changes)
+                return Results.BadRequest(new { code = "invalid_body" });
+            switch (await settings.SaveAsync(revision, changes, Email(context.User), ct))
+            {
+                case SettingsSaved.Conflict conflict:
+                    return Results.Conflict(conflict.Reason);
+                case SettingsSaved.Refused refused:
+                    return Results.UnprocessableEntity(new SettingsRefusedResponse(refused.Errors));
+                case SettingsSaved.Done done:
+                    logger.LogInformation("Configuração na revisão {Revision}", done.Settings.Revision);
+                    return Results.Ok(done.Settings);
+                default:
+                    throw new InvalidOperationException("Resultado sem tradução.");
+            }
+        }).Produces<AdminSettingsResponse>().Produces(400).Produces<SettingsConflictResponse>(409)
+            .Produces<SettingsRefusedResponse>(422).Produces(503);
+
+        group.MapGet("/config/history", async (int? limit, HttpContext context, ManageSettings settings, CancellationToken ct) =>
+        {
+            NoStore(context);
+            return limit is < 1 or > 100 ? Results.BadRequest(new { code = "invalid_limit" })
+                : Results.Ok(await settings.HistoryAsync(limit ?? 20, ct));
+        }).Produces<SettingsHistoryResponse>().Produces(400).Produces(503);
+
+        group.MapGet("/usage/brapi", async (int? days, HttpContext context, QueryBrapiUsage usage, CancellationToken ct) =>
+        {
+            NoStore(context);
+            return days is < 1 or > 90 ? Results.BadRequest(new { code = "invalid_days" })
+                : Results.Ok(await usage.ExecuteAsync(days ?? 30, ct));
+        }).Produces<BrapiUsageResponse>().Produces(400);
+
+        group.MapGet("/usage/ai", async (int? days, HttpContext context, QueryAiUsage usage, CancellationToken ct) =>
+        {
+            NoStore(context);
+            return days is < 1 or > 90 ? Results.BadRequest(new { code = "invalid_days" })
+                : Results.Ok(await usage.ExecuteAsync(days ?? 30, ct));
+        }).Produces<AiUsageResponse>().Produces(400).Produces(503);
+
+        group.MapGet("/access", async (HttpContext context, IAccessDirectory access, CancellationToken ct) =>
+        {
+            NoStore(context);
+            return Results.Ok(await access.ReadAsync(ct));
+        }).Produces<AccessListsResponse>().Produces(503);
+
+        group.MapPut("/access", (SaveAccessRequest body, HttpContext context) =>
+        {
+            NoStore(context);
+            return Results.Conflict(new SettingsConflictResponse("access_from_deploy",
+                "As listas de acesso ainda são só as do deploy.", null));
+        }).Produces<AccessListsResponse>().Produces(400).Produces<SettingsConflictResponse>(409)
+            .Produces<SettingsRefusedResponse>(422).Produces(503);
+    }
+
+    /// What the app itself uses. Any investor who has access reads it.
+    public static void MapSettingsEndpoints(this WebApplication app) =>
+        app.MapGet("/api/v1/config", async (HttpContext context, ManageSettings settings, CancellationToken ct) =>
+        {
+            var body = await settings.ForAppAsync(ct);
+            // The time of the server is left out, so the tag changes only with a value or with the state of a market.
+            var tag = $"\"{Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new { body.Revision, body.Values, body.Sessions })))[..32]}\"";
+            context.Response.Headers.CacheControl = "private, max-age=60";
+            context.Response.Headers.Append("Vary", "Authorization");
+            context.Response.Headers.ETag = "W/" + tag;
+            return context.Request.Headers.IfNoneMatch.ToString().Contains(tag, StringComparison.Ordinal)
+                ? Results.StatusCode(StatusCodes.Status304NotModified) : Results.Ok(body);
+        }).RequireAuthorization("AllowlistedInvestor").RequireRateLimiting("api").WithTags("Sistema")
+            .Produces<ClientSettingsResponse>().Produces(304);
+
+    private static void NoStore(HttpContext context) => context.Response.Headers.CacheControl = "private, no-store";
+
+    private static string? Email(ClaimsPrincipal user) =>
+        (user.FindFirstValue(ClaimTypes.Email) ?? user.FindFirstValue("email"))?.ToLowerInvariant();
 
     public static void MapMarketJobs(this WebApplication app)
     {

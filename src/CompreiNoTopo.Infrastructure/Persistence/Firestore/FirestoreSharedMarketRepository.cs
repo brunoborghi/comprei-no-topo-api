@@ -253,19 +253,6 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         return new(collected, rows);
     }
 
-    public async Task<SystemConfigSnapshot?> GetSystemConfigAsync(CancellationToken ct)
-    {
-        var db = factory.GetRequiredDb();
-        var doc = await db.Collection("system").Document("config").GetSnapshotAsync(ct);
-        if (!doc.Exists) return null;
-        var data = doc.ToDictionary();
-        return new SystemConfigSnapshot(
-            SchemaVersion: data.TryGetValue("schemaVersion", out var v) ? v?.ToString() ?? "1.3.0" : "1.3.0",
-            MaintenanceMode: data.TryGetValue("maintenanceMode", out var m) && m is bool b && b,
-            UpdatedBy: data.TryGetValue("updatedBy", out var u) ? u?.ToString() : null,
-            UpdatedAt: data.TryGetValue("updatedAt", out var ts) && ts is Timestamp t ? t.ToDateTimeOffset().ToString("O") : DateTimeOffset.UtcNow.ToString("O"));
-    }
-
     public async Task<List<ServerCorporateEvent>?> GetCachedCorporateEventsAsync(
         string ticker,
         TimeSpan maxAge,

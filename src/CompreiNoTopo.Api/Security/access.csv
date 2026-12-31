@@ -26,11 +26,17 @@ GET /api/market/screener,AllowlistedInvestor,market:read,token
 GET /api/market/search,AllowlistedInvestor,market:read,token
 GET /api/market/treasury,AllowlistedInvestor,market:read,token
 GET /api/oauth/authorize,Public,public,token
+GET /api/v1/admin/access,AdminInvestor,admin:write,current
+GET /api/v1/admin/config,AdminInvestor,admin:write,current
+GET /api/v1/admin/config/history,AdminInvestor,admin:write,current
 GET /api/v1/admin/market/dividends/{ticker}/sources,AdminInvestor,admin:write,current
 GET /api/v1/admin/market/fundamentals/compare,AdminInvestor,admin:write,current
 GET /api/v1/admin/system/status,AdminInvestor,admin:write,current
+GET /api/v1/admin/usage/ai,AdminInvestor,admin:write,current
+GET /api/v1/admin/usage/brapi,AdminInvestor,admin:write,current
 GET /api/v1/ai/status,AllowlistedInvestor,ai:analyze,token
 GET /api/v1/auth/me,AllowlistedInvestor,identity,token
+GET /api/v1/config,AllowlistedInvestor,identity,token
 GET /api/v1/health,Public,public,token
 GET /api/v1/intelligence/dumps/status,AllowlistedInvestor,market:read,token
 GET /api/v1/intelligence/financials/{ticker},AllowlistedInvestor,market:read,token
@@ -68,6 +74,7 @@ GET /api/v1/portfolio/reset/{id},AllowlistedInvestor,portfolio:read,current
 GET /api/v1/portfolio/summary,AllowlistedInvestor,portfolio:read,token
 GET /api/v1/portfolio/tax-report,AllowlistedInvestor,portfolio:read,token
 GET /api/v1/portfolio/wealth-daily,AllowlistedInvestor,portfolio:read,token
+GET /api/v1/portfolio/widget,AllowlistedInvestor,portfolio:read,token
 POST /api/ai/analyze-asset,AllowlistedInvestor,ai:analyze,token
 POST /api/ai/analyze-import,AllowlistedInvestor,ai:analyze,token
 POST /api/ai/market-briefing,AllowlistedInvestor,ai:analyze,token
@@ -99,6 +106,8 @@ POST /api/v1/portfolio/statements/import,AllowlistedInvestor,portfolio:write,cur
 POST /api/v1/portfolio/statements/migrations/{id}/revert,AllowlistedInvestor,portfolio:write,current
 POST /api/v1/portfolio/statements/preview,AllowlistedInvestor,portfolio:read,token
 POST /api/v1/portfolio/transactions,AllowlistedInvestor,portfolio:write,token
+PUT /api/v1/admin/access,AdminInvestor,admin:write,current
+PUT /api/v1/admin/config,AdminInvestor,admin:write,current
 PUT /api/v1/admin/market/catalog/{ticker},AdminInvestor,admin:write,current
 PUT /api/v1/portfolio/assets/{ticker}/valuation,AllowlistedInvestor,portfolio:write,token
 PUT /api/v1/portfolio/targets,AllowlistedInvestor,portfolio:write,token

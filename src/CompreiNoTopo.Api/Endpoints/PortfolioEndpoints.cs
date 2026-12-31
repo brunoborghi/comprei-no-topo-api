@@ -67,6 +67,21 @@ public static partial class PortfolioEndpoints
                 return view == null ? Results.BadRequest(new { code = "invalid_wealth_period" }) : Results.Ok(view);
             })).Produces<WealthDailyView>().Produces(400).Produces(409).Produces(503);
 
+        group.MapGet("/widget", async (HttpContext context, QueryPortfolioWidget query, CancellationToken ct) =>
+            await ExecuteSafeAsync(async () =>
+            {
+                var view = await query.ExecuteAsync(GetUid(context.User), ct);
+                // Kept only by the device, and always confirmed: another holder on it never gets this answer.
+                context.Response.Headers.CacheControl = "private, no-cache";
+                context.Response.Headers.Append("Vary", "Authorization");
+                var tag = $"\"{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes((GetUid(context.User), view),
+                        new System.Text.Json.JsonSerializerOptions { IncludeFields = true })))[..32]}\"";
+                context.Response.Headers.ETag = tag;
+                return context.Request.Headers.IfNoneMatch.Contains(tag)
+                    ? Results.StatusCode(StatusCodes.Status304NotModified) : Results.Ok(view);
+            })).Produces<PortfolioWidgetView>().Produces(304).Produces(409).Produces(503);
+
         group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, IBenchmarkHistory history,
             ProjectIncomeEvidence evidence, PortfolioReportOptions reports, bool? includeIncomeEvidence, string? returnsRevision, bool? useProjection, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>

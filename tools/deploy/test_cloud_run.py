@@ -64,6 +64,13 @@ class DeploymentTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, key):
                 deploy.settings({"env": []}, dict(self.env, **{key: value}))
 
+    def test_config_source_reaches_the_service_and_is_checked(self):
+        for value in ("", "platform", "env"):
+            self.assertEqual(deploy.settings({"env": []}, dict(self.env, CONFIG_SOURCE=value))["CONFIG_SOURCE"], value)
+        for value in ("ENV", "firestore"):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "CONFIG_SOURCE"):
+                deploy.settings({"env": []}, dict(self.env, CONFIG_SOURCE=value))
+
     def test_quoted_list_and_absent_origin_block_deploy(self):
         for key, value in [("ADMIN_EMAILS", '"a@example.test"'),
                            ("CORS_ALLOWED_ORIGINS", "https://other.example.test")]:
