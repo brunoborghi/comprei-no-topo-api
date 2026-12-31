@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Market;
+using CompreiNoTopo.Infrastructure.Settings;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -23,29 +24,34 @@ public sealed record GeminiJsonResult(
 
 public sealed partial class GeminiAiService : IInvestorAnalysis
 {
-    private const long PrimaryCooldownMs = 5 * 60 * 1000;
+    // A record that takes longer than this is given up: the analysis does not wait for the count.
+    private static readonly TimeSpan RecordLimit = TimeSpan.FromSeconds(2);
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly Func<string?> _key;
     private readonly ILogger<GeminiAiService> _logger;
-    private long _primaryCooldownUntilMs;
+    private readonly ISettings _settings;
+    private readonly IAiUsageReader? _usage;
+    private readonly TimeProvider _clock;
+    private volatile Pause? _pause;
 
-    public string PrimaryModel { get; }
-    public string FallbackModel { get; }
+    /// Of one model: another one chosen meanwhile is not held by it.
+    private sealed record Pause(string Model, DateTimeOffset Until);
 
-    public GeminiAiService(IHttpClientFactory httpClientFactory, ILogger<GeminiAiService> logger)
-        : this(httpClientFactory, GetApiKey, logger) { }
+    public string PrimaryModel => _settings.Text("ai.primaryModel");
+    public string FallbackModel => _settings.Text("ai.fallbackModel");
 
-    internal GeminiAiService(IHttpClientFactory httpClientFactory, Func<string?> key, ILogger<GeminiAiService>? logger = null)
+    public GeminiAiService(IHttpClientFactory httpClientFactory, ILogger<GeminiAiService> logger, ISettings settings, IAiUsageReader usage, TimeProvider clock)
+        : this(httpClientFactory, GetApiKey, logger, settings, usage, clock) { }
+
+    internal GeminiAiService(IHttpClientFactory httpClientFactory, Func<string?> key, ILogger<GeminiAiService>? logger = null,
+        ISettings? settings = null, IAiUsageReader? usage = null, TimeProvider? clock = null)
     {
         _logger = logger ?? NullLogger<GeminiAiService>.Instance;
         _key = key;
         _httpClientFactory = httpClientFactory;
-        PrimaryModel = Environment.GetEnvironmentVariable("GEMINI_PRIMARY_MODEL")?.Trim() is { Length: > 0 } p
-            ? p
-            : "gemini-4-hydrogen";
-        FallbackModel = Environment.GetEnvironmentVariable("GEMINI_FALLBACK_MODEL")?.Trim() is { Length: > 0 } f
-            ? f
-            : "gemini-3.5-flash-lite";
+        _settings = settings ?? DefaultSettings.Instance;
+        _usage = usage;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public static string? GetApiKey()
@@ -56,8 +62,9 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_key());
 
-    public bool IsPrimaryInCooldown =>
-        Interlocked.Read(ref _primaryCooldownUntilMs) > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public bool IsPrimaryInCooldown => InPause(PrimaryModel);
+
+    private bool InPause(string model) => _pause is { } pause && pause.Model == model && _clock.GetUtcNow() < pause.Until;
 
     public object GetStatus()
     {
@@ -153,12 +160,13 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         };
 
         var result = await RunResilientGeminiJsonAsync(
+            "analyze-asset",
             prompt,
             "Você é um analista CNPI educacional de uma plataforma financeira brasileira. Produza análises concisas, rigorosas e imparciais baseadas estritamente nos indicadores fornecidos. Nunca invente números que não foram informados; quando um indicador for null/N/D, reconheça a ausência.",
             schema,
+            data => ValidateAnalysis(data, schema.required),
             ct);
 
-        ValidateAnalysis(result.Data, schema.required);
         return new
         {
             analysis = result.Data,
@@ -175,7 +183,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         var headlines = new List<string>();
         if (body.Headlines.HasValue && body.Headlines.Value.ValueKind == JsonValueKind.Array)
         {
-            foreach (var h in body.Headlines.Value.EnumerateArray().Take(12))
+            foreach (var h in body.Headlines.Value.EnumerateArray().Take(_settings.Int("ai.maxHeadlines")))
             {
                 string line = string.Empty;
                 if (h.ValueKind == JsonValueKind.String)
@@ -197,7 +205,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         }
 
         var portfolioTickers = (body.PortfolioTickers ?? [])
-            .Take(20)
+            .Take(_settings.Int("ai.maxTickers"))
             .Select(t => (t ?? string.Empty).Trim())
             .Where(t => t.Length > 0)
             .Select(t => t.Length > 20 ? t[..20] : t)
@@ -248,12 +256,13 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         if (journey is not null) schema.properties[JourneyNote.Field] = JourneyNote.Schema(journey);
 
         var result = await RunResilientGeminiJsonAsync(
+            "market-briefing",
             prompt,
             "Você é o estrategista-chefe educacional de uma plataforma brasileira de investimentos. Produza um briefing diário conciso, realista e objetivo baseado exclusivamente nos dados recebidos.",
             schema,
+            data => ValidateAnalysis(data, schema.required),
             ct);
 
-        ValidateAnalysis(result.Data, schema.required);
         var briefingDict = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var prop in result.Data.EnumerateObject())
         {
@@ -285,10 +294,11 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         }
 
         // Schema only. Never forward filenames, sheet names or row values.
-        var sanitizedSheets = body.Sheets.Take(8).Select((sheet, index) => new
+        var maxColumns = _settings.Int("ai.maxColumns");
+        var sanitizedSheets = body.Sheets.Take(_settings.Int("ai.maxSheets")).Select((sheet, index) => new
         {
             sheetName = $"Planilha {index + 1}",
-            headers = (sheet.Headers ?? []).Take(40).Select(value => (value ?? "").Trim())
+            headers = (sheet.Headers ?? []).Take(maxColumns).Select(value => (value ?? "").Trim())
                 .Where(value => value.Length is > 0 and <= 80 && !value.Any(char.IsControl)
                     && !value.Contains('@') && !Regex.IsMatch(value, @"\d{5}")).ToArray(),
             rowCount = Math.Max(0, sheet.RowCount ?? 0)
@@ -373,15 +383,18 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
             required = new[] { "detectedSource", "summary", "sheets" }
         };
 
+        System.Text.Json.Nodes.JsonNode? proposal = null;
         var result = await RunResilientGeminiJsonAsync(
+            "analyze-import",
             prompt,
             "Você é um especialista em integração de dados financeiros brasileiros (B3, CEI/Área do Investidor, Investidor10, StatusInvest, Kinvo, corretoras e previdência privada). Mapeie colunas rigorosamente usando apenas os nomes exatos existentes em headers.",
             schema,
+            data => proposal = RestoreSheetNames(data, body.Sheets, sanitizedSheets.Length),
             ct);
 
         return new
         {
-            proposal = RestoreSheetNames(result.Data, body.Sheets),
+            proposal,
             coverage = new { sheets = sanitizedSheets.Length, sampleRows = 0, schemaOnly = true },
             model = result.Model,
             usedFallback = result.UsedFallback,
@@ -389,7 +402,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         };
     }
 
-    private static System.Text.Json.Nodes.JsonNode RestoreSheetNames(JsonElement data, List<ImportSheetSample> sheets)
+    private static System.Text.Json.Nodes.JsonNode RestoreSheetNames(JsonElement data, List<ImportSheetSample> sheets, int sent)
     {
         var root = System.Text.Json.Nodes.JsonNode.Parse(data.GetRawText());
         if (root?["sheets"] is not System.Text.Json.Nodes.JsonArray mappings)
@@ -397,7 +410,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         foreach (var mapping in mappings)
         {
             var name = mapping?["sheetName"]?.ToString();
-            var index = Enumerable.Range(0, Math.Min(8, sheets.Count)).FirstOrDefault(i => name == $"Planilha {i + 1}", -1);
+            var index = Enumerable.Range(0, sent).FirstOrDefault(i => name == $"Planilha {i + 1}", -1);
             if (index < 0) throw new GeminiApiException(502, "Aba desconhecida na proposta.");
             mapping!["sheetName"] = sheets[index].SheetName ?? name;
         }
@@ -471,10 +484,73 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
             : new { responseMimeType = "application/json", responseSchema, thinkingConfig = new { thinkingLevel = level } };
     }
 
+    /// The count of one analysis, by model.
+    private sealed class Tally(string route)
+    {
+        private readonly Dictionary<string, AiUsageEntry> _models = new(StringComparer.Ordinal);
+        public IReadOnlyList<AiUsageEntry> Entries => [.. _models.Values];
+
+        private void Change(string model, Func<AiUsageEntry, AiUsageEntry> change) =>
+            _models[model] = change(_models.GetValueOrDefault(model) ?? new(route, model, 0, 0, 0, null, null));
+
+        public void Sent(string model) => Change(model, e => e with { Calls = e.Calls + 1 });
+        public void Fallback(string model) => Change(model, e => e with { Fallbacks = e.Fallbacks + 1 });
+        public void Failed(string model) => Change(model, e => e with { Failures = e.Failures + 1 });
+
+        public void Tokens(string model, JsonElement answer)
+        {
+            if (answer.ValueKind != JsonValueKind.Object || !answer.TryGetProperty("usageMetadata", out var usage) || usage.ValueKind != JsonValueKind.Object) return;
+            long? Count(string name) => usage.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number &&
+                value.TryGetInt64(out var count) && count >= 0 ? count : null;
+            static long? Sum(long? a, long? b) => a is null && b is null ? null : (a ?? 0) + (b ?? 0);
+            Change(model, e => e with
+            {
+                PromptTokens = Sum(e.PromptTokens, Count("promptTokenCount")),
+                OutputTokens = Sum(e.OutputTokens, Sum(Count("candidatesTokenCount"), Count("thoughtsTokenCount")))
+            });
+        }
+    }
+
     private async Task<GeminiJsonResult> RunResilientGeminiJsonAsync(
+        string route,
         string prompt,
         string systemInstruction,
         object responseSchema,
+        Action<JsonElement> validate,
+        CancellationToken ct)
+    {
+        var tally = new Tally(route);
+        try
+        {
+            return await AskAsync(tally, prompt, systemInstruction, responseSchema, validate, ct);
+        }
+        finally
+        {
+            await RecordAsync(tally.Entries);
+        }
+    }
+
+    /// What was sent counts even when the investor has left. The count never changes the answer.
+    private async Task RecordAsync(IReadOnlyList<AiUsageEntry> entries)
+    {
+        if (_usage is null || entries.Count == 0) return;
+        try
+        {
+            using var limit = new CancellationTokenSource(RecordLimit);
+            await _usage.RecordAsync(entries, limit.Token).WaitAsync(limit.Token);
+        }
+        catch (Exception error)
+        {
+            _logger.LogWarning("Uso da IA não registrado. {Kind}", error.GetType().Name);
+        }
+    }
+
+    private async Task<GeminiJsonResult> AskAsync(
+        Tally tally,
+        string prompt,
+        string systemInstruction,
+        object responseSchema,
+        Action<JsonElement> validate,
         CancellationToken ct)
     {
         var apiKey = _key();
@@ -485,20 +561,22 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
                 "GEMINI_API_KEY não configurada no servidor .NET 10. Defina a variável de ambiente GEMINI_API_KEY no Cloud Run / Secret Manager.");
         }
 
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var skipPrimary = Interlocked.Read(ref _primaryCooldownUntilMs) > nowMs;
+        // The same photo for the whole analysis.
+        var settings = _settings.Current;
+        var (primary, fallback) = (settings.Text("ai.primaryModel"), settings.Text("ai.fallbackModel"));
         var steps = new List<(string Model, int Retries, TimeSpan Timeout, bool IsPrimary)>();
-        if (!skipPrimary)
+        if (!InPause(primary))
         {
-            steps.Add((PrimaryModel, 1, TimeSpan.FromSeconds(7), true));
+            steps.Add((primary, 1, TimeSpan.FromSeconds(7), true));
         }
-        steps.Add((FallbackModel, 2, TimeSpan.FromSeconds(14), false));
+        steps.Add((fallback, 2, TimeSpan.FromSeconds(14), false));
 
         Exception? lastError = null;
         var client = _httpClientFactory.CreateClient("GeminiUpstream");
 
         foreach (var step in steps)
         {
+            if (!step.IsPrimary) tally.Fallback(step.Model);
             for (var attempt = 1; attempt <= step.Retries; attempt++)
             {
                 try
@@ -531,6 +609,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
                     // Pass API key exclusively via header (never query string)
                     req.Headers.Add("x-goog-api-key", apiKey);
 
+                    tally.Sent(step.Model);
                     using var res = await client.SendAsync(req, timeoutCts.Token);
                     var rawBody = await res.Content.ReadAsStringAsync(timeoutCts.Token);
 
@@ -540,6 +619,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
                     }
 
                     using var doc = JsonDocument.Parse(rawBody);
+                    tally.Tokens(step.Model, doc.RootElement);
                     var rawText = ExtractCandidateText(doc.RootElement);
                     if (string.IsNullOrWhiteSpace(rawText))
                     {
@@ -552,24 +632,24 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
 
                     if (step.IsPrimary)
                     {
-                        Interlocked.Exchange(ref _primaryCooldownUntilMs, 0);
+                        _pause = null;
                     }
 
+                    validate(parsed);
                     ct.ThrowIfCancellationRequested();
                     return new GeminiJsonResult(parsed, step.Model, usedFallback, false, generatedAt);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     lastError = ex;
+                    tally.Failed(step.Model);
                     LogFailure(step.Model, ex);
                     var msg = ex.Message;
                     var isTransient = ex is TaskCanceledException or OperationCanceledException || TransientErrorRegex().IsMatch(msg);
 
                     if (step.IsPrimary && isTransient)
                     {
-                        Interlocked.Exchange(
-                            ref _primaryCooldownUntilMs,
-                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + PrimaryCooldownMs);
+                        _pause = new(step.Model, _clock.GetUtcNow() + TimeSpan.FromSeconds(settings.Int("ai.pauseSeconds")));
                         break;
                     }
 

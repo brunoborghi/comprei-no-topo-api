@@ -47,6 +47,8 @@ public interface IMarketSessions
 
 public interface IAiUsageReader
 {
+    /// Adds to the day of today. The entry has only the route, the model and numbers: no text sent to the model or received from it.
+    Task RecordAsync(IReadOnlyList<AiUsageEntry> entries, CancellationToken ct);
     /// The days that have a count, in order of date.
     Task<IReadOnlyList<AiUsageDay>> ReadAsync(int days, CancellationToken ct);
 }

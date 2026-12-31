@@ -11,6 +11,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
+using CompreiNoTopo.Infrastructure.Settings;
 
 namespace CompreiNoTopo.Infrastructure.Intelligence;
 
@@ -49,7 +50,7 @@ public sealed partial class DadosDeMercadoService
         if ((await curveTask) is { Count: > 0 } curve)
             payload = payload with { YieldCurves = curve, Source = payload.Source == "unavailable" ? "mixed" : payload.Source };
         payload = payload with { UpdatedAt = DateTimeOffset.UtcNow.ToString("O") };
-        _cache.Store(macroKey, payload, TimeSpan.FromMinutes(15));
+        _cache.Store(macroKey, payload, (_settings ?? DefaultSettings.Instance).Seconds("market.macroSeconds"));
         return payload;
     }
 

@@ -43,9 +43,9 @@ Não muda comportamento: os padrões são os valores de hoje (coluna "Onda 0" de
 
 ### 1D · IA, listas e conteúdo
 
-- [ ] 1D.1 Testes e código de D1D.1.
-- [ ] 1D.2 Testes e código de D1D.2. Conferir no teste que nenhum texto de entrada ou saída é gravado.
-- [ ] 1D.3 Testes e código de D1D.3.
+- [x] 1D.1 Testes e código de D1D.1.
+- [x] 1D.2 Testes e código de D1D.2. Conferir no teste que nenhum texto de entrada ou saída é gravado.
+- [x] 1D.3 Testes e código de D1D.3.
 - [ ] 1D.4 Aceite comum.
 
 ### 1E · Acesso e financeiros

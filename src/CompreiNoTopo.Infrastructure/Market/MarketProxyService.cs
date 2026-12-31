@@ -8,6 +8,7 @@ using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Market.Brapi;
+using CompreiNoTopo.Infrastructure.Settings;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace CompreiNoTopo.Infrastructure.Market;
@@ -38,8 +39,9 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         "1m", "2m", "5m", "15m", "30m", "60m", "1h"
     };
 
-    private static readonly List<SearchResultItem> GlobalDiscoveryPresets =
-    [
+    // What is known of each symbol without asking a source. The list in force is the one of the settings.
+    private static readonly Dictionary<string, SearchResultItem> KnownDiscovery = new SearchResultItem[]
+    {
         new("AAPL", "AAPL", "Apple Inc.", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Tecnologia"),
         new("MSFT", "MSFT", "Microsoft Corporation", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Tecnologia"),
         new("NVDA", "NVDA", "NVIDIA Corporation", "NASDAQ", "EQUITY", "Stocks EUA", "USD", "Semicondutores"),
@@ -57,7 +59,22 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         new("BNB-USD", "BNB", "BNB", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
         new("XRP-USD", "XRP", "XRP", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos"),
         new("LINK-USD", "LINK", "Chainlink", "Crypto", "CRYPTOCURRENCY", "Cripto", "USD", "Criptoativos")
-    ];
+    }.ToDictionary(i => i.Symbol, StringComparer.Ordinal);
+
+    private List<SearchResultItem> GlobalDiscoveryPresets => [.. _settings.List("lists.discovery").Select(DiscoveryOf).OfType<SearchResultItem>()];
+
+    /// A symbol that is not known here goes with its own code as the name. An index or a currency is not an asset to discover.
+    private static SearchResultItem? DiscoveryOf(string symbol)
+    {
+        if (KnownDiscovery.TryGetValue(symbol, out var known)) return known;
+        if (!IsSafeSymbol(symbol) || symbol.StartsWith('^') || symbol.Contains('=')) return null;
+        var (assetClass, currency) = ClassifyMarketTicker(symbol);
+        var crypto = assetClass == "Cripto";
+        var ticker = symbol.EndsWith(".SA", StringComparison.Ordinal) ? symbol[..^3]
+            : crypto && symbol.EndsWith("-USD", StringComparison.Ordinal) ? symbol[..^4] : symbol;
+        return new(symbol, ticker, ticker, crypto ? "Crypto" : currency == "BRL" ? "B3" : "Global",
+            crypto ? "CRYPTOCURRENCY" : "EQUITY", assetClass, currency, crypto ? "Criptoativos" : assetClass);
+    }
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
@@ -66,6 +83,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
     private readonly BrapiClient _brapi;
     private readonly BrapiCatalog _tickers;
     private readonly TimeProvider _clock;
+    private readonly ISettings _settings;
 
     /// Which source is asked first for the data of B3.
     internal MarketSourcePolicy Sources { get; }
@@ -77,7 +95,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         B3OfficialMarketDataService? b3OfficialService = null, Func<string?>? catalogMode = null,
         Func<string?>? brapiToken = null, Func<string?>? brapiBudget = null,
         Func<string?>? brapiDailyBudget = null, Func<string?>? brapiQuoteBudget = null,
-        BrapiClient? brapi = null, MarketSourcePolicy? sources = null, BrapiCatalog? tickers = null, TimeProvider? clock = null)
+        BrapiClient? brapi = null, MarketSourcePolicy? sources = null, BrapiCatalog? tickers = null, TimeProvider? clock = null, ISettings? settings = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
@@ -88,6 +106,7 @@ public sealed partial class MarketProxyService : ILiveQuoteProvider, IMarketDisc
         Sources = sources ?? new();
         _tickers = tickers ?? new(_brapi, sharedMarketRepository);
         _clock = clock ?? TimeProvider.System;
+        _settings = settings ?? DefaultSettings.Instance;
     }
 
     public bool IsBrapiTokenConfigured => _brapi.Configured;
