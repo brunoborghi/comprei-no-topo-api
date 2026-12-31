@@ -1,7 +1,11 @@
-# Sem agenda: a rota ainda responde 404 e não avalia nada. A Onda 3 de brapi-acompanhamento liga o schedule.
+# Agenda desligada. Para ligar, conferir os pré-requisitos da Onda 3 em openspec/changes/brapi-acompanhamento/design.md,
+# publicar o executor e tirar o comentário do schedule. A execução das 23:30 UTC é a dos proventos.
 name: Avaliar alertas
 
 on:
+  # schedule:
+  #   - cron: '*/5 13-21 * * 1-5'
+  #   - cron: '30 23 * * *'
   workflow_dispatch:
 
 permissions:

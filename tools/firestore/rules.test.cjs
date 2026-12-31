@@ -440,6 +440,12 @@ test('aviso é criado só pelo servidor, e o titular lê, marca como lido e apag
     await assertFails(getDocs(query(notices,mine,limit(201))));
     await assertFails(getDocs(query(notices,mine)));
     await assertFails(getDocs(query(notices,limit(10))));
+    // A memória dos disparos é só do servidor.
+    const receipt = 'users/A/alertReceipts/one';
+    await server(receipt,{ownerId:'A',events:[],updatedAt:at});
+    await assertFails(getDoc(doc(a,receipt)));
+    await assertFails(setDoc(doc(a,receipt),{ownerId:'A',events:[]}));
+    await assertFails(deleteDoc(doc(a,receipt)));
 
     for(const change of [{title:'outro'},{body:'outro'},{price:1},{ticker:'TEST4'},{kind:'x'},{alertId:'x'},{ownerId:'B'},
       {createdAt:serverTimestamp()},{tradedAt:serverTimestamp()},{extra:1}]) {

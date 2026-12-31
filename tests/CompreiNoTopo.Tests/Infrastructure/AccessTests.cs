@@ -6,6 +6,8 @@ using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
+using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Api.Security;
 using CompreiNoTopo.Infrastructure.Auth;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -218,15 +220,26 @@ public sealed class AccessTests
         Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync(path, null)).StatusCode);
     }
 
-    /// Only its own workflow reaches it, and for now it evaluates nothing.
+    private sealed class Evaluated : IAlertsEvaluator
+    {
+        public int Calls;
+        public Task<SourceReading<AlertsEvaluation>> EvaluateAsync(CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult<SourceReading<AlertsEvaluation>>(new AlertsEvaluation(4, 3, 2, 1));
+        }
+    }
+
+    /// Only its own workflow reaches it.
     [Fact]
-    public async Task TheAlertsRouteRefusesEveryoneButItsJobAndEvaluatesNothingYet()
+    public async Task TheAlertsRouteRefusesEveryoneButItsJob()
     {
         using var rsa = RSA.Create(2048);
         var key = new RsaSecurityKey(rsa) { KeyId = "offline-identity" };
         using var root = Host();
+        var alerts = new Evaluated();
         using var host = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.PostConfigure<JwtBearerOptions>("GitHubJob", options =>
+            services.AddSingleton<IAlertsEvaluator>(alerts).PostConfigure<JwtBearerOptions>("GitHubJob", options =>
             {
                 var configuration = new OpenIdConnectConfiguration { Issuer = JobIdentity.Issuer };
                 configuration.SigningKeys.Add(key);
@@ -248,12 +261,14 @@ public sealed class AccessTests
         Assert.Equal(HttpStatusCode.Forbidden, await As(AdminDividendHttpTests.MintToken(Email, true)));
         Assert.Equal(HttpStatusCode.Forbidden, await As(Job("job:official")));
 
+        Assert.Equal(0, alerts.Calls);
         http.DefaultRequestHeaders.Authorization = new("Bearer", Job("job:alerts"));
         using var evaluated = await http.PostAsync(path, null);
-        Assert.Equal(HttpStatusCode.NotFound, evaluated.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, evaluated.StatusCode);
         Assert.True(evaluated.Headers.CacheControl is { Private: true, NoStore: true });
         using var body = JsonDocument.Parse(await evaluated.Content.ReadAsStringAsync());
-        Assert.Equal("not_available", body.RootElement.GetProperty("reason").GetString());
+        Assert.Equal("""{"evaluated":4,"fired":3,"pushed":2,"failed":1}""", body.RootElement.GetRawText());
+        Assert.Equal(1, alerts.Calls);
     }
 
     [Fact]
