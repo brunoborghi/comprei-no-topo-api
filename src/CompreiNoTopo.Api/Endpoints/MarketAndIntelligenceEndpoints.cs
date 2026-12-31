@@ -170,13 +170,23 @@ public static class MarketAndIntelligenceEndpoints
             return Results.Ok(await query.ExecuteAsync(list, cleanRange, ct));
         });
 
-        group.MapGet("/news", async (string? tickers, DateOnly? from, DateOnly? to, int? feedVersion, int? page, int? limit, IMarketMedia newsAndLogo, CancellationToken ct) =>
+        group.MapGet("/news", async (string? tickers, DateOnly? from, DateOnly? to, int? feedVersion, int? page, int? limit,
+            int? minImportance, string? eventTypes, IMarketMedia newsAndLogo, CancellationToken ct) =>
         {
             var list = (tickers ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
             if (from > to) return Results.BadRequest(new { error = "Intervalo inválido." });
-            return Results.Ok(await newsAndLogo.ReadNewsAsync(list, from, to, feedVersion == 2, page, limit, ct));
+            string[] types = [];
+            if (feedVersion == 3)
+            {
+                if (minImportance is < 1 or > 5) return Results.BadRequest(new NewsRefusal("Importância fora da faixa.", "minImportance", ["1", "2", "3", "4", "5"]));
+                types = [.. (eventTypes ?? string.Empty).ToLowerInvariant()
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()];
+                if (types.Except(NewsEventTypes.All).Any()) return Results.BadRequest(new NewsRefusal("Tipo de evento fora da lista.", "eventTypes", NewsEventTypes.All));
+            }
+            return Results.Ok(await newsAndLogo.ReadNewsAsync(
+                new(list, from, to, feedVersion ?? 1, feedVersion == 3 ? minImportance : null, types, page, limit), ct));
         });
 
         group.MapGet("/calendar", async (

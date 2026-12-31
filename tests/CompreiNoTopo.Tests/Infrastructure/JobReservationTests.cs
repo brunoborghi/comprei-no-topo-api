@@ -28,7 +28,7 @@ public sealed class JobReservationTests
     [Theory]
     [InlineData("worker")]
     [InlineData("rehearsal")]
-    public void IsolatedHostExposesOnlyThreeAuthenticatedTriggersAndHealth(string role)
+    public void IsolatedHostExposesOnlyTheAuthenticatedTriggersAndHealth(string role)
     {
         using var app = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -36,13 +36,10 @@ public sealed class JobReservationTests
             builder.UseEnvironment("Production");
         });
         var routes = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
-        Assert.Equal(4, routes.Count);
-        Assert.Single(routes, route => route.RoutePattern.RawText == "/api/health");
+        Assert.Equal(["/api/health", "/api/v1/admin/alerts/evaluate", "/api/v1/admin/market/sync-fundamentals", "/api/v1/admin/market/sync-investor-flow",
+            "/api/v1/admin/market/sync-official"], routes.Select(route => route.RoutePattern.RawText).Order(StringComparer.Ordinal));
         Assert.All(routes.Where(r => r.RoutePattern.RawText != "/api/health"), route =>
-        {
-            Assert.StartsWith("/api/v1/admin/market/sync-", route.RoutePattern.RawText);
-            Assert.Equal("MarketJob", route.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
-        });
+            Assert.Equal("MarketJob", route.Metadata.GetMetadata<IAuthorizeData>()?.Policy));
     }
 
     private sealed class Probe : HttpMessageHandler

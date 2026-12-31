@@ -17,6 +17,9 @@ GET /api/market/investor-flow,AllowlistedInvestor,market:read,token
 GET /api/market/logo/{ticker},AllowlistedInvestor,market:read,token
 GET /api/market/macro,AllowlistedInvestor,market:read,token
 GET /api/market/news,AllowlistedInvestor,market:read,token
+GET /api/market/options/{ticker},AllowlistedInvestor,market:read,token
+GET /api/market/options/{ticker}/chain,AllowlistedInvestor,market:read,token
+GET /api/market/ownership/{ticker},AllowlistedInvestor,market:read,token
 GET /api/market/profile/{ticker},AllowlistedInvestor,market:read,token
 GET /api/market/quotes,AllowlistedInvestor,market:read,token
 GET /api/market/screener,AllowlistedInvestor,market:read,token
@@ -43,6 +46,9 @@ GET /api/v1/market/financials/{ticker},AllowlistedInvestor,market:read,token
 GET /api/v1/market/fundamentals/{ticker},AllowlistedInvestor,market:read,token
 GET /api/v1/market/logo/{ticker},AllowlistedInvestor,market:read,token
 GET /api/v1/market/news,AllowlistedInvestor,market:read,token
+GET /api/v1/market/options/{ticker},AllowlistedInvestor,market:read,token
+GET /api/v1/market/options/{ticker}/chain,AllowlistedInvestor,market:read,token
+GET /api/v1/market/ownership/{ticker},AllowlistedInvestor,market:read,token
 GET /api/v1/market/profile/{ticker},AllowlistedInvestor,market:read,token
 GET /api/v1/market/quotes,AllowlistedInvestor,market:read,token
 GET /api/v1/market/screener,AllowlistedInvestor,market:read,token
@@ -68,6 +74,7 @@ POST /api/ai/market-briefing,AllowlistedInvestor,ai:analyze,token
 POST /api/market/dumps/ingest,AdminInvestor,admin:write,current
 POST /api/oauth/authorize/issue,AllowlistedInvestor,firebase,current
 POST /api/oauth/token,Public,public,token
+POST /api/v1/admin/alerts/evaluate,MarketJob,job:alerts,token
 POST /api/v1/admin/market/dividends/{ticker}/confirm,AdminInvestor,admin:write,current
 POST /api/v1/admin/market/dividends/{ticker}/preview,AdminInvestor,admin:write,current
 POST /api/v1/admin/market/dumps/ingest,AdminInvestor,admin:write,current

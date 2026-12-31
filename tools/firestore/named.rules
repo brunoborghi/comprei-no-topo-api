@@ -160,16 +160,28 @@ service cloud.firestore {
           'ownerId', 'ticker', 'ruleType', 'targetValue', 'note', 'active', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'ticker', 'ruleType', 'targetValue', 'note', 'active', 'createdAt', 'updatedAt'
+          'ownerId', 'ticker', 'ruleType', 'targetValue', 'note', 'active', 'createdAt', 'updatedAt',
+          'lastFiredAt', 'firedValue'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
         && data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 24
-        && data.ruleType is string && data.ruleType in ['below_price', 'above_price', 'below_bazin', 'below_graham', 'pvp_below']
+        && data.ruleType is string && data.ruleType in ['below_price', 'above_price', 'below_bazin', 'below_graham', 'pvp_below',
+          'day_up_pct', 'day_down_pct', 'dividend_announced']
         && data.targetValue is number && data.targetValue >= 0
         && data.note is string && data.note.size() <= 200
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // The push token is a secret of the device. Only its owner reads it.
+    function isValidDevice(data, userId) {
+      return data.keys().hasAll(['ownerId', 'token', 'platform', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'token', 'platform', 'updatedAt'])
+        && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.token is string && data.token.size() >= 1 && data.token.size() <= 4096
+        && data.platform in ['android', 'ios', 'web']
+        && data.updatedAt == request.time;
     }
 
     function isValidMarketSnapshot(data, userId, snapshotId) {
@@ -221,6 +233,7 @@ service cloud.firestore {
 
       // Financial subcollections inherit the global deny. Only the API can read the book.
       // Subcollection: Price Alerts
+      // Only the server writes lastFiredAt and firedValue. The owner keeps them unchanged when editing.
       match /priceAlerts/{alertId} {
         allow get: if isValidId(userId) && isValidId(alertId) && isOwner(userId)
           && (resource == null || resource.data.ownerId == userId);
@@ -229,6 +242,7 @@ service cloud.firestore {
         allow create: if isValidId(userId) && isValidId(alertId)
           && isOwner(userId)
           && isValidPriceAlert(incoming(), userId)
+          && !incoming().keys().hasAny(['lastFiredAt', 'firedValue'])
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/users/$(userId));
@@ -242,6 +256,35 @@ service cloud.firestore {
             'ticker', 'ruleType', 'targetValue', 'note', 'active', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(alertId) && isOwner(userId) && resource.data.ownerId == userId;
+      }
+
+      // Subcollection: Notices. Only the server creates them. The owner reads, marks as read and deletes.
+      match /notices/{noticeId} {
+        allow get: if isValidId(userId) && isValidId(noticeId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 200 && resource.data.ownerId == request.auth.uid;
+        allow create: if false;
+        allow update: if isValidId(userId) && isValidId(noticeId) && isOwner(userId)
+          && existing().ownerId == userId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['readAt'])
+          && incoming().readAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(noticeId) && isOwner(userId) && resource.data.ownerId == userId;
+      }
+
+      // Subcollection: Devices that receive push
+      match /devices/{deviceId} {
+        allow get: if isValidId(userId) && isValidId(deviceId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 20 && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(deviceId) && isOwner(userId)
+          && isValidDevice(incoming(), userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(deviceId) && isOwner(userId)
+          && existing().ownerId == userId
+          && isValidDevice(incoming(), userId);
+        allow delete: if isValidId(userId) && isValidId(deviceId) && isOwner(userId) && resource.data.ownerId == userId;
       }
 
       // Subcollection: Compact Market Intelligence Snapshots (Macro, Tesouro, Fluxo B3, Dump Manifest)

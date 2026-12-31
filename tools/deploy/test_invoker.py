@@ -5,9 +5,9 @@ import unittest
 class PrivateInvocationTests(unittest.TestCase):
     def test_cloud_identity_and_job_authorization_are_distinct(self):
         files = Path(__file__).resolve().parents[2] / ".github/workflows"
-        for name in ("investor-flow", "official-market-data", "portfolio-fundamentals"):
+        for name in ("sync-investor-flow", "sync-official-market-data", "sync-portfolio-fundamentals", "evaluate-alerts"):
             with self.subTest(job=name):
-                workflow = (files / f"sync-{name}.yml").read_text(encoding="utf-8")
+                workflow = (files / f"{name}.yml").read_text(encoding="utf-8")
                 self.assertIn("google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77", workflow)
                 self.assertIn("github.ref == 'refs/heads/main'", workflow)
                 self.assertIn("service_account: cnt-market-invoker@comprei-no-topo-api.iam.gserviceaccount.com", workflow)
@@ -20,3 +20,9 @@ class PrivateInvocationTests(unittest.TestCase):
                 self.assertIn('-H "Authorization: Bearer $token"', workflow)
                 self.assertNotIn("GCP_SERVICE_ACCOUNT", workflow)
                 self.assertNotIn("credentials_json", workflow)
+
+    def test_alerts_have_no_schedule_until_they_are_evaluated(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/evaluate-alerts.yml").read_text(encoding="utf-8")
+        triggers = workflow.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual("  workflow_dispatch:", triggers)
+        self.assertIn("/api/v1/admin/alerts/evaluate", workflow)

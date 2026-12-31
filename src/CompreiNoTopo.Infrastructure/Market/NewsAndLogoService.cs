@@ -16,15 +16,21 @@ namespace CompreiNoTopo.Infrastructure.Market;
 
 public sealed partial class NewsAndLogoService : IMarketMedia
 {
-    public async Task<NewsPage> ReadNewsAsync(string[] tickers, DateOnly? from, DateOnly? to,
-        bool includeUnlinked, int? page, int? limit, CancellationToken ct)
+    public async Task<NewsPage> ReadNewsAsync(NewsQuery query, CancellationToken ct)
     {
-        var window = new FeedWindow(tickers, from, to);
+        var window = new FeedWindow(query.Tickers, query.From, query.To);
         var (items, cached) = await GetNewsAsync(window, ct);
-        if (!includeUnlinked) items = items.Where(n => n.Link != null).ToList();
+        if (query.FeedVersion == 3)
+        {
+            // The main source of this version. Its items are not merged yet, and without them the feed goes alone.
+            if (_brapi is null || await _brapi.ReadAsync(window.Accepted, query.From, query.To, ct) is null) window.Failed.Add("brapi");
+            if (query.MinImportance is { } least) items = items.Where(n => n.Importance >= least).ToList();
+            if (query.EventTypes.Count > 0) items = items.Where(n => n.EventType is { } type && query.EventTypes.Contains(type)).ToList();
+        }
+        else if (query.FeedVersion != 2) items = items.Where(n => n.Link != null).ToList();
         var dates = items.Select(n => DateTimeOffset.TryParse(n.PublishedAt, out var d)
             ? DateOnly.FromDateTime(d.UtcDateTime) : (DateOnly?)null).ToList();
-        var (safePage, safeLimit) = MarketFeedPaging.Normalize(page, limit);
+        var (safePage, safeLimit) = MarketFeedPaging.Normalize(query.Page, query.Limit);
         return new(MarketFeedPaging.Slice(items, safePage, safeLimit), safePage, safeLimit, items.Count,
             cached, window.Coverage(true, dates.Min(), dates.Max()), DateTimeOffset.UtcNow.ToString("O"));
     }
@@ -121,9 +127,11 @@ public sealed partial class NewsAndLogoService : IMarketMedia
     private readonly IMemoryCache _cache;
 
     private readonly BrapiCatalog? _tickers;
+    private readonly BrapiNewsReader? _brapi;
 
-    public NewsAndLogoService(IHttpClientFactory httpClientFactory, IMemoryCache cache, BrapiCatalog? tickers = null)
+    public NewsAndLogoService(IHttpClientFactory httpClientFactory, IMemoryCache cache, BrapiCatalog? tickers = null, BrapiNewsReader? brapi = null)
     {
+        _brapi = brapi;
         _tickers = tickers;
         _httpClientFactory = httpClientFactory;
         _cache = cache;

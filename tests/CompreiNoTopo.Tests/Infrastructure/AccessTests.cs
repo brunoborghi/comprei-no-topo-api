@@ -142,7 +142,7 @@ public sealed class AccessTests
 
     private static ClaimsPrincipal Workload(string cap, string branch = "refs/heads/main", bool expired = false)
     {
-        var workflow = cap switch { "job:official" => "official-market-data", "job:fundamentals" => "portfolio-fundamentals", _ => "investor-flow" };
+        var workflow = cap switch { "job:official" => "sync-official-market-data", "job:fundamentals" => "sync-portfolio-fundamentals", "job:alerts" => "evaluate-alerts", _ => "sync-investor-flow" };
         return new(new ClaimsIdentity(new Dictionary<string, string>
         {
             ["iss"] = JobIdentity.Issuer,
@@ -150,7 +150,7 @@ public sealed class AccessTests
             ["ref"] = branch,
             ["repository_id"] = "1504154265",
             ["repository"] = "brunoborghi/comprei-no-topo-api",
-            ["workflow_ref"] = $"brunoborghi/comprei-no-topo-api/.github/workflows/sync-{workflow}.yml@{branch}",
+            ["workflow_ref"] = $"brunoborghi/comprei-no-topo-api/.github/workflows/{workflow}.yml@{branch}",
             ["event_name"] = "schedule",
             ["run_id"] = "123",
             ["run_attempt"] = "1",
@@ -216,6 +216,44 @@ public sealed class AccessTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, first.StatusCode);
         Assert.Contains("publication_paused", await first.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync(path, null)).StatusCode);
+    }
+
+    /// Only its own workflow reaches it, and for now it evaluates nothing.
+    [Fact]
+    public async Task TheAlertsRouteRefusesEveryoneButItsJobAndEvaluatesNothingYet()
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "offline-identity" };
+        using var root = Host();
+        using var host = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.PostConfigure<JwtBearerOptions>("GitHubJob", options =>
+            {
+                var configuration = new OpenIdConnectConfiguration { Issuer = JobIdentity.Issuer };
+                configuration.SigningKeys.Add(key);
+                options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+            })));
+        using var http = host.CreateClient();
+        const string path = "/api/v1/admin/alerts/evaluate";
+        async Task<HttpStatusCode> As(string? token)
+        {
+            http.DefaultRequestHeaders.Authorization = token is null ? null : new("Bearer", token);
+            using var response = await http.PostAsync(path, null);
+            return response.StatusCode;
+        }
+        string Job(string capability) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(JobIdentity.Issuer, JobIdentity.Audience,
+            Workload(capability).Claims.Where(c => c.Type is not ("iss" or "aud" or "exp")), DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddMinutes(2),
+            new SigningCredentials(key, SecurityAlgorithms.RsaSha256)));
+        Assert.Equal(HttpStatusCode.Unauthorized, await As(null));
+        Assert.Equal(HttpStatusCode.Forbidden, await As(AdminDividendHttpTests.MintToken("user@test.com", false)));
+        Assert.Equal(HttpStatusCode.Forbidden, await As(AdminDividendHttpTests.MintToken(Email, true)));
+        Assert.Equal(HttpStatusCode.Forbidden, await As(Job("job:official")));
+
+        http.DefaultRequestHeaders.Authorization = new("Bearer", Job("job:alerts"));
+        using var evaluated = await http.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.NotFound, evaluated.StatusCode);
+        Assert.True(evaluated.Headers.CacheControl is { Private: true, NoStore: true });
+        using var body = JsonDocument.Parse(await evaluated.Content.ReadAsStringAsync());
+        Assert.Equal("not_available", body.RootElement.GetProperty("reason").GetString());
     }
 
     [Fact]
