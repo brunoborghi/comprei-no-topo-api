@@ -60,5 +60,5 @@ Nenhum desses meses chegou a `verified`. Todos trazem `investidor10_payments` e 
 - Identificar os 8 pagamentos do arquivo sem par desde 07/2024 e as 26 diferenças de valor. O app não diz qual pagamento diverge.
 - Causa de `known_payments_only`: confirmada em teste com dados sintéticos em 31/12/2026. Todo ativo presente no arquivo de proventos era marcado em todos os meses, mesmo quando o arquivo concordava com a fonte. Corrigida na tarefa 2.7 e contada de novo em 31/12/2026, acima.
 - Causa dos ativos que ainda trazem `known_payments_only` em 07, 09, 10 e 12/2026. A tela não diz quais são.
-- Decidir se `investidor10_payments`, `monthly_quote` e `rdb_gross_cdi` devem impedir `verified`.
+- Decidir a proposta de `proposta-avisos-restantes.md` sobre `investidor10_payments`, `monthly_quote` e `rdb_gross_cdi`.
 - Os 9 direitos antigos sem data: não há evidência nem pagamento no arquivo que os resolva.
