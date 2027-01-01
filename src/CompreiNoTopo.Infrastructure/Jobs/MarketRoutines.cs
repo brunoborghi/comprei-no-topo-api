@@ -1,10 +1,10 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Configuration;
 using CompreiNoTopo.Application.UseCases.Portfolio;
+using System.Net;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
 using CompreiNoTopo.Application.DTOs;
-using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -16,7 +16,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
     MarketProxyService marketProxy, IOfficialDividendCacheSyncService dividendSync, ISharedMarketRepository sharedRepo,
     FirestoreDbFactory firestoreFactory, DadosDeMercadoService ddm, PortfolioMaintenanceWorker maintenance,
     FundamentalsWorker tables, PortfolioFundamentalsWorker positions, ILogger<MarketRoutines> logger,
-    PortfolioReleases releases, TimeProvider? clock = null, ITradingCalendar? calendar = null) : IMarketRoutines
+    PortfolioReleases releases, TimeProvider? clock = null) : IMarketRoutines
 {
 
 
@@ -64,15 +64,15 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
         var syncUsCloses = body?.SyncUsCloses ?? true;
         var includePortfolioTickers = body?.IncludePortfolioTickers ?? (body?.Tickers is null or { Count: 0 });
 
-        var now = (clock ?? TimeProvider.System).GetUtcNow();
-        var today = TradingSessions.DayOf(now);
-        // The last run of December is already in the next year in UTC, and may name it.
-        var currentYear = now.UtcDateTime.Year;
-        var years = (body?.Years is { Count: > 0 } reqYears ? reqYears : (IEnumerable<int>)OfficialFiles.Years(today))
+        var today = DateOnly.FromDateTime((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime);
+        var currentYear = today.Year;
+        var requested = body?.Years is { Count: > 0 };
+        var years = (requested ? body!.Years! : OfficialYears.Default(today))
             .Where(y => y >= 2015 && y <= currentYear)
             .Distinct()
             .OrderBy(y => y)
             .ToList();
+        var cotahistYears = requested ? years : years.Where(y => OfficialYears.ReadsCotahist(y, today)).ToList();
 
         if (config.GetValue<bool>("Market:PauseOfficialPublication"))
             return RoutineOutcome.Of(new { synced = false, pending = new[] { "publication_paused" } }, 503);
@@ -130,7 +130,8 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                 ptaxMonthsCount = ptax.Count;
                 foreach (var y in years)
                 {
-                    var gaps = Enumerable.Range(1, OfficialFiles.ClosedMonths(y, today)).Where(m => !ptax.TryGetValue($"{y:D4}-{m:D2}", out var p) || p <= 0).ToArray();
+                    var expected = y == currentYear ? today.Month - 1 : 12;
+                    var gaps = Enumerable.Range(1, expected).Where(m => !ptax.TryGetValue($"{y:D4}-{m:D2}", out var p) || p <= 0).ToArray();
                     if (ptax.Count == 0 || gaps.Length > 0) pending.Add($"sgs1/{y}");
                     partitions.Add(new { source = "sgs1", year = y, gaps });
                 }
@@ -140,21 +141,25 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
             if (syncCotahist)
             {
                 var domestic = tickerSet.Where(MarketProxyService.IsBrazilianExchangeTicker).ToHashSet();
-                var sessions = calendar is null ? TradingSessions.Fallback : await calendar.ReadAsync(today, ct);
-                foreach (var year in years)
+                foreach (var year in cotahistYears)
                 {
                     if (domestic.Count == 0) break;
-                    if (year >= today.Year && OfficialFiles.FirstSession(year, sessions) is var first && first > today)
-                    {
-                        // There is nothing to publish yet, which is neither a gap nor a failure.
-                        partitions.Add(new { source = "cotahist", year, accepted = 0, changed = 0, gaps = 0, partialYear = true, status = "awaiting_first_session", firstSession = first });
-                        continue;
-                    }
                     var waiting = domestic.Where(t => !lease.Step($"cotahist/{t}/{year}").Completed).ToHashSet();
                     published.UnionWith(domestic.Except(waiting));
                     var downloadStarted = DateTimeOffset.UtcNow;
-                    Dictionary<string, Dictionary<string, double>> rows = waiting.Count == 0 ? [] :
-                        await b3Service.FetchCotahistYearAsync(year, waiting, ct);
+                    Dictionary<string, Dictionary<string, double>> rows = [];
+                    try
+                    {
+                        if (waiting.Count > 0) rows = await b3Service.FetchCotahistYearAsync(year, waiting, ct);
+                    }
+                    catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        if (OfficialYears.CotahistMayBeMissing(year, today))
+                        {
+                            partitions.Add(new { source = "cotahist", year, status = "not_published" });
+                            continue;
+                        }
+                    }
                     var changed = 0;
                     var accepted = domestic.Count - waiting.Count;
                     foreach (var (ticker, months) in rows)
@@ -169,11 +174,8 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                         catch when (!ct.IsCancellationRequested) { /* gap counted below */ }
                     }
                     var gaps = domestic.Count - accepted;
-                    var due = OfficialFiles.PricesDue(year, today, sessions);
-                    if (gaps > 0 && due) pending.Add($"cotahist/{year}");
-                    partitions.Add(gaps > 0 && !due
-                        ? new { source = "cotahist", year, accepted, changed, gaps, partialYear = true, status = "awaiting_file" }
-                        : new { source = "cotahist", year, accepted, changed, gaps, partialYear = year == today.Year });
+                    if (gaps > 0) pending.Add($"cotahist/{year}");
+                    partitions.Add(new { source = "cotahist", year, accepted, changed, gaps, partialYear = year == currentYear });
                 }
             }
             var cotahistTickersSynced = published.Count;
@@ -236,12 +238,16 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                 {
                     Dictionary<string, List<ServerCorporateEvent>> yearDivs;
                     try { yearDivs = await cvmFiiService.FetchYearFiiDividendsAsync(year, filterSet, ct, throwOnError: true); }
-                    catch when (!ct.IsCancellationRequested) { yearDivs = []; }
+                    catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound && OfficialYears.CvmMayBeMissing(year, today))
+                    {
+                        partitions.Add(new { source = "cvm", year, status = "not_published" });
+                        continue;
+                    }
+                    catch when (!ct.IsCancellationRequested) { pending.Add($"cvm/{year}"); continue; }
                     if (yearDivs.Count == 0)
                     {
-                        if (OfficialFiles.FundReportsDue(year, today)) pending.Add($"cvm/{year}");
-                        else partitions.Add(new { source = "cvm", year, status = "awaiting_file" });
-                        continue;
+                        if (OfficialYears.CvmMayBeMissing(year, today)) partitions.Add(new { source = "cvm", year, status = "no_reports" });
+                        else pending.Add($"cvm/{year}");
                     }
                     foreach (var (ticker, evs) in yearDivs)
                     {
@@ -358,7 +364,7 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                 partitions,
                 discoveredTickersCount = tickers.Count,
                 ptaxMonthsCount,
-                cotahistYears = years,
+                cotahistYears,
                 cotahistTickersSynced,
                 dividendsTickersSynced,
                 cvmFiiTickersSynced,

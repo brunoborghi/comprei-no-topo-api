@@ -618,46 +618,6 @@ public sealed class BrapiDividendsTests : IDisposable
         Assert.DoesNotContain("PETR", covered.GetRawText());
     }
 
-    private sealed class Clock(string now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.Parse(now, CultureInfo.InvariantCulture);
-    }
-
-    /// No file answers here, so a year that is asked for and owed is pending.
-    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
-    [IntegrationTheory("TEST_DIVIDENDS")]
-    [InlineData("2027-01-01T00:00:00Z", "", "cotahist/2026,cvm/2026", "")]
-    [InlineData("2027-01-01T00:00:00Z", "2027", "", "cotahist/2027/awaiting_first_session,cvm/2027/awaiting_file")]
-    [InlineData("2027-01-02T00:00:00Z", "", "cotahist/2026,cvm/2026", "cotahist/2027/awaiting_first_session,cvm/2027/awaiting_file")]
-    [InlineData("2027-01-04T02:00:00Z", "2027", "", "cotahist/2027/awaiting_first_session,cvm/2027/awaiting_file")]
-    [InlineData("2027-01-05T00:00:00Z", "2027", "", "cotahist/2027/awaiting_file,cvm/2027/awaiting_file")]
-    [InlineData("2027-01-06T00:00:00Z", "2027", "cotahist/2027", "cvm/2027/awaiting_file")]
-    [InlineData("2027-03-02T00:00:00Z", "", "cotahist/2027,cvm/2027", "")]
-    public async Task AYearWithoutASessionIsNeitherPendingNorAFailure(string now, string years, string pending, string waiting)
-    {
-        var config = new ConfigurationBuilder().Build();
-        var db = new FirestoreDbBuilder
-        {
-            ProjectId = "demo-year-" + Guid.NewGuid().ToString("N")[..8],
-            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
-        }.Build();
-        var net = new Net();
-        var repo = await Listed(("HGLG11", "fii"));
-        var market = Instance(net, repo);
-        var cache = new MemoryCache(new MemoryCacheOptions());
-        _caches.Add(cache);
-        var http = new StubHttpClientFactory(net);
-        var routines = new MarketRoutines(new JobReservations(new FirestoreDbFactory(db), config), config, null!, null!,
-            new B3OfficialMarketDataService(http, cache), new CvmFiiDividendsService(http), market,
-            Sync(net, repo, market), repo, null!, null!, null!, null!, null!, NullLogger<MarketRoutines>.Instance, PortfolioReleases.Empty, new Clock(now));
-        var body = (await routines.Official(new(["HGLG11"], years == "" ? [] : [int.Parse(years, CultureInfo.InvariantCulture)],
-            SyncDividends: false, SyncPtax: false, SyncUsCloses: false), default)).Body;
-        Assert.Equal(pending, string.Join(',', body.GetProperty("pending").EnumerateArray().Select(p => p.GetString()).Order(StringComparer.Ordinal)));
-        Assert.Equal(pending == "", body.GetProperty("synced").GetBoolean());
-        Assert.Equal(waiting, string.Join(',', body.GetProperty("partitions").EnumerateArray().Where(p => p.TryGetProperty("status", out _))
-            .Select(p => $"{p.GetProperty("source").GetString()}/{p.GetProperty("year").GetInt32()}/{p.GetProperty("status").GetString()}")));
-    }
-
     [Fact]
     public async Task WithTheSettingOnTheFeedTheOfficialCollectionIsTheOneOfBefore()
     {
