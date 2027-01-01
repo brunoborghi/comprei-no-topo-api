@@ -49,7 +49,10 @@ public sealed record FireReference(FireGoal? Goal, FireIncome? Income)
         // The rights are cut to the latest ones. The open ones come from the whole history.
         open.UnionWith((book.Unresolved ?? []).Select(r => (r.Ticker, r.EventId, r.Installment)));
         var missing = open.Count;
-        var complete = book.Complete && missing == 0;
+        // The rights come from the latest to the oldest. One cut inside the window leaves payments out.
+        var cut = book.RightsTotal > book.Rights.Count && book.Rights.Count > 0 &&
+            string.CompareOrdinal(book.Rights[^1].RecordDate, book.FromExclusive) > 0;
+        var complete = book.Complete && missing == 0 && !cut;
         return new(book.Version, book.FromExclusive, book.Through, complete,
             paid > 0 || complete ? (double)received : null, paid, announced > 0 || complete ? (double)upcoming : null, announced,
             missing, estimated, sources.ToArray(), fx.ToArray());
@@ -61,4 +64,4 @@ public sealed record FireReference(FireGoal? Goal, FireIncome? Income)
         var income = snapshot.Coverage is { Status: not "current" } ? null : ReadIncome(snapshot.ConsolidatedSummary?.DividendsSummary?.IncomeBook);
         return snapshot with { Fire = new(snapshot.Fire?.Goal, income) };
     }
-}
+}

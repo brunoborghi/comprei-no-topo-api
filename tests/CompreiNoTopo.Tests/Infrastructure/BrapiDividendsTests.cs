@@ -546,6 +546,36 @@ public sealed class BrapiDividendsTests : IDisposable
         Assert.True(await Sync(net, repo, market).SyncTickerAsync("TESA34", default));
     }
 
+    /// The reason of each ticker, in the process that collects and in another that only reads what was stored.
+    [Theory]
+    [InlineData("PETR4", "stock", "answered", null)]
+    [InlineData("TESA34", "bdr", "not_covered", "not_covered")]
+    [InlineData("TESA11", "fi-infra", "empty_list", null)]
+    [InlineData("TESA11", "fi-infra", "empty_list_but_pays", "not_covered")]
+    [InlineData("TESA34", "bdr", "left_out", null)] // The feed also has nothing: it pays nothing.
+    [InlineData("TESA34", "bdr", "left_out_but_pays", "source_unavailable")]
+    [InlineData("TESA34", "bdr", "left_out_feed_down", "source_unavailable")]
+    [InlineData("PETR4", "stock", "down", "source_unavailable")]
+    public async Task TheReasonAnIncomeIsNotConfirmedIsKeptForTheOtherProcesses(string ticker, string kind, string brapi, string? reason)
+    {
+        var net = new Net { FeedUp = brapi != "left_out_feed_down", Down = u => brapi == "down" && u.Host == "brapi.dev" };
+        net.Coverage[ticker] = $"\"status\":\"available\",\"subType\":\"{kind}\",\"availableData\":{{\"stockDividends\":{(brapi == "not_covered" ? "false" : "true")}}}";
+        net.Shares["VALE3"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+        if (brapi == "answered") net.Shares[ticker] = net.Shares["VALE3"];
+        if (brapi.EndsWith("but_pays", StringComparison.Ordinal))
+            net.Feed = $"{{\"dividends\":{{\"a\":{{\"amount\":0.5,\"date\":{new DateTimeOffset(DateTime.UtcNow.Date.AddDays(-60)).ToUnixTimeSeconds()}}}}}}}";
+        var repo = await Listed((ticker, kind), ("VALE3", "stock"));
+        var market = Instance(net, repo);
+        await market.CollectBrapiDividendsAsync([ticker, "VALE3"], default);
+        foreach (var reader in new[] { market, Instance(net, repo) })
+            Assert.Equal(reason, (await reader.GetCorporateEventsCoverageAsync([ticker], default)).IncomeGaps![ticker]);
+        var asked = net.All.Length;
+        var evidence = await new MarketEvidenceReader(repo, null!, PortfolioReleases.Empty).ReadMarketAsync(
+            new("u", [], [new("t", "u", "2026-01-05", "Negociação", "Compra", ticker, "Ações BR", 10, 2, 20, 0, "Confirmado", "")], [], [], [], [], ""), default);
+        Assert.Equal(reason, evidence.IncomeGaps![ticker]);
+        Assert.Equal(asked, net.All.Length);
+    }
+
     [Fact]
     public async Task WhatTheProviderUsedToAnswerAndNoLongerHasIsStillPending()
     {

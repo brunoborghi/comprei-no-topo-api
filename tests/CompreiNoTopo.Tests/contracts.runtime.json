@@ -7505,6 +7505,15 @@
           "items": {
             "$ref": "#/components/schemas/IncomeRight"
           }
+        },
+        "gaps": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/IncomeGap"
+          }
         }
       }
     },
@@ -7769,6 +7778,28 @@
         },
         "managementOnly": {
           "type": "boolean"
+        }
+      }
+    },
+    "IncomeGap": {
+      "required": [
+        "ticker",
+        "assetClass",
+        "reasons"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "assetClass": {
+          "type": "string"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

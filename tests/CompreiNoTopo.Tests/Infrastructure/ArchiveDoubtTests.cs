@@ -87,4 +87,25 @@ public sealed class ArchiveDoubtTests
         var (market, _) = await Read([Event()], Paper());
         Assert.Equal(["AAAA3"], market.IncomeUnavailable!);
     }
+
+    static string[] Gaps(ConsolidationMarketContext market)
+    {
+        var book = PortfolioConsolidationEngine.BuildConsolidatedSummary(TestConsolidation.Time, [Buy], [], new(2024, 4, 30), market)
+            .DividendsSummary!.IncomeBook!;
+        Assert.Equal(book.Complete, book.Gaps!.Count == 0);
+        return [.. book.Gaps.SelectMany(g => g.Reasons)];
+    }
+
+    [Fact]
+    public async Task TheIncomeBookIsIncompleteOnlyForWhatTheArchiveCouldNotConfirm()
+    {
+        Assert.Empty(Gaps((await Read([Event()])).Market));
+        Assert.Empty(Gaps((await Read([Event()], Paper())).Market));
+        Assert.Equal(["unconfirmed_distribution"], Gaps((await Read([Event()], Paper(), Paper("2024-03-05", "2024-03-20"))).Market));
+        Assert.Equal(["unconfirmed_distribution"], Gaps((await Read([Event()], Paper(rate: 2))).Market));
+        Assert.Empty(Gaps((await Read([Event()], Paper(), Paper("2023-12-28", "2024-03-20"))).Market));
+        Assert.Equal(["source_unavailable"], Gaps((await Read([], Paper())).Market));
+        Assert.Equal(["source_unavailable"], Gaps((await Read([])).Market));
+        Assert.Equal(["invalid_event"], Gaps((await Read([Event(), Event(amount: 0, ex: "2024-02-16", record: 15)], Paper())).Market));
+    }
 }

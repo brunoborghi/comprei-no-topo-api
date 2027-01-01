@@ -17,6 +17,7 @@ public interface ITransactionPageReader
 
 public interface IMarketEvidenceReader
 {
-    /// <summary>Only what the collection already stored: no source is asked. Events before the given day are left out.</summary>
-    Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct, DateOnly? since = null);
+    /// <summary>Only what the collection already stored: no source is asked. Events before the given day are left out.
+    /// With the prices, it also brings the monthly closes and the splits, which cost one more read per ticker.</summary>
+    Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct, DateOnly? since = null, bool prices = false);
 }
