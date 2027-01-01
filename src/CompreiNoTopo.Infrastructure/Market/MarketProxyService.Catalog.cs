@@ -270,7 +270,7 @@ public sealed partial class MarketProxyService
 
             return new
             {
-                items = items.Skip((Math.Min(pageNum, 251) - 1) * limitNum).Take(limitNum).Select(p => p.Trace == null ? MarketTrace.Attach(p, "preset", DateTimeOffset.UtcNow) : p).ToList(),
+                items = await WithPricesAsync(items.Skip((Math.Min(pageNum, 251) - 1) * limitNum).Take(limitNum).ToList(), ct),
                 totalCount = items.Count,
                 totalKnown = false,
                 hasMore = (long)pageNum * limitNum < items.Count,
