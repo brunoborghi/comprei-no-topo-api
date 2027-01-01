@@ -608,7 +608,7 @@ public sealed class FirestoreSharedMarketRepository(FirestoreDbFactory factory) 
         return new(ticker, events, snapshot.UpdateTime!.Value.ToDateTimeOffset().ToString("O"),
             data.GetValueOrDefault("chosenSource")?.ToString(), null, data.GetValueOrDefault("chosenAt")?.ToString(),
             snapshot.UpdateTime.ToString(), CoveredFrom: data.GetValueOrDefault("coveredFrom") as string)
-        { Divergences = ParseDivergences(data) };
+        { Divergences = ParseDivergences(data), Sources = ParseSources(data) };
     }
 
     private DocumentReference ReviewRef(string ticker, string version) =>

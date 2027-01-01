@@ -75,6 +75,9 @@ public sealed record ConsolidationMarketContext(
     // Tickers of IncomeUnavailable whose source did answer, with what the dividend archive could not confirm in it.
     // An empty list means the two agree. Only the daily return reads it.
     IReadOnlyDictionary<string, IReadOnlyList<IncomeDoubt>>? IncomeDoubts = null,
+    // For each listed ticker, null when a source that can confirm its income answered, or why none did.
+    // Only the income book reads it. Without the ticker, IncomeUnavailable and the events tell.
+    IReadOnlyDictionary<string, string?>? IncomeGaps = null,
     // Calendar of B3, for the days its assets have a price. Without it, the bank business days.
     TradingSessions? ExchangeSessions = null);
 
@@ -706,7 +709,8 @@ public static partial class PortfolioConsolidationEngine
         var dividendsSummary = full with
         {
             Entries = full.Entries.Take(500).ToList(),
-            IncomeBook = book with { Rights = book.Rights.Take(500).ToList(), Complete = book.Complete && full.Entries.Count <= 500 && book.Rights.Count <= 500 }
+            // The totals are of the whole history: a list that was cut is told by RightsTotal, and is not a gap.
+            IncomeBook = book with { Rights = book.Rights.Take(500).ToList() }
         };
         var report = ObservedReturns.Build(txList, consolidatedAssets, effectiveAsOf, marketContext, full, previous);
         var summary = ObservedReturns.Project(new PortfolioConsolidatedSummary(
