@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using CompreiNoTopo.Application.DTOs;
 
 namespace CompreiNoTopo.Application.Abstractions;
@@ -18,6 +20,7 @@ public interface IInsightStore
 
     /// In order of ticker.
     Task<IReadOnlyList<Thesis>> ReadThesesAsync(string uid, CancellationToken ct);
+    Task<Thesis?> ReadThesisAsync(string uid, string ticker, CancellationToken ct);
     /// Without a base version it only creates. Another text takes the verdict away.
     Task<ThesisSaved> SaveThesisAsync(string uid, string ticker, string text, int? baseVersion, DateTimeOffset now, CancellationToken ct);
     /// Null when the thesis is gone or is not of this version anymore: a verdict is about one text.
@@ -44,6 +47,29 @@ public interface ISharedNotes
     Task<EarningsNote?> ReadAsync(string ticker, CancellationToken ct);
     /// Replaces the one of the ticker, unless the stored one is of a later period.
     Task SaveAsync(EarningsNote note, CancellationToken ct);
+}
+
+/// What the model writes. No member takes the investor: the model never knows who asks.
+/// Each one throws TextRejectedException when the text breaks a rule, and AnalysisUnavailableException when there is no answer.
+public interface IInsightWriter
+{
+    /// What can go to the model from what the app sent. Null when nothing is left.
+    LetterFacts? ReadLetterFacts(WriteLetterRequest body);
+    /// Null when nothing is left.
+    JsonObject? ReadAnswerFacts(string question, JsonElement? facts);
+    /// Continued are the findings that the letter before also had.
+    Task<LetterDraft> WriteLetterAsync(LetterFacts facts, IReadOnlyList<string> continued, bool playful, CancellationToken ct);
+    Task<TextDraft> ExplainAsync(string question, JsonObject facts, CancellationToken ct);
+    Task<VerdictDraft> CheckThesisAsync(string thesis, JsonObject facts, CancellationToken ct);
+    Task<NoteDraft> SummarizeEarningsAsync(JsonObject facts, CancellationToken ct);
+}
+
+/// The model answered and the text broke a rule. Rule is the name of it, without the text.
+public sealed class TextRejectedException(string rule)
+    : AnalysisUnavailableException(502, "A IA escreveu um texto fora das regras do app, e ele foi descartado. Tente novamente.")
+{
+    public const string Reason = "text_rejected";
+    public string Rule { get; } = rule;
 }
 
 /// The limit of the day. The one of the pace, by minute, never comes with this reason.

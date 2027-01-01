@@ -25,7 +25,7 @@ public sealed class ManageTheses(IInsightStore store, TimeProvider clock)
         Key(ticker) is { } key ? store.DeleteThesisAsync(uid, key, ct) : Task.CompletedTask;
 
     /// The ticker names the document, and the database keeps "." and "__" for itself.
-    private static string? Key(string? ticker)
+    internal static string? Key(string? ticker)
     {
         var key = (ticker ?? "").Trim().ToUpperInvariant();
         return MarketSymbols.IsSafeSymbol(key) && key.Any(char.IsAsciiLetterOrDigit) && !key.StartsWith("__", StringComparison.Ordinal) ? key : null;

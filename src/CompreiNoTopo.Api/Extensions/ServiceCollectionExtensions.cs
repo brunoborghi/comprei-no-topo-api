@@ -136,6 +136,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ReadLetters>();
         services.AddScoped<ManageTheses>();
         services.AddScoped<TrackSeenFindings>();
+        services.AddScoped<WriteLetter>();
+        services.AddScoped<ExplainAnswer>();
+        services.AddScoped<CheckThesis>();
+        services.AddScoped<ReadEarningsNote>();
         services.AddSingleton(sp => PortfolioReportOptions.Read(
             sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<PortfolioReportOptions>>()));
         services.AddSingleton<IPortfolioProducts>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
@@ -192,6 +196,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IMarketMedia>(sp => sp.GetRequiredService<NewsAndLogoService>());
         services.AddSingleton<IMarketCalendar>(sp => sp.GetRequiredService<MarketCalendarService>());
         services.AddSingleton<IInvestorAnalysis>(sp => sp.GetRequiredService<GeminiAiService>());
+        services.AddSingleton<IInsightWriter>(sp => sp.GetRequiredService<GeminiAiService>());
         services.AddSingleton<IOfficialIndicatorsReader>(sp => sp.GetRequiredService<OfficialMarketCollector>());
         services.AddSingleton<IConsolidatedMarketReader>(sp => sp.GetRequiredService<MarketEnrichment>());
         services.AddScoped<QueryMarketQuotes>();

@@ -223,6 +223,53 @@ public sealed class PrivateInsightsTests
         Assert.DoesNotContain("ACCOUNT_A", error.Message);
     }
 
+    public static TheoryData<string> GeneratedRoutes() => [.. Insights.GenerationApp.Routes];
+
+    [Theory, MemberData(nameof(GeneratedRoutes))]
+    public async Task EachAccountHasItsOwnTextAndAFailureReturnsNoneOfAnother(string route)
+    {
+        const string own = "Texto só da primeira conta.";
+        using var app = new Insights.GenerationApp();
+        foreach (var who in new[] { Insights.GenerationApp.A, Insights.GenerationApp.B }) await app.Thesis(who);
+        app.Answers[route] = Insights.GenerationApp.Broken(route, own);
+        Assert.Contains(own, (await app.Ask(Insights.GenerationApp.A, route)).Body.ToString());
+
+        // The note is the only one made for everybody, and it has nothing of an account.
+        var shared = route.StartsWith("/earnings", StringComparison.Ordinal);
+        app.Provider.Reject = true;
+        var failed = await app.Ask(Insights.GenerationApp.B, route);
+        Assert.Equal(shared ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, failed.Status);
+        Assert.Equal(shared, failed.Body.ToString().Contains(own));
+        if (shared) return;
+        app.Provider.Reject = false;
+        app.Answers[route] = Insights.GenerationApp.Good(route);
+        var second = await app.Ask(Insights.GenerationApp.B, route);
+        Assert.True((int)second.Status is 200 or 201);
+        Assert.DoesNotContain(own, second.Body.ToString());
+        Assert.Contains(own, (await app.Ask(Insights.GenerationApp.A, route)).Body.ToString());
+        Assert.All(app.Provider.Requests, sent => Assert.DoesNotContain("@test.com", sent));
+    }
+
+    [Theory, MemberData(nameof(GeneratedRoutes))]
+    public async Task TheLogHasNoTextNumberOrOwner(string route)
+    {
+        using var app = new Insights.GenerationApp(null, ("ai.dailyPerOwner", 3m));
+        await app.Thesis(Insights.GenerationApp.A, text: "PRIVATE_THESIS");
+        foreach (var text in new[] { "PRIVATE_TEXT vale a pena vender.", "PRIVATE_TEXT 77%", "PRIVATE_TEXT" })
+        {
+            app.Answers[route] = Insights.GenerationApp.Broken(route, text);
+            await app.Ask(Insights.GenerationApp.A, route);
+        }
+        await app.Ask(Insights.GenerationApp.A, route);
+        await app.Ask(Insights.GenerationApp.A, Insights.GenerationApp.Routes.First(r => r != route));
+        var lines = app.Logs.Lines.ToArray();
+        foreach (var decision in new[] { "rejected:Advice", "rejected:Percent", "generated", "stored", "limit:owner" }) Assert.Contains(lines, l => l.Contains(decision));
+        Assert.All(lines, line =>
+        {
+            foreach (var secret in new[] { "PRIVATE_", "@test.com", "ABCD3", "77%", "31.47", "31,5", "7771", "987654" }) Assert.DoesNotContain(secret, line);
+        });
+    }
+
     private sealed class Upstream(params (HttpStatusCode Status, string Body)[] replies) : HttpMessageHandler, IHttpClientFactory
     {
         public List<(string Url, JsonElement Body)> Calls { get; } = [];

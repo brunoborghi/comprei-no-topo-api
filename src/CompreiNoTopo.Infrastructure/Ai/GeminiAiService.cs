@@ -13,7 +13,11 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace CompreiNoTopo.Infrastructure.Ai;
 
 public sealed class GeminiApiException(int statusCode, string message)
-    : AnalysisUnavailableException(statusCode, message);
+    : AnalysisUnavailableException(statusCode, message)
+{
+    /// The provider did not answer: it refused, failed or took too long.
+    public bool Unanswered { get; init; }
+}
 
 public sealed record GeminiJsonResult(
     JsonElement Data,
@@ -747,7 +751,10 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
                 "Os modelos gratuitos da IA estão com pico momentâneo de demanda (503). Tente novamente em alguns instantes.");
         }
 
-        return new GeminiApiException(502, "Não foi possível processar a resposta da IA.");
+        return new GeminiApiException(502, "Não foi possível processar a resposta da IA.")
+        {
+            Unanswered = ex is HttpRequestException or OperationCanceledException
+        };
     }
 }
 
