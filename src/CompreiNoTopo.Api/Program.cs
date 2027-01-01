@@ -102,6 +102,7 @@ else
     app.MapPortfolioEndpoints();
     app.MapPortfolioExposureEndpoints();
     app.MapAiEndpoints();
+    app.MapInsightEndpoints();
     app.MapAdminEndpoints();
     app.MapSettingsEndpoints();
     app.MapFundamentalsComparisonEndpoints();

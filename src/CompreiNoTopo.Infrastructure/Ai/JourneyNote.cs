@@ -123,30 +123,16 @@ internal static partial class JourneyNote
     {
         if (!answer.TryGetProperty(Field, out var value) || value.ValueKind == JsonValueKind.Null) return (null, "ausente");
         if (value.ValueKind != JsonValueKind.String || Decode(value)?.Trim() is not { } note) return (null, "descartada: não é texto");
-        if (note.Length == 0) return (null, "descartada: vazia");
-        if (note.Length > MaxLength) return (null, "descartada: longa");
-        if (MoneyRegex().IsMatch(note)) return (null, "descartada: valor monetário");
-        return AdviceRegex().IsMatch(note) ? (null, "descartada: recomendação") : (note, "incluída");
+        return AiTextRules.CheckNote(note, MaxLength) switch
+        {
+            null => (note, "incluída"),
+            AiTextRule.Empty => (null, "descartada: vazia"),
+            AiTextRule.TooLong => (null, "descartada: longa"),
+            AiTextRule.Money => (null, "descartada: valor monetário"),
+            _ => (null, "descartada: recomendação")
+        };
     }
 
     [GeneratedRegex(@"\A[A-Z0-9.\-]{1,20}\z")]
     private static partial Regex TickerRegex();
-
-    // As duas conferências abaixo repetem as de ai_journey_note_check.dart, no app.
-    private const string Start = @"(?<![\p{L}\p{N}])";
-    private const string End = @"(?![\p{L}\p{N}])";
-    private const string Numeral =
-        @"(?:[\d.,]*\d|um|uma|dois|duas|três|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|" +
-        "dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|" +
-        "duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil|milhão|milhões|bilhão|bilhões|mi|bi)";
-    private const string Currency = "(?:real|reais|dólar|dólares|dolar|dolares|centavo|centavos|brl|usd)";
-
-    // O cifrão reprova sozinho. O nome da moeda, só junto de número: "ganhos reais" não é dinheiro.
-    [GeneratedRegex(@"\$|" + Start + Numeral + @"\s*(?:de\s+)?" + Currency + End + "|" + Start + Currency + @"\s*" + Numeral + End,
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex MoneyRegex();
-
-    [GeneratedRegex(Start + @"(?:compre|venda|recomendo|recomendamos|deve\s+comprar|deve\s+vender|preço[\s\-\u2010-\u2015]*alvo)" + End,
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex AdviceRegex();
 }

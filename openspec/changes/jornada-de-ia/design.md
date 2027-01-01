@@ -42,8 +42,8 @@ Regras:
 - Nenhum documento guarda o pedido enviado ao modelo. Das cartas ficam só os identificadores dos achados, que não têm número.
 - Nenhum documento guarda valor em reais, saldo ou quantidade. A tese é texto do titular e fica como ele escreveu.
 - A semana é a ISO, calculada no servidor no fuso `America/Sao_Paulo`. O cliente não a envia.
-- **Reset da carteira:** `letters`, `answers` e `compass` entram em `ResetGroups`. `theses` e `aiDays` não entram (P6). Nenhuma das cinco entra no backup do reset.
-- Tarefa 1.8 confere se há rotina de exclusão de conta e, havendo, inclui as cinco coleções.
+- **Reset da carteira:** apaga `letters`, `answers` e `compass` e mantém `theses` e `aiDays` (P6). Nenhuma das cinco entra no backup do reset. `ResetGroups` define ao mesmo tempo o que é apagado e o que é copiado, então as três ficam numa lista própria, `PrivateTexts`, apagada na transação que conclui o reset. Restaurar a carteira não as traz de volta.
+- A tarefa 1.8 conferiu: não há rotina de exclusão de conta na API em 01/01/2027. Quem criar uma inclui as cinco coleções.
 
 ## 3. Teto diário
 
@@ -55,7 +55,9 @@ Regras:
 - A recusa é `AnalysisUnavailableException(429, …)`, e o corpo leva `reason: "daily_limit"` e `scope: "owner"` ou `"total"`.
 - Uma chamada conta mesmo que o modelo falhe ou o texto seja reprovado: ela gastou cota.
 - O total é um limite macio: duas instâncias podem passar dele por poucas chamadas. Isso é aceito.
-- As três rotas atuais também passam pelo teto, no endpoint, antes de chamar `IInvestorAnalysis`.
+- As três rotas atuais também passam pelo teto, no endpoint, antes de chamar `IInvestorAnalysis`. Um pedido que a análise recusa por parâmetro inválido também conta.
+- O teto total é conferido primeiro e fora da transação, para não disputar o documento com o registro de uso. Com os dois limites atingidos, `scope` é `total`.
+- Sem banco configurado não há contagem e a chamada segue, como no registro de uso. Com o banco configurado e fora do ar, a API responde `503` sem chamar o modelo.
 
 Chaves novas em `SettingsCatalog`:
 
@@ -66,7 +68,12 @@ new("ai.dailyTotal", Int, 100, "ia") { Min = 10, Max = 5000 },
 
 `SettingsCatalogTests` fixa a contagem por grupo: `ia` passa de 7 para 9. Não há chave de ligar a página (P13).
 
-Os padrões 12 e 100 são valores de partida (P5). A tarefa 1.7 lê a cota gratuita publicada para os modelos de `ai.primaryModel` e `ai.fallbackModel`, registra os números aqui e ajusta os padrões para ficar abaixo da metade da cota diária.
+Os padrões 12 e 100 são valores de partida (P5). A tarefa 1.7 procurou a cota gratuita em 01/01/2027, na documentação oficial:
+
+- A [página de limites](https://aistudio.google.com/docs/rate-limits) não publica requisições por minuto nem por dia da faixa gratuita para `gemini-4-hydrogen` nem para `gemini-3.5-flash-lite`. Ela remete ao painel do projeto no AI Studio, que exige a conta do titular. Diz que o limite é por projeto e que o dia da cota vira à meia-noite do Pacífico, não em UTC.
+- A [página de preços](https://aistudio.google.com/docs/pricing) informa que `gemini-4-hydrogen` é gratuito na faixa gratuita. O trecho de `gemini-3.5-flash-lite` não foi conferido no texto da página.
+
+Sem número confiável, os padrões ficam em 12 e 100. Não está provado que 100 fica abaixo da metade da cota diária. Para provar, o titular lê as requisições por dia dos dois modelos no [painel do AI Studio](https://aistudio.google.com/rate-limit) e, se metade do menor for menor que 100, baixa `ai.dailyTotal` na configuração, sem deploy.
 
 `GET /api/v1/ai/budget` devolve `{ day, used, limit, remaining, totalExhausted }` do titular. Não chama o modelo e responde mesmo com a IA desligada.
 
@@ -92,12 +99,12 @@ Todas em `/api/v1/ai`, política `AllowlistedInvestor`, capacidade `ai:analyze`,
 
 ### 5.1 `GET /letters?limit=`
 
-Devolve `{ letters: [...] }`, da mais nova à mais antiga, `limit` de 1 a 26 (padrão 26).
+Devolve `{ letters: [...] }`, da mais nova à mais antiga, `limit` de 1 a 26 (padrão 26). Fora disso, `400` com `reason: "invalid_limit"`.
 
 ### 5.1a Achados vistos
 
 - `GET /findings/seen` → `{ ids: [...] }`.
-- `PUT /findings/seen` com `{ ids: [...] }`: até 50 por pedido, cada um no formato `kind:assunto:período`, até 80 caracteres, sem caractere de controle e com `kind` da lista fechada; o que não passa é descartado. A API une com os guardados, mantém os 200 mais recentes e devolve `{ ids }`.
+- `PUT /findings/seen` com `{ ids: [...] }`: até 50 por pedido, cada um no formato `kind:assunto:período`, até 80 caracteres, sem caractere de controle e com `kind` da lista fechada; o que não passa é descartado, e nenhuma das três partes pode ser vazia. A API une com os guardados, mantém os 200 mais recentes e devolve `{ ids }`.
 - Nenhuma das duas chama o modelo nem gasta o teto, e as duas respondem com a IA desligada.
 - Caso de uso `TrackSeenFindings`. Gravação por `RunContendedAsync`, para dois aparelhos não perderem a marca um do outro.
 
@@ -150,8 +157,9 @@ Pedido: `{ question, revision, facts }`.
 
 - `GET /theses` → `{ theses: [...] }`.
 - `PUT /theses/{ticker}` com `{ text, baseVersion? }`:
-  - `ticker` aceito por `IsSafeSymbol`; `text` de 1 a 240 caracteres, sem caractere de controle, senão `422`;
-  - tese existente exige `baseVersion` igual à guardada, senão `409`;
+  - `ticker` aceito por `IsSafeSymbol`; `text` de 1 a 240 caracteres, sem caractere de controle, senão `422` com `reason` igual a `invalid_ticker` ou `invalid_text`;
+  - tese existente exige `baseVersion` igual à guardada, senão `409` com `reason: "stale_version"`; `baseVersion` de uma tese que não existe também é `409`;
+  - gravar o mesmo texto não muda a versão nem a conferência;
   - acima de 60 teses: `422` com `reason: "too_many"`;
   - mudar o texto apaga `verdict`, `reason`, `reference` e `checkedAt`, e soma um em `version`.
 - `DELETE /theses/{ticker}` → `204`, também quando não existe.

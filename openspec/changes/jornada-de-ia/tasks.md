@@ -8,16 +8,16 @@ Três ondas, em sequência, cada uma num PR. O desenho está em [design.md](desi
 
 ## Onda 1. Guarda, teto e teses
 
-- [ ] 1.1 Testes de aceitação, antes do código: teto por titular e total (abaixo, no limite, acima, virada do dia, chamada que falha ainda conta); tese (criar, editar com versão certa e errada, apagar, limite de 60, texto inválido, mudança de texto apaga a conferência); leitura de cartas vazia; isolamento entre duas contas em cada rota.
-- [ ] 1.2 `AiTextRules`, com as cinco regras de `design.md`, seção 4, e os testes de cada uma. `JourneyNote.Check` passa a usá-lo; os testes atuais da nota ficam verdes sem edição.
-- [ ] 1.3 Portas `IInsightStore`, `IAiBudget` e `ISharedNotes`; adaptadores `FirestoreInsightStore`, `FirestoreAiBudget` e `FirestoreSharedNotes`, com `RunContendedAsync`, a retenção de `design.md`, seção 2, e teste de integração no emulador.
-- [ ] 1.4 Chaves `ai.dailyPerOwner` e `ai.dailyTotal` em `SettingsCatalog`; ajustar a contagem do grupo `ia` em `SettingsCatalogTests`.
-- [ ] 1.5 Casos de uso `QueryAiBudget`, `ReadLetters`, `ManageTheses` e `TrackSeenFindings`; rotas `GET /budget`, `GET /letters`, `GET /theses`, `PUT` e `DELETE /theses/{ticker}`, `GET` e `PUT /findings/seen` em `InsightEndpoints.cs`; linhas em `access.csv`. Testes dos vistos: união de dois aparelhos em paralelo, limite de 200, identificador inválido descartado, isolamento entre contas, resposta com a IA desligada.
-- [ ] 1.6 Teto nas três rotas atuais (`analyze-asset`, `market-briefing`, `analyze-import`), no endpoint, com `reason: "daily_limit"` no `429`. Teste de que o `429` por ritmo e o `429` por teto são distinguíveis.
-- [ ] 1.7 Ler a cota gratuita publicada pelo provedor para os modelos de `ai.primaryModel` e `ai.fallbackModel` (requisições por minuto e por dia). Registrar os números e a data em `design.md`, seção 3, e ajustar os padrões das duas chaves para ficar abaixo da metade da cota diária.
-- [ ] 1.8 `letters`, `answers` e `compass` em `ResetGroups`, com teste de que o reset as apaga e mantém `theses`. Conferir se existe rotina de exclusão de conta e, havendo, incluir as cinco coleções por titular.
-- [ ] 1.9 Contrato: gerar a captura, revisar, atualizar `contracts.runtime.json` e `runtime.sha256`.
-- [ ] 1.10 Rever o requisito "Histórico de consumo" da mudança `recargas-e-configuracao`: se ainda estiver aberta, deixar explícito no texto dela que a proibição de guardar texto da IA se refere ao histórico de consumo. Se já estiver arquivada, fazer o mesmo por delta nesta mudança.
+- [x] 1.1 Testes de aceitação, antes do código: teto por titular e total (abaixo, no limite, acima, virada do dia, chamada que falha ainda conta); tese (criar, editar com versão certa e errada, apagar, limite de 60, texto inválido, mudança de texto apaga a conferência); leitura de cartas vazia; isolamento entre duas contas em cada rota.
+- [x] 1.2 `AiTextRules`, com as cinco regras de `design.md`, seção 4, e os testes de cada uma. `JourneyNote.Check` passa a usá-lo; os testes atuais da nota ficam verdes sem edição.
+- [x] 1.3 Portas `IInsightStore`, `IAiBudget` e `ISharedNotes`; adaptadores `FirestoreInsightStore`, `FirestoreAiBudget` e `FirestoreSharedNotes`, com `RunContendedAsync`, a retenção de `design.md`, seção 2, e teste de integração no emulador.
+- [x] 1.4 Chaves `ai.dailyPerOwner` e `ai.dailyTotal` em `SettingsCatalog`; ajustar a contagem do grupo `ia` em `SettingsCatalogTests`.
+- [x] 1.5 Casos de uso `QueryAiBudget`, `ReadLetters`, `ManageTheses` e `TrackSeenFindings`; rotas `GET /budget`, `GET /letters`, `GET /theses`, `PUT` e `DELETE /theses/{ticker}`, `GET` e `PUT /findings/seen` em `InsightEndpoints.cs`; linhas em `access.csv`. Testes dos vistos: união de dois aparelhos em paralelo, limite de 200, identificador inválido descartado, isolamento entre contas, resposta com a IA desligada.
+- [x] 1.6 Teto nas três rotas atuais (`analyze-asset`, `market-briefing`, `analyze-import`), no endpoint, com `reason: "daily_limit"` no `429`. Teste de que o `429` por ritmo e o `429` por teto são distinguíveis.
+- [x] 1.7 Ler a cota gratuita publicada pelo provedor para os modelos de `ai.primaryModel` e `ai.fallbackModel` (requisições por minuto e por dia). Registrar os números e a data em `design.md`, seção 3, e ajustar os padrões das duas chaves para ficar abaixo da metade da cota diária. Resultado: a documentação não publica os números desses modelos; os padrões 12 e 100 foram mantidos, sem prova de que ficam abaixo da metade da cota.
+- [x] 1.8 `letters`, `answers` e `compass` apagadas pelo reset, em lista separada de `ResetGroups` para não entrarem na cópia, com teste de que o reset as apaga e mantém `theses`. Conferir se existe rotina de exclusão de conta e, havendo, incluir as cinco coleções por titular. Resultado: não existe essa rotina.
+- [x] 1.9 Contrato: gerar a captura, revisar, atualizar `contracts.runtime.json` e `runtime.sha256`.
+- [x] 1.10 Rever o requisito "Histórico de consumo" da mudança `recargas-e-configuracao`: se ainda estiver aberta, deixar explícito no texto dela que a proibição de guardar texto da IA se refere ao histórico de consumo. Se já estiver arquivada, fazer o mesmo por delta nesta mudança.
 
 ## Onda 2. Geração
 
