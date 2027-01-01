@@ -53,8 +53,21 @@ A API SHALL limitar as chamadas ao modelo por titular por dia e no total por dia
 - **THEN** a resposta traz o dia, o usado, o limite e o restante dele
 - **AND** não traz dado de outra conta
 
+### Requirement: Percentual da IA no padrão brasileiro
+Todo percentual em algarismos nos textos gerados pelas rotas de `investor-insights` SHALL sair com vírgula decimal e o sinal `%` colado ao número. A API SHALL pedir esse formato ao modelo e SHALL acertar a escrita antes de conferir, guardar e devolver o texto, sem mudar o valor. Pontos percentuais SHALL continuar como pontos percentuais. Datas, códigos de ativo e números que não são percentuais SHALL ficar como vieram.
+
+#### Scenario: Percentual com ponto ou por extenso
+- **GIVEN** um pedido com o percentual 25,5
+- **WHEN** o modelo devolve "25.5 porcento", "25.5%" ou "25,5 por cento"
+- **THEN** o texto guardado e devolvido traz "25,5%"
+
+#### Scenario: Pontos percentuais
+- **GIVEN** um pedido com a diferença de 11,5 pontos percentuais
+- **WHEN** o modelo devolve "11.5 p.p."
+- **THEN** o texto traz "11,5 p.p."
+
 ### Requirement: Texto da IA conferido antes de guardar
-Todo texto gerado pelas rotas de `investor-insights` SHALL ser conferido antes de ser guardado ou devolvido. Um texto vazio, acima do tamanho do campo, com valor monetário, com recomendação de compra, venda ou manutenção, ou com percentual que não esteja entre os números enviados ao modelo SHALL ser descartado, sem correção, sem corte e sem segunda chamada. O registro SHALL conter só a rota e a regra que reprovou.
+Todo texto gerado pelas rotas de `investor-insights` SHALL ser conferido antes de ser guardado ou devolvido. Um texto vazio, acima do tamanho do campo, com valor monetário, com recomendação de compra, venda ou manutenção, ou com percentual que não esteja entre os números enviados ao modelo SHALL ser descartado, sem correção do conteúdo, sem corte e sem segunda chamada. O registro SHALL conter só a rota e a regra que reprovou.
 
 #### Scenario: Percentual que não foi enviado
 - **GIVEN** um pedido com os percentuais 31 e 25
@@ -66,6 +79,11 @@ Todo texto gerado pelas rotas de `investor-insights` SHALL ser conferido antes d
 - **GIVEN** um pedido com o percentual 31,47
 - **WHEN** o modelo devolve um texto que cita 31,5%
 - **THEN** o texto é aceito
+
+#### Scenario: Percentual por extenso que não foi enviado
+- **GIVEN** um pedido com os percentuais 31 e 25
+- **WHEN** o modelo devolve um texto que cita "40 por cento"
+- **THEN** o texto é descartado
 
 #### Scenario: Recomendação
 - **WHEN** o modelo devolve "vale a pena vender parte"

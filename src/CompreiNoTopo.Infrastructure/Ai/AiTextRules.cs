@@ -6,8 +6,9 @@ namespace CompreiNoTopo.Infrastructure.Ai;
 internal enum AiTextRule { Empty, TooLong, Money, Advice, Percent }
 
 /// <summary>
-/// Conferência do texto que veio do modelo. Diz a regra que reprovou e nunca corrige nem corta.
-/// O app repete as mesmas expressões: uma mudança aqui pede a mesma mudança lá.
+/// Conferência do texto que veio do modelo. Diz a regra que reprovou e nunca troca um número nem corta.
+/// Só a escrita do percentual é acertada, por <see cref="FormatPercents"/>, antes da conferência.
+/// O app repete as mesmas expressões: uma mudança aqui pede a mesma mudança lá. A exceção é "por cento", que nunca sai daqui.
 /// </summary>
 internal static partial class AiTextRules
 {
@@ -22,6 +23,17 @@ internal static partial class AiTextRules
         : text.Length > max ? AiTextRule.TooLong
         : MoneyRegex().IsMatch(text) ? AiTextRule.Money
         : AdviceRegex().IsMatch(text) ? AiTextRule.Advice : null;
+
+    /// <summary>
+    /// Percentuais no padrão do produto: vírgula decimal e % colado ao número. Muda a escrita, nunca o valor.
+    /// Em pontos percentuais só a vírgula muda. Número sem uma dessas unidades não é tocado.
+    /// </summary>
+    public static string FormatPercents(string text) => WrittenPercentRegex().Replace(text, m =>
+    {
+        var number = m.Groups[1].Value;
+        if (DecimalPointRegex().IsMatch(number) && !ThousandsRegex().IsMatch(number)) number = number.Replace('.', ',');
+        return number + (m.Groups[3].Success ? "%" : m.Groups[2].Value);
+    });
 
     private static bool PercentsWithin(string text, IEnumerable<double> allowed)
     {
@@ -74,8 +86,19 @@ internal static partial class AiTextRules
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MoreAdviceRegex();
 
-    [GeneratedRegex(@"([\d.,]*\d)\s*(?:%|p\.\s*p\.?|pp(?![\p{L}\p{N}]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private const string PercentUnit = @"%|por\s*cento" + End;
+    private const string PointsUnit = @"p\.\s*p\.?|pp" + End;
+
+    [GeneratedRegex(@"([\d.,]*\d)\s*(?:" + PercentUnit + "|" + PointsUnit + ")", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PercentRegex();
+
+    // O grupo 2 é o que vem depois do número, e o 3 só existe quando é percentual.
+    [GeneratedRegex(@"([\d.,]*\d)(\s*(?:(" + PercentUnit + ")|" + PointsUnit + @"|pontos?\s+percentua(?:l|is)" + End + "))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WrittenPercentRegex();
+
+    [GeneratedRegex(@"\A\d+\.\d+\z")]
+    private static partial Regex DecimalPointRegex();
 
     [GeneratedRegex(@"\A\d{1,3}(?:\.\d{3})+\z")]
     private static partial Regex ThousandsRegex();
