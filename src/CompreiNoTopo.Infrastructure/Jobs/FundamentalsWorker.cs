@@ -49,7 +49,10 @@ internal sealed class FundamentalsWorker(FirestoreDbFactory factory, IHttpClient
     /// One of the scraped pages turned off in DISABLED_MARKET_ADAPTERS: neither asked for nor read from what is stored.
     internal static bool Disabled(ISettings settings, string page) => settings.List("market.disabledAdapters").Contains(page);
 
-    internal string[] DisabledPages => [.. new[] { ScrapedTable, "investidor10", "statusinvest" }.Where(p => Disabled(settings, p))];
+    /// The pages that exist. What another one left in the store is not read.
+    internal static readonly string[] ScrapedPages = [ScrapedTable, MarketPage.Source];
+
+    internal string[] DisabledPages => [.. ScrapedPages.Where(p => Disabled(settings, p))];
 
     public async Task<bool> Collect(JobReservations jobs, CancellationToken ct)
     {

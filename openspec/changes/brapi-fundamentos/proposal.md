@@ -5,7 +5,7 @@
 Com a BRAPI Pro, a API passa a ter por contrato o que hoje calcula, raspa ou não tem:
 
 - `GET /api/market/financials/{ticker}` devolve 404 em produção desde que a fonte de arquivos foi aposentada. A aba Resultados do app está vazia.
-- Indicadores vêm de cálculo próprio (CVM e B3) e de raspagem de três sites, por expressão regular, com bloqueio de 6 horas a cada recusa.
+- Indicadores vêm de cálculo próprio (CVM e B3) e de raspagem de sites, por expressão regular, com bloqueio de 6 horas a cada recusa.
 - EV/EBITDA, vacância e cap rate chegam vazios ao app. A vacância de um fundo é renovada à mão em `appsettings.json`.
 - O buscador do app baixa um perfil por ativo, 4 por vez, e filtra no aparelho.
 - A concentração da carteira conta um ETF como uma posição só.
