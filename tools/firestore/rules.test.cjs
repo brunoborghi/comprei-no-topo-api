@@ -682,6 +682,34 @@ test('organização das telas: o titular grava só layout na forma aceita',async
   }finally{await env.cleanup();}
 });
 
+test('perfil: ownerId é sempre o da conta que grava e o do caminho',async()=>{
+  const {env,b,user,profile,seed}=await journeyEnvironment('owner');
+  const mine = {ownerId:'B',email:'b@example.test'};
+  try {
+    // Criação: só o ownerId muda em relação ao perfil aceito no fim do teste.
+    for(const ownerId of ['B','a',''])
+      await assertFails(setDoc(user,{...profile,...stamp(),ownerId}));
+    // No caminho de outra conta, nem com os próprios dados nem com os dela.
+    for(const change of [mine,{ownerId:'B'},{email:mine.email},{}])
+      await assertFails(setDoc(doc(b,'users/A'),{...profile,...stamp(),...change}));
+    await assertSucceeds(setDoc(user,{...profile,...stamp()}));
+
+    for(const ownerId of ['B','a',''])
+      await assertFails(updateDoc(user,{ownerId,updatedAt:serverTimestamp()}));
+    for(const change of [mine,{ownerId:'B'},{theme:'light'}])
+      await assertFails(updateDoc(doc(b,'users/A'),{...change,updatedAt:serverTimestamp()}));
+
+    // ownerId já divergente no banco e mantido na gravação: nenhum dos dois titulares atualiza.
+    await seed(mine);
+    await assertFails(updateDoc(doc(b,'users/A'),{theme:'light',updatedAt:serverTimestamp()}));
+    await seed({ownerId:'B'});
+    await assertFails(updateDoc(user,{theme:'light',updatedAt:serverTimestamp()}));
+    await seed();
+    await assertSucceeds(updateDoc(user,{theme:'light',updatedAt:serverTimestamp()}));
+    await assertSucceeds(setDoc(doc(b,'users/B'),{...profile,...mine,...stamp()}));
+  }finally{await env.cleanup();}
+});
+
 test('medição de produto: o titular grava analyticsEnabled e analyticsNoticeSeen só como booleano',async()=>{
   const {env,b,guest,outside,unverified,user,profile,seed,write}=await journeyEnvironment('analytics');
   const fields = ['analyticsEnabled','analyticsNoticeSeen'];

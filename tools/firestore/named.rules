@@ -53,6 +53,8 @@ service cloud.firestore {
     // The largest profile write is close to the limit of 1000 expressions. Comparing with a value or a list already
     // denies another type, so ownerId, theme, density and textScale have no separate type check. In an optional field,
     // get() with a valid default costs less than testing the key first, and a null value is still denied.
+    // Every caller must require isOwner(userId) first, with the same userId. It ties userId to request.auth.uid, so here
+    // ownerId is compared only with userId.
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked', 'createdAt', 'updatedAt'
@@ -62,7 +64,7 @@ service cloud.firestore {
           'textScale', 'highContrast', 'reduceMotion', 'analyticsEnabled', 'analyticsNoticeSeen',
           'cerradoNotes', 'watchlistIds', 'compareTickers', 'journey', 'layout', 'createdAt', 'updatedAt'
         ])
-        && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ownerId == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.email is string && data.email.lower() == request.auth.token.email.lower() && data.email.size() >= 3 && data.email.size() <= 160
         && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
