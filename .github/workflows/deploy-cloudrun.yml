@@ -87,6 +87,7 @@ jobs:
           Market__OfficialOwners: ${{ secrets.MARKET_OFFICIAL_OWNERS }}
           FIREBASE_WEB_API_KEY: ${{ vars.FIREBASE_WEB_API_KEY }}
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          FIREBASE_AUTH_DOMAIN: ${{ vars.FIREBASE_AUTH_DOMAIN }}
           CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
           BRAPI_DAILY_BUDGET: ${{ vars.BRAPI_DAILY_BUDGET }}
           BRAPI_QUOTE_DAILY_BUDGET: ${{ vars.BRAPI_QUOTE_DAILY_BUDGET }}

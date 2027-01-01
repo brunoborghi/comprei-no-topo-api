@@ -22,6 +22,14 @@ class DeploymentTests(unittest.TestCase):
                     {"revisionName": "candidate", "tag": "check", "url": "https://tag.test"}]
         self.new = [{"revisionName": "candidate", "percent": 100}]
 
+    def test_sign_in_domain_is_a_host_or_the_default_of_the_service(self):
+        for value in ("", "auth.example.test", "demo-project.firebaseapp.com"):
+            result = deploy.settings({"env": []}, dict(self.env, FIREBASE_AUTH_DOMAIN=value))
+            self.assertEqual(result["FIREBASE_AUTH_DOMAIN"], value)
+        for value in ("https://auth.example.test", "auth.example.test/", "auth", "auth..test", "a b.test", "auth.example.test:443"):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "Invalid FIREBASE_AUTH_DOMAIN"):
+                deploy.settings({"env": []}, dict(self.env, FIREBASE_AUTH_DOMAIN=value))
+
     def test_candidate_tag_fits_real_cloud_run_service_and_is_unique_per_attempt(self):
         service = "comprei-no-topo-api-dotnet10"
         env = dict(self.env, CLOUD_RUN_SERVICE=service, RUNTIME="runtime",
@@ -75,7 +83,7 @@ class DeploymentTests(unittest.TestCase):
 
     def test_disabled_adapters_reach_the_service_as_written(self):
         existing = {"env": [{"name": "DISABLED_MARKET_ADAPTERS", "value": "flow"}]}
-        for value in ("investidor10", "fundamentus,statusinvest", " Flow , StatusInvest,", "", "  "):
+        for value in ("investidor10", "fundamentus,investidor10", " Flow , Investidor10,", "", "  "):
             with self.subTest(value=value):
                 result = deploy.settings(existing, dict(self.env, DISABLED_MARKET_ADAPTERS=value))
                 self.assertEqual(result["DISABLED_MARKET_ADAPTERS"], value)

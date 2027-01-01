@@ -18,6 +18,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using MarketReading = CompreiNoTopo.Application.UseCases.Market.MarketReading;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
 
@@ -43,7 +44,7 @@ public sealed class BrapiIndicatorJobTests
             {
                 "brapi.dev" => Provider(uri),
                 "www.fundamentus.com.br" => Table(uri.AbsolutePath.Contains("fii")),
-                "investidor10.com.br" or "statusinvest.com.br" => WithoutPages ? null : Page(uri) + PageCnpj,
+                "investidor10.com.br" => WithoutPages ? null : Page(uri) + PageCnpj,
                 _ => null
             };
             return Task.FromResult(body is null ? new HttpResponseMessage(HttpStatusCode.BadRequest) : new() { Content = new StringContent(body) });
@@ -80,7 +81,7 @@ public sealed class BrapiIndicatorJobTests
         private static string Page(Uri uri)
         {
             var ticker = uri.AbsolutePath.TrimEnd('/').Split('/').Last().ToUpperInvariant();
-            return (uri.Host.Contains("investidor10") ? $"<h1>{ticker}</h1><h2>Synthetic</h2>" : $"<h1>{ticker} - Synthetic</h1>") + " P/VP 3,00 LPA 9,99 ";
+            return $"<h1>{ticker}</h1><h2>Synthetic</h2> P/VP 3,00 LPA 9,99 ";
         }
     }
 
@@ -198,7 +199,9 @@ public sealed class BrapiIndicatorJobTests
         Assert.Equal((1, 1), (job.Sources.Count("financial-data?symbols=TEST12"), job.Sources.Count("fii/properties?symbols=FUND12")));
         Assert.Equal(1, job.Sources.Count("stocks/profile?symbols=TEST12"));
         // The pages are still read.
-        Assert.Equal((2, 2, 2), (job.Sources.Count("fundamentus"), job.Sources.Count("investidor10"), job.Sources.Count("statusinvest")));
+        Assert.Equal((2, 2), (job.Sources.Count("fundamentus"), job.Sources.Count("investidor10")));
+        string[] known = ["brapi.dev", "www.fundamentus.com.br", "investidor10.com.br"];
+        Assert.Empty(job.Sources.Asked.Select(u => u.Split('/')[0]).Where(h => h.Contains("invest") || h.Contains("fundament")).Except(known));
         foreach (var page in new[] { "brapi-stocks", "brapi-fiis", "resultado", "fii_resultado", "stock-TEST12", "fii-FUND12" })
             Assert.True((await job.Db.Document("marketFundamentals/" + page).GetSnapshotAsync(ct)).Exists, page);
 
@@ -225,8 +228,8 @@ public sealed class BrapiIndicatorJobTests
         // 55 of the table are in the provider too.
         Assert.Equal((55, 50), (compared["pl"].Compared, compared["pl"].MedianDiffPct));
         Assert.Equal(55, compared["pl"].Above5Pct.Count);
-        // 110 of the two tables, equal, and two pages for each of the two positions, at the double.
-        Assert.Equal((114, 0), (compared["pvp"].Compared, compared["pvp"].MedianDiffPct));
+        // 110 of the two tables, equal, and one page for each of the two positions, at the double.
+        Assert.Equal((112, 0), (compared["pvp"].Compared, compared["pvp"].MedianDiffPct));
         Assert.Equal(["FUND12", "TEST12"], compared["pvp"].Above5Pct.Order());
         Assert.Equal((1, 50), (compared["roicPct"].Compared, compared["roicPct"].MedianDiffPct));
         Assert.Equal((1, 64.29), (compared["vacancyPct"].Compared, compared["vacancyPct"].MedianDiffPct));
@@ -248,7 +251,7 @@ public sealed class BrapiIndicatorJobTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct = timeout.Token;
-        string[] pages = ["fundamentus", "investidor10", "statusinvest"];
+        string[] pages = ["fundamentus", "investidor10"];
         foreach (var off in pages)
         {
             using var job = new Job();
@@ -276,7 +279,7 @@ public sealed class BrapiIndicatorJobTests
 
             // Off again: what is stored is not read either, and nothing is asked.
             var asked = job.Sources.Asked.Count;
-            job.Live.Set("market.disabledAdapters", new object[] { "fundamentus", "investidor10", "statusinvest" });
+            job.Live.Set("market.disabledAdapters", new object[] { "fundamentus", "investidor10" });
             await job.NextCycle(ct);
             await job.Db.Document("marketFundamentals/stock-TEST12").DeleteAsync(cancellationToken: ct);
             run = job.Start();
@@ -284,6 +287,50 @@ public sealed class BrapiIndicatorJobTests
             Assert.Equal((2, 0), await run.Positions.Sweep(ct));
             Assert.DoesNotContain(job.Sources.Asked.Skip(asked), u => pages.Any(u.Contains));
         }
+    }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", "127.0.0.1:18631")]
+    public async Task WhatAPageThatNoLongerExistsLeftIsNeitherReadNorShown()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        using var job = new Job();
+        await job.Hold("TEST12", "Ações BR", ct);
+        var now = DateTimeOffset.UtcNow;
+        var (today, before) = (now.ToString("yyyy-MM-dd"), now.AddDays(-3).ToString("yyyy-MM-dd"));
+        MarketReading Row(string source, double pvp) => new(source, now, new(null, pvp, null, null, null, null, null, null), "Synthetic", "11.222.333/0001-81", Cash: []);
+        var page = job.Db.Document("marketFundamentals/stock-TEST12");
+        await page.SetAsync(new Dictionary<string, object>
+        {
+            ["json"] = System.Text.Json.JsonSerializer.Serialize(new
+            { Readings = new[] { Row("retired", 77), Row("investidor10", 3) }, Unavailable = new[] { "retired" }, RetryAt = now.AddHours(6) })
+        }, cancellationToken: ct);
+        foreach (var day in new[] { today, before })
+            await job.Db.Document("marketFundamentals/_compare/days/" + day).SetAsync(new Dictionary<string, object>
+            { ["json"] = """{"pvp":{"retired":{"TEST12":90},"investidor10":{"TEST12":50}},"lpa":{"retired":{"TEST12":90}}}""" }, cancellationToken: ct);
+
+        var report = new FundamentalsComparisonReader(job.Factory);
+        var pvp = Assert.Single((await report.ReadAsync(ct)).Value!.Indicators);
+        Assert.Equal(("pvp", 2, 50), (pvp.Indicator, pvp.Compared, pvp.MedianDiffPct));
+
+        var run = job.Start();
+        var lease = await job.Jobs.ReserveAsync("read", "v1", TimeSpan.FromSeconds(30), ct);
+        var read = (await run.Market.Collect("TEST12", "Ações BR", lease.Step("pages"), ct))!;
+        Assert.Equal(["investidor10"], read.Sources.Select(s => s.Source));
+        Assert.Equal(3, read.Data.Pvp);
+        Assert.Empty(read.Unavailable);
+        Assert.Equal(0, job.Sources.Count("investidor10"));
+
+        // The next writing of each document leaves it out.
+        await page.UpdateAsync("json", (await page.GetSnapshotAsync(ct)).GetValue<string>("json").Replace(now.AddHours(6).ToString("yyyy-MM-dd'T'HH"), "2026-01-01T00"), cancellationToken: ct);
+        lease = await job.Jobs.ReserveAsync("again", "v1", TimeSpan.FromSeconds(30), ct);
+        await run.Market.Collect("TEST12", "Ações BR", lease.Step("pages"), ct);
+        Assert.DoesNotContain("retired", (await page.GetSnapshotAsync(ct)).GetValue<string>("json"));
+        Assert.True(await run.Market.Compare(job.Jobs, [new("pvp", "investidor10", "TEST13", DateOnly.FromDateTime(now.UtcDateTime), 1)], [], ct));
+        var stored = (await job.Db.Document("marketFundamentals/_compare/days/" + today).GetSnapshotAsync(ct)).GetValue<string>("json");
+        Assert.DoesNotContain("retired", stored);
+        Assert.Contains("TEST13", stored);
     }
 
     [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
@@ -385,8 +432,16 @@ public sealed class BrapiIndicatorJobTests
         Assert.Equal((1.5, 9.9), (gone.Data.Pvp, gone.Data.DividendYieldPct));
         Assert.Equal(["brapi", "brapi_not_listed"], gone.Unavailable);
         Assert.Null(gone.FinancialVacancy);
-        Assert.Null(await Read("NONE11"));
+        // Neither the collection nor the own calculation has it: its own reading answers, and says why.
+        var only = (await Read("NONE11"))!;
+        Assert.Equal((9.9, "FIIs"), (only.Data.DividendYieldPct, only.AssetClass));
+        Assert.Equal(["brapi", "brapi_not_listed"], only.Unavailable);
         Assert.Equal(9.9, (await Read("NONE11", "FIIs"))!.Data.DividendYieldPct);
+        job.Readings.Broken = true;
+        Assert.Null(await Read("NONE11"));
+        job.Readings.Broken = false;
+        // The jobs and the portfolio do not ask for it.
+        Assert.Null(await job.Start().Market.Find("NONE11", null, ct));
     }
 
     [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]

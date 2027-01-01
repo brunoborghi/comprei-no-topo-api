@@ -132,6 +132,7 @@ internal static class ComparisonDays
             !DateOnly.TryParseExact(saved.Id, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) return [];
         return from indicator in JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, Dictionary<string, double>>>>(json) ?? []
                from source in indicator.Value
+               where FundamentalsWorker.ScrapedPages.Contains(source.Key)
                from ticker in source.Value
                select new ComparedPair(indicator.Key, source.Key, ticker.Key, day, ticker.Value);
     }

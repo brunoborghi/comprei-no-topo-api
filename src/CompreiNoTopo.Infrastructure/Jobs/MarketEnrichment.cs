@@ -4,6 +4,8 @@ using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Application.UseCases.Market;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
+using FiiReading = CompreiNoTopo.Application.DTOs.FiiReading;
+using CompreiNoTopo.Domain.Services;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -30,14 +32,20 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     private async Task<ConsolidatedMarket?> Serve(string ticker, string? category, CancellationToken ct)
     {
         var item = await Find(ticker, category, ct);
-        if ((item?.AssetClass ?? category) != "FIIs" || !Reads(ticker, category)) return item;
+        // Without a class it may still be a fund. Its reading looks at the catalog and refuses what is not one.
+        var fund = (item?.AssetClass ?? category) is { } known ? known == "FIIs" : CorporateDividendCanonicalizer.LooksLikeListedFiiTicker(ticker);
+        if (!fund || !Reads(ticker, category)) return item;
         var disabled = config["DISABLED_FUNDAMENTALS"];
-        // The reading of a fund asks the provider. Only a fund without a yield is worth it.
-        if (funds != null && item?.Data.DividendYieldPct == null)
+        // The reading of a fund asks the provider. Only a fund without a yield of the day is worth it.
+        if (item?.Data.DividendYieldPct == null || item.OldYield)
         {
-            try { item = ConsolidatedMarket.WithFundYield(item, ticker, (await funds.ReadAsync(ticker, ct)).Value, disabled); }
+            FiiReading? reading = null;
+            try { reading = funds == null ? null : (await funds.ReadAsync(ticker, ct)).Value; }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             { logger.LogWarning("Fund reading failed: {Kind}", ex.GetType().Name); }
+            var now = DateTimeOffset.UtcNow;
+            item = item == null ? ConsolidatedMarket.OfFund(ticker, reading, disabled, worker.Missing("FIIs"), now)
+                : ConsolidatedMarket.WithFundYield(item, ticker, reading, disabled, now);
         }
         return item == null ? null : item with { FinancialVacancy = Declared(ticker, item.Cnpj, disabled) };
     }
@@ -97,7 +105,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
         Issues = [.. report.Issues.Where(i => i is not ("provisional_cash_history" or "external_firm_value"))]
     };
 
-    /// The three pages of one ticker, for the job: the identity of the issuer and the values to compare.
+    /// The pages of one ticker, for the job: the identity of the issuer and the values to compare.
     /// One that is turned off comes in Unavailable as "<page>_disabled".
     public async Task<ConsolidatedMarket?> Collect(string ticker, string category, JobPublication publication, CancellationToken ct)
     {
@@ -128,7 +136,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     private async Task<Pages> Load(string key, string ticker, bool fund, CancellationToken ct, JobPublication publication)
     {
         var now = DateTimeOffset.UtcNow;
-        string[] all = ["investidor10", "statusinvest"];
+        string[] all = [MarketPage.Source];
         var off = all.Where(s => FundamentalsWorker.Disabled(settings, s)).ToArray();
         var sources = all.Except(off).ToArray();
         var pages = new Pages([], sources, now.AddMinutes(10));
@@ -148,14 +156,12 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
                 if (old == null && saved.Exists && pages.RetryAt > now && !Back(source)) return null;
                 if (old != null && !Legacy(old) && old.CollectedAt.AddDays(1) > now) return old;
                 if (cache.TryGetValue("blocked:" + source, out _)) return old;
-                var path = source == "investidor10"
-                    ? $"https://investidor10.com.br/{(fund ? "fiis" : "acoes")}/{ticker.ToLowerInvariant()}/"
-                    : $"https://statusinvest.com.br/{(fund ? "fundos-imobiliarios" : "acoes")}/{ticker.ToLowerInvariant()}";
+                var path = $"https://investidor10.com.br/{(fund ? "fiis" : "acoes")}/{ticker.ToLowerInvariant()}/";
                 try
                 {
                     using var client = clients.CreateClient("MarketPages");
                     var html = await client.GetStringAsync(path, ct);
-                    return MarketPage.Parse(html, ticker, fund, source, now);
+                    return MarketPage.Parse(html, ticker, fund, now);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {

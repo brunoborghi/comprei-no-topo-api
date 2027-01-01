@@ -95,7 +95,10 @@ public sealed class AlertsWorkerTests
             (_role, Quotes, Market, Shared) = (role, new(Clock), new(Clock), new(new FirestoreDbFactory(Db)));
         }
 
-        public async Task<AlertsEvaluation> Run()
+        /// The counts alone. What was considered and the reason have their own test.
+        public async Task<AlertsEvaluation> Run() => await Whole() with { Considered = null, Reason = null };
+
+        public async Task<AlertsEvaluation> Whole()
         {
             var reading = await Evaluate(new NamedAlertStore(Db), NullLogger<AlertsWorker>.Instance);
             Assert.Null(reading.Reason);
@@ -170,6 +173,44 @@ public sealed class AlertsWorkerTests
         Assert.Contains(message, text);
         Assert.Empty(scene.Quotes.Asked);
         Assert.Empty(scene.Push.Sent);
+    }
+
+    [IntegrationTheory("FIRESTORE_EMULATOR_HOST", Emulator)]
+    [InlineData("2027-01-05T17:50:00Z", "", 0, 0, "no_active_alerts")]
+    [InlineData("2027-01-05T17:50:00Z", "above_price", 1, 1, null)]
+    [InlineData("2027-01-05T23:30:00Z", "above_price", 1, 0, "market_closed")]
+    [InlineData("2027-01-01T17:50:00Z", "above_price", 1, 0, "no_session")]
+    [InlineData("2027-01-02T17:50:00Z", "above_price", 1, 0, "no_session")]
+    [InlineData("2027-01-05T17:50:00Z", "income", 1, 0, "incomes_after_close")]
+    [InlineData("2027-01-01T17:50:00Z", "income", 1, 1, null)]
+    public async Task ARunWithNothingToEvaluateSaysWhyAndItsReceiptExpires(string now, string rule, int considered, int evaluated, string? reason)
+    {
+        var scene = new Scene();
+        scene.Clock.Now = DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture);
+        scene.Market.Holiday = now.StartsWith("2027-01-01", StringComparison.Ordinal);
+        if (rule != "") await scene.Alert("one", rule == "income" ? AlertRules.Income : rule, 40, armed: scene.Clock.Now.AddDays(-1));
+        var logs = new Logs();
+        var result = (await scene.Evaluate(new NamedAlertStore(scene.Db), logs)).Value!;
+        Assert.Equal((considered, evaluated, reason), (result.Considered, result.Evaluated, result.Reason));
+        var (_, text) = Assert.Single(logs.Lines);
+        Assert.Contains($"Considerados {considered}, avaliados {evaluated}", text);
+        Assert.EndsWith("motivo " + (reason ?? "-"), text);
+        Assert.DoesNotContain("TEST3", text);
+
+        // The same window again gives the same answer, and the receipt leaves after a week.
+        Assert.Equal(result, await scene.Whole());
+        var run = Assert.Single((await scene.Db.Collection("jobRuns").GetSnapshotAsync()).Documents);
+        Assert.InRange(run.GetValue<DateTimeOffset>("expiresAt"), DateTimeOffset.UtcNow.AddDays(6.9), DateTimeOffset.UtcNow.AddDays(7.1));
+    }
+
+    /// The version of the other jobs is asked for again at any time, so their receipts stay.
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]
+    public async Task OnlyAReceiptWithATermExpires()
+    {
+        var scene = new Scene();
+        var jobs = new JobReservations(new FirestoreDbFactory(scene.Db), new ConfigurationBuilder().Build());
+        await jobs.RunAsync("other", "1", TimeSpan.FromSeconds(30), (_, _) => Task.FromResult(1), _ => true, default);
+        Assert.False(Assert.Single((await scene.Db.Collection("jobRuns").GetSnapshotAsync()).Documents).ContainsField("expiresAt"));
     }
 
     [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]

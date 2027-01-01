@@ -34,7 +34,7 @@ A BRAPI é reserva, racionada como plano gratuito: 30 requisições por dia com 
 | Desdobramento e bonificação | Yahoo | rótulos da BRAPI só para desfazer ajuste |
 | Catálogo, busca, setor | BRAPI lista (sem chave) | Yahoo search, presets |
 | Perfil | BRAPI (semanal) + Yahoo 5 anos | indicadores oficiais e raspagem |
-| Indicadores | cálculo CVM+B3 | Fundamentus, Investidor10, Status Invest (raspagem) |
+| Indicadores | cálculo CVM+B3 | Fundamentus e Investidor10 (raspagem) |
 | Demonstrações | nenhuma: `/financials/{ticker}` devolve 404 | |
 | Vacância de FII | manual para um fundo (`appsettings.json`) | raspagem |
 | IFIX mensal | maisretorno (raspagem) | BRAPI |

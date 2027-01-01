@@ -55,10 +55,11 @@ public sealed class OfficialDividendCacheSyncService(
             return true;
 
             // Pending is a ticker no source answered about. The reason is told either way.
+            // One brapi does not have is told by its step, and does not wait for an answer that cannot come.
             bool Covered(string reason)
             {
                 onB3Refusal?.Invoke(reason);
-                return marketProxy.BrapiAnsweredToday(ticker);
+                return marketProxy.BrapiAnsweredToday(ticker) || marketProxy.BrapiLacks(ticker);
             }
 
             bool RefuseB3(string reason)

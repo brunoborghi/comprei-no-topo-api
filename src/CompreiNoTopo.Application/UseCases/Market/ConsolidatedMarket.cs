@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using CompreiNoTopo.Application.DTOs;
 
 namespace CompreiNoTopo.Application.UseCases.Market;
@@ -12,7 +13,12 @@ public sealed record CashObservation(DateOnly Record, DateOnly Payment, double G
 public sealed record IndicatorCheck(string Selected, string Status, Dictionary<string, double> Values);
 
 /// Where an indicator completed by another reading came from. ReferenceDate is of the number, and CollectedAt of the reading.
-public sealed record IndicatorOrigin(string Source, string? ReferenceDate, DateTimeOffset CollectedAt);
+/// Stale comes only when that reading is over a day old.
+public sealed record IndicatorOrigin(string Source, string? ReferenceDate, DateTimeOffset CollectedAt)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Stale { get; init; }
+}
 
 public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset CollectedAt, FundamentusRow Data,
     string? Name, string? Cnpj, string? LegalName, string IdentityStatus,
@@ -30,27 +36,52 @@ public sealed record ConsolidatedMarket(string AssetClass, DateTimeOffset Collec
 
     public FinancialVacancy? FinancialVacancy { get; init; }
 
-    /// Only when the yield came from the reading of the fund.
+    /// Only when the yield came from the reading of the fund, or is an old one of the provider.
     public IndicatorOrigin? DividendYieldOrigin { get; init; }
 
-    /// The yield of a fund that nothing else has, from its own reading. One that is there, withheld or turned off stays as it is.
-    public static ConsolidatedMarket? WithFundYield(ConsolidatedMarket? item, string ticker, FiiReading? fund, string? disabled)
+    /// The yield of a fund from its own reading, when nothing else has it or when the one of the provider is over a day old.
+    /// Without that reading the old one stays and says so. One that is withheld or turned off stays as it is.
+    public static ConsolidatedMarket WithFundYield(ConsolidatedMarket item, string ticker, FiiReading? fund, string? disabled, DateTimeOffset now)
     {
         const string key = "dividendYieldPct";
-        if (item?.Data.DividendYieldPct != null || fund?.Indicators is not { } indicators || OfficialIndicators.Restricted(ticker, key)) return item;
-        var values = new FundamentusRow(null, null, null, indicators.DividendYield12mPct, null, null, null, null).Filter(disabled);
-        if (values.DividendYieldPct is not double value) return item;
-        if (Digits(item?.Cnpj) is { } known && Digits(fund.Cnpj) is { } other && known != other) return item;
-        var at = DateTimeOffset.Parse(fund.FetchedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
-        item ??= new("FIIs", at, new(null, null, null, null, null, null, null, null), fund.Name, fund.Cnpj, null,
-            fund.Cnpj == null ? "missing" : "single", [], [], [Provider]);
-        return item with
+        if (OfficialIndicators.Restricted(ticker, key)) return item;
+        var provided = item.Sources.FirstOrDefault(s => s.Source == Provider);
+        // The own calculation is of the day: where it took the place of the provider there is nothing old.
+        var old = item.OldYield ? provided?.Values.DividendYieldPct : null;
+        if (item.Data.DividendYieldPct != null && old == null) return item;
+        ConsolidatedMarket With(double value, string? day, DateTimeOffset at) => item with
         {
             Data = item.Data with { DividendYieldPct = value },
             Checks = new(item.Checks) { [key] = new(Provider, "single", new() { [Provider] = value }) },
-            DividendYieldOrigin = new(Provider, indicators.AsOfDate, at)
+            DividendYieldOrigin = new(Provider, day, at) { Stale = at.AddDays(1) <= now ? true : null }
+        };
+        if (fund != null && Of(fund, ticker, disabled).DividendYieldPct is double value && !(Digits(item.Cnpj) is { } known && Digits(fund.Cnpj) is { } other && known != other) &&
+            (old == null || Instant(fund) > provided!.CollectedAt))
+            return With(value, fund.Indicators!.AsOfDate, Instant(fund));
+        return old is double kept ? With(kept, null, provided!.CollectedAt) : item;
+    }
+
+    /// True when the yield of the provider is over a day old and no own calculation took its place.
+    public bool OldYield => Unavailable.Contains(Old) && (Checks.GetValueOrDefault("dividendYieldPct")?.Selected is null or Provider);
+
+    /// A fund that is neither in the collection nor in the own calculations, as its own reading has it. Null when that has no indicator.
+    public static ConsolidatedMarket? OfFund(string ticker, FiiReading? fund, string? disabled, string missing, DateTimeOffset now)
+    {
+        if (fund == null) return null;
+        var values = Of(fund, ticker, disabled);
+        if (values is { DividendYieldPct: null, Pvp: null, Vpa: null, VacancyPct: null }) return null;
+        var item = Merge("FIIs", [new(Provider, Instant(fund), values, fund.Name, fund.Cnpj)], [Provider, missing], now, disabled);
+        return values.DividendYieldPct == null ? item : item with
+        {
+            DividendYieldOrigin = new(Provider, fund.Indicators!.AsOfDate, Instant(fund)) { Stale = Instant(fund).AddDays(1) <= now ? true : null }
         };
     }
+
+    private static FundamentusRow Of(FiiReading fund, string ticker, string? disabled) =>
+        new FundamentusRow(null, fund.Indicators?.Pvp, null, fund.Indicators?.DividendYield12mPct, null, null, null, fund.Vacancy?.VacancyPct,
+            Vpa: fund.Indicators?.NavPerShare).Filter(disabled).Withhold(ticker);
+
+    private static DateTimeOffset Instant(FiiReading fund) => DateTimeOffset.Parse(fund.FetchedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
 
     /// The sources write a CNPJ with and without its marks.
     public static string? Digits(string? cnpj) => cnpj == null ? null : string.Concat(cnpj.Where(char.IsAsciiDigit));

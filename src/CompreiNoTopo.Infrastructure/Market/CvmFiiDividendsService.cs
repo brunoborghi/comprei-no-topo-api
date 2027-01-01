@@ -46,7 +46,7 @@ public sealed partial class CvmFiiDividendsService(IHttpClientFactory httpClient
             {
                 if (throwOnError)
                 {
-                    throw new HttpRequestException($"CVM HTTP {(int)resp.StatusCode} para {year}.");
+                    throw new HttpRequestException($"CVM HTTP {(int)resp.StatusCode} para {year}.", null, resp.StatusCode);
                 }
 
                 return new(StringComparer.OrdinalIgnoreCase);
@@ -62,7 +62,7 @@ public sealed partial class CvmFiiDividendsService(IHttpClientFactory httpClient
             var compEntry = zip.Entries.FirstOrDefault(e => e.Name.Contains("complemento", StringComparison.OrdinalIgnoreCase));
             var apEntry = zip.Entries.FirstOrDefault(e => e.Name.Contains("ativo_passivo", StringComparison.OrdinalIgnoreCase));
             if (geralEntry is null || compEntry is null || apEntry is null)
-                return new(StringComparer.OrdinalIgnoreCase);
+                throw new InvalidDataException($"Arquivo da CVM de {year} sem as tabelas esperadas.");
 
             using var geralReader = new StreamReader(geralEntry.Open(), Encoding.Latin1);
             using var compReader = new StreamReader(compEntry.Open(), Encoding.Latin1);
