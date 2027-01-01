@@ -223,8 +223,8 @@ public sealed class BrapiIssuerTests
     public async Task TheProfileOfAFundHasTheYieldOfItsIndicatorsWhateverTheirAge()
     {
         var market = new Market(Listed("TEST11", "FIIs", dy: 7)) { Fund = new("2026-12-30", 100, 110, 0.91, 9.9, null, null, null) };
-        market.Item = ConsolidatedMarket.WithFundYield(Answer("TEST11", None with { Pvp = 2 }, null, category: "FIIs"), "TEST11",
-            (await ((IRealEstateFundReader)market).ReadAsync("TEST11", default)).Value, null);
+        market.Item = ConsolidatedMarket.WithFundYield(Answer("TEST11", None with { Pvp = 2 }, null, category: "FIIs")!, "TEST11",
+            (await ((IRealEstateFundReader)market).ReadAsync("TEST11", default)).Value, null, Now);
         var profile = await Profile(market, "TEST11");
         Assert.Equal((9.9, 9.9, "2026-12-30"), (profile.Dy12m, profile.Fundamentals.DividendYieldPct, profile.DividendYieldOrigin!.ReferenceDate));
         Assert.Equal("yahoo+brapi", profile.Source);

@@ -13,10 +13,11 @@
 | `financialVacancy.validUntil` | `AAAA-MM-DD` | `"2027-02-28"` | Último dia em que é publicada |
 | `financialVacancy.source` | string | `"manager_report"` | |
 | `financialVacancy.document` | string | URL do relatório | |
-| `dividendYieldOrigin` | objeto | ver abaixo | Só quando o DY veio da leitura do fundo |
+| `dividendYieldOrigin` | objeto | ver abaixo | Quando o DY veio da leitura do fundo ou é um vencido da BRAPI |
 | `dividendYieldOrigin.source` | string | `"brapi"` | |
 | `dividendYieldOrigin.referenceDate` | `AAAA-MM-DD` ou nulo | `"2026-12-30"` | Data do indicador |
 | `dividendYieldOrigin.collectedAt` | data e hora | `"2026-12-31T12:00:00+00:00"` | Hora da leitura |
+| `dividendYieldOrigin.stale` | booleano, opcional | `true` | Só quando a leitura dessa origem tem mais de um dia. Sem ele, é do dia |
 | `unavailable[]` | lista de string | `["brapi","brapi_not_collected"]` | Ver abaixo |
 
 `GET /api/v1/market/profile/{ticker}` ganha o mesmo `dividendYieldOrigin`.
@@ -35,15 +36,19 @@ Vale do primeiro dia do mês de referência ao último dia do terceiro mês segu
 | A coleta existe e não tem o ativo | `brapi`, `brapi_not_listed` | Cálculo próprio |
 | A coleta tem mais de um dia | `brapi_stale` | Cálculo próprio, se for recente. Senão, o valor antigo, com `stale` |
 | A coleta tem o ativo sem o indicador | vazio | Cálculo próprio para esse indicador |
-| Sem coleta e sem cálculo próprio recente | não se aplica | 404 |
+| Sem coleta e sem cálculo próprio recente, FII | `brapi` e o motivo | O que a leitura do fundo tiver: DY, P/VP, VPA e vacância física. 404 se ela não tiver nenhum |
+| Sem coleta e sem cálculo próprio recente, demais ativos | não se aplica | 404 |
 
 `brapi` continua na lista nos dois primeiros casos, como antes. Antes, o caso da coleta vencida saía com a lista vazia. O adaptador já aceitava FII.
 
 ## Ordem do DY do FII
 
-1. BRAPI, da coleta do mercado, mesmo antiga quando não há cálculo próprio recente.
-2. Cálculo próprio com proventos da B3.
-3. Leitura do fundo, com `dividendYieldOrigin`.
-4. No perfil, o DY que ele já calculava.
+1. BRAPI, da coleta do mercado de até um dia.
+2. Cálculo próprio com proventos da B3, de até um dia.
+3. Leitura do fundo, com `dividendYieldOrigin`, se for mais nova que a coleta.
+4. BRAPI vencida, com `dividendYieldOrigin.stale` e a data da coleta.
+5. No perfil, o DY que ele já calculava.
 
-A leitura de um fundo com outro CNPJ não é usada. As tarefas de coleta não pedem essa leitura. Os passos 1 a 3 ficam atrás de `IConsolidatedMarketReader`, que as duas rotas usam.
+Até 01/01/2027 a coleta vencida vinha em primeiro. O titular decidiu que ela dá lugar à leitura do fundo.
+
+A leitura de um fundo com outro CNPJ não é usada. As tarefas de coleta não pedem essa leitura. Os passos 1 a 4 ficam atrás de `IConsolidatedMarketReader`, que as duas rotas usam.

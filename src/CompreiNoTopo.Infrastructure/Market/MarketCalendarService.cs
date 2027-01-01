@@ -97,7 +97,7 @@ public sealed partial class MarketCalendarService : IMarketCalendar
         var subscriptions = SubscriptionsAsync(companies, ct);
         await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct }, async (ticker, token) =>
         {
-            var remote = await window.Read("corporate:" + ticker, () => _market.GetCorporateEventsAsync(ticker, "1y", token), token, true);
+            var remote = await window.Read("corporate:" + ticker, () => _market.CalendarEventsAsync(ticker, token), token, true);
             var dump = _ddm.GetCorporateEventsForTicker(ticker);
             if (dump.Count > 0) window.Success.Add("dump:" + ticker);
             foreach (var ev in remote.Concat(dump).OrderByDescending(e => e.Revision))
