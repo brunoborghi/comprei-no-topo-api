@@ -52,6 +52,10 @@ public sealed class InstrumentDirectory
 public sealed record MarketReading(double? Value, string Unit, string Nature, DateTimeOffset? AsOf,
     DateTimeOffset? ValidUntil, string Coverage)
 {
+    /// Why there is no value, when it is known: source_unavailable or not_covered.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; init; }
+
     public string State(DateTimeOffset now) => Value == null ? "missing" :
         Nature == "illustrative" ? "illustrative" : ValidUntil <= now ? "stale" :
         Nature == "observed" && AsOf <= now && ValidUntil > now && Coverage == "complete" ? "observed" : "unverified";
@@ -80,6 +84,18 @@ public sealed record MarketTrace(Resolution Identity, string Source, string Curr
                 ["marketCap"] = Field(item.MarketCap, "currency")
             })
         };
+    }
+
+    /// The item with the price a source gave and the time of its trade. Without a quote, without a price and with the reason.
+    public static SearchResultItem Quoted(SearchResultItem item, string source, LiveQuoteEntry? quote, string reason, DateTimeOffset collected)
+    {
+        var priced = Attach(item with { Price = quote?.Price, ChangePct = quote?.ChangePct }, source, collected);
+        var fields = priced.Trace!.Fields;
+        DateTimeOffset? traded = DateTimeOffset.TryParse(quote?.Clock?.TradedAt, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+        fields["price"] = fields["price"] with { AsOf = traded, Reason = quote is null ? reason : null };
+        fields["changePct"] = fields["changePct"] with { AsOf = traded };
+        return priced;
     }
 
     public static string Key(SearchResultItem item) => item.Trace?.Identity.Match?.Id ??

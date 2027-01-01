@@ -50,6 +50,8 @@ service cloud.firestore {
     }
 
     // Validation Blueprints (Pillar 2)
+    // The largest profile write is close to the limit of 1000 expressions. Comparing with a value or a list already
+    // denies another type, so ownerId, theme, density and textScale have no separate type check.
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked', 'createdAt', 'updatedAt'
@@ -57,16 +59,16 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
           'textScale', 'highContrast', 'reduceMotion',
-          'cerradoNotes', 'watchlistIds', 'compareTickers', 'journey', 'createdAt', 'updatedAt'
+          'cerradoNotes', 'watchlistIds', 'compareTickers', 'journey', 'layout', 'createdAt', 'updatedAt'
         ])
-        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ownerId == request.auth.uid && data.ownerId == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.email is string && data.email.lower() == request.auth.token.email.lower() && data.email.size() >= 3 && data.email.size() <= 160
         && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
-        && data.theme is string && data.theme in ['dark', 'light']
-        && data.density is string && data.density in ['confortavel', 'compacta']
+        && data.theme in ['dark', 'light']
+        && data.density in ['confortavel', 'compacta']
         && data.startMasked is bool
-        && (!('textScale' in data) || (data.textScale is number && data.textScale in [100, 115, 130, 150, 200]))
+        && (!('textScale' in data) || data.textScale in [100, 115, 130, 150, 200])
         && (!('highContrast' in data) || data.highContrast is bool)
         && (!('reduceMotion' in data) || data.reduceMotion is bool)
         && (!('cerradoNotes' in data) || (data.cerradoNotes is map && data.cerradoNotes.size() <= 500))
@@ -79,6 +81,7 @@ service cloud.firestore {
           && (data.compareTickers.size() == 0 || data.compareTickers[0] is string)
         ))
         && (!('journey' in data) || isValidJourney(data.journey, existing().get('journey', {})))
+        && (!('layout' in data) || data.layout == existing().get('layout', null) || isValidLayout(data.layout))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -162,6 +165,40 @@ service cloud.firestore {
           || isValidClosings(journey.closings, before.get('closings', {})));
     }
 
+    // Screen organization. Checked only when it changes, at a fixed cost: the surfaces are free keys and rules have
+    // no loops, so the content of each one is not checked. Only the owner reads it.
+    // The keys only equal their own split when none of them carries a comma.
+    function isValidLayoutForm(form) {
+      return form is map && form.size() <= 64
+        && (form.size() == 0 || form.keys() == form.keys().join(',').split(','))
+        && form.keys().join(',').size() <= 3135
+        && form.keys().join(',').matches('^[a-z0-9.,-]*$');
+    }
+
+    // Same check of isValidMagic: every item is text and none carries a comma.
+    function isValidNavList(list, max) {
+      return list is list && list.size() <= max
+        && (list.size() == 0 || list == list.join(',').split(','))
+        && list.join(',').size() <= max * 33
+        && list.join(',').matches('^[a-z0-9,-]*$');
+    }
+
+    function isValidLayoutNav(nav) {
+      return nav is map
+        && nav.keys().hasOnly(['order', 'bar'])
+        && isValidNavList(nav.get('order', []), 16)
+        && (!('bar' in nav) || (isValidNavList(nav.bar, 4) && nav.bar.size() == 4));
+    }
+
+    function isValidLayout(layout) {
+      return layout is map
+        && layout.keys().hasOnly(['v', 'phone', 'large', 'nav'])
+        && layout.v is int && layout.v >= 1 && layout.v <= 99
+        && isValidLayoutForm(layout.get('phone', {}))
+        && isValidLayoutForm(layout.get('large', {}))
+        && isValidLayoutNav(layout.get('nav', {}));
+    }
+
     function isValidPriceAlert(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'ticker', 'ruleType', 'targetValue', 'note', 'active', 'createdAt', 'updatedAt'
@@ -222,7 +259,7 @@ service cloud.firestore {
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && !incoming().keys().hasAny(['classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'journey'])
+        && !incoming().keys().hasAny(['classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'journey', 'layout'])
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
@@ -234,7 +271,7 @@ service cloud.firestore {
         && ('journey' in incoming() || !('closings' in existing().get('journey', {})))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'theme', 'density', 'startMasked', 'textScale', 'highContrast', 'reduceMotion',
-          'cerradoNotes', 'journey', 'updatedAt'
+          'cerradoNotes', 'journey', 'layout', 'updatedAt'
         ]);
       allow delete: if false;
 
