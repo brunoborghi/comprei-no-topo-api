@@ -372,6 +372,7 @@ public sealed partial class MarketProxyService
                     empty.Add(ticker);
                     _cache.Store(UncoveredKey(ticker), true, TimeSpan.FromHours(24));
                 }
+                await KeepCoverageAsync([.. uncovered.Select(t => (t, IncomeSources.NotCovered)), .. empty.Select(t => (t, IncomeSources.Empty))]);
             }
             await Parallel.ForEachAsync(covered, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = limit.Token }, async (ticker, token) =>
             {
@@ -393,6 +394,26 @@ public sealed partial class MarketProxyService
             return Told(stopped: true);
         }
         return Told(stopped: false);
+    }
+
+    /// What was found about tickers the provider says nothing of, for who reads the income later in another process.
+    /// It only explains a gap: a failure to keep it does not stop the collection.
+    private async Task KeepCoverageAsync(IReadOnlyList<(string Ticker, string Found)> tickers)
+    {
+        if (_sharedMarketRepository is null) return;
+        try
+        {
+            foreach (var (ticker, found) in tickers)
+            {
+                await _sharedMarketRepository.SaveCorporateEventSourcesAsync(ticker, new Dictionary<string, SourceCollection>
+                { [IncomeSources.Coverage] = new(AnsweredAt: DateTimeOffset.UtcNow.ToString("O"), Answer: found) }, null, CancellationToken.None);
+                InvalidateCorporateEventsMemoryCache(ticker);
+            }
+        }
+        catch (Exception)
+        {
+            // The reason stays the general one until the next collection.
+        }
     }
 
     /// The history with the answer of today in it, stored when it changed.

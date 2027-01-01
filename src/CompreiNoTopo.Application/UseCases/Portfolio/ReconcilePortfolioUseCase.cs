@@ -61,6 +61,12 @@ public sealed class ReconcilePortfolioUseCase(
 
                     var divByTicker = new Dictionary<string, List<HistoricalDividendEvent>>(StringComparer.OrdinalIgnoreCase);
                     var splitsByTicker = new Dictionary<string, List<HistoricalSplitEvent>>(StringComparer.OrdinalIgnoreCase);
+                    var gaps = (await eventsTask).IncomeGaps?.ToDictionary(StringComparer.OrdinalIgnoreCase);
+                    void Uncertain(string ticker)
+                    {
+                        incomplete.Add(ticker);
+                        if (gaps != null && !doubts.ContainsKey(ticker)) gaps[ticker] = gaps.GetValueOrDefault(ticker) ?? PortfolioReleases.Unconfirmed;
+                    }
                     foreach (var (ticker, evList) in (await eventsTask).Events)
                     {
                         var divs = new List<HistoricalDividendEvent>();
@@ -103,7 +109,7 @@ public sealed class ReconcilePortfolioUseCase(
                                 }
                             }
                         }
-                        if (_releases.Supplement(ticker, divs, doubts)) incomplete.Add(ticker);
+                        if (_releases.Supplement(ticker, divs, doubts)) Uncertain(ticker);
                         if (evList.Count > 0 || divs.Count > 0)
                         {
                             divByTicker[ticker] = CorporateDividendCanonicalizer.Canonicalize(divs, ticker: ticker);
@@ -118,7 +124,7 @@ public sealed class ReconcilePortfolioUseCase(
                         var partial = new List<HistoricalDividendEvent>();
                         if (!_releases.Supplement(ticker, partial)) continue;
                         divByTicker[ticker] = partial;
-                        incomplete.Add(ticker);
+                        Uncertain(ticker);
                     }
 
                     IReadOnlyDictionary<string, double>? resolvedUsdBrl = hasPtax
@@ -129,6 +135,7 @@ public sealed class ReconcilePortfolioUseCase(
                         CorporateDividendsByTicker = divByTicker,
                         IncomeUnavailable = incomplete,
                         IncomeDoubts = doubts,
+                        IncomeGaps = gaps,
                         CorporateSplitsByTicker = splitsByTicker,
                         MonthlyClosesByTicker = (await closesTask),
                         SplitAdjustedCloses = true,

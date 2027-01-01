@@ -81,6 +81,9 @@ public sealed class PortfolioReleases
     public bool HasDailyPrices => daily.Value != null;
     public bool Applies(string ticker) => dividends.Value?.Contains(ticker) == true;
 
+    /// The archive has distributions of a ticker and its source has no event to confront them with.
+    public const string Unconfirmed = "unconfirmed_distribution";
+
     /// The doubts receive the ticker only when its source had events to confront with the archive.
     public bool Supplement(string ticker, List<HistoricalDividendEvent> events, IDictionary<string, IReadOnlyList<IncomeDoubt>>? doubts = null)
     {
@@ -135,18 +138,21 @@ public sealed class PortfolioReleases
         var map = new Dictionary<string, List<HistoricalDividendEvent>>(collected?.CorporateDividendsByTicker ??
             new Dictionary<string, List<HistoricalDividendEvent>>(), StringComparer.OrdinalIgnoreCase);
         var unavailable = new HashSet<string>(collected?.IncomeUnavailable ?? new HashSet<string>(), StringComparer.OrdinalIgnoreCase);
+        var gaps = collected?.IncomeGaps?.ToDictionary(StringComparer.OrdinalIgnoreCase);
         foreach (var ticker in transactions.Select(x => x.Ticker?.Trim()).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var list = new List<HistoricalDividendEvent>();
             if (map.ContainsKey(ticker) || !Supplement(ticker, list)) continue;
             map[ticker] = list;
             unavailable.Add(ticker);
+            if (gaps != null) gaps[ticker] = gaps.GetValueOrDefault(ticker) ?? Unconfirmed;
         }
         return map.Count == 0 && collected == null ? context : context with
         {
             CorporateDividendsByTicker = map,
             IncomeUnavailable = unavailable,
             IncomeDoubts = collected?.IncomeDoubts,
+            IncomeGaps = gaps,
             IncomeOverrides = collected?.IncomeOverrides
         };
     }

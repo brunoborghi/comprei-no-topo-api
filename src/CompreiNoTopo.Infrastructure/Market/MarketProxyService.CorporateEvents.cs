@@ -126,6 +126,7 @@ public sealed partial class MarketProxyService
         var result = new System.Collections.Concurrent.ConcurrentDictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase);
         var covered = new System.Collections.Concurrent.ConcurrentDictionary<string, DateOnly>(StringComparer.OrdinalIgnoreCase);
         var failed = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var gaps = new System.Collections.Concurrent.ConcurrentDictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var unique = tickers
             .Where(t => !string.IsNullOrWhiteSpace(t))
             .Select(t => t.Trim().ToUpperInvariant())
@@ -154,6 +155,7 @@ public sealed partial class MarketProxyService
                     if (read.Events.Count > 0) result[ticker] = read.Events;
                     if (read.CoveredFrom is { } from) covered[ticker] = from;
                     if (read.Failed) failed[ticker] = true;
+                    gaps[ticker] = read.IncomeGap;
                 }
                 finally
                 {
@@ -164,11 +166,12 @@ public sealed partial class MarketProxyService
             {
                 // The ticker is reported as failed. Absence alone would read as "no events".
                 failed[ticker] = true;
+                gaps[ticker] = IncomeSources.Unavailable;
             }
         });
 
         await Task.WhenAll(tasks);
-        return new(result, covered, failed.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        return new(result, covered, failed.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase)) { IncomeGaps = gaps };
     }
 
     public async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(
@@ -237,7 +240,11 @@ public sealed partial class MarketProxyService
         return result;
     }
 
-    internal sealed record CorporateEventsRead(List<ServerCorporateEvent> Events, DateOnly? CoveredFrom, bool Failed);
+    internal sealed record CorporateEventsRead(List<ServerCorporateEvent> Events, DateOnly? CoveredFrom, bool Failed)
+    {
+        /// Null when a source that can confirm the income answered about the ticker, or why none did.
+        public string? IncomeGap { get; init; } = IncomeSources.Unavailable;
+    }
 
     /// The collection always asks the feed for this range, whatever the caller needs, so the
     /// stored history is the same for every reader.
@@ -318,7 +325,8 @@ public sealed partial class MarketProxyService
                 {
                     await _sharedMarketRepository.SaveCorporateEventHistoryAsync(clean, canonicalPersisted, null, CancellationToken.None);
                 }
-                var fresh = new CorporateEventsRead(canonicalPersisted, storedFrom, false);
+                var fresh = new CorporateEventsRead(canonicalPersisted, storedFrom, false)
+                { IncomeGap = IncomeSources.Gap(clean, canonicalPersisted, saved.Sources, saved.ChosenSource != null) };
                 _cache.Store(cacheKey, fresh, _settings.Seconds("market.eventsSeconds"));
                 if (brapiDue == true) return await AddBrapiAsync(clean, range, fresh, saved, ct);
                 return fresh with { Events = Within(canonicalPersisted, range) };
@@ -386,7 +394,8 @@ public sealed partial class MarketProxyService
         var coveredFrom = heardFrom is { } now && previousFrom is { } then ? (now < then ? now : then) : heardFrom ?? previousFrom;
         var history = MergeCollectedHistory(clean, stored?.Events ?? [], list, feedFrom, BrapiDividendsFirst);
         // A history that is still fresh does not depend on this answer of the feed.
-        var read = new CorporateEventsRead(history, coveredFrom, !answered && !current);
+        var read = new CorporateEventsRead(history, coveredFrom, !answered && !current)
+        { IncomeGap = IncomeSources.Gap(clean, history, stored?.Sources, stored?.ChosenSource != null, brapi.State.AnsweredAt != null, (await b3Task).Answered == true, feedAnswered) };
         // Marked only when every amount that needs the rule was rebuilt from what its source said.
         var restated = (stored is null || restate) && feedFrom is { } reached &&
             (!BrapiCovers(clean) || brapi is { State.AnsweredAt: not null, Data: not null } && (RuleOf(clean) < RestatementRule || BrapiKept.Read(brapi.Data) is not null)) &&
@@ -432,6 +441,8 @@ public sealed partial class MarketProxyService
         await SaveBrapiAsync(clean, brapi, []);
         var before = stored is { Events.Count: > 0 } ? stored.Events : read.Events;
         var history = await JoinBrapiAsync(clean, stored, before, brapi);
+        if (brapi.State.AnsweredAt != null)
+            read = read with { IncomeGap = IncomeSources.Gap(clean, history, stored?.Sources, stored?.ChosenSource != null, brapi: true) };
         if (ReferenceEquals(history, before)) return read with { Events = Within(read.Events, range) };
         _cache.Store($"events:{clean}", read with { Events = [.. history] }, read.Failed ? TimeSpan.FromMinutes(10) : _settings.Seconds("market.eventsSeconds"));
         return read with { Events = Within([.. history], range) };

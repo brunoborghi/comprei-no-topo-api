@@ -202,7 +202,11 @@ public sealed record TradedCloses(IReadOnlyDictionary<string, IReadOnlyDictionar
 public sealed record CorporateEventsBatch(
     IReadOnlyDictionary<string, List<ServerCorporateEvent>> Events,
     IReadOnlyDictionary<string, DateOnly> CoveredFrom,
-    IReadOnlySet<string> Failed);
+    IReadOnlySet<string> Failed)
+{
+    /// For each ticker, null when a source that can confirm its income answered about it, or why none did.
+    public IReadOnlyDictionary<string, string?>? IncomeGaps { get; init; }
+}
 
 public sealed record CorporateEventsCacheWriteMeta(
     string? ChosenSource,
