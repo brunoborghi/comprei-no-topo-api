@@ -20,11 +20,20 @@ public sealed class LedgerReader(IPortfolioReader portfolios, ITransactionPageRe
 public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasuryPriceProvider treasury,
     PortfolioReleases? releases = null) : IMarketEvidenceReader
 {
-    public async Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct, DateOnly? since = null)
+    public async Task<ConsolidationMarketContext> ReadMarketAsync(PortfolioSnapshot data, CancellationToken ct, DateOnly? since = null, bool prices = false)
     {
         var tickers = data.Transactions.Where(t => !string.IsNullOrWhiteSpace(t.Ticker) &&
             PortfolioConstants.NormalizeAssetClass(t.AssetClass) is not ("Renda Fixa" or "Tesouro" or "Previdência / Outros"))
-            .Select(t => t.Ticker!.Trim().ToUpperInvariant()).Distinct();
+            .Select(t => t.Ticker!.Trim().ToUpperInvariant()).Distinct().ToList();
+        // The age the reconcile accepts.
+        var closes = new System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
+        var closesTask = !prices ? Task.CompletedTask : Parallel.ForEachAsync(tickers.Where(t => !t.Contains('/')),
+            new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct }, async (ticker, token) =>
+            {
+                if (await market.GetCachedMonthlyClosesAsync(ticker, TimeSpan.FromDays(7), token) is { Count: > 0 } stored) closes[ticker] = stored;
+            });
+        var splits = new System.Collections.Concurrent.ConcurrentDictionary<string, List<HistoricalSplitEvent>>(StringComparer.OrdinalIgnoreCase);
+        var covered = new System.Collections.Concurrent.ConcurrentDictionary<string, DateOnly>(StringComparer.OrdinalIgnoreCase);
         var events = new System.Collections.Concurrent.ConcurrentDictionary<string, List<HistoricalDividendEvent>>();
         var missing = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var doubts = new System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<IncomeDoubt>>(StringComparer.OrdinalIgnoreCase);
@@ -35,6 +44,8 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                 CorporateEventsCacheDocument? cached;
                 try { cached = await market.ReadDividendBaseAsync(ticker, token); }
                 catch (DividendReconciliationException) { missing[ticker] = true; return; }
+                if (DateOnly.TryParseExact(cached?.CoveredFrom, "yyyy-MM-dd", out var from)) covered[ticker] = from;
+                if (prices && Splits(cached?.Events ?? [], since) is { Count: > 0 } changes) splits[ticker] = changes;
                 // A document with no event may hold only the state of a collection that failed.
                 if (cached is null or { Events.Count: 0 })
                 {
@@ -62,10 +73,24 @@ public sealed class MarketEvidenceReader(ISharedMarketRepository market, ITreasu
                 if ((releases ?? PortfolioReleases.Empty).Supplement(ticker, list, missing.ContainsKey(ticker) ? null : doubts)) missing[ticker] = true;
                 events[ticker] = CorporateDividendCanonicalizer.Canonicalize(list, ticker: ticker);
             });
+        await closesTask;
         var usd = events.Values.SelectMany(v => v).Any(v => v.Currency == "USD");
         var fx = usd ? await treasury.GetHistoricalMonthlyPtaxUsdBrlAsync(ct) : null;
-        return PlanQuoteBook.Attach(data, data.Transactions, (releases ?? PortfolioReleases.Empty).PaymentSources(data.Transactions,
-            new(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx, IncomeOverrides: data.CorporateEventOverrides,
-                DailyPtaxSales: usd ? await treasury.GetDailyPtaxSalesAsync(ct) : null, IncomeUnavailable: missing.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), IncomeDoubts: doubts)))!;
+        var context = new ConsolidationMarketContext(CorporateDividendsByTicker: events, MonthlyUsdBrl: fx, IncomeOverrides: data.CorporateEventOverrides,
+                DailyPtaxSales: usd ? await treasury.GetDailyPtaxSalesAsync(ct) : null, IncomeUnavailable: missing.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), IncomeDoubts: doubts);
+        if (!closes.IsEmpty)
+            context = context with
+            {
+                MonthlyClosesByTicker = closes,
+                CorporateSplitsByTicker = splits,
+                SplitCoverageFrom = covered,
+                // The feed never answered about these: nobody knows their splits.
+                SplitFeedFailed = tickers.Where(t => !covered.ContainsKey(t)).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                SplitAdjustedCloses = true
+            };
+        return PlanQuoteBook.Attach(data, data.Transactions, (releases ?? PortfolioReleases.Empty).PaymentSources(data.Transactions, context))!;
     }
+
+    private static List<HistoricalSplitEvent> Splits(IEnumerable<ServerCorporateEvent> events, DateOnly? since) =>
+        HistoricalSplits.Read(events.Where(e => since == null || DateOnly.TryParseExact(e.ExDate, "yyyy-MM-dd", out var ex) && ex >= since));
 }

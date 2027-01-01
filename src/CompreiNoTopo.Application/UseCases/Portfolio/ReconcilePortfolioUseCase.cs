@@ -64,7 +64,7 @@ public sealed class ReconcilePortfolioUseCase(
                     foreach (var (ticker, evList) in (await eventsTask).Events)
                     {
                         var divs = new List<HistoricalDividendEvent>();
-                        var splits = new List<HistoricalSplitEvent>();
+                        var splits = HistoricalSplits.Read(evList);
                         foreach (var ev in evList)
                         {
                             if (!DateOnly.TryParseExact(ev.ExDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var exDate))
@@ -89,18 +89,6 @@ public sealed class ReconcilePortfolioUseCase(
                                     ev.Source,
                                     ev.Label, ev.PublicEventId ?? ev.Id, ev.Installment, ev.Revision, ev.Announcement, ev.RecordDate)
                                 { Aliases = ev.Aliases });
-                            }
-                            else if ((ev.Kind.Equals("split", StringComparison.OrdinalIgnoreCase) ||
-                                      ev.Kind.Equals("bonus", StringComparison.OrdinalIgnoreCase)) &&
-                                     ev.Numerator is > 0 && ev.Denominator is > 0)
-                            {
-                                var factor = ev.Numerator.Value / ev.Denominator.Value;
-                                // The same event read twice would be applied twice.
-                                if (factor > 0 && Math.Abs(factor - 1.0) > 0.005 &&
-                                    !splits.Any(x => x.ExDate == exDate && Math.Abs(x.Factor - factor) < 1e-9))
-                                {
-                                    splits.Add(new HistoricalSplitEvent(exDate, factor));
-                                }
                             }
                         }
                         if (_releases.Supplement(ticker, divs, doubts)) incomplete.Add(ticker);

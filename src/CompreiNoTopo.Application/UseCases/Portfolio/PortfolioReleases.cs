@@ -147,7 +147,12 @@ public sealed class PortfolioReleases
             CorporateDividendsByTicker = map,
             IncomeUnavailable = unavailable,
             IncomeDoubts = collected?.IncomeDoubts,
-            IncomeOverrides = collected?.IncomeOverrides
+            IncomeOverrides = collected?.IncomeOverrides,
+            MonthlyClosesByTicker = collected?.MonthlyClosesByTicker,
+            CorporateSplitsByTicker = collected?.CorporateSplitsByTicker,
+            SplitCoverageFrom = collected?.SplitCoverageFrom,
+            SplitFeedFailed = collected?.SplitFeedFailed,
+            SplitAdjustedCloses = collected?.SplitAdjustedCloses == true
         };
     }
 }
