@@ -39,8 +39,11 @@ jobs:
       - name: Check dependencies and reviewed API artifact
         run: node tools/architecture/check.cjs
 
-      - name: Test the deploy verification gate
-        run: node --test tools/ci/reuse-verification.test.cjs
+      - name: Verify OpenSpec and CI controls
+        run: |
+          npm install --prefix "$RUNNER_TEMP/policy" --ignore-scripts --no-audit --no-fund @fission-ai/openspec@2.4.1
+          OPENSPEC_TELEMETRY=0 "$RUNNER_TEMP/policy/node_modules/.bin/openspec" validate --all --strict
+          node --test tools/ci/*.test.cjs
 
       - name: Restore dependencies
         run: dotnet restore CompreiNoTopo.sln
@@ -49,7 +52,7 @@ jobs:
         run: dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore
 
       - name: Build (.NET 10 Release)
-        run: dotnet build CompreiNoTopo.sln -c Release --no-restore
+        run: dotnet build CompreiNoTopo.sln -c Release --no-restore -warnaserror
 
       - name: Unit tests and HTTP contract
         env:
@@ -60,12 +63,6 @@ jobs:
           test -s "$CONTRACT_CAPTURE" && test -s "$FINANCIAL_FIXTURE"
           node -e "const fs=require('fs');require('assert/strict').deepEqual(JSON.parse(fs.readFileSync(process.env.CONTRACT_CAPTURE)),require('./tests/CompreiNoTopo.Tests/contracts.runtime.json'))"
 
-      # Coverlet adds file and environment references to the assemblies.
-      # Both IL boundary tests must run above on the unmodified binaries.
-      - name: Collect coverage after the full unit suite
-        run: |
-          dotnet test CompreiNoTopo.sln -c Release --no-build --filter 'Category!=Integration&FullyQualifiedName!~DomainBoundaryTests&FullyQualifiedName!~ReleaseBoundaryTests' --collect 'XPlat Code Coverage' --results-directory artifacts/coverage
-          find artifacts/coverage -name coverage.cobertura.xml -size +0c | grep -q .
       - name: Require completed unit suite
         shell: pwsh
         run: |
@@ -86,6 +83,27 @@ jobs:
           path: artifacts/
           retention-days: 1
 
+  # O Coverlet altera os binários. O job unit continua a testar o IL original.
+  coverage:
+    name: Isolated coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: Collect coverage
+        run: |
+          dotnet test CompreiNoTopo.sln -c Release --filter 'Category!=Integration&FullyQualifiedName!~DomainBoundaryTests&FullyQualifiedName!~ReleaseBoundaryTests' --collect 'XPlat Code Coverage' --results-directory artifacts/coverage
+          cp artifacts/coverage/*/coverage.cobertura.xml "$RUNNER_TEMP/coverage.cobertura.xml"
+          test -s "$RUNNER_TEMP/coverage.cobertura.xml"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-coverage
+          path: ${{ runner.temp }}/coverage.cobertura.xml
+          if-no-files-found: error
+          retention-days: 1
+
   # Cada grupo usa um runner e um emulador próprios.
   integration:
     name: Integrations (${{ matrix.name }})
@@ -99,6 +117,8 @@ jobs:
             args: -Suite Workload -Part 1
           - name: Workload 2
             args: -Suite Workload -Part 2
+          - name: Workload 3
+            args: -Suite Workload -Part 3
           - name: Others
             args: -Skip Recovery,Workload
     runs-on: ubuntu-latest
@@ -130,6 +150,7 @@ jobs:
         run: curl -fsSL --retry 3 https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.23.0.jar -o "$RUNNER_TEMP/firestore.jar"
 
       - name: Install Firebase Rules test SDK
+        if: matrix.name == 'Others'
         run: npm ci --prefix tools/firestore --ignore-scripts --no-audit --no-fund
 
       - name: Mandatory integrations on loopback
@@ -154,7 +175,7 @@ jobs:
   # Check obrigatório no ruleset protect-main. Não renomear.
   ci:
     name: CI (.NET 10 Build & Test)
-    needs: [unit, integration]
+    needs: [unit, coverage, integration]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -178,12 +199,21 @@ jobs:
           name: part-unit
           path: artifacts
 
+      - name: Collect coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: part-coverage
+          path: artifacts/coverage
+
       - name: Collect integration reports
         uses: actions/download-artifact@v4
         with:
           pattern: part-integration-*
           path: artifacts/integration
           merge-multiple: true
+
+      - name: Require all reports and synthetic samples
+        run: node tools/ci/evidence.cjs
 
       - name: Compare every workload scenario
         working-directory: artifacts/integration

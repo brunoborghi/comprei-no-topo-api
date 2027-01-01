@@ -4,21 +4,23 @@
 const fs = require('node:fs');
 
 async function findVerifiedRun(get, sha) {
-  const commit = await get(`commits/${sha}`);
-  const pulls = await get(`commits/${sha}/pulls`);
+  const [commit, pulls] = await Promise.all([
+    get(`commits/${sha}`), get(`commits/${sha}/pulls`),
+  ]);
   const pull = pulls.find(p => p.merged_at && p.merge_commit_sha === sha && p.base.ref === 'main');
   if (!pull) return { reason: 'o commit não é o merge de um PR em main' };
 
-  const head = await get(`commits/${pull.head.sha}`);
+  const [head, compared, { workflow_runs: runs }] = await Promise.all([
+    get(`commits/${pull.head.sha}`),
+    get(`compare/${commit.parents[0].sha}...${pull.head.sha}`),
+    get(`actions/workflows/ci-pr.yml/runs?head_sha=${pull.head.sha}&event=pull_request&per_page=20`),
+  ]);
   if (head.commit.tree.sha !== commit.commit.tree.sha) return { reason: 'o código do merge difere do PR' };
 
   // O PR precisa conter a main anterior ao merge. Assim, o merge de teste
   // usado pela CI tem exatamente o conteúdo da ponta do PR.
-  const compared = await get(`compare/${commit.parents[0].sha}...${pull.head.sha}`);
   if (compared.behind_by !== 0) return { reason: 'o PR não continha a main atual' };
 
-  const { workflow_runs: runs } = await get(
-    `actions/workflows/ci-pr.yml/runs?head_sha=${pull.head.sha}&event=pull_request&per_page=20`);
   const latest = [...runs].sort((a, b) => b.run_number - a.run_number)[0];
   if (latest?.status !== 'completed' || latest.conclusion !== 'success') {
     return { reason: 'a última CI do PR não terminou com sucesso' };

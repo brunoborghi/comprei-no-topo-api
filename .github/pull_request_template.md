@@ -17,3 +17,12 @@
 - [ ] Registrei método, alias, capacidade, titular e testes negativos, ou expliquei por que não se aplicam.
 - [ ] Comparei a captura com o Flutter e executei os testes obrigatórios sem ignorados.
 - [ ] Registrei custo por ação, impacto nos dados e reversão quando aplicável.
+
+## Evidências para revisão
+
+Seguir [o padrão de entrega](../CONTRIBUTING.md). Omitir dados sensíveis e justificar o que não se aplica.
+
+- Cenário, teste de regressão e resultado por ambiente e revisão
+- Risco, acesso negado e dados que podem chegar aos logs
+- Tempo de CI, custo da operação e reversão
+- Pendências, bloqueios e vínculo da mudança irmã, quando houver
