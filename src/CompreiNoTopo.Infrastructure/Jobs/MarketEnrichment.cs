@@ -4,6 +4,8 @@ using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Application.UseCases.Market;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
+using FiiReading = CompreiNoTopo.Application.DTOs.FiiReading;
+using CompreiNoTopo.Domain.Services;
 using System.Text.RegularExpressions;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -30,14 +32,20 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     private async Task<ConsolidatedMarket?> Serve(string ticker, string? category, CancellationToken ct)
     {
         var item = await Find(ticker, category, ct);
-        if ((item?.AssetClass ?? category) != "FIIs" || !Reads(ticker, category)) return item;
+        // Without a class it may still be a fund. Its reading looks at the catalog and refuses what is not one.
+        var fund = (item?.AssetClass ?? category) is { } known ? known == "FIIs" : CorporateDividendCanonicalizer.LooksLikeListedFiiTicker(ticker);
+        if (!fund || !Reads(ticker, category)) return item;
         var disabled = config["DISABLED_FUNDAMENTALS"];
-        // The reading of a fund asks the provider. Only a fund without a yield is worth it.
-        if (funds != null && item?.Data.DividendYieldPct == null)
+        // The reading of a fund asks the provider. Only a fund without a yield of the day is worth it.
+        if (item?.Data.DividendYieldPct == null || item.OldYield)
         {
-            try { item = ConsolidatedMarket.WithFundYield(item, ticker, (await funds.ReadAsync(ticker, ct)).Value, disabled); }
+            FiiReading? reading = null;
+            try { reading = funds == null ? null : (await funds.ReadAsync(ticker, ct)).Value; }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             { logger.LogWarning("Fund reading failed: {Kind}", ex.GetType().Name); }
+            var now = DateTimeOffset.UtcNow;
+            item = item == null ? ConsolidatedMarket.OfFund(ticker, reading, disabled, worker.Missing("FIIs"), now)
+                : ConsolidatedMarket.WithFundYield(item, ticker, reading, disabled, now);
         }
         return item == null ? null : item with { FinancialVacancy = Declared(ticker, item.Cnpj, disabled) };
     }

@@ -385,8 +385,16 @@ public sealed class BrapiIndicatorJobTests
         Assert.Equal((1.5, 9.9), (gone.Data.Pvp, gone.Data.DividendYieldPct));
         Assert.Equal(["brapi", "brapi_not_listed"], gone.Unavailable);
         Assert.Null(gone.FinancialVacancy);
-        Assert.Null(await Read("NONE11"));
+        // Neither the collection nor the own calculation has it: its own reading answers, and says why.
+        var only = (await Read("NONE11"))!;
+        Assert.Equal((9.9, "FIIs"), (only.Data.DividendYieldPct, only.AssetClass));
+        Assert.Equal(["brapi", "brapi_not_listed"], only.Unavailable);
         Assert.Equal(9.9, (await Read("NONE11", "FIIs"))!.Data.DividendYieldPct);
+        job.Readings.Broken = true;
+        Assert.Null(await Read("NONE11"));
+        job.Readings.Broken = false;
+        // The jobs and the portfolio do not ask for it.
+        Assert.Null(await job.Start().Market.Find("NONE11", null, ct));
     }
 
     [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
