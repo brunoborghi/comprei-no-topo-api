@@ -119,7 +119,7 @@ As regras do banco do app SHALL aceitar a conta com e-mail verificado que esteja
 - **THEN** o pedido é negado
 
 ### Requirement: Histórico de consumo
-A API SHALL guardar por 90 dias o consumo diário da BRAPI por classe de uso e o uso diário da IA por rota e modelo, e SHALL NOT guardar texto enviado à IA nem recebido dela.
+A API SHALL guardar por 90 dias o consumo diário da BRAPI por classe de uso e o uso diário da IA por rota e modelo, e SHALL NOT guardar nesse histórico texto enviado à IA nem recebido dela. Esta proibição vale para o histórico de consumo. A guarda da resposta personalizada, só por titular, é tratada em `ai-orchestration` e `investor-insights`.
 
 #### Scenario: Virada do dia
 - **GIVEN** requisições contadas no dia D

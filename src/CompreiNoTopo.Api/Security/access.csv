@@ -1,4 +1,5 @@
 route,policy,capability,validation
+DELETE /api/v1/ai/theses/{ticker},AllowlistedInvestor,ai:analyze,token
 DELETE /api/v1/portfolio/operations/{operationId},AllowlistedInvestor,portfolio:write,token
 DELETE /api/v1/portfolio/transactions/{id},AllowlistedInvestor,portfolio:write,token
 GET /.well-known/oauth-authorization-server,Public,public,token
@@ -35,7 +36,11 @@ GET /api/v1/admin/market/fundamentals/compare,AdminInvestor,admin:write,current
 GET /api/v1/admin/system/status,AdminInvestor,admin:write,current
 GET /api/v1/admin/usage/ai,AdminInvestor,admin:write,current
 GET /api/v1/admin/usage/brapi,AdminInvestor,admin:write,current
+GET /api/v1/ai/budget,AllowlistedInvestor,ai:analyze,token
+GET /api/v1/ai/findings/seen,AllowlistedInvestor,ai:analyze,token
+GET /api/v1/ai/letters,AllowlistedInvestor,ai:analyze,token
 GET /api/v1/ai/status,AllowlistedInvestor,ai:analyze,token
+GET /api/v1/ai/theses,AllowlistedInvestor,ai:analyze,token
 GET /api/v1/auth/me,AllowlistedInvestor,identity,token
 GET /api/v1/config,AllowlistedInvestor,identity,token
 GET /api/v1/health,Public,public,token
@@ -110,6 +115,8 @@ POST /api/v1/portfolio/transactions,AllowlistedInvestor,portfolio:write,token
 PUT /api/v1/admin/access,AdminInvestor,admin:write,current
 PUT /api/v1/admin/config,AdminInvestor,admin:write,current
 PUT /api/v1/admin/market/catalog/{ticker},AdminInvestor,admin:write,current
+PUT /api/v1/ai/findings/seen,AllowlistedInvestor,ai:analyze,token
+PUT /api/v1/ai/theses/{ticker},AllowlistedInvestor,ai:analyze,token
 PUT /api/v1/portfolio/assets/{ticker}/valuation,AllowlistedInvestor,portfolio:write,token
 PUT /api/v1/portfolio/targets,AllowlistedInvestor,portfolio:write,token
 PUT /api/v1/portfolio/tax-report/inputs,AllowlistedInvestor,portfolio:write,token

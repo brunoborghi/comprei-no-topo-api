@@ -148,6 +148,11 @@ public sealed partial class FirestorePortfolioRepository
                 Check(observed.Count == expected.Count && observed.Zip(expected).All(pair =>
                     Digest(EncodeRow(pair.First)) == Digest(EncodeRow(pair.Second))));
                 MeasureTransfer?.Invoke("compare", System.Diagnostics.Stopwatch.GetElapsedTime(started));
+                var texts = new List<DocumentReference>();
+                if (!restore)
+                    foreach (var name in PrivateTexts)
+                        texts.AddRange((await tx.GetSnapshotAsync(user.Collection(name).Select(FieldPath.DocumentId).Limit(PrivateTextLimit), ct))
+                            .Documents.Select(d => d.Reference));
                 var next = checked(revision + 1);
                 if (lease != null) await JobReservations.CheckAsync(tx, user.Database, lease, ct);
                 foreach (var row in projection)
@@ -162,6 +167,7 @@ public sealed partial class FirestorePortfolioRepository
                 }
                 // Derived data: not in the copy, and written again by the next reconciliation.
                 if (!restore) tx.Delete(WealthDaily(user));
+                foreach (var text in texts) tx.Delete(text);
                 SetRevision(tx, book, next, restore ? saved.Counts["transactions"] : 0,
                     restore ? saved.Counts["assets"] : 0, !restore, restore ? null : saved.Id, restoring: restore,
                     planQuotes: restore && normal.Any(r => r.Group == "planQuotes"));
