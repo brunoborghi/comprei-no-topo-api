@@ -18,7 +18,7 @@ public sealed class AiSettingsTests
     private const string Asked = "PRIVATE_QUESTION", Answered = "PRIVATE_ANSWER";
     private readonly MemorySettingsStore _store = new();
     private readonly ManualClock _clock = new();
-    private readonly ISettings _settings;
+    private readonly PlatformSettings _settings;
     private readonly Usage _usage = new();
     private readonly Models _models = new();
     private readonly GeminiAiService _ai;
@@ -70,12 +70,7 @@ public sealed class AiSettingsTests
     }
 
     /// As another administrator would save it, seen after the photo is due.
-    private async Task Save(string key, object value)
-    {
-        _store.Set(key, value);
-        _clock.Now += TimeSpan.FromSeconds(61);
-        await _settings.RefreshAsync(default);
-    }
+    private Task Save(string key, object value) => _settings.ChangeAsync(_clock, () => _store.Set(key, value));
 
     private Task<object> Brief() => _ai.GenerateMarketBriefingAsync(PrivateInsightsTests.Brief(Asked, 90), default);
 
@@ -89,6 +84,21 @@ public sealed class AiSettingsTests
         await Brief();
         Assert.Equal([Primary, "gemini-5-pro", "gemini-5-pro", Reserve], _models.Asked);
         Assert.Equal("gemini-5-pro", JsonSerializer.SerializeToElement(_ai.GetStatus()).GetProperty("primaryModel").GetString());
+    }
+
+    [Fact]
+    public async Task AModelSavedWhileAReadIsInFlightIsUsedInTheNextCall()
+    {
+        var (taken, end) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        _store.Taken = () => { taken.TrySetResult(); return end.Task; };
+        // The call starts a read and does not wait for it.
+        await Brief();
+        await taken.Task;
+        var saving = Save("ai.primaryModel", "gemini-5-pro");
+        end.SetResult();
+        await saving;
+        await Brief();
+        Assert.Equal([Primary, "gemini-5-pro"], _models.Asked);
     }
 
     [Fact]
