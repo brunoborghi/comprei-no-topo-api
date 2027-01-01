@@ -103,7 +103,7 @@ series[] { symbol, side, style, strike, close, bid, ask, trades, volume, openInt
 
 `GET /api/v1/market/macro`: `yieldCurves[]` com `provenance.source` = `b3_di1` e `provenance.referenceDate`.
 
-`POST /api/v1/admin/alerts/evaluate`: só o workflow `evaluate-alerts.yml`; devolve `evaluated`, `fired`, `pushed`, `failed`.
+`POST /api/v1/admin/alerts/evaluate`: só o workflow `evaluate-alerts.yml`; devolve `evaluated`, `fired`, `pushed`, `failed` e, desde 01/01/2027, `considered` (inteiro, opcional: alertas ativos) e `reason` (string, opcional: só quando nenhum foi avaliado).
 
 ### Firestore
 
@@ -307,7 +307,16 @@ Testes: cruzamento dispara uma vez; segunda execução não repete; cotação n�
 | Cada disparo | 2 leituras e 2 gravações; provento, mais 1 gravação | 0 |
 | Cada titular com disparo | até 20 leituras de aparelhos e 1 contagem | 0 |
 
-A agenda dá 109 execuções por dia útil. Cada uma deixa um recibo em `jobRuns`, que hoje não expira.
+A agenda dá 109 execuções por dia útil. Cada uma deixa um recibo em `jobRuns`, com `expiresAt` sete dias depois. A remoção depende da política de TTL do banco (ver [E02](../../../docs/E02.md)).
+
+**Por que nada foi avaliado**
+
+| `reason` | Caso |
+|---|---|
+| `no_active_alerts` | Nenhum alerta ativo |
+| `no_session` | Dia sem pregão na B3, e só há alertas de preço |
+| `market_closed` | Dia com pregão, e o mercado dos ativos está fechado |
+| `incomes_after_close` | Só há alertas de provento, que esperam o fechamento |
 
 ## Onda 4 · Opções e curva de juros
 
