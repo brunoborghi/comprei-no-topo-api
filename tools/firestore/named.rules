@@ -51,14 +51,15 @@ service cloud.firestore {
 
     // Validation Blueprints (Pillar 2)
     // The largest profile write is close to the limit of 1000 expressions. Comparing with a value or a list already
-    // denies another type, so ownerId, theme, density and textScale have no separate type check.
+    // denies another type, so ownerId, theme, density and textScale have no separate type check. In an optional field,
+    // get() with a valid default costs less than testing the key first, and a null value is still denied.
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
-          'textScale', 'highContrast', 'reduceMotion',
+          'textScale', 'highContrast', 'reduceMotion', 'analyticsEnabled', 'analyticsNoticeSeen',
           'cerradoNotes', 'watchlistIds', 'compareTickers', 'journey', 'layout', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == request.auth.uid && data.ownerId == userId
@@ -68,9 +69,11 @@ service cloud.firestore {
         && data.theme in ['dark', 'light']
         && data.density in ['confortavel', 'compacta']
         && data.startMasked is bool
-        && (!('textScale' in data) || data.textScale in [100, 115, 130, 150, 200])
-        && (!('highContrast' in data) || data.highContrast is bool)
-        && (!('reduceMotion' in data) || data.reduceMotion is bool)
+        && data.get('textScale', 100) in [100, 115, 130, 150, 200]
+        && data.get('highContrast', false) is bool
+        && data.get('reduceMotion', false) is bool
+        && data.get('analyticsEnabled', true) is bool
+        && data.get('analyticsNoticeSeen', false) is bool
         && (!('cerradoNotes' in data) || (data.cerradoNotes is map && data.cerradoNotes.size() <= 500))
         && (!('watchlistIds' in data) || (
           data.watchlistIds is list && data.watchlistIds.size() <= 100
@@ -271,7 +274,7 @@ service cloud.firestore {
         && ('journey' in incoming() || !('closings' in existing().get('journey', {})))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'theme', 'density', 'startMasked', 'textScale', 'highContrast', 'reduceMotion',
-          'cerradoNotes', 'journey', 'layout', 'updatedAt'
+          'analyticsEnabled', 'analyticsNoticeSeen', 'cerradoNotes', 'journey', 'layout', 'updatedAt'
         ]);
       allow delete: if false;
 
