@@ -1,6 +1,6 @@
 # Design: Modo rua (API)
 
-As decisões do responsável (P-01 a P-15) e as decisões técnicas a rever (T-01 a T-08) estão em `design.md` da mudança do app. As que tocam a API: P-05 (chave e redes na conta), P-07 (push genérico), P-06 e T-05 (widget bloqueado também pela rota).
+As decisões do responsável (P-01 a P-15) e as decisões técnicas que ele confirmou em 01/01/2027 (T-01 a T-08) estão em `design.md` da mudança do app. As que tocam a API: P-05 (chave e redes na conta), P-07 (push genérico), P-06 e T-05 (widget bloqueado também pela rota).
 
 ## D1. Regras do banco nomeado
 
