@@ -366,7 +366,8 @@ public sealed partial class MarketProxyService
             return new(covered.Length, gaps, ["brapi_dividends_unavailable"]) { NotCovered = uncovered.Count };
         }
         return new(covered.Length, gaps, [.. gaps > 0 ? ["brapi_dividends_unavailable"] : Array.Empty<string>(),
-            .. uncovered.Count > 0 ? ["brapi_dividends_not_covered"] : Array.Empty<string>()]) { NotCovered = uncovered.Count };
+            .. uncovered.Count > 0 ? ["brapi_dividends_not_covered"] : Array.Empty<string>()])
+        { NotCovered = uncovered.Count };
     }
 
     /// The history with the answer of today in it, stored when it changed.
