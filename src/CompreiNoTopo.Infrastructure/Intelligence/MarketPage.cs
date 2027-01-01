@@ -7,29 +7,19 @@ namespace CompreiNoTopo.Infrastructure.Intelligence;
 
 public static class MarketPage
 {
+    public const string Source = "investidor10";
+
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.Singleline;
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(1);
     private static string Text(string html) => Regex.Replace(WebUtility.HtmlDecode(
         Regex.Replace(html, "<[^>]+>", " ", Options, Limit)), @"\s+", " ", Options, Limit).Trim();
 
-    public static MarketReading Parse(string html, string ticker, bool fund, string source, DateTimeOffset now)
+    public static MarketReading Parse(string html, string ticker, bool fund, DateTimeOffset now)
     {
-        var i10 = source == "investidor10";
         var clean = Regex.Replace(html, @"<(script|style)\b[^>]*>.*?</\1>", " ", Options, Limit);
-        var heading = Regex.Match(clean, @"<h1\b[^>]*>(.*?)</h1>", Options, Limit);
+        var heading = Regex.Match(clean, @"<h1>\s*" + Regex.Escape(ticker) + @"\s*</h1>\s*<h2[^>]*>(.*?)</h2>", Options, Limit);
+        if (!heading.Success) throw new InvalidDataException("Unexpected Investidor10 ticker");
         var title = Text(heading.Groups[1].Value);
-        if (i10)
-        {
-            heading = Regex.Match(clean, @"<h1>\s*" + Regex.Escape(ticker) + @"\s*</h1>\s*<h2[^>]*>(.*?)</h2>", Options, Limit);
-            if (!heading.Success) throw new InvalidDataException("Unexpected Investidor10 ticker");
-            title = Text(heading.Groups[1].Value);
-        }
-        else
-        {
-            if (!title.StartsWith(ticker + " - ", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Unexpected Status Invest ticker");
-            title = title[(ticker.Length + 3)..];
-        }
 
         var text = Text(clean[heading.Index..]);
         string? Capture(string pattern)
@@ -53,9 +43,9 @@ public static class MarketPage
             throw new InvalidDataException("No recognized indicators");
         var id = Capture(@"\bCNPJ:? (\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})\b");
         var legal = Capture(@"(?:Nome da Empresa|Razão Social):? (.{2,180}?) CNPJ");
-        var firm = i10 && !fund ? Capture(@"Valor de firma \? R\$ [^?]{1,50}?R\$ (\d{1,3}(?:\.\d{3})+)(?: |$)") : null;
-        return new(source, now, values, title.Length is > 0 and <= 180 ? title : null,
-            id != null && IssuerIdentity.Valid(id) ? id : null, legal, i10 ? CashTable(text) : null,
+        var firm = !fund ? Capture(@"Valor de firma \? R\$ [^?]{1,50}?R\$ (\d{1,3}(?:\.\d{3})+)(?: |$)") : null;
+        return new(Source, now, values, title.Length is > 0 and <= 180 ? title : null,
+            id != null && IssuerIdentity.Valid(id) ? id : null, legal, CashTable(text),
             long.TryParse(firm?.Replace(".", ""), out var value) && value > 0 ? value : null);
     }
 

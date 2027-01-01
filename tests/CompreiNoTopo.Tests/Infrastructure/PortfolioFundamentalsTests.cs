@@ -81,13 +81,11 @@ public class PortfolioFundamentalsTests
                     string.Concat(names.Split('|').Select(_ => "<td>7%</td>")) + "</tr>"));
                 return Task.FromResult(new HttpResponseMessage { Content = new StringContent(header + rows) });
             }
-            if (request.RequestUri.Host != "investidor10.com.br" && request.RequestUri.Host != "statusinvest.com.br")
+            if (request.RequestUri.Host != "investidor10.com.br")
                 return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
             Interlocked.Increment(ref Calls);
             var symbol = request.RequestUri.AbsolutePath.TrimEnd('/').Split('/').Last().ToUpperInvariant();
-            var heading = request.RequestUri.Host.Contains("investidor10")
-                ? $"<h1>{symbol}</h1><h2>Empresa</h2>" : $"<h1>{symbol} - Empresa</h1>";
-            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(heading + " P/VP 1,21") });
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent($"<h1>{symbol}</h1><h2>Empresa</h2> P/VP 1,21") });
         }
     }
 
@@ -192,7 +190,7 @@ public class PortfolioFundamentalsTests
         await assets.Document("stock").DeleteAsync(cancellationToken: ct);
         await assets.Document("duplicate").DeleteAsync(cancellationToken: ct);
         Assert.Equal((1, 0), await worker.Sweep(ct));
-        Assert.Equal(4, pages.Calls);
+        Assert.Equal(2, pages.Calls);
         await assets.Document("crypto").SetAsync(Asset("BTC", "Cripto"), cancellationToken: ct);
         await assets.Document("us").SetAsync(Asset("GOOG", "Stocks EUA"), cancellationToken: ct);
         var shared = db.Collection("officialIndicators");

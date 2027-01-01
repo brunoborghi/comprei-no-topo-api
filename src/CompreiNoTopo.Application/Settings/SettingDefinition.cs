@@ -60,6 +60,16 @@ public sealed record SettingDefinition(string Key, SettingType Type, object Defa
         }
     }
 
+    /// A list of sources without the names that are not in Choices: one that no longer exists does not cancel the others.
+    internal object Known(object raw, out bool ignored)
+    {
+        ignored = false;
+        if (Type != SettingType.List || Choices is null || raw is not IReadOnlyList<object> items) return raw;
+        var known = items.Where(i => i is not string name || Accepts(name)).ToArray();
+        ignored = known.Length < items.Count;
+        return known;
+    }
+
     private bool Accepts(string text) => Choices?.Contains(text, StringComparer.Ordinal) ?? Format?.Invoke(text) ?? false;
 
     private SettingError Refuse(string code) => new(Key, code, Min, Max);
@@ -74,9 +84,7 @@ public sealed record SettingDefinition(string Key, SettingType Type, object Defa
             SettingType.Bool => bool.TryParse(text, out var flag) ? flag : null,
             SettingType.Int => decimal.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null,
             SettingType.Choice => text.ToLowerInvariant(),
-            // A name that no adapter has never turned anything off. It does not cancel the others.
-            SettingType.List => text.ToLowerInvariant().Split(',', StringSplitOptions.TrimEntries)
-                .Where(i => Choices?.Contains(i) == true).ToArray<object>(),
+            SettingType.List => text.ToLowerInvariant().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToArray<object>(),
             _ => text
         };
     }

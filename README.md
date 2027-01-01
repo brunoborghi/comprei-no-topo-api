@@ -133,7 +133,7 @@ Os dois bancos já existem. Consulte [E02](docs/E02.md) para conferir projetos, 
 
 Para ações e FIIs da B3, `GET /api/v1/market/fundamentals/{ticker}` responde com os indicadores da BRAPI. O cálculo da API com CVM e B3 confere cada um e ocupa o lugar do que falta. O job `sync-fundamentals` coleta os dois buscadores a cada seis horas e grava `marketFundamentals/brapi-stocks`, `brapi-fiis` e, para as posições, `brapi-complements`. `checks` marca `divergent` quando a diferença passa de 5%.
 
-O Fundamentus, o Investidor10 e o Status Invest continuam sendo coletados pelo job, só para comparação. Nenhum valor deles sai nessa resposta. `GET /api/v1/admin/market/fundamentals/compare` traz as diferenças. A leitura do relatório e o prazo estão em [validacao.md](openspec/changes/brapi-fundamentos/validacao.md).
+O Fundamentus e o Investidor10 continuam sendo coletados pelo job, só para comparação. Nenhum valor deles sai nessa resposta. `GET /api/v1/admin/market/fundamentals/compare` traz as diferenças. A leitura do relatório e o prazo estão em [validacao.md](openspec/changes/brapi-fundamentos/validacao.md).
 
 ### Indicadores do Fundamentus
 
@@ -147,7 +147,7 @@ Os documentos `marketFundamentals/resultado` e `marketFundamentals/fii_resultado
 
 #### Complemento e comparação por ticker
 
-Para cada ação brasileira ou FII em carteira, o job de fundamentos lê também as páginas do Investidor10 e do Status Invest. Esses sites recebem apenas o ticker na URL da classe. Não recebem quantidades, preços de compra nem identificação do usuário. A coleta complementar também funciona em segundo plano e não bloqueia a gravação de uma transação.
+Para cada ação brasileira ou FII em carteira, o job de fundamentos lê também a página do Investidor10. O site recebe apenas o ticker na URL da classe. Não recebe quantidades, preços de compra nem identificação do usuário. A coleta complementar também funciona em segundo plano e não bloqueia a gravação de uma transação.
 
 Os documentos `marketFundamentals/stock-{ticker}` e `marketFundamentals/fii-{ticker}` armazenam no campo JSON as leituras por fonte e seus horários, incluindo nome, razão social, CNPJ numérico com dígitos verificados, LPA e VPA, quando publicados. O resultado consolidado é calculado na leitura. Cada página vale 24 h. Falhas permitem nova tentativa após 6 h. HTTP 403 ou 429 suspende as consultas ao provedor naquela instância durante 6 h. Uma falha não apaga o registro anterior.
 

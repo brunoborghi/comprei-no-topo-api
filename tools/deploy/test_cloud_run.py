@@ -83,7 +83,7 @@ class DeploymentTests(unittest.TestCase):
 
     def test_disabled_adapters_reach_the_service_as_written(self):
         existing = {"env": [{"name": "DISABLED_MARKET_ADAPTERS", "value": "flow"}]}
-        for value in ("investidor10", "fundamentus,statusinvest", " Flow , StatusInvest,", "", "  "):
+        for value in ("investidor10", "fundamentus,investidor10", " Flow , Investidor10,", "", "  "):
             with self.subTest(value=value):
                 result = deploy.settings(existing, dict(self.env, DISABLED_MARKET_ADAPTERS=value))
                 self.assertEqual(result["DISABLED_MARKET_ADAPTERS"], value)
