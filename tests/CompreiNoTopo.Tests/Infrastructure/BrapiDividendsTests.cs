@@ -50,6 +50,8 @@ public sealed class BrapiDividendsTests : IDisposable
         public Dictionary<string, string> Shares { get; } = [];
         public Dictionary<string, string> Funds { get; } = [];
         public Dictionary<string, string> Kinds { get; } = [];
+        /// What the coverage says of a ticker, in place of its kind alone.
+        public Dictionary<string, string> Coverage { get; } = [];
         public Func<Uri, bool> Down { get; set; } = _ => false;
         public string Feed { get; set; } = "{}";
         public bool FeedUp { get; set; } = true;
@@ -90,8 +92,9 @@ public sealed class BrapiDividendsTests : IDisposable
             switch (uri.AbsolutePath)
             {
                 case "/api/v2/tickers/coverage":
-                    return Json("{\"results\":[" + string.Join(',', symbols.Where(Kinds.ContainsKey).Select(s =>
-                        $"{{\"requestedSymbol\":\"{s}\",\"symbol\":\"{s}\",\"status\":\"available\",\"assetType\":\"x\",\"subType\":\"{Kinds[s]}\"}}")) + "]}");
+                    return Json("{\"results\":[" + string.Join(',', symbols.Where(Coverage.ContainsKey).Select(s =>
+                        $"{{\"requestedSymbol\":\"{s}\",\"symbol\":\"{s}\",{Coverage[s]}}}").Concat(symbols.Where(Kinds.ContainsKey).Select(s =>
+                        $"{{\"requestedSymbol\":\"{s}\",\"symbol\":\"{s}\",\"status\":\"available\",\"assetType\":\"x\",\"subType\":\"{Kinds[s]}\"}}"))) + "]}");
                 case "/api/v2/stocks/dividends":
                     // The provider refuses the whole batch for one fund.
                     if (symbols.Any(Funds.ContainsKey)) return new(HttpStatusCode.BadRequest);
@@ -476,6 +479,69 @@ public sealed class BrapiDividendsTests : IDisposable
         Assert.Equal(synced, await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
     }
 
+    // Without an answer: a failure that passes, one that stays and a ticker the provider does not have
+
+    [Fact]
+    public async Task AFailureThatPassesIsAskedAgainInTheSameRunAndInANewOne()
+    {
+        var left = 1;
+        var net = new Net { Down = u => u.AbsolutePath.EndsWith("stocks/dividends", StringComparison.Ordinal) && Interlocked.Decrement(ref left) >= 0 };
+        net.Shares["PETR4"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+        var repo = await Listed(("PETR4", "stock"));
+        var step = await Instance(net, repo).CollectBrapiDividendsAsync(["PETR4"], default);
+        Assert.Equal((0, 0), (step!.Gaps, step.NotCovered));
+        Assert.Empty(step.Issues);
+
+        left = int.MaxValue;
+        repo = await Listed(("PETR4", "stock"));
+        Assert.Equal(1, (await Instance(net, repo).CollectBrapiDividendsAsync(["PETR4"], default))!.Gaps);
+        // The failure of today still holds for a reader, and not for a new run of the collection.
+        left = 0;
+        var asked = net.Counted.Length;
+        await Instance(net, repo).GetCorporateEventsCoverageAsync(["PETR4"], default);
+        Assert.Equal(asked, net.Counted.Length);
+        Assert.Equal(0, (await Instance(net, repo).CollectBrapiDividendsAsync(["PETR4"], default))!.Gaps);
+    }
+
+    [Theory]
+    [InlineData("\"status\":\"unknown\"", "stock", true)]
+    [InlineData("\"status\":\"available\",\"subType\":\"stock\",\"availableData\":{\"stockDividends\":false}", "stock", true)]
+    [InlineData("\"status\":\"available\",\"subType\":\"fii\",\"availableData\":{\"fiiDividends\":false}", "fii", true)]
+    [InlineData("\"status\":\"available\",\"subType\":\"stock\",\"availableData\":{\"stockDividends\":true}", "stock", false)]
+    [InlineData("\"status\":\"available\",\"subType\":\"stock\"", "stock", false)]
+    [InlineData("\"status\":\"available\",\"subType\":\"etf\",\"availableData\":{\"stockDividends\":false,\"fiiDividends\":false}", "etf", false)]
+    [InlineData(null, "stock", false)]
+    public async Task OnlyWhatTheProviderSaysItDoesNotHaveIsToldWithoutFailing(string? coverage, string kind, bool lacks)
+    {
+        // For a fund an empty list is an answer, so the route itself fails.
+        var net = new Net { Down = u => u.AbsolutePath.Contains("/fii/", StringComparison.Ordinal) || u.AbsolutePath.Contains("/funds/", StringComparison.Ordinal) };
+        net.Shares["PETR4"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+        if (coverage is not null) net.Coverage["TESA11"] = coverage;
+        var repo = await Listed(("PETR4", "stock"), ("TESA11", kind));
+        var market = Instance(net, repo);
+        var step = await market.CollectBrapiDividendsAsync(["PETR4", "TESA11"], default);
+        Assert.Equal((lacks ? 0 : 1, lacks ? 1 : 0), (step!.Gaps, step.NotCovered));
+        Assert.Equal([lacks ? "brapi_dividends_not_covered" : "brapi_dividends_unavailable"], step.Issues);
+        // B3 refuses both: one was answered, and the other waits only when an answer could come.
+        Assert.True(await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
+        Assert.Equal(lacks, await Sync(net, repo, market).SyncTickerAsync("TESA11", default));
+    }
+
+    [Fact]
+    public async Task WhatTheProviderUsedToAnswerAndNoLongerHasIsStillPending()
+    {
+        var net = new Net { Coverage = { ["PETR4"] = "\"status\":\"unknown\"" } };
+        var repo = await Listed(("PETR4", "stock"));
+        repo.Seed(Document("PETR4", events: Event("PETR4", "brapi", Day(60), 1)) with
+        {
+            Sources = new Dictionary<string, SourceCollection> { ["brapi"] = new(Instant(5), null) }
+        });
+        var market = Instance(net, repo);
+        var step = await market.CollectBrapiDividendsAsync(["PETR4"], default);
+        Assert.Equal((1, 0), (step!.Gaps, step.NotCovered));
+        Assert.False(await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
+    }
+
     private const string B3WithoutPayment = """{"code":"PETR","cashDividends":[{"isinCode":"BRPETRACNPR6","rate":"0,50","lastDatePrior":"22/09/2026"}]}""";
 
     /// What B3 refuses is told with its reason. It is pending only when brapi did not answer either.
@@ -550,6 +616,46 @@ public sealed class BrapiDividendsTests : IDisposable
         Assert.Equal((1, 1), (B3(covered).GetProperty("tickers").GetInt32(), B3(covered).GetProperty("refused").GetInt32()));
         Assert.Equal("http_error", Assert.Single(B3(covered).GetProperty("issues").EnumerateArray()).GetString());
         Assert.DoesNotContain("PETR", covered.GetRawText());
+    }
+
+    private sealed class Clock(string now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.Parse(now, CultureInfo.InvariantCulture);
+    }
+
+    /// No file answers here, so a year that is asked for and owed is pending.
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationTheory("TEST_DIVIDENDS")]
+    [InlineData("2027-01-01T00:00:00Z", "", "cotahist/2026,cvm/2026", "")]
+    [InlineData("2027-01-01T00:00:00Z", "2027", "", "cotahist/2027/awaiting_first_session,cvm/2027/awaiting_file")]
+    [InlineData("2027-01-02T00:00:00Z", "", "cotahist/2026,cvm/2026", "cotahist/2027/awaiting_first_session,cvm/2027/awaiting_file")]
+    [InlineData("2027-01-04T02:00:00Z", "2027", "", "cotahist/2027/awaiting_first_session,cvm/2027/awaiting_file")]
+    [InlineData("2027-01-05T00:00:00Z", "2027", "", "cotahist/2027/awaiting_file,cvm/2027/awaiting_file")]
+    [InlineData("2027-01-06T00:00:00Z", "2027", "cotahist/2027", "cvm/2027/awaiting_file")]
+    [InlineData("2027-03-02T00:00:00Z", "", "cotahist/2027,cvm/2027", "")]
+    public async Task AYearWithoutASessionIsNeitherPendingNorAFailure(string now, string years, string pending, string waiting)
+    {
+        var config = new ConfigurationBuilder().Build();
+        var db = new FirestoreDbBuilder
+        {
+            ProjectId = "demo-year-" + Guid.NewGuid().ToString("N")[..8],
+            EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+        }.Build();
+        var net = new Net();
+        var repo = await Listed(("HGLG11", "fii"));
+        var market = Instance(net, repo);
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        _caches.Add(cache);
+        var http = new StubHttpClientFactory(net);
+        var routines = new MarketRoutines(new JobReservations(new FirestoreDbFactory(db), config), config, null!, null!,
+            new B3OfficialMarketDataService(http, cache), new CvmFiiDividendsService(http), market,
+            Sync(net, repo, market), repo, null!, null!, null!, null!, null!, NullLogger<MarketRoutines>.Instance, PortfolioReleases.Empty, new Clock(now));
+        var body = (await routines.Official(new(["HGLG11"], years == "" ? [] : [int.Parse(years, CultureInfo.InvariantCulture)],
+            SyncDividends: false, SyncPtax: false, SyncUsCloses: false), default)).Body;
+        Assert.Equal(pending, string.Join(',', body.GetProperty("pending").EnumerateArray().Select(p => p.GetString()).Order(StringComparer.Ordinal)));
+        Assert.Equal(pending == "", body.GetProperty("synced").GetBoolean());
+        Assert.Equal(waiting, string.Join(',', body.GetProperty("partitions").EnumerateArray().Where(p => p.TryGetProperty("status", out _))
+            .Select(p => $"{p.GetProperty("source").GetString()}/{p.GetProperty("year").GetInt32()}/{p.GetProperty("status").GetString()}")));
     }
 
     [Fact]

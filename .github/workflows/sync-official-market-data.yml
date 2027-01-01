@@ -11,7 +11,7 @@ on:
         required: false
         default: 'HGRU11,PMLL11,VISC11,BTLG11,VGIP11,MCCI11,XPLG11,GARE11,PETR4,B3SA3,VALE3,ITSA4,BBSE3,UNIP6,VAMO3,BBAS3,KLBN4,AURE3,KLBN11,ROXO34'
       years:
-        description: 'Anos COTAHIST separados por vírgula (vazio = ano atual)'
+        description: 'Anos COTAHIST separados por vírgula (vazio = ano atual e, em janeiro, também o anterior)'
         required: false
         default: ''
 
@@ -69,7 +69,8 @@ jobs:
           if [ -n "$INPUT_YEARS" ]; then
             YEARS_JSON=$(printf '%s' "$INPUT_YEARS" | awk -F',' '{printf "["; for(i=1;i<=NF;i++){if(i>1)printf ","; printf "%s", $i} printf "]"}')
           else
-            YEARS_JSON="[$(date -u +%Y)]"
+            # A API escolhe: o dia dela é o de Brasília, e em janeiro o ano anterior vai junto.
+            YEARS_JSON="[]"
           fi
 
           PAYLOAD="{\"tickers\":${TICKERS_JSON},\"years\":${YEARS_JSON},\"syncCotahist\":true,\"syncDividends\":true,\"syncPtax\":true}"

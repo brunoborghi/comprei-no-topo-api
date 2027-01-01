@@ -82,7 +82,11 @@ public sealed record BrapiTickerPage(IReadOnlyList<BrapiTicker> Results, BrapiPa
 public sealed record BrapiRename(string OldSymbol, string NewSymbol, string CanonicalSymbol, string? EffectiveDate, double? ConversionRatio);
 
 /// Status is available, renamed, unknown or wrong_endpoint.
-public sealed record BrapiCoverage(string RequestedSymbol, string Symbol, string? Status, string? AssetType, string? SubType);
+public sealed record BrapiCoverage(string RequestedSymbol, string Symbol, string? Status, string? AssetType, string? SubType,
+    BrapiAvailableData? AvailableData = null);
+
+/// The income of the funds that are not real estate ones has no field here.
+public sealed record BrapiAvailableData(bool? StockDividends, bool? FiiDividends);
 
 public sealed record BrapiProfile(string? Name, string? Sector, BrapiSector? B3Classification, string? LogoUrl, string? Cnpj = null);
 
