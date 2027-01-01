@@ -79,6 +79,9 @@ public static class SettingsCatalog
         new("ai.maxTickers", Int, 20, "ia") { Min = 1, Max = 40 },
         new("ai.maxSheets", Int, 8, "ia") { Min = 1, Max = 12 },
         new("ai.maxColumns", Int, 40, "ia") { Min = 5, Max = 80 },
+        // Calls to the model in a day of UTC. The provider publishes no free quota for these models: see the design of jornada-de-ia.
+        new("ai.dailyPerOwner", Int, 12, "ia") { Min = 1, Max = 200 },
+        new("ai.dailyTotal", Int, 100, "ia") { Min = 10, Max = 5000 },
 
         Items("lists.defaultStrip", "listas", true, 1, 8, SettingDefinition.Symbol, "^BVSP", "^GSPC", "USDBRL=X", "IFIX.SA", "BTC-USD"),
         Items("lists.highlights", "listas", true, 1, 10, SettingDefinition.Symbol, "^907600-USD-STRD", "^BR20", "WIBRA.FGI", "EWZ"),

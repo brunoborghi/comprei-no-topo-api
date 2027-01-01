@@ -24,7 +24,7 @@ public sealed class SettingsCatalogTests
             ["recarga"] = 12,
             ["brapi"] = 7,
             ["chaves"] = 10,
-            ["ia"] = 7,
+            ["ia"] = 9,
             ["listas"] = 4,
             ["limites"] = 4,
             ["financeiros"] = 8
@@ -48,6 +48,8 @@ public sealed class SettingsCatalogTests
     [InlineData("limits.rate.globalPerMinute", 2400)]
     [InlineData("limits.rate.apiPerMinute", 240)]
     [InlineData("limits.rate.aiPerMinute", 30)]
+    [InlineData("ai.dailyPerOwner", 12)]
+    [InlineData("ai.dailyTotal", 100)]
     [InlineData("flags.maintenance", false)]
     [InlineData("flags.fundamentalsEnabled", true)]
     [InlineData("flags.bdiEnabled", false)]

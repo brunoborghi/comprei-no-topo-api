@@ -13,6 +13,11 @@ public sealed partial class FirestorePortfolioRepository
     internal Action<int, long>? BackupMeasured { get; init; }
     internal Action<int>? AfterBackupPart { get; init; }
     private static readonly string[] ResetGroups = ["transactions", "assets", "customProducts", "corporateEventOverrides", "planQuotes", PlanArchives, "consolidated"];
+    // Texts about the book that is gone. The reset deletes them and no copy has them: a restore does not bring them back.
+    // The theses are words of the investor and stay, as the count of the day does.
+    private static readonly string[] PrivateTexts = [FirestoreInsightStore.Letters, FirestoreInsightStore.Answers, FirestoreInsightStore.Compass];
+    // Well above what each one keeps.
+    private const int PrivateTextLimit = 100;
     // A copy without a plan is stored exactly as before these groups existed.
     private static readonly string[] PlanGroups = ["planQuotes", PlanArchives];
     private static Dictionary<string, int> Stored(Dictionary<string, int> counts) =>

@@ -1,5 +1,6 @@
 {
   "routes": {
+    "DELETE /api/v1/ai/theses/{ticker}": "AllowlistedInvestor",
     "DELETE /api/v1/portfolio/operations/{operationId}": "AllowlistedInvestor",
     "DELETE /api/v1/portfolio/transactions/{id}": "AllowlistedInvestor",
     "GET /.well-known/oauth-authorization-server": "no-policy",
@@ -36,7 +37,11 @@
     "GET /api/v1/admin/system/status": "AdminInvestor",
     "GET /api/v1/admin/usage/ai": "AdminInvestor",
     "GET /api/v1/admin/usage/brapi": "AdminInvestor",
+    "GET /api/v1/ai/budget": "AllowlistedInvestor",
+    "GET /api/v1/ai/findings/seen": "AllowlistedInvestor",
+    "GET /api/v1/ai/letters": "AllowlistedInvestor",
     "GET /api/v1/ai/status": "AllowlistedInvestor",
+    "GET /api/v1/ai/theses": "AllowlistedInvestor",
     "GET /api/v1/auth/me": "AllowlistedInvestor",
     "GET /api/v1/config": "AllowlistedInvestor",
     "GET /api/v1/health": "no-policy",
@@ -111,6 +116,8 @@
     "PUT /api/v1/admin/access": "AdminInvestor",
     "PUT /api/v1/admin/config": "AdminInvestor",
     "PUT /api/v1/admin/market/catalog/{ticker}": "AdminInvestor",
+    "PUT /api/v1/ai/findings/seen": "AllowlistedInvestor",
+    "PUT /api/v1/ai/theses/{ticker}": "AllowlistedInvestor",
     "PUT /api/v1/portfolio/assets/{ticker}/valuation": "AllowlistedInvestor",
     "PUT /api/v1/portfolio/targets": "AllowlistedInvestor",
     "PUT /api/v1/portfolio/tax-report/inputs": "AllowlistedInvestor",
@@ -2250,6 +2257,16 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
           }
         }
       }
@@ -2272,6 +2289,16 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
           }
         }
       }
@@ -2294,6 +2321,243 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/budget": {
+      "get": {
+        "tags": [
+          "IA"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiBudgetResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/letters": {
+      "get": {
+        "tags": [
+          "IA"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LettersResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/findings/seen": {
+      "get": {
+        "tags": [
+          "IA"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeenFindingsResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "IA"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeenFindingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeenFindingsResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/theses": {
+      "get": {
+        "tags": [
+          "IA"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThesesResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/theses/{ticker}": {
+      "put": {
+        "tags": [
+          "IA"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveThesisRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thesis"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "IA"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "503": {
+            "description": "Service Unavailable"
           }
         }
       }
@@ -2930,6 +3194,48 @@
           "items": {
             "$ref": "#/components/schemas/SettingItem"
           }
+        }
+      }
+    },
+    "AiBudgetResponse": {
+      "required": [
+        "day",
+        "used",
+        "limit",
+        "remaining",
+        "totalExhausted"
+      ],
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string"
+        },
+        "used": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "limit": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "remaining": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "totalExhausted": {
+          "type": "boolean"
         }
       }
     },
@@ -7471,6 +7777,27 @@
         }
       }
     },
+    "InsightRefusal": {
+      "required": [
+        "reason",
+        "error"
+      ],
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "scope": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
     "InstrumentChange": {
       "required": [
         "issuer",
@@ -7615,6 +7942,35 @@
       }
     },
     "JsonElement": {},
+    "LetterItem": {
+      "required": [
+        "findingId",
+        "text"
+      ],
+      "type": "object",
+      "properties": {
+        "findingId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "LettersResponse": {
+      "required": [
+        "letters"
+      ],
+      "type": "object",
+      "properties": {
+        "letters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WeeklyLetter"
+          }
+        }
+      }
+    },
     "LiquidationBreakdown": {
       "required": [
         "cashPerUnit",
@@ -11241,6 +11597,29 @@
         }
       }
     },
+    "SaveThesisRequest": {
+      "required": [
+        "text"
+      ],
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "baseVersion": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        }
+      }
+    },
     "ScreenerItem": {
       "required": [
         "symbol",
@@ -11366,6 +11745,37 @@
           "type": "string"
         },
         "accepted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "SeenFindingsRequest": {
+      "required": [
+        "ids"
+      ],
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "SeenFindingsResponse": {
+      "required": [
+        "ids"
+      ],
+      "type": "object",
+      "properties": {
+        "ids": {
           "type": "array",
           "items": {
             "type": "string"
@@ -12436,6 +12846,80 @@
         }
       }
     },
+    "ThesesResponse": {
+      "required": [
+        "theses"
+      ],
+      "type": "object",
+      "properties": {
+        "theses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Thesis"
+          }
+        }
+      }
+    },
+    "Thesis": {
+      "required": [
+        "ticker",
+        "text",
+        "version",
+        "updatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "verdict": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "reason": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "reference": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "checkedAt": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "format": "date-time"
+        },
+        "model": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
     "TickerFundamentalsResponse": {
       "type": "object",
       "anyOf": [
@@ -12826,6 +13310,52 @@
         },
         "estimated": {
           "type": "boolean"
+        }
+      }
+    },
+    "WeeklyLetter": {
+      "required": [
+        "week",
+        "opening",
+        "items",
+        "closing",
+        "findingIds",
+        "model",
+        "usedFallback",
+        "generatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "week": {
+          "type": "string"
+        },
+        "opening": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LetterItem"
+          }
+        },
+        "closing": {
+          "type": "string"
+        },
+        "findingIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string"
+        },
+        "usedFallback": {
+          "type": "boolean"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     },
