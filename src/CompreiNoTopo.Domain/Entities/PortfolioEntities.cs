@@ -195,7 +195,12 @@ public sealed record IncomeRight(
 public sealed record IncomeBook(string Version, string FromExclusive, string Through, bool Complete,
     string ProjectionMethod, List<IncomeRight> Rights,
     // Rights before the cut, and the ones of the whole history that still wait for a date, FX or review.
-    int? RightsTotal = null, List<IncomeRight>? Unresolved = null);
+    int? RightsTotal = null, List<IncomeRight>? Unresolved = null,
+    // Complete is this list empty. Null in a book saved before it.
+    List<IncomeGap>? Gaps = null);
+
+/// One asset whose income is not known in full while it was held, and why.
+public sealed record IncomeGap(string Ticker, string AssetClass, string[] Reasons);
 
 public sealed record DividendsConsolidatedSummary(
     double TotalAllTimeBrl,

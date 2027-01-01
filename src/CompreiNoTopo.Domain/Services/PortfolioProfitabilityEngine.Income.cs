@@ -20,7 +20,7 @@ public static partial class PortfolioProfitabilityEngine
         var activeByTicker = consolidatedAssets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var entries = new List<ConsolidatedDividendEntry>();
         var rights = new List<IncomeRight>();
-        var complete = marketContext is { IncomeUnavailable: null or { Count: 0 }, CorporateDividendsByTicker: not null };
+        var gaps = new SortedDictionary<string, (string AssetClass, SortedSet<string> Reasons)>(StringComparer.Ordinal);
         static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         foreach (var group in allTransactions.Where(t => !string.IsNullOrWhiteSpace(t.Ticker))
                      .GroupBy(t => t.Ticker!.Trim().ToUpperInvariant()))
@@ -28,11 +28,16 @@ public static partial class PortfolioProfitabilityEngine
             var ticker = group.Key;
             var txs = group.OrderBy(t => t.Date, StringComparer.Ordinal).ToList();
             var assetClass = activeByTicker.GetValueOrDefault(ticker)?.AssetClass ?? PortfolioConstants.NormalizeAssetClass(txs[0].AssetClass);
+            void Miss(string reason)
+            {
+                if (!gaps.TryGetValue(ticker, out var gap)) gaps[ticker] = gap = (assetClass, new(StringComparer.Ordinal));
+                gap.Reasons.Add(reason);
+            }
             var manual = new List<(PortfolioTransaction Tx, ConsolidatedDividendEntry Entry)>();
             foreach (var tx in txs.Where(t => t.Type is "Dividendo" or "Rendimento" or "JCP").DistinctBy(t => t.Id))
             {
-                if (!DateOnly.TryParseExact(tx.Date, "yyyy-MM-dd", out var date) || tx.TotalBrl < 0 ||
-                    tx.Status is "Cancelado" or "Cancelada") { complete = false; continue; }
+                if (tx.Status is "Cancelado" or "Cancelada") continue;
+                if (!DateOnly.TryParseExact(tx.Date, "yyyy-MM-dd", out var date) || tx.TotalBrl < 0) { Miss("invalid_receipt"); continue; }
                 var row = new ConsolidatedDividendEntry(tx.Id, tx.Date, tx.Date, ticker, assetClass, tx.Type,
                     tx.Quantity ?? 0, tx.UnitPrice ?? 0, tx.Currency, tx.Currency == "BRL" ? 1 : 0, Math.Round(tx.TotalBrl, 2),
                     "manual", string.IsNullOrWhiteSpace(tx.Notes) ? tx.Type : tx.Notes,
@@ -40,17 +45,23 @@ public static partial class PortfolioProfitabilityEngine
                 manual.Add((tx, row));
                 entries.Add(row);
             }
-            if (marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker, out var events) != true)
-            {
-                if (assetClass is "Ações BR" or "FIIs" or "Stocks EUA" or "BDRs" or "ETFs" or PortfolioConstants.ListedFunds) complete = false;
-                continue;
-            }
-            var used = new HashSet<string>();
+            List<HistoricalDividendEvent>? events = null;
+            marketContext?.CorporateDividendsByTicker?.TryGetValue(ticker, out events);
             var ordered = txs.Where(t => t.Status is not ("Cancelado" or "Cancelada" or "A Receber")).ToList();
+            if (assetClass is "Ações BR" or "FIIs" or "Stocks EUA" or "BDRs" or "ETFs" or PortfolioConstants.ListedFunds)
+            {
+                // An asset nobody ever held at the end of a day had no right to anything. A receipt shows that it was held.
+                if (SourceGap(ticker, events != null, marketContext) is { } reason && (manual.Count > 0 || ordered.Any(t =>
+                    DateOnly.TryParseExact(t.Date, "yyyy-MM-dd", out var day) && ComputeQuantityUpToDate(ordered, day) > 1e-8))) Miss(reason);
+                if (marketContext?.IncomeDoubts?.GetValueOrDefault(ticker)?.Any(d => d.Record <= asOfDate &&
+                    ComputeQuantityUpToDate(ordered, d.Record) > 1e-8) == true) Miss("unconfirmed_distribution");
+            }
+            if (events is null || marketContext is null) continue;
+            var used = new HashSet<string>();
             var held = new List<(HistoricalDividendEvent Event, double Quantity, string Kind, string Id, CorporateEventOverride[] Overrides,
                 DateOnly? Pay, double Unit, double Gross)>();
             var payments = CorporateDividendCanonicalizer.WithoutSettled(
-                CorporateDividendCanonicalizer.Canonicalize(events!, assetClass, ticker));
+                CorporateDividendCanonicalizer.Canonicalize(events, assetClass, ticker));
             // A previous identifier that several installments had works as theirs does: without a number, it is the first.
             var shared = payments.SelectMany(e => e.Aliases ?? Enumerable.Empty<string>()).GroupBy(a => a, StringComparer.Ordinal)
                 .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
@@ -61,9 +72,11 @@ public static partial class PortfolioProfitabilityEngine
             foreach (var ev in payments)
             {
                 var record = ev.RecordDate ?? ev.ExDate;
-                if (ev.RecordDate == null) complete = false;
                 if (record > asOfDate || ev.AmountPerShare <= 0) continue;
                 var qty = ComputeQuantityUpToDate(ordered, record);
+                // Without the record date the right is only in doubt when the quantity changed around the ex date.
+                if (ev.RecordDate == null && (Math.Abs(ComputeQuantityUpToDate(ordered, record.AddDays(-5)) - qty) > 1e-8 ||
+                    Math.Abs(ComputeQuantityUpToDate(ordered, record.AddDays(5)) - qty) > 1e-8)) Miss("missing_record_date");
                 if (qty <= 1e-8) continue;
                 var kind = ev.IsJcp ? "JCP" : assetClass == "FIIs" ? "Rendimento" : "Dividendo";
                 var id = string.IsNullOrWhiteSpace(ev.EventId)
@@ -123,12 +136,12 @@ public static partial class PortfolioProfitabilityEngine
                     pay == null ? "missing_payment" : total == null ? "missing_fx" : pay > asOfDate ? "upcoming" : "paid";
                 if (status == "linked")
                 {
-                    if (links[0].Tx.Date != (pay is { } pd ? Iso(pd) : null) || total != links[0].Entry.NetTotalBrl) complete = false;
+                    if (links[0].Tx.Date != (pay is { } pd ? Iso(pd) : null) || total != links[0].Entry.NetTotalBrl) Miss("receipt_mismatch");
                     var linked = links[0];
                     total = linked.Entry.NetTotalBrl;
                     entries[entries.IndexOf(linked.Entry)] = linked.Entry with { ExDate = Iso(ev.ExDate), Quantity = qty, UnitAmountNative = unit };
                 }
-                if (status is "review" or "missing_payment" or "missing_fx") complete = false;
+                if (status is "review" or "missing_payment" or "missing_fx") Miss(status);
                 rights.Add(new(id, ev.Installment, ev.Revision, ticker, kind, ev.Source,
                     ev.Announcement is { } announced ? Iso(announced) : null, Iso(record), Iso(ev.ExDate),
                     pay is { } payment ? Iso(payment) : null, qty, unit, gross, tax, ev.FeesNative, net, ev.Currency,
@@ -225,8 +238,18 @@ public static partial class PortfolioProfitabilityEngine
             ByTicker: byTicker,
             Entries: orderedEntries,
             UpcomingTotalBrl: Math.Round(upcomingTotal, 2),
-            IncomeBook: new("income.v1", Iso(cutoff12m), Iso(asOfDate), complete && entries.Count <= limit && rights.Count <= limit, "announced", latest.Take(limit).ToList(),
-                rights.Count, latest.Where(r => r.Status is "missing_payment" or "missing_fx" or "review").Take(500).ToList()));
+            IncomeBook: new("income.v1", Iso(cutoff12m), Iso(asOfDate), gaps.Count == 0, "announced", latest.Take(limit).ToList(),
+                rights.Count, latest.Where(r => r.Status is "missing_payment" or "missing_fx" or "review").Take(500).ToList(),
+                [.. gaps.Select(g => new IncomeGap(g.Key, g.Value.AssetClass, [.. g.Value.Reasons]))]));
+    }
+
+    /// Why no source confirms the income of a listed ticker, or null.
+    private static string? SourceGap(string ticker, bool hasEvents, ConsolidationMarketContext? market)
+    {
+        if (market?.IncomeGaps?.TryGetValue(ticker, out var known) == true) return known;
+        // Being in the dividend archive is not a gap by itself: the doubts tell what it did not confirm.
+        return hasEvents && (market!.IncomeUnavailable?.Contains(ticker) != true || market.IncomeDoubts?.ContainsKey(ticker) == true)
+            ? null : "source_unavailable";
     }
 
     /// <summary>
