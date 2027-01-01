@@ -193,9 +193,10 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                 // B3 comes next whatever came of this, and only what none of them answered is pending.
                 if (await marketProxy.CollectBrapiDividendsAsync(tickers, ct) is { } brapi)
                 {
-                    partitions.Add(new { source = "brapi.dividends", tickers = brapi.Tickers, gaps = brapi.Gaps, notCovered = brapi.NotCovered, issues = brapi.Issues });
-                    if (brapi.Gaps + brapi.NotCovered > 0)
-                        logger.LogWarning("Proventos da Brapi incompletos na coleta oficial. {Gaps} {NotCovered} {Tickers}", brapi.Gaps, brapi.NotCovered, brapi.Tickers);
+                    partitions.Add(new { source = "brapi.dividends", tickers = brapi.Tickers, gaps = brapi.Gaps, notCovered = brapi.NotCovered, empty = brapi.Empty, issues = brapi.Issues });
+                    if (brapi.Issues.Count > 0)
+                        logger.LogWarning("Proventos da Brapi incompletos na coleta oficial. {Gaps} {NotCovered} {Empty} {Tickers} {Issues}",
+                            brapi.Gaps, brapi.NotCovered, brapi.Empty, brapi.Tickers, string.Join(',', brapi.Issues));
                 }
                 var refusals = new System.Collections.Concurrent.ConcurrentBag<string>();
                 using var sem = new SemaphoreSlim(2);

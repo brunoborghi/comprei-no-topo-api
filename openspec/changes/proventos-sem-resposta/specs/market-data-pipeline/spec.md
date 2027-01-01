@@ -14,3 +14,7 @@ A coleta oficial SHALL deixar `dividends` pendente quando nem a BRAPI nem a B3 r
 #### Scenario: Ativo que a BRAPI deixou de ter
 - **WHEN** a BRAPI já respondeu sobre o ticker, deixou de responder e a B3 recusou
 - **THEN** `dividends` fica pendente
+
+#### Scenario: Ticker fora de uma resposta que veio
+- **WHEN** a BRAPI responde `200` sem a linha do ticker, e nunca falou dele
+- **THEN** ele conta em `empty`, com `brapi_dividends_empty`, sem novo pedido e sem pendência

@@ -46,6 +46,8 @@ public sealed record BrapiDividendStep(int Tickers, int Gaps, IReadOnlyList<stri
 {
     /// Tickers the provider says it has no dividends of, and never had. They are not in Gaps: asking again brings nothing.
     public int NotCovered { get; init; }
+    /// Tickers the provider left out of an answer that came, and never told anything about. They have no income there, and are not in Gaps.
+    public int Empty { get; init; }
 }
 
 public sealed partial class MarketProxyService
@@ -198,7 +200,13 @@ public sealed partial class MarketProxyService
                 {
                     var lost = failed.Contains(code);
                     if (lost && held) continue;
-                    foreach (var ticker in codes[code]) answers[ticker] = lost ? null : data(code);
+                    var text = lost ? null : data(code);
+                    foreach (var ticker in codes[code])
+                    {
+                        answers[ticker] = text;
+                        if (!lost && text is null) _cache.Store(OmittedKey(ticker), true, TimeSpan.FromHours(24));
+                        else _cache.Remove(OmittedKey(ticker));
+                    }
                 }
         }
         async Task Safely(string[] symbols, Func<Task> ask)
@@ -289,8 +297,12 @@ public sealed partial class MarketProxyService
     internal bool BrapiAnsweredToday(string clean) => BrapiRaw && IsToday(KnownBrapi(clean, null).State.AnsweredAt);
 
     private static string UncoveredKey(string clean) => "brapi:uncovered:" + clean;
+    private static string OmittedKey(string clean) => "brapi:omitted:" + clean;
 
-    /// True when the official collection found that the provider does not have the dividends of this ticker.
+    /// True when the last answer that came left this ticker out. A failure says nothing about it.
+    private bool BrapiOmitted(string clean) => _cache.TryGetValue(OmittedKey(clean), out _);
+
+    /// True when the official collection found that the provider has no dividends of this ticker.
     internal bool BrapiLacks(string clean) => BrapiRaw && _cache.TryGetValue(UncoveredKey(clean), out _);
 
     /// Of the tickers without an answer, the ones the provider does not cover. One it answered about before is not among them:
@@ -330,7 +342,17 @@ public sealed partial class MarketProxyService
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(BrapiStepLimit);
         var gaps = 0;
-        HashSet<string> uncovered = [];
+        HashSet<string> uncovered = [], empty = [];
+        BrapiDividendStep Told(bool stopped)
+        {
+            string[] lost = [.. covered.Where(t => !uncovered.Contains(t) && !empty.Contains(t) && !BrapiAnsweredToday(t))];
+            var omitted = lost.Count(BrapiOmitted);
+            return new(covered.Length, stopped ? lost.Length : gaps, [.. stopped || gaps > omitted ? ["brapi_dividends_unavailable"] : Array.Empty<string>(),
+                .. omitted > 0 ? ["brapi_dividends_omitted"] : Array.Empty<string>(),
+                .. uncovered.Count > 0 ? ["brapi_dividends_not_covered"] : Array.Empty<string>(),
+                .. empty.Count > 0 ? ["brapi_dividends_empty"] : Array.Empty<string>()])
+            { NotCovered = uncovered.Count, Empty = empty.Count };
+        }
         try
         {
             var (due, known) = await RationBrapiAsync(covered, covered.ToHashSet(StringComparer.Ordinal), limit.Token);
@@ -343,7 +365,13 @@ public sealed partial class MarketProxyService
             if (missing.Length > 0)
             {
                 uncovered = await UncoveredAsync(missing, known, limit.Token);
-                await PrepareBrapiAsync([.. missing.Where(t => !uncovered.Contains(t))], known, limit.Token, again: true);
+                // Left out of an answer: asking again brings the same.
+                await PrepareBrapiAsync([.. missing.Where(t => !uncovered.Contains(t) && !BrapiOmitted(t))], known, limit.Token, again: true);
+                foreach (var ticker in missing.Where(t => !uncovered.Contains(t) && BrapiOmitted(t) && KnownBrapi(t, known.GetValueOrDefault(t)).State.AnsweredAt is null))
+                {
+                    empty.Add(ticker);
+                    _cache.Store(UncoveredKey(ticker), true, TimeSpan.FromHours(24));
+                }
             }
             await Parallel.ForEachAsync(covered, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = limit.Token }, async (ticker, token) =>
             {
@@ -351,7 +379,7 @@ public sealed partial class MarketProxyService
                 var answer = KnownBrapi(ticker, stored);
                 if (!IsToday(answer.State.AnsweredAt))
                 {
-                    if (!uncovered.Contains(ticker)) Interlocked.Increment(ref gaps);
+                    if (!uncovered.Contains(ticker) && !empty.Contains(ticker)) Interlocked.Increment(ref gaps);
                     return;
                 }
                 // Asked for by another process: the step of B3 has to know it too.
@@ -362,12 +390,9 @@ public sealed partial class MarketProxyService
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            gaps = covered.Count(t => !uncovered.Contains(t) && !BrapiAnsweredToday(t));
-            return new(covered.Length, gaps, ["brapi_dividends_unavailable"]) { NotCovered = uncovered.Count };
+            return Told(stopped: true);
         }
-        return new(covered.Length, gaps, [.. gaps > 0 ? ["brapi_dividends_unavailable"] : Array.Empty<string>(),
-            .. uncovered.Count > 0 ? ["brapi_dividends_not_covered"] : Array.Empty<string>()])
-        { NotCovered = uncovered.Count };
+        return Told(stopped: false);
     }
 
     /// The history with the answer of today in it, stored when it changed.

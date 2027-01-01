@@ -513,18 +513,37 @@ public sealed class BrapiDividendsTests : IDisposable
     [InlineData(null, "stock", false)]
     public async Task OnlyWhatTheProviderSaysItDoesNotHaveIsToldWithoutFailing(string? coverage, string kind, bool lacks)
     {
-        // For a fund an empty list is an answer, so the route itself fails.
-        var net = new Net { Down = u => u.AbsolutePath.Contains("/fii/", StringComparison.Ordinal) || u.AbsolutePath.Contains("/funds/", StringComparison.Ordinal) };
-        net.Shares["PETR4"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+        // An answer without the ticker is not a failure, so the route itself fails.
+        var net = new Net { Down = u => u.AbsolutePath.EndsWith("/dividends", StringComparison.Ordinal) };
         if (coverage is not null) net.Coverage["TESA11"] = coverage;
-        var repo = await Listed(("PETR4", "stock"), ("TESA11", kind));
+        var repo = await Listed(("TESA11", kind));
         var market = Instance(net, repo);
-        var step = await market.CollectBrapiDividendsAsync(["PETR4", "TESA11"], default);
+        var step = await market.CollectBrapiDividendsAsync(["TESA11"], default);
         Assert.Equal((lacks ? 0 : 1, lacks ? 1 : 0), (step!.Gaps, step.NotCovered));
         Assert.Equal([lacks ? "brapi_dividends_not_covered" : "brapi_dividends_unavailable"], step.Issues);
-        // B3 refuses both: one was answered, and the other waits only when an answer could come.
-        Assert.True(await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
+        // B3 refuses it: it waits only when an answer could come.
         Assert.Equal(lacks, await Sync(net, repo, market).SyncTickerAsync("TESA11", default));
+    }
+
+    [Theory]
+    [InlineData("bdr", false)]
+    [InlineData("bdr", true)] // Each run is another process, and asks once.
+    [InlineData("stock", false)]
+    public async Task AnAnswerWithoutTheTickerIsNoIncomeAndNotAFailure(string kind, bool again)
+    {
+        // The request is answered, with the other ticker of the batch alone.
+        var net = new Net { Coverage = { ["TESA34"] = $"\"status\":\"available\",\"subType\":\"{kind}\",\"availableData\":{{\"stockDividends\":true}}" } };
+        net.Shares["PETR4"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+        var repo = await Listed(("PETR4", "stock"), ("TESA34", kind));
+        if (again) await Instance(net, repo).CollectBrapiDividendsAsync(["PETR4", "TESA34"], default);
+        var asked = net.Counted.Length;
+        var market = Instance(net, repo);
+        var step = await market.CollectBrapiDividendsAsync(["PETR4", "TESA34"], default);
+        Assert.Equal((0, 0, 1), (step!.Gaps, step.NotCovered, step.Empty));
+        Assert.Equal(["brapi_dividends_empty"], step.Issues);
+        Assert.Equal(asked + 1, net.Counted.Length);
+        Assert.True(await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
+        Assert.True(await Sync(net, repo, market).SyncTickerAsync("TESA34", default));
     }
 
     [Fact]
@@ -538,7 +557,8 @@ public sealed class BrapiDividendsTests : IDisposable
         });
         var market = Instance(net, repo);
         var step = await market.CollectBrapiDividendsAsync(["PETR4"], default);
-        Assert.Equal((1, 0), (step!.Gaps, step.NotCovered));
+        Assert.Equal((1, 0, 0), (step!.Gaps, step.NotCovered, step.Empty));
+        Assert.Equal(["brapi_dividends_omitted"], step.Issues);
         Assert.False(await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
     }
 
