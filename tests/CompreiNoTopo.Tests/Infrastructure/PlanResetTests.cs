@@ -133,6 +133,37 @@ public class PlanResetTests
         Assert.Equal(before.Transactions, (await repo.ReadCompleteAsync(Uid, ct)).RequireCurrent().Transactions);
     }
 
+    // What the AI wrote about the book goes with it, and is in no copy. The theses and the count of the day stay.
+    [Trait("Category", "Integration"), Trait("Suite", "Operations")]
+    [IntegrationFact("TEST_OPERATIONS")]
+    public async Task AResetDeletesTheTextsOfTheAiAndKeepsTheTheses()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = deadline.Token;
+        var (db, repo, user, _, before) = await Seed(false, "", false, ct);
+        var other = db.Collection("users").Document("other");
+        string[] paths = ["letters/2027-S01", "letters/2027-S02", "answers/goal_gap", "compass/seen", "theses/ABCD3", "aiDays/2027-01-01"];
+        foreach (var owner in new[] { user, other })
+            foreach (var path in paths) await owner.Database.Document($"users/{owner.Id}/{path}").SetAsync(new { text = "PRIVATE_TEXT" }, cancellationToken: ct);
+        async Task<string[]> Left(DocumentReference owner)
+        {
+            var found = await Task.WhenAll(paths.Select(p => db.Document($"users/{owner.Id}/{p}").GetSnapshotAsync(ct)));
+            return [.. paths.Where((_, i) => found[i].Exists)];
+        }
+        var id = before.Coverage!.ResetPreview!;
+        var reset = await new ResetPortfolioUseCase(repo, repo).ExecuteAsync(Uid, new("ZERAR"), ct, id, before.Coverage.Revision);
+        Assert.True(reset.Ok);
+        Assert.Equal(["theses/ABCD3", "aiDays/2027-01-01"], await Left(user));
+        Assert.Equal(paths, await Left(other));
+        var parts = await user.Collection("portfolioBackups").Document(id).Collection("parts").GetSnapshotAsync(ct);
+        Assert.DoesNotContain("PRIVATE_TEXT", System.Text.Json.JsonSerializer.Serialize(parts.Documents.Select(p => p.GetValue<List<Dictionary<string, object>>>("items")
+            .Select(i => i["group"] + "/" + i["id"] + string.Join(",", ((Dictionary<string, object>)i["data"]).Values)))));
+        Assert.DoesNotContain("letters", reset.Data!.DeletedCounts.Keys);
+        // A restore brings the book back, and not a text about it.
+        Assert.Equal("restored", (await repo.RestoreAsync(Uid, id, ct)).Status);
+        Assert.Equal(["theses/ABCD3", "aiDays/2027-01-01"], await Left(user));
+    }
+
     // The copy becomes one row of a reset backup. A migration whose copy would not fit there writes nothing.
     [Trait("Category", "Integration"), Trait("Suite", "Operations")]
     [IntegrationFact("TEST_OPERATIONS")]

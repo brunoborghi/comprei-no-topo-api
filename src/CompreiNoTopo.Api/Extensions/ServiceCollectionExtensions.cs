@@ -9,6 +9,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.UseCases.Insights;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Application.UseCases.Settings;
 using CompreiNoTopo.Infrastructure.Ai;
@@ -128,6 +129,13 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ManageSettings>();
         services.AddScoped<QueryBrapiUsage>();
         services.AddScoped<QueryAiUsage>();
+        services.AddSingleton<IInsightStore, FirestoreInsightStore>();
+        services.AddSingleton<IAiBudget, FirestoreAiBudget>();
+        services.AddSingleton<ISharedNotes, FirestoreSharedNotes>();
+        services.AddScoped<QueryAiBudget>();
+        services.AddScoped<ReadLetters>();
+        services.AddScoped<ManageTheses>();
+        services.AddScoped<TrackSeenFindings>();
         services.AddSingleton(sp => PortfolioReportOptions.Read(
             sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<PortfolioReportOptions>>()));
         services.AddSingleton<IPortfolioProducts>(sp => sp.GetRequiredService<FirestorePortfolioRepository>());
