@@ -32,7 +32,8 @@ Cada item de `indicators[]`:
 - A diferença é `|a - b|` sobre o maior dos dois em módulo. Diferença de até 0,01 conta como zero: é o arredondamento das páginas.
 - `medianDiffPct` até 5: a troca não depende de decisão. Acima de 5: precisa de decisão escrita na tabela da Onda 6.
 - Mediana perto de 99 quer dizer unidade trocada (fração contra percentual). É erro de conversão a corrigir no código, e não divergência.
-- `pl`, `pvp`, `roePct`, `dividendYieldPct` e `evEbitda` cobrem o mercado inteiro, pelo Fundamentus, e as posições em carteira, pelas outras duas páginas. `roicPct` e `vacancyPct` só existem para as posições, porque a BRAPI os serve por ativo: a amostra é pequena. `lpa` só vem das duas páginas por ativo.
+- `pl`, `pvp`, `roePct`, `dividendYieldPct` e `evEbitda` cobrem o mercado inteiro, pelo Fundamentus, e as posições em carteira, pelo Investidor10. `roicPct` e `vacancyPct` só existem para as posições, porque a BRAPI os serve por ativo: a amostra é pequena. `lpa` e `vpa` só vêm do Investidor10.
+- Uma terceira página saiu em 01/01/2027, por decisão do titular (ver `design.md`, Onda 5B). Os pares dela não entram mais na conta.
 - Indicador que falta em `indicators[]` não teve par nenhum. `ffoYieldPct` nunca aparece: a BRAPI não o publica.
 - O relatório não conta os ativos em que só um dos lados tem valor.
 - Indicador restrito não entra: não sai por fonte nenhuma.

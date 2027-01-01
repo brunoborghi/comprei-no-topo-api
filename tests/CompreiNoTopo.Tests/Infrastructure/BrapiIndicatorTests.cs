@@ -159,7 +159,7 @@ public sealed class BrapiIndicatorTests
         static ComparedPair Pair(string indicator, string ticker, int day, double diff, string source = "fundamentus") =>
             new(indicator, source, ticker, new(2026, 12, day), diff);
         var report = ComparisonDays.Report([Pair("pl", "TEST3", 1, 1), Pair("pl", "TEST3", 2, 3), Pair("pl", "TEST4", 2, 40), Pair("pl", "TEST5", 3, 9),
-            Pair("pl", "TEST3", 2, 30, "statusinvest"), Pair("pvp", "TEST3", 5, 0)])!;
+            Pair("pl", "TEST3", 2, 30, "investidor10"), Pair("pvp", "TEST3", 5, 0)])!;
         Assert.Equal(["pl", "pvp"], report.Indicators.Select(i => i.Indicator));
         var pl = report.Indicators[0];
         Assert.Equal((5, 9, "2026-12-01", "2026-12-03"), (pl.Compared, pl.MedianDiffPct, pl.Since, pl.Until));

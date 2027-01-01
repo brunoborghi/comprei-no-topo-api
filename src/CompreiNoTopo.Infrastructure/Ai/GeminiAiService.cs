@@ -308,7 +308,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         [
             "Analise apenas o esquema de colunas. Não há valores de linhas. Preserve os identificadores Planilha N. Marque como incerto o que não puder inferir.",
             $"Abas / tabelas encontradas: {JsonSerializer.Serialize(sanitizedSheets)}",
-            "Identifique a provável origem do arquivo (ex: B3 / Área do Investidor, Investidor10, Kinvo, StatusInvest, nota de corretora ou planilha pessoal) e, para CADA aba, determine:",
+            "Identifique a provável origem do arquivo (ex: B3 / Área do Investidor, Investidor10, Kinvo, nota de corretora ou planilha pessoal) e, para CADA aba, determine:",
             "1) category: \"transactions\" (negociações/compras/vendas/aportes), \"positions\" (posição consolidada de carteira/saldos), \"dividends\" (proventos/dividendos/JCP/rendimentos), \"custom_products\" (previdência privada VGBL/PGBL, fundos ou renda fixa customizada com curva de juros), ou \"ignore\" (se for capa/resumo vazio/metadados).",
             "2) columnMap: mapeie cada campo normalizado para o NOME EXATO de uma das colunas presentes em \"headers\" daquela aba, ou null se a coluna não existir. Nunca invente nomes de colunas que não estejam em headers.",
             "3) defaultAssetClass, defaultTransactionType e currency (\"BRL\" ou \"USD\") somente quando explícito nas colunas.",
@@ -387,7 +387,7 @@ public sealed partial class GeminiAiService : IInvestorAnalysis
         var result = await RunResilientGeminiJsonAsync(
             "analyze-import",
             prompt,
-            "Você é um especialista em integração de dados financeiros brasileiros (B3, CEI/Área do Investidor, Investidor10, StatusInvest, Kinvo, corretoras e previdência privada). Mapeie colunas rigorosamente usando apenas os nomes exatos existentes em headers.",
+            "Você é um especialista em integração de dados financeiros brasileiros (B3, CEI/Área do Investidor, Investidor10, Kinvo, corretoras e previdência privada). Mapeie colunas rigorosamente usando apenas os nomes exatos existentes em headers.",
             schema,
             data => proposal = RestoreSheetNames(data, body.Sheets, sanitizedSheets.Length),
             ct);

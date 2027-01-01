@@ -97,7 +97,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
         Issues = [.. report.Issues.Where(i => i is not ("provisional_cash_history" or "external_firm_value"))]
     };
 
-    /// The three pages of one ticker, for the job: the identity of the issuer and the values to compare.
+    /// The pages of one ticker, for the job: the identity of the issuer and the values to compare.
     /// One that is turned off comes in Unavailable as "<page>_disabled".
     public async Task<ConsolidatedMarket?> Collect(string ticker, string category, JobPublication publication, CancellationToken ct)
     {
@@ -128,7 +128,7 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
     private async Task<Pages> Load(string key, string ticker, bool fund, CancellationToken ct, JobPublication publication)
     {
         var now = DateTimeOffset.UtcNow;
-        string[] all = ["investidor10", "statusinvest"];
+        string[] all = [MarketPage.Source];
         var off = all.Where(s => FundamentalsWorker.Disabled(settings, s)).ToArray();
         var sources = all.Except(off).ToArray();
         var pages = new Pages([], sources, now.AddMinutes(10));
@@ -148,14 +148,12 @@ internal sealed class MarketEnrichment(FundamentalsWorker worker, FirestoreDbFac
                 if (old == null && saved.Exists && pages.RetryAt > now && !Back(source)) return null;
                 if (old != null && !Legacy(old) && old.CollectedAt.AddDays(1) > now) return old;
                 if (cache.TryGetValue("blocked:" + source, out _)) return old;
-                var path = source == "investidor10"
-                    ? $"https://investidor10.com.br/{(fund ? "fiis" : "acoes")}/{ticker.ToLowerInvariant()}/"
-                    : $"https://statusinvest.com.br/{(fund ? "fundos-imobiliarios" : "acoes")}/{ticker.ToLowerInvariant()}";
+                var path = $"https://investidor10.com.br/{(fund ? "fiis" : "acoes")}/{ticker.ToLowerInvariant()}/";
                 try
                 {
                     using var client = clients.CreateClient("MarketPages");
                     var html = await client.GetStringAsync(path, ct);
-                    return MarketPage.Parse(html, ticker, fund, source, now);
+                    return MarketPage.Parse(html, ticker, fund, now);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {

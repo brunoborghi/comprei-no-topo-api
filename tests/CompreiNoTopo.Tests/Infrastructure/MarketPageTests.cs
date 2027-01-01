@@ -16,12 +16,12 @@ public class MarketPageTests
     [Fact]
     public void MatchesIssuerAndCompilesChecks()
     {
-        var first = MarketPage.Parse(Page, "PETR4", false, "investidor10", Now);
+        var first = MarketPage.Parse(Page, "PETR4", false, Now);
         Assert.Equal("Petrobras SA", first.LegalName);
         Assert.Equal("33.000.167/0001-01", first.Cnpj);
-        Assert.Throws<InvalidDataException>(() => MarketPage.Parse(Page, "PETR3", false, "investidor10", Now));
-        var second = MarketPage.Parse("<h1>PETR4 - PETROBRAS</h1>P/L format_quote 3,77 P/VP 1,40 ROIC 16,12%",
-            "PETR4", false, "statusinvest", Now);
+        Assert.Throws<InvalidDataException>(() => MarketPage.Parse(Page, "PETR3", false, Now));
+        Assert.Equal("investidor10", first.Source);
+        var second = new MarketReading("fundamentus", Now, new(3.77, 1.40, null, null, null, 16.12, null, null));
         var result = ConsolidatedMarket.Merge("Ações BR", [first, second], [], Now, "roePct");
         Assert.Equal("consistent", result.Checks["pl"].Status);
         Assert.Equal("divergent", result.Checks["pvp"].Status);
@@ -39,9 +39,8 @@ public class MarketPageTests
     [Fact]
     public void ExcludesExpiredReadings()
     {
-        var row = MarketPage.Parse("<h1>HGLG11 - PÁTRIA LOG</h1>P/VP 0,89 Val. patrim. p/cota R$ 166,91",
-            "HGLG11", true, "statusinvest", Now);
-        var result = ConsolidatedMarket.Merge("FIIs", [row, row with { Source = "investidor10", CollectedAt = Now.AddDays(-2) }], [], Now, null);
+        var row = MarketPage.Parse("<h1>HGLG11</h1><h2>PÁTRIA LOG</h2> P/VP format_quote 0,89 Val. patrim. p/cota R$ 166,91", "HGLG11", true, Now);
+        var result = ConsolidatedMarket.Merge("FIIs", [row, row with { Source = "fundamentus", CollectedAt = Now.AddDays(-2) }], [], Now, null);
         Assert.Single(result.Sources);
         Assert.Equal(166.91, result.Data.Vpa);
         Assert.Null(result.Data.Pl);
@@ -54,16 +53,16 @@ public class MarketPageTests
             <h1>HGLG11</h1><h2>PÁTRIA LOG</h2> DY (12M) 9,11% P/VP 0,89
             VACÂNCIA 2,70% VAL. PATRIMONIAL P/ COTA R$ 166,91
             Razão Social Fundo Logística CNPJ 11.728.688/0001-47
-            """, "HGLG11", true, "investidor10", Now);
+            """, "HGLG11", true, Now);
         Assert.Equal("11.728.688/0001-47", row.Cnpj);
         Assert.Equal(9.11, row.Values.DividendYieldPct);
         var baseline = new MarketReading("fundamentus", Now,
             new(null, 0.90, null, null, null, null, null, null));
-        var result = ConsolidatedMarket.Merge("FIIs", [baseline, row], ["statusinvest"], Now, null);
+        var result = ConsolidatedMarket.Merge("FIIs", [baseline, row], [], Now, null);
         Assert.Equal(0.90, result.Data.Pvp);
         Assert.Equal(2.70, result.Data.VacancyPct);
         Assert.Equal("investidor10", result.Checks["vacancyPct"].Selected);
         Assert.Equal("fundamentus", result.Checks["pvp"].Selected);
-        Assert.Null(MarketPage.Parse(Page.Replace("0001-01", "0001-02"), "PETR4", false, "investidor10", Now).Cnpj);
+        Assert.Null(MarketPage.Parse(Page.Replace("0001-01", "0001-02"), "PETR4", false, Now).Cnpj);
     }
 }

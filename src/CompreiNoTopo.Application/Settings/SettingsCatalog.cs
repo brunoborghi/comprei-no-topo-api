@@ -68,8 +68,8 @@ public static class SettingsCatalog
         Flag("flags.bdiEnabled", false) with { Env = "Market:BdiEnabled", Client = false },
         new("market.disabledAdapters", SettingType.List, Array.Empty<string>(), "chaves")
         {
-            // The last three are the scraped pages of the indicators, one for each.
-            Min = 0, Max = 8, Choices = ["rates", "focus", "curve", "treasury", "flow", "fundamentus", "investidor10", "statusinvest"], Env = "DISABLED_MARKET_ADAPTERS"
+            // The last two are the scraped pages of the indicators, one for each.
+            Min = 0, Max = 7, Choices = ["rates", "focus", "curve", "treasury", "flow", "fundamentus", "investidor10"], Env = "DISABLED_MARKET_ADAPTERS"
         },
 
         new("ai.primaryModel", Text, "gemini-4-hydrogen", "ia") { Format = SettingDefinition.Model, Env = "GEMINI_PRIMARY_MODEL" },

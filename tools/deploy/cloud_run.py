@@ -23,8 +23,8 @@ KEYS = (
     # Empty turns no source off.
     "DISABLED_MARKET_ADAPTERS",
 )
-# The choices of market.disabledAdapters in SettingsCatalog.cs. The service ignores any other name without failing.
-ADAPTERS = ("rates", "focus", "curve", "treasury", "flow", "fundamentus", "investidor10", "statusinvest")
+# The choices of market.disabledAdapters in SettingsCatalog.cs. The service ignores any other name, with a warning.
+ADAPTERS = ("rates", "focus", "curve", "treasury", "flow", "fundamentus", "investidor10")
 
 
 def require(condition, message):
