@@ -114,6 +114,8 @@ public sealed class PlatformSettings : ISettings
         var view = Preview(stored);
         foreach (var refused in view.Refused.Where(r => _said.TryAdd(r, true)))
             _logger.LogWarning("Valor de configuração recusado. Vale o padrão. {Setting}", refused);
+        foreach (var ignored in view.Ignored.Where(i => _said.TryAdd(i, true)))
+            _logger.LogWarning("Fonte desconhecida ignorada. Vale o resto da lista. Nomes aceitos em {Setting}", ignored);
         return view;
     }
 }

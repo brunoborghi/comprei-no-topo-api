@@ -26,6 +26,8 @@ public sealed class SettingsView
     public SettingsSource Source { get; }
     /// Each value that was refused, as the key and where it came from. Never the value.
     public IReadOnlyList<string> Refused { get; }
+    /// Each list that lost a name nobody knows, in the same form, with the names that are accepted. The rest of the list is in force.
+    public IReadOnlyList<string> Ignored { get; }
     public IReadOnlyCollection<SettingValue> All => _values.Values;
 
     /// By key: the platform, then the variable of the deploy, then the default. A refused value goes straight to the default.
@@ -33,18 +35,25 @@ public sealed class SettingsView
     {
         (Stored, Source) = (stored, source);
         var refused = new List<string>();
+        var ignored = new List<string>();
+        object Known(SettingDefinition setting, object raw, string from)
+        {
+            var known = setting.Known(raw, out var lost);
+            if (lost) ignored.Add($"{setting.Key} ({from}): {string.Join(", ", setting.Choices!)}");
+            return known;
+        }
         foreach (var setting in SettingsCatalog.All)
         {
             var (value, origin) = (setting.Default, SettingOrigin.Default);
             if (source == SettingsSource.Platform && stored.Values.TryGetValue(setting.Key, out var raw))
             {
-                if (setting.Check(raw, out var accepted) is null) (value, origin) = (accepted, SettingOrigin.Platform);
+                if (setting.Check(Known(setting, raw, "platform"), out var accepted) is null) (value, origin) = (accepted, SettingOrigin.Platform);
                 else refused.Add(setting.Key + " (platform)");
             }
             else if (setting.Env is { } name && env(name) is { } text && !string.IsNullOrWhiteSpace(text))
             {
                 var read = setting.FromEnvironment(text);
-                if (read is not null && setting.Check(read, out var accepted) is null) (value, origin) = (accepted, SettingOrigin.Env);
+                if (read is not null && setting.Check(Known(setting, read, "env"), out var accepted) is null) (value, origin) = (accepted, SettingOrigin.Env);
                 else
                 {
                     refused.Add(setting.Key + " (env)");
@@ -53,7 +62,7 @@ public sealed class SettingsView
             }
             _values[setting.Key] = new(setting, value, origin);
         }
-        Refused = refused;
+        (Refused, Ignored) = (refused, ignored);
     }
 
     public SettingValue Find(string key) => _values.TryGetValue(key, out var value) ? value

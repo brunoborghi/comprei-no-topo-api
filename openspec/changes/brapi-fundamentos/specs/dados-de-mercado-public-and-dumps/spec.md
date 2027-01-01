@@ -112,6 +112,17 @@ A API SHALL permitir desligar cada raspagem de fundamentos sem afetar as outras 
 - **THEN** nenhum pedido vai ao Investidor10 e as outras fontes são coletadas
 - **AND** a resposta traz `investidor10` em `disabled` e não conta a posição como faltante por isso
 
+#### Scenario: Nome de uma fonte que não existe mais
+- **GIVEN** `investidor10` e um nome desconhecido em `market.disabledAdapters`
+- **WHEN** o serviço lê a configuração
+- **THEN** `investidor10` continua desligado e o nome desconhecido é ignorado, com aviso no registro
+- **AND** o mesmo nome em `DISABLED_MARKET_ADAPTERS` interrompe o deploy com a lista aceita
+
+#### Scenario: Dado gravado de uma página removida
+- **GIVEN** documentos de mercado com leituras e comparações de uma página que não existe mais
+- **WHEN** a coleta ou o relatório os lê
+- **THEN** nada dessa página é usado nem devolvido, e a leitura não falha
+
 ### Requirement: Raspagem desligada depois da comparação
 A API SHALL comparar por pelo menos 14 dias os indicadores da BRAPI com os da raspagem, sem que a raspagem alimente a resposta, e SHALL deixar de raspar depois da decisão registrada do titular.
 
