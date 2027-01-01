@@ -86,11 +86,12 @@ Sem número confiável, os padrões ficam em 12 e 100. Não está provado que 10
 | `TooLong(max)` | passa do tamanho do campo |
 | `Money` | a expressão de dinheiro de `JourneyNote` casa |
 | `Advice` | a expressão de recomendação de `JourneyNote` casa, ou uma das novas: `mantenha`, `reduza`, `aumente (a\|sua) posição`, `vale (a pena )?(comprar\|vender)` |
-| `PercentsWithin(allowed)` | algum número seguido de `%` ou `p.p.` não é igual, em módulo, a um número enviado arredondado a 0, 1 ou 2 casas |
+| `PercentsWithin(allowed)` | algum número seguido de `%`, `por cento`, `porcento` ou `p.p.` não é igual, em módulo, a um número enviado arredondado a 0, 1 ou 2 casas |
 
 - As rotas novas aplicam as cinco. A nota da Travessia segue com as que já aplica.
+- Os números vão ao modelo como JSON, com ponto decimal. A instrução pede o texto no padrão brasileiro, e `FormatPercents` garante a escrita antes da conferência nas quatro rotas: `25.5 porcento`, `25.5%` e `25,5 por cento` viram `25,5%`. Muda só a escrita, nunca o valor. Em `p.p.` e `pontos percentuais` só a vírgula muda. Milhar (`1.235%`) e número sem unidade de percentual ficam como vieram.
 - Texto reprovado é descartado, sem corrigir nem cortar, sem segunda chamada (P14). O log registra só a rota e a regra.
-- O app repete a conferência com as mesmas expressões (tarefa 2.4 do app).
+- O app repete a conferência com as mesmas expressões (tarefa 2.4 do app). `por cento` não precisa entrar lá, porque a API já entrega `%`.
 
 ## 5. Rotas
 

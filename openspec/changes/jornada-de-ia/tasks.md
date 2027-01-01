@@ -31,6 +31,7 @@ Três ondas, em sequência, cada uma num PR. O desenho está em [design.md](desi
 - [x] 2.8 Casos novos em `PrivateInsightsTests` para as quatro rotas. Teste de que o log de cada rota não contém texto, número nem identificador do titular.
 - [x] 2.9 `access.csv`, captura do contrato e `runtime.sha256`.
 - [ ] 2.10 App, mudança de mesmo nome, tarefa 2.1: copiar o contrato e atualizar `openapi.yaml`.
+- [x] 2.11 Percentual no padrão brasileiro: instrução ao modelo e `AiTextRules.FormatPercents` nas quatro rotas, com teste de cada variante. Correção achada na conferência do app com dados reais.
 
 ## Onda 3. Aceite
 

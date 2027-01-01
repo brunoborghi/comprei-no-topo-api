@@ -60,7 +60,7 @@ public sealed class InsightGenerationTests
     {
         var all = new TheoryData<string, string, string>();
         foreach (var route in Routes)
-            foreach (var (rule, text) in new[] { ("Empty", "  "), ("TooLong", new string('a', 401)), ("Money", "Foram R$ 10."), ("Advice", "Vale a pena vender parte."), ("Percent", "Chegou a 77%.") })
+            foreach (var (rule, text) in new[] { ("Empty", "  "), ("TooLong", new string('a', 401)), ("Money", "Foram R$ 10."), ("Advice", "Vale a pena vender parte."), ("Percent", "Chegou a 77%."), ("Percent", "Chegou a 77.5 porcento.") })
                 all.Add(route, rule, text);
         return all;
     }
@@ -79,6 +79,37 @@ public sealed class InsightGenerationTests
         app.Answers[route] = Good(route);
         Assert.True((int)(await app.Ask(A, route)).Status is 200 or 201);
         Assert.Equal(2, app.Provider.Requests.Count);
+    }
+
+    /// 12 was sent in the public facts, 31.47 in the letter and 25.5 in the explanation.
+    [Theory]
+    [InlineData("/letters", "Pesa 31.47 porcento.", "Pesa 31,47%.")]
+    [InlineData("/explanations", "ABCD3 traz 25.5 porcento da renda.", "ABCD3 traz 25,5% da renda.")]
+    [InlineData("/theses/ABCD3/check", "A margem de 12.0 por cento sustenta.", "A margem de 12,0% sustenta.")]
+    [InlineData("/earnings-notes/ABCD3", "A margem ficou em 12.0 %.", "A margem ficou em 12,0%.")]
+    public async Task APercentageLeavesAndIsStoredInPortuguese(string route, string answered, string written)
+    {
+        using var app = new GenerationApp();
+        await app.Thesis(A);
+        app.Answers[route] = Broken(route, answered);
+        var body = route == "/explanations" ? new { question = "income_sources", revision = 3, facts = new { topAssets = new[] { "ABCD3" }, asset1Pct = 25.5 } } : Body(route);
+        foreach (var _ in new[] { "generated", "stored" })
+        {
+            var answer = await app.Ask(A, route, body);
+            Assert.True((int)answer.Status is 200 or 201);
+            var strings = Strings(JsonNode.Parse(answer.Body.GetRawText())).ToArray();
+            Assert.Contains(written, strings);
+            Assert.DoesNotContain(answered, strings);
+        }
+        Assert.Contains("N,N%", JsonNode.Parse(Assert.Single(app.Provider.Requests))!["systemInstruction"]!.ToJsonString());
+
+        static IEnumerable<string> Strings(JsonNode? node) => node switch
+        {
+            JsonObject o => o.SelectMany(p => Strings(p.Value)),
+            JsonArray a => a.SelectMany(Strings),
+            JsonValue v when v.GetValueKind() == JsonValueKind.String => [v.GetValue<string>()],
+            _ => []
+        };
     }
 
     [Theory, MemberData(nameof(AllRoutes))]

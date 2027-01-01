@@ -60,6 +60,8 @@ public sealed class AiTextRulesTests
     [InlineData("1.234,5%")]
     [InlineData("1.235%")]
     [InlineData("entre 31% e 25%")]
+    [InlineData("31,5 por cento")]
+    [InlineData("31.5 porcento")]
     public void APercentageThatWasSentIsAcceptedRounded(string text) => Assert.Null(Rule(text));
 
     [Theory]
@@ -70,6 +72,8 @@ public sealed class AiTextRulesTests
     [InlineData("31% e depois 40%")]
     [InlineData("40 p.p.")]
     [InlineData("40pp")]
+    [InlineData("40 por cento")]
+    [InlineData("31.4 porcento")]
     [InlineData("1.234%")]
     [InlineData("1.2.3%")]
     [InlineData("99999999999999999999999999999999999999%")]
@@ -81,6 +85,50 @@ public sealed class AiTextRulesTests
         Assert.Equal(AiTextRule.Percent, AiTextRules.Check("0%", 280, []));
         Assert.Equal(AiTextRule.Percent, AiTextRules.Check("1%", 280, [double.NaN, double.PositiveInfinity, double.MaxValue]));
         Assert.Null(AiTextRules.Check("Sem número.", 280, []));
+    }
+
+    [Theory]
+    [InlineData("25.5 porcento", "25,5%")]
+    [InlineData("25.5%", "25,5%")]
+    [InlineData("25,5 por cento", "25,5%")]
+    [InlineData("25,5 Por  Cento", "25,5%")]
+    [InlineData("25,5\u00a0%", "25,5%")]
+    [InlineData("25 por cento", "25%")]
+    [InlineData("1234.5%", "1234,5%")]
+    [InlineData("Caiu -25.5 porcento.", "Caiu -25,5%.")]
+    [InlineData("De 31.47% para 25.5 por cento, em 12 meses.", "De 31,47% para 25,5%, em 12 meses.")]
+    [InlineData("Ficou 11.5 p.p. acima.", "Ficou 11,5 p.p. acima.")]
+    [InlineData("Ficou 11.5 pontos percentuais acima.", "Ficou 11,5 pontos percentuais acima.")]
+    public void APercentageIsWrittenInPortuguese(string text, string written)
+    {
+        Assert.Equal(written, AiTextRules.FormatPercents(text));
+        Assert.Equal(written, AiTextRules.FormatPercents(written));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("25%")]
+    [InlineData("-25,5%")]
+    [InlineData("1.234,5%")]
+    [InlineData("1.235%")]
+    [InlineData("1.2.3%")]
+    [InlineData("-6 p.p. e 3pp")]
+    [InlineData("Em 31.12.2026, ABCD3 e TEST11 no 3T26, com 1.5 de dívida.")]
+    [InlineData("Cinco centos por centímetro: 25 por centímetro.")]
+    public void WhatIsNotAPercentageOrIsAlreadyRightIsKept(string text) => Assert.Equal(text, AiTextRules.FormatPercents(text));
+
+    [Theory]
+    [InlineData("31.5 porcento", null)]
+    [InlineData("31.5%", null)]
+    [InlineData("31,5 por cento", null)]
+    [InlineData("1.235%", null)]
+    [InlineData("31.4 porcento", "Percent")]
+    [InlineData("40 por cento", "Percent")]
+    [InlineData("1.234%", "Percent")]
+    public void WritingItInPortugueseDoesNotChangeTheCheck(string text, string? rule)
+    {
+        Assert.Equal(rule, Rule(text));
+        Assert.Equal(rule, Rule(AiTextRules.FormatPercents(text)));
     }
 
     /// The note of the Travessia has the same result as before for the same text.
