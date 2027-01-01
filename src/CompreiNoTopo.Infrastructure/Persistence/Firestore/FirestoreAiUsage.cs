@@ -12,12 +12,12 @@ public sealed class FirestoreAiUsage(FirestoreDbFactory factory, TimeProvider cl
     internal const int DaysKept = 90, CutAtOnce = 10;
     private DateOnly _cut;
 
-    private static CollectionReference Days(FirestoreDb db) =>
+    internal static CollectionReference Days(FirestoreDb db) =>
         db.Collection("market").Document("shared").Collection("usage").Document("ai").Collection("days");
 
     private DateOnly Today => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
 
-    private static string Text(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    internal static string Text(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     public async Task RecordAsync(IReadOnlyList<AiUsageEntry> entries, CancellationToken ct)
     {
