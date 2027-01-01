@@ -55,6 +55,10 @@ public sealed class OAuthPkceService : IInvestorSignIn
     public string FirebaseAuthDomain { get; }
     public string FirebaseAppId { get; }
 
+    /// The project of the product signs in on its own domain, as the app does. Any other has only the one Firebase gives.
+    internal static string DefaultAuthDomain(string project) =>
+        project == "manifest-camera-vlhpf" ? "auth.compreinotopo.borghi.dev.br" : $"{project}.firebaseapp.com";
+
     public OAuthPkceService(IConfiguration config, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
@@ -66,9 +70,9 @@ public sealed class OAuthPkceService : IInvestorSignIn
             ?? string.Empty).Trim();
         FirebaseWebApiKey = (Environment.GetEnvironmentVariable("FIREBASE_WEB_API_KEY")
             ?? config["Firebase:ApiKey"] ?? string.Empty).Trim();
-        FirebaseAuthDomain = (Environment.GetEnvironmentVariable("FIREBASE_AUTH_DOMAIN")
-            ?? config["Firebase:AuthDomain"]
-            ?? $"{FirebaseProjectId}.firebaseapp.com").Trim();
+        // The deploy sends an empty value when nobody chose one.
+        FirebaseAuthDomain = new[] { Environment.GetEnvironmentVariable("FIREBASE_AUTH_DOMAIN"), config["Firebase:AuthDomain"] }
+            .FirstOrDefault(d => !string.IsNullOrWhiteSpace(d))?.Trim() ?? DefaultAuthDomain(FirebaseProjectId);
         FirebaseAppId = (Environment.GetEnvironmentVariable("FIREBASE_APP_ID")
             ?? config["Firebase:AppId"] ?? string.Empty).Trim();
 
