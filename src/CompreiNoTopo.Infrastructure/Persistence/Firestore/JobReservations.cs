@@ -32,7 +32,9 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
         }, cancellationToken: ct);
     }
 
-    public Task<JobLease> ReserveAsync(string identity, string version, TimeSpan ttl, CancellationToken ct)
+    /// Keep is for how long the run is worth keeping once its version cannot be asked for again. Without it the run has no expiry.
+    /// The removal is the TTL policy of the field expiresAt, in the database.
+    public Task<JobLease> ReserveAsync(string identity, string version, TimeSpan ttl, CancellationToken ct, TimeSpan? keep = null)
     {
         var role = config["Jobs:Role"] ?? "compatibility";
         if (role is not ("worker" or "compatibility" or "rehearsal") || ttl <= TimeSpan.Zero ||
@@ -60,18 +62,20 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
             var token = Guid.NewGuid().ToString("N");
             var until = now.Add(ttl);
             tx.Set(slot, new { generation, token, until = until.UtcDateTime, run = run.Id }, SetOptions.MergeAll);
-            tx.Set(run, new
+            var record = new Dictionary<string, object>
             {
-                role,
-                generation,
-                token,
-                attempt = ++attempt,
-                status = "running",
-                cursor = cursor.ToArray(),
-                version = JobLease.Digest(version),
-                startedAt = FieldValue.ServerTimestamp,
-                deadline = until.UtcDateTime
-            });
+                ["role"] = role,
+                ["generation"] = generation,
+                ["token"] = token,
+                ["attempt"] = ++attempt,
+                ["status"] = "running",
+                ["cursor"] = cursor.ToArray(),
+                ["version"] = JobLease.Digest(version),
+                ["startedAt"] = FieldValue.ServerTimestamp,
+                ["deadline"] = until.UtcDateTime
+            };
+            if (keep is { } kept) record["expiresAt"] = now.Add(kept).UtcDateTime;
+            tx.Set(run, record);
             return new JobLease(slot.Id, run.Id, role, generation, token, attempt, until, cursor);
         }, cancellationToken: ct);
     }
@@ -120,9 +124,9 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
     }
 
     public async Task<T> RunAsync<T>(string identity, string version, TimeSpan ttl,
-        Func<JobLease, CancellationToken, Task<T>> execute, Func<T, bool> succeeded, CancellationToken ct)
+        Func<JobLease, CancellationToken, Task<T>> execute, Func<T, bool> succeeded, CancellationToken ct, TimeSpan? keep = null)
     {
-        var lease = await ReserveAsync(identity, version, ttl, ct);
+        var lease = await ReserveAsync(identity, version, ttl, ct, keep);
         if (lease.Receipt is { } saved) return JsonSerializer.Deserialize<T>(saved, JsonSerializerOptions.Web)!;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var requests = JobProviderHandler.Begin();

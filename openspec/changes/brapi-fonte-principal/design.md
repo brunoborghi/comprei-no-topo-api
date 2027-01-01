@@ -271,7 +271,26 @@ Desvios do plano:
 5. **Calendário em memória por 7 dias, não 24 h.** Já é assim desde a 1A, e a rota não conta na cota. Só vale para os anos que o provedor publicou. Nos demais fica a regra do domínio. Tesouro e renda fixa seguem o dia útil bancário.
 6. **A BRAPI não lista títulos em `/treasury/indicators`.** Os códigos vêm de `/treasury/list`, de que não há exemplo gravado. Resposta em outro formato conta como falha, e a rota devolve vazio.
 7. **`source_divergence` é um aviso da leitura, não um dado da carteira.** Segue `liquidityNotices`: calculado na hora, nunca gravado nem exportado. Só `GET /portfolio` o traz.
-8. **`source_unverified` fica fora.** O contrato desta onda não o prevê. Nas gravações, `verified` é falso só em eventos anteriores a 2024 (301 dos 493 de ITUB4): o aviso marcaria histórico antigo em quase toda carteira. Precisa de um recorte antes.
+8. **`source_unverified` fica fora.** O contrato desta onda não o prevê. Precisa de um recorte antes. Ver a proposta abaixo.
+
+**Proposta para `source_unverified` (não implementada, decisão do titular).** Recontagem das gravações em 01/01/2027:
+
+| Ativo | `verified: false` |
+|---|---|
+| ITUB4 | Só até 2015. Os 307 eventos depois disso são todos `true` |
+| HGLG11 | Até fevereiro de 2017 |
+| MXRF11 | Um, em junho de 2019 |
+| MGLU3 | Nenhum |
+
+Regra proposta: avisar só quando as três condições valem.
+
+1. O evento traz `verified: false` escrito. Campo ausente não conta.
+2. A data-com está no futuro ou nos últimos 12 meses.
+3. Nenhum evento da B3 confirma o mesmo tipo, com data-com a até 5 dias e valor a até 2%.
+
+O aviso não muda valor, precedência nem cálculo. A conta é determinística, mas a condição 1 não está provada: nenhuma gravação tem um `false` recente, e a documentação da BRAPI não diz se ele significa erro ou só conferência pendente. Sem isso, o aviso pode acusar um provento certo que acabou de ser anunciado.
+
+Recomendação: não publicar o aviso. Antes, contar por um mês, sem dado do titular, quantos `false` recentes aparecem e quantos a B3 desmente.
 
 `MARKET_B3_PRIMARY=yahoo` desliga a leitura e a coleta de D2.1 e D2.2, devolve o IFIX ao maisretorno e deixa `IDIV`, `SMLL` e o Tesouro de reserva sem dados. A tabela fixa não volta.
 

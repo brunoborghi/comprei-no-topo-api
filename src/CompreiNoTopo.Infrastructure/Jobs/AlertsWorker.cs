@@ -19,6 +19,8 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
     ISharedMarketRepository shared, IConsolidatedMarketReader fundamentals, IListedFundKindReader kinds, IPushSender push, IMemoryCache cache,
     TimeProvider clock, ILogger<AlertsWorker> logger) : IAlertsEvaluator
 {
+    /// Nobody asks again for a window of five minutes that has passed. The receipt stays only to be looked at.
+    private static readonly TimeSpan Kept = TimeSpan.FromDays(7);
     private const int WindowSeconds = 300, MaxTickers = 500, RecentDays = 30;
 
     /// The devices are read once for each owner.
@@ -31,7 +33,7 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
 
     public async Task<SourceReading<AlertsEvaluation>> EvaluateAsync(CancellationToken ct) =>
         await jobs.RunAsync("alerts", (clock.GetUtcNow().ToUnixTimeSeconds() / WindowSeconds).ToString(CultureInfo.InvariantCulture), TimeSpan.FromSeconds(240),
-            (lease, token) => RunAsync(lease.Rehearsal, token), _ => true, ct);
+            (lease, token) => RunAsync(lease.Rehearsal, token), _ => true, ct, Kept);
 
     private async Task<AlertsEvaluation> RunAsync(bool rehearsal, CancellationToken ct)
     {
@@ -60,8 +62,11 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
         await PricesAsync(priced, tally, ct);
         await IncomesAsync(incomes, today, tally, ct);
         if (!rehearsal) foreach (var owner in tally.Devices.Keys) await store.TrimAsync(owner, ct);
-        logger.LogInformation("Alertas avaliados. {Evaluated} {Fired} {Pushed} {Failed}", priced.Count + incomes.Count, tally.Fired, tally.Pushed, tally.Failed);
-        return new(priced.Count + incomes.Count, tally.Fired, tally.Pushed, tally.Failed);
+        var evaluated = priced.Count + incomes.Count;
+        var reason = evaluated > 0 ? null : AlertsEvaluation.Nothing(considered.Count, considered.Any(a => AlertRules.OnPrice(a.Rule)), session);
+        logger.LogInformation("Alertas avaliados. Considerados {Considered}, avaliados {Evaluated}, disparados {Fired}, enviados {Pushed}, falhas {Failed}, motivo {Reason}",
+            considered.Count, evaluated, tally.Fired, tally.Pushed, tally.Failed, reason ?? "-");
+        return new(evaluated, tally.Fired, tally.Pushed, tally.Failed) { Considered = considered.Count, Reason = reason };
     }
 
     /// The database of the app has no index of the group and may refuse the query. Its message says what to create, and names no owner.
