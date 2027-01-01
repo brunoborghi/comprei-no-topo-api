@@ -1,6 +1,7 @@
 using CompreiNoTopo.Infrastructure.Caching;
 using System.Globalization;
 using System.IO.Compression;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -180,6 +181,7 @@ public sealed partial class B3OfficialMarketDataService(
     }
 
     /// <summary>Downloads `COTAHIST_A{year}.ZIP` to a temp file and streams it (low memory).</summary>
+    /// Any failure is an empty year, except the 404 of a file that is not there, which only the caller can judge.
     public async Task<Dictionary<string, Dictionary<string, double>>> FetchCotahistYearAsync(
         int year,
         IReadOnlySet<string>? filterTickers,
@@ -214,6 +216,7 @@ public sealed partial class B3OfficialMarketDataService(
         {
             logger?.LogWarning("COTAHIST {Year} rejeitado. {Reason}", year,
                 ex is InvalidDataException ? ex.Message : ex.GetType().Name);
+            if (ex is HttpRequestException { StatusCode: HttpStatusCode.NotFound }) throw;
             return new(StringComparer.OrdinalIgnoreCase);
         }
         finally
