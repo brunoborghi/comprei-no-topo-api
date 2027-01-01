@@ -50,6 +50,8 @@ public sealed class BrapiDividendsTests : IDisposable
         public Dictionary<string, string> Shares { get; } = [];
         public Dictionary<string, string> Funds { get; } = [];
         public Dictionary<string, string> Kinds { get; } = [];
+        /// What the coverage says of a ticker, in place of its kind alone.
+        public Dictionary<string, string> Coverage { get; } = [];
         public Func<Uri, bool> Down { get; set; } = _ => false;
         public string Feed { get; set; } = "{}";
         public bool FeedUp { get; set; } = true;
@@ -90,8 +92,9 @@ public sealed class BrapiDividendsTests : IDisposable
             switch (uri.AbsolutePath)
             {
                 case "/api/v2/tickers/coverage":
-                    return Json("{\"results\":[" + string.Join(',', symbols.Where(Kinds.ContainsKey).Select(s =>
-                        $"{{\"requestedSymbol\":\"{s}\",\"symbol\":\"{s}\",\"status\":\"available\",\"assetType\":\"x\",\"subType\":\"{Kinds[s]}\"}}")) + "]}");
+                    return Json("{\"results\":[" + string.Join(',', symbols.Where(Coverage.ContainsKey).Select(s =>
+                        $"{{\"requestedSymbol\":\"{s}\",\"symbol\":\"{s}\",{Coverage[s]}}}").Concat(symbols.Where(Kinds.ContainsKey).Select(s =>
+                        $"{{\"requestedSymbol\":\"{s}\",\"symbol\":\"{s}\",\"status\":\"available\",\"assetType\":\"x\",\"subType\":\"{Kinds[s]}\"}}"))) + "]}");
                 case "/api/v2/stocks/dividends":
                     // The provider refuses the whole batch for one fund.
                     if (symbols.Any(Funds.ContainsKey)) return new(HttpStatusCode.BadRequest);
@@ -474,6 +477,89 @@ public sealed class BrapiDividendsTests : IDisposable
         Assert.Equal(gaps, step!.Gaps);
         Assert.Equal(brapi ? [] : ["brapi_dividends_unavailable"], step.Issues);
         Assert.Equal(synced, await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
+    }
+
+    // Without an answer: a failure that passes, one that stays and a ticker the provider does not have
+
+    [Fact]
+    public async Task AFailureThatPassesIsAskedAgainInTheSameRunAndInANewOne()
+    {
+        var left = 1;
+        var net = new Net { Down = u => u.AbsolutePath.EndsWith("stocks/dividends", StringComparison.Ordinal) && Interlocked.Decrement(ref left) >= 0 };
+        net.Shares["PETR4"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+        var repo = await Listed(("PETR4", "stock"));
+        var step = await Instance(net, repo).CollectBrapiDividendsAsync(["PETR4"], default);
+        Assert.Equal((0, 0), (step!.Gaps, step.NotCovered));
+        Assert.Empty(step.Issues);
+
+        left = int.MaxValue;
+        repo = await Listed(("PETR4", "stock"));
+        Assert.Equal(1, (await Instance(net, repo).CollectBrapiDividendsAsync(["PETR4"], default))!.Gaps);
+        // The failure of today still holds for a reader, and not for a new run of the collection.
+        left = 0;
+        var asked = net.Counted.Length;
+        await Instance(net, repo).GetCorporateEventsCoverageAsync(["PETR4"], default);
+        Assert.Equal(asked, net.Counted.Length);
+        Assert.Equal(0, (await Instance(net, repo).CollectBrapiDividendsAsync(["PETR4"], default))!.Gaps);
+    }
+
+    [Theory]
+    [InlineData("\"status\":\"unknown\"", "stock", true)]
+    [InlineData("\"status\":\"available\",\"subType\":\"stock\",\"availableData\":{\"stockDividends\":false}", "stock", true)]
+    [InlineData("\"status\":\"available\",\"subType\":\"fii\",\"availableData\":{\"fiiDividends\":false}", "fii", true)]
+    [InlineData("\"status\":\"available\",\"subType\":\"stock\",\"availableData\":{\"stockDividends\":true}", "stock", false)]
+    [InlineData("\"status\":\"available\",\"subType\":\"stock\"", "stock", false)]
+    [InlineData("\"status\":\"available\",\"subType\":\"etf\",\"availableData\":{\"stockDividends\":false,\"fiiDividends\":false}", "etf", false)]
+    [InlineData(null, "stock", false)]
+    public async Task OnlyWhatTheProviderSaysItDoesNotHaveIsToldWithoutFailing(string? coverage, string kind, bool lacks)
+    {
+        // An answer without the ticker is not a failure, so the route itself fails.
+        var net = new Net { Down = u => u.AbsolutePath.EndsWith("/dividends", StringComparison.Ordinal) };
+        if (coverage is not null) net.Coverage["TESA11"] = coverage;
+        var repo = await Listed(("TESA11", kind));
+        var market = Instance(net, repo);
+        var step = await market.CollectBrapiDividendsAsync(["TESA11"], default);
+        Assert.Equal((lacks ? 0 : 1, lacks ? 1 : 0), (step!.Gaps, step.NotCovered));
+        Assert.Equal([lacks ? "brapi_dividends_not_covered" : "brapi_dividends_unavailable"], step.Issues);
+        // B3 refuses it: it waits only when an answer could come.
+        Assert.Equal(lacks, await Sync(net, repo, market).SyncTickerAsync("TESA11", default));
+    }
+
+    [Theory]
+    [InlineData("bdr", false)]
+    [InlineData("bdr", true)] // Each run is another process, and asks once.
+    [InlineData("stock", false)]
+    public async Task AnAnswerWithoutTheTickerIsNoIncomeAndNotAFailure(string kind, bool again)
+    {
+        // The request is answered, with the other ticker of the batch alone.
+        var net = new Net { Coverage = { ["TESA34"] = $"\"status\":\"available\",\"subType\":\"{kind}\",\"availableData\":{{\"stockDividends\":true}}" } };
+        net.Shares["PETR4"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+        var repo = await Listed(("PETR4", "stock"), ("TESA34", kind));
+        if (again) await Instance(net, repo).CollectBrapiDividendsAsync(["PETR4", "TESA34"], default);
+        var asked = net.Counted.Length;
+        var market = Instance(net, repo);
+        var step = await market.CollectBrapiDividendsAsync(["PETR4", "TESA34"], default);
+        Assert.Equal((0, 0, 1), (step!.Gaps, step.NotCovered, step.Empty));
+        Assert.Equal(["brapi_dividends_empty"], step.Issues);
+        Assert.Equal(asked + 1, net.Counted.Length);
+        Assert.True(await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
+        Assert.True(await Sync(net, repo, market).SyncTickerAsync("TESA34", default));
+    }
+
+    [Fact]
+    public async Task WhatTheProviderUsedToAnswerAndNoLongerHasIsStillPending()
+    {
+        var net = new Net { Coverage = { ["PETR4"] = "\"status\":\"unknown\"" } };
+        var repo = await Listed(("PETR4", "stock"));
+        repo.Seed(Document("PETR4", events: Event("PETR4", "brapi", Day(60), 1)) with
+        {
+            Sources = new Dictionary<string, SourceCollection> { ["brapi"] = new(Instant(5), null) }
+        });
+        var market = Instance(net, repo);
+        var step = await market.CollectBrapiDividendsAsync(["PETR4"], default);
+        Assert.Equal((1, 0, 0), (step!.Gaps, step.NotCovered, step.Empty));
+        Assert.Equal(["brapi_dividends_omitted"], step.Issues);
+        Assert.False(await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
     }
 
     private const string B3WithoutPayment = """{"code":"PETR","cashDividends":[{"isinCode":"BRPETRACNPR6","rate":"0,50","lastDatePrior":"22/09/2026"}]}""";
