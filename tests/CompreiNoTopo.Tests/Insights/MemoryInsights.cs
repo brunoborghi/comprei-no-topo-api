@@ -30,6 +30,7 @@ internal sealed class MemoryInsights : IInsightStore
 
     public Task<IReadOnlyList<Thesis>> ReadThesesAsync(string uid, CancellationToken ct) =>
         Done<IReadOnlyList<Thesis>>([.. Of(_theses, uid).OrderBy(t => t.Ticker, StringComparer.Ordinal)]);
+    public Task<Thesis?> ReadThesisAsync(string uid, string ticker, CancellationToken ct) => Done(_theses.GetValueOrDefault((uid, ticker)));
     public Task<ThesisSaved> SaveThesisAsync(string uid, string ticker, string text, int? baseVersion, DateTimeOffset now, CancellationToken ct)
     {
         var stored = _theses.GetValueOrDefault((uid, ticker));

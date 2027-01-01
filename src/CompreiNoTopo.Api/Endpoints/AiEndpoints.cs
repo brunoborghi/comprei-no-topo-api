@@ -45,16 +45,30 @@ public static class AiEndpoints
             await services.GetRequiredService<IAiBudget>().TakeAsync(uid, context.RequestAborted);
             return Results.Ok(await ask());
         }
-        catch (DailyLimitException ex)
-        {
-            services.GetRequiredService<ILoggerFactory>().CreateLogger("CompreiNoTopo.Ai").LogInformation("AI {Route} {Decision} {TraceId}",
-                (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText, "limit:" + ex.Scope,
-                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier);
-            return Results.Json(new InsightRefusal(DailyLimitException.Reason, ex.Message, ex.Scope), statusCode: ex.StatusCode);
-        }
         catch (AnalysisUnavailableException ex)
         {
-            return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
+            return Refused(context, ex);
+        }
+    }
+
+    /// Without the text, the ticker, a number or the investor. The route is the pattern of it.
+    internal static void Record(HttpContext context, string decision) =>
+        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("CompreiNoTopo.Ai").LogInformation("AI {Route} {Decision} {TraceId}",
+            (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText, decision,
+            System.Diagnostics.Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier);
+
+    internal static IResult Refused(HttpContext context, AnalysisUnavailableException error)
+    {
+        switch (error)
+        {
+            case DailyLimitException limit:
+                Record(context, "limit:" + limit.Scope);
+                return Results.Json(new InsightRefusal(DailyLimitException.Reason, limit.Message, limit.Scope), statusCode: limit.StatusCode);
+            case TextRejectedException rejected:
+                Record(context, "rejected:" + rejected.Rule);
+                return Results.Json(new InsightRefusal(TextRejectedException.Reason, rejected.Message), statusCode: rejected.StatusCode);
+            default:
+                return Results.Json(new { error = error.Message }, statusCode: error.StatusCode);
         }
     }
 

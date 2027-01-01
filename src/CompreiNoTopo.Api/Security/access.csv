@@ -97,7 +97,11 @@ POST /api/v1/admin/market/sync-investor-flow,MarketJob,job:investor-flow,token
 POST /api/v1/admin/market/sync-official,MarketJob,job:official,token
 POST /api/v1/ai/analyze-asset,AllowlistedInvestor,ai:analyze,token
 POST /api/v1/ai/analyze-import,AllowlistedInvestor,ai:analyze,token
+POST /api/v1/ai/earnings-notes/{ticker},AllowlistedInvestor,ai:analyze,token
+POST /api/v1/ai/explanations,AllowlistedInvestor,ai:analyze,token
+POST /api/v1/ai/letters,AllowlistedInvestor,ai:analyze,token
 POST /api/v1/ai/market-briefing,AllowlistedInvestor,ai:analyze,token
+POST /api/v1/ai/theses/{ticker}/check,AllowlistedInvestor,ai:analyze,token
 POST /api/v1/oauth/authorize/issue,AllowlistedInvestor,firebase,current
 POST /api/v1/oauth/token,Public,public,token
 POST /api/v1/portfolio/custom-products,AllowlistedInvestor,portfolio:write,token

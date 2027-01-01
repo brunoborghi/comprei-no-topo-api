@@ -98,7 +98,11 @@
     "POST /api/v1/admin/market/sync-official": "MarketJob",
     "POST /api/v1/ai/analyze-asset": "AllowlistedInvestor",
     "POST /api/v1/ai/analyze-import": "AllowlistedInvestor",
+    "POST /api/v1/ai/earnings-notes/{ticker}": "AllowlistedInvestor",
+    "POST /api/v1/ai/explanations": "AllowlistedInvestor",
+    "POST /api/v1/ai/letters": "AllowlistedInvestor",
     "POST /api/v1/ai/market-briefing": "AllowlistedInvestor",
+    "POST /api/v1/ai/theses/{ticker}/check": "AllowlistedInvestor",
     "POST /api/v1/oauth/authorize/issue": "AllowlistedInvestor",
     "POST /api/v1/oauth/token": "no-policy",
     "POST /api/v1/portfolio/custom-products": "AllowlistedInvestor",
@@ -2401,6 +2405,66 @@
             "description": "Service Unavailable"
           }
         }
+      },
+      "post": {
+        "tags": [
+          "IA"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteLetterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LetterResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LetterResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/ai/findings/seen": {
@@ -2558,6 +2622,228 @@
           },
           "503": {
             "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/explanations": {
+      "post": {
+        "tags": [
+          "IA"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/theses/{ticker}/check": {
+      "post": {
+        "tags": [
+          "IA"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CheckThesisRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thesis"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/earnings-notes/{ticker}": {
+      "post": {
+        "tags": [
+          "IA"
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EarningsNoteResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingUnavailable"
+                }
+              }
+            }
           }
         }
       }
@@ -3972,6 +4258,17 @@
         },
         "jcp": {
           "type": "boolean"
+        }
+      }
+    },
+    "CheckThesisRequest": {
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": [
+            "null",
+            "boolean"
+          ]
         }
       }
     },
@@ -5585,6 +5882,60 @@
         }
       }
     },
+    "EarningsNote": {
+      "required": [
+        "ticker",
+        "endDate",
+        "headline",
+        "changes",
+        "watch",
+        "model",
+        "generatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "ticker": {
+          "type": "string"
+        },
+        "endDate": {
+          "type": "string"
+        },
+        "headline": {
+          "type": "string"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "watch": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "EarningsNoteResponse": {
+      "required": [
+        "note",
+        "stored"
+      ],
+      "type": "object",
+      "properties": {
+        "note": {
+          "$ref": "#/components/schemas/EarningsNote"
+        },
+        "stored": {
+          "type": "boolean"
+        }
+      }
+    },
     "EditTransactionRequest": {
       "required": [
         "date",
@@ -5674,6 +6025,55 @@
               "$ref": "#/components/schemas/OperationReceipt"
             }
           ]
+        }
+      }
+    },
+    "ExplainRequest": {
+      "required": [
+        "question",
+        "revision"
+      ],
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "revision": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int64"
+        },
+        "facts": {}
+      }
+    },
+    "ExplanationResponse": {
+      "required": [
+        "text",
+        "stored",
+        "model",
+        "generatedAt"
+      ],
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "stored": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     },
@@ -7985,6 +8385,34 @@
         },
         "text": {
           "type": "string"
+        }
+      }
+    },
+    "LetterResponse": {
+      "required": [
+        "letter",
+        "stored"
+      ],
+      "type": "object",
+      "properties": {
+        "letter": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/WeeklyLetter"
+            }
+          ]
+        },
+        "stored": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       }
     },
@@ -13795,6 +14223,19 @@
         "reinvested": {
           "type": "boolean",
           "default": false
+        }
+      }
+    },
+    "WriteLetterRequest": {
+      "type": "object",
+      "properties": {
+        "findings": {},
+        "journey": {},
+        "playful": {
+          "type": [
+            "null",
+            "boolean"
+          ]
         }
       }
     },

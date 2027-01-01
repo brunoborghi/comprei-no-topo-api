@@ -38,7 +38,7 @@ public sealed class InsightRoutesTests
         }
     }
 
-    private sealed class Logs : ILoggerProvider, ILogger
+    internal sealed class Logs : ILoggerProvider, ILogger
     {
         public ConcurrentQueue<string> Lines { get; } = [];
         public ILogger CreateLogger(string name) => this;
@@ -303,7 +303,7 @@ public sealed class InsightRoutesTests
         Assert.DoesNotContain($"{method} /api/ai{route}", CompreiNoTopo.Api.Security.AccessMatrix.Routes.Keys);
     }
 
-    private static FirestoreDb Emulator()
+    internal static FirestoreDb Emulator()
     {
         Assert.StartsWith("127.0.0.1:", Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST"));
         return new FirestoreDbBuilder

@@ -60,6 +60,9 @@ public sealed class FirestoreInsightStore(FirestoreDbFactory factory) : IInsight
     public Task<IReadOnlyList<Thesis>> ReadThesesAsync(string uid, CancellationToken ct) => Guard<IReadOnlyList<Thesis>>(async db =>
         [.. (await User(db, uid).Collection(Theses).OrderBy("ticker").Limit(ManageTheses.Kept).GetSnapshotAsync(ct)).Documents.Select(ReadThesis)]);
 
+    public Task<Thesis?> ReadThesisAsync(string uid, string ticker, CancellationToken ct) => Guard(async db =>
+        await User(db, uid).Collection(Theses).Document(ticker).GetSnapshotAsync(ct) is { Exists: true } found ? ReadThesis(found) : null);
+
     public Task<ThesisSaved> SaveThesisAsync(string uid, string ticker, string text, int? baseVersion, DateTimeOffset now, CancellationToken ct) =>
         Guard(db => db.RunContendedAsync(async tx =>
         {

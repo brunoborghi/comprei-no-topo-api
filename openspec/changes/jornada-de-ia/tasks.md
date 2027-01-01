@@ -21,15 +21,15 @@ Três ondas, em sequência, cada uma num PR. O desenho está em [design.md](desi
 
 ## Onda 2. Geração
 
-- [ ] 2.1 Testes de aceitação, antes do código, com o provedor simulado, para cada uma das quatro rotas: resposta guardada não chama o modelo nem gasta o teto; geração grava e devolve; texto reprovado por cada regra devolve `502` e nada é guardado; provedor fora devolve `503` sem resposta anterior de outro contexto; teto atingido devolve `429`; IA desligada devolve `503`.
-- [ ] 2.2 `InsightDigest.Read`, com teste de cada descarte: tipo desconhecido, identificador malformado, assunto com caractere proibido, métrica fora da lista, número fora da faixa, nono achado.
-- [ ] 2.3 `WriteLetterAsync`, `ExplainAsync`, `CheckThesisAsync` e `SummarizeEarningsAsync` em `GeminiAiService.Insights.cs`, sobre `RunResilientGeminiJsonAsync`, com as chaves de contagem `letters`, `explanations`, `thesis-check` e `earnings-note`. Prompts e esquemas no código.
-- [ ] 2.4 `WriteLetter` e `POST /letters`: os dez passos de `design.md`, seção 5.2. Testes da semana ISO na virada do ano e à meia-noite de Brasília, da gravação concorrente e do item com `findingId` fora dos enviados.
-- [ ] 2.5 `ExplainAnswer` e `POST /explanations`, com o teste de revisão diferente (`409 stale_revision`).
-- [ ] 2.6 `CheckThesis` e `POST /theses/{ticker}/check`: referência igual sem `force` não chama o modelo; classe sem dado devolve `unknown` sem modelo; ativo fora da carteira devolve `404`; o pedido ao modelo não contém dado da carteira (teste sobre o texto do pedido simulado).
-- [ ] 2.7 `ReadEarningsNote` e `POST /earnings-notes/{ticker}`: teste com duas contas de que a segunda recebe a nota guardada sem chamada, e de que o pedido ao modelo não contém nada do titular.
-- [ ] 2.8 Casos novos em `PrivateInsightsTests` para as quatro rotas. Teste de que o log de cada rota não contém texto, número nem identificador do titular.
-- [ ] 2.9 `access.csv`, captura do contrato e `runtime.sha256`.
+- [x] 2.1 Testes de aceitação, antes do código, com o provedor simulado, para cada uma das quatro rotas: resposta guardada não chama o modelo nem gasta o teto; geração grava e devolve; texto reprovado por cada regra devolve `502` e nada é guardado; provedor fora devolve `503` sem resposta anterior de outro contexto; teto atingido devolve `429`; IA desligada devolve `503`.
+- [x] 2.2 `InsightDigest.Read`, com teste de cada descarte: tipo desconhecido, identificador malformado, assunto com caractere proibido, métrica fora da lista, número fora da faixa, nono achado.
+- [x] 2.3 `WriteLetterAsync`, `ExplainAsync`, `CheckThesisAsync` e `SummarizeEarningsAsync` em `GeminiAiService.Insights.cs`, sobre `RunResilientGeminiJsonAsync`, com as chaves de contagem `letters`, `explanations`, `thesis-check` e `earnings-note`. Prompts e esquemas no código.
+- [x] 2.4 `WriteLetter` e `POST /letters`: os dez passos de `design.md`, seção 5.2. Testes da semana ISO na virada do ano e à meia-noite de Brasília, da gravação concorrente e do item com `findingId` fora dos enviados.
+- [x] 2.5 `ExplainAnswer` e `POST /explanations`, com o teste de revisão diferente (`409 stale_revision`).
+- [x] 2.6 `CheckThesis` e `POST /theses/{ticker}/check`: referência igual sem `force` não chama o modelo; classe sem dado devolve `unknown` sem modelo; ativo fora da carteira devolve `404`; o pedido ao modelo não contém dado da carteira (teste sobre o texto do pedido simulado).
+- [x] 2.7 `ReadEarningsNote` e `POST /earnings-notes/{ticker}`: teste com duas contas de que a segunda recebe a nota guardada sem chamada, e de que o pedido ao modelo não contém nada do titular.
+- [x] 2.8 Casos novos em `PrivateInsightsTests` para as quatro rotas. Teste de que o log de cada rota não contém texto, número nem identificador do titular.
+- [x] 2.9 `access.csv`, captura do contrato e `runtime.sha256`.
 - [ ] 2.10 App, mudança de mesmo nome, tarefa 2.1: copiar o contrato e atualizar `openapi.yaml`.
 
 ## Onda 3. Aceite

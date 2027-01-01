@@ -1,3 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
 namespace CompreiNoTopo.Application.DTOs;
 
 public sealed record LetterItem(string FindingId, string Text);
@@ -40,4 +44,34 @@ public sealed record EarningsNote(string Ticker, string EndDate, string Headline
 
 /// Why a request was refused. Reason is for the program and Error for the person. Scope comes only with "daily_limit".
 public sealed record InsightRefusal(string Reason, string Error,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Scope = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scope = null);
+
+// Free of type: what is malformed is left out and never fails the request.
+
+public sealed record WriteLetterRequest(JsonElement? Findings = null, JsonElement? Journey = null, bool? Playful = null);
+
+/// Without a letter, Reason is "nothing_to_say".
+public sealed record LetterResponse(WeeklyLetter? Letter, bool Stored,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
+
+/// Revision is the one of the portfolio the facts were calculated from.
+public sealed record ExplainRequest(string? Question, long? Revision, JsonElement? Facts = null);
+
+public sealed record ExplanationResponse(string Text, bool Stored, string Model, DateTimeOffset GeneratedAt);
+
+/// Force asks the model again about the same period.
+public sealed record CheckThesisRequest(bool? Force = null);
+
+public sealed record EarningsNoteResponse(EarningsNote Note, bool Stored);
+
+/// What is left of what the app sent, ready for the model. Without findings there is a journey.
+public sealed record LetterFacts(IReadOnlyList<string> FindingIds, JsonArray Findings, JsonObject? Journey);
+
+public sealed record LetterDraft(string Opening, IReadOnlyList<LetterItem> Items, string Closing, string Model, bool UsedFallback);
+
+public sealed record TextDraft(string Text, string Model);
+
+/// Verdict is "standing", "doubt" or "broken".
+public sealed record VerdictDraft(string Verdict, string Reason, string Model);
+
+public sealed record NoteDraft(string Headline, IReadOnlyList<string> Changes, string Watch, string Model);

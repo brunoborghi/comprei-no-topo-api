@@ -87,12 +87,13 @@ internal static partial class JourneyNote
         if (value is not null) target[name] = value;
     }
 
-    private static string? Text(JsonElement source, string name) =>
+    internal static string? Text(JsonElement source, string name) =>
         source.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? Decode(value) : null;
 
     // Um escape Unicode incompleto passa pelo leitor de JSON e só falha ao virar texto.
-    private static string? Decode(JsonElement value)
+    internal static string? Decode(JsonElement value)
     {
+        if (value.ValueKind != JsonValueKind.String) return null;
         try { return value.GetString(); }
         catch (InvalidOperationException) { return null; }
     }

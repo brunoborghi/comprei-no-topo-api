@@ -50,6 +50,17 @@ internal static partial class AiTextRules
         "duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil|milhão|milhões|bilhão|bilhões|mi|bi)";
     private const string Currency = "(?:real|reais|dólar|dólares|dolar|dolares|centavo|centavos|brl|usd)";
 
+    private const string Numerals = Numeral + @"(?:\s+(?:e\s+)?" + Numeral + ")*";
+
+    /// <summary>O texto do titular sem valor em dinheiro nem quantidade de ativos, para ir ao modelo.</summary>
+    public static string HideAmounts(string text) => AmountRegex().Replace(text, "[omitido]");
+
+    [GeneratedRegex(@"(?:US|R)?\$(?:\s*" + Numerals + ")?|" + Start + Numerals + @"\s*(?:de\s+)?" + Currency + End + "|" +
+        Start + Currency + @"\s*" + Numerals + End + "|" +
+        Start + @"[\d.,]*\d(?:\s+mil)?\s+(?:ações|ação|cotas?|papéis|papel|unidades?|títulos?|units?)" + End,
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AmountRegex();
+
     // O cifrão reprova sozinho. O nome da moeda, só junto de número: "ganhos reais" não é dinheiro.
     [GeneratedRegex(@"\$|" + Start + Numeral + @"\s*(?:de\s+)?" + Currency + End + "|" + Start + Currency + @"\s*" + Numeral + End,
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
