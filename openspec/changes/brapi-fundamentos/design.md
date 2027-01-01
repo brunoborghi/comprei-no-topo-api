@@ -302,19 +302,27 @@ Como ficou na entrega (31/12/2026), com os desvios:
 - **FII no perfil.** A leitura de FII não consulta `DISABLED_FUNDAMENTALS`. Desligar `pvp` ou `vpa` por essa variável deixa de valer para FII em `/profile/{ticker}`, como já não valia em `/fii/{ticker}`. Um FII sem leitura guardada custa até cinco pedidos de `Detail`, os mesmos de `/fii/{ticker}`, uma vez por dia.
 - **Leituras do banco.** `/portfolio/fundamentals` lê três documentos (`brapi-stocks`, `brapi-fiis`, `brapi-complements`) por instância a cada meia hora, e não por pedido.
 
-**A chave de desligar, criada em 31/12/2026 por decisão do titular.** `DISABLED_MARKET_ADAPTERS` (ou `market.disabledAdapters` na configuração) aceita `fundamentus`, `investidor10` e `statusinvest`, os nomes que essas fontes já têm nos dados.
+**A chave de desligar, criada em 31/12/2026 por decisão do titular.** `DISABLED_MARKET_ADAPTERS` (ou `market.disabledAdapters` na configuração) aceita `fundamentus` e `investidor10`, os nomes que essas fontes já têm nos dados.
 
 - Desligada, a raspagem não faz pedido e o que está guardado dela não é lido. As outras fontes seguem, e a rotina não falha por isso.
 - O motivo aparece em `disabled`, campo novo da resposta de `sync-fundamentals`, e como `<raspagem>_disabled` em `unavailable` da leitura interna das páginas. O relatório `fundamentals/compare` mantém os pares já gravados e deixa de receber os dela.
 - Religada, volta na coleta seguinte, sem esperar a nova tentativa de 6 ou 24 horas.
 - O pedido ao Yahoo que completa ativos dos EUA usa o mesmo cliente `MarketPages` e não é afetado.
 
+**A terceira página raspada saiu em 01/01/2027, por decisão do titular.** Ela recusava todos os pedidos (403) desde pelo menos 27/12/2026 e não entregava dado nenhum. O titular mandou desligar na hora e não deixar menção a ela no código, por isso este texto não traz o nome. Não houve espera pelos 14 dias nem pelo relatório. Fundamentus e Investidor10 continuam em comparação até 15/01/2027.
+
+- **Indicadores.** Nenhum vinha só dela, e nenhum valor dela saía nas rotas desde a Onda 5. As respostas continuam com a BRAPI na frente e o cálculo próprio (CVM e B3) depois. Na comparação, P/L, ROE, EV/EBITDA, ROIC, P/VP, DY e vacância ficam com Fundamentus e Investidor10; LPA e VPA, só com o Investidor10. O CNPJ de último recurso (`page`) também vem só do Investidor10.
+- **Conflito entre páginas.** Exigia duas páginas com CNPJ. A regra continua em `ConsolidatedMarket.Merge`, mas só uma página traz CNPJ agora. A diferença contra a BRAPI segue em `identity.divergent`.
+- **Dados gravados.** As leituras dela em `marketFundamentals/stock-*` e `fii-*` e os pares em `marketFundamentals/_compare/days` são ignorados na leitura e somem na próxima gravação de cada documento. O relatório passa a contar só as páginas que existem.
+- **Chave de desligar.** O nome saiu da lista aceita. Na variável do deploy, um nome desconhecido interrompe com mensagem. No serviço, é ignorado com aviso e não religa as outras fontes: antes, um nome desconhecido na plataforma recusava a lista inteira e valia a vazia.
+- Um teste percorre a árvore e falha se o nome voltar.
+
 ## Onda 6 · Desligar a raspagem (sozinha, depois do relatório)
 
 - Só depois da Onda 5B publicada, com `identity.page` em zero no relatório.
-- Com o relatório lido pelo titular: desligar por `DISABLED_MARKET_ADAPTERS`, uma raspagem de cada vez (`fundamentus`, `investidor10`, `statusinvest`), nos dois scripts de deploy. Entre uma e outra, conferir `disabled`, `missing` e `identity` na coleta seguinte. O executor de rotinas é quem raspa. O valor vem da variável de repositório de mesmo nome: o deploy a grava na API e `tools/deploy/render_worker.py` a copia da revisão da API para o executor. Passo a passo em `docs/E05-rotinas.md`.
+- Com o relatório lido pelo titular: desligar por `DISABLED_MARKET_ADAPTERS`, uma raspagem de cada vez (`fundamentus`, `investidor10`), nos dois scripts de deploy. Entre uma e outra, conferir `disabled`, `missing` e `identity` na coleta seguinte. O executor de rotinas é quem raspa. O valor vem da variável de repositório de mesmo nome: o deploy a grava na API e `tools/deploy/render_worker.py` a copia da revisão da API para o executor. Passo a passo em `docs/E05-rotinas.md`.
 - O cliente `MarketPages` também atende o Yahoo em `EdgarDisclosures.cs`: não sai junto com as raspagens sem dar outro cliente a ele.
-- Depois de 7 dias sem uso: sai o código de Fundamentus, Investidor10 e Status Invest, os clientes `MarketPages` e `Fundamentus`, e a vacância manual de `appsettings.json`.
+- Depois de 7 dias sem uso: sai o código de Fundamentus e Investidor10, os clientes `MarketPages` e `Fundamentus`, e a vacância manual de `appsettings.json`.
 - Indicador com mediana de diferença acima de 5% no relatório não troca de fonte sem decisão escrita do titular em `validacao.md`.
 
 ## Validação

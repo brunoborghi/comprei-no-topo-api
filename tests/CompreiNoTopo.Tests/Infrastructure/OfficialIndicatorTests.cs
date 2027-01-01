@@ -174,7 +174,7 @@ public class OfficialIndicatorTests
         var close = BrazilDisclosures.ReadPrices(prices, date);
         Assert.Equal(41.04, close["PETR4"]);
         var unip = MarketPage.Parse(File.ReadAllText(Path.Combine(folder, "iUNIP6.html")), "UNIP6", false,
-            "investidor10", DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow);
         Assert.Equal(7058001000d, unip.FirmValue);
         foreach (var ticker in new[] { "PETR4", "VGIP11" })
         {
@@ -184,7 +184,7 @@ public class OfficialIndicatorTests
                 B3OfficialMarketDataService.ParseCompanyDividendsJson(ticker, raw);
             var report = new OfficialIndicators(ticker, fundTicker ? "FIIs" : "Ações BR", "CVM+B3", DateTimeOffset.UtcNow);
             var page = MarketPage.Parse(File.ReadAllText(Path.Combine(folder, "i" + ticker + ".html")),
-                ticker, fundTicker, "investidor10", DateTimeOffset.UtcNow);
+                ticker, fundTicker, DateTimeOffset.UtcNow);
             report.Distributions(events, date, close[ticker], page.Cash);
             Assert.Equal(fundTicker ? 15.85 : 12.36, Math.Round(report.Metrics["dividendYieldPct"].Value!.Value, 2));
             Assert.Equal(fundTicker ? 15.85 : 11.77, Math.Round(report.Metrics["paidYieldPct"].Value!.Value, 2));
