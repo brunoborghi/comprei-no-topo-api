@@ -36,7 +36,7 @@ Os valores do exemplo são inventados. Regras:
 
 - `session.state`: `open`, `closed` (dia com pregão, fora do horário) ou `holiday` (sem pregão). `tradingDate` é o último pregão que já começou.
 - **Calendário** (`TradingSessions`): `market/calendar` do brapi, uma leitura por ano a cada 7 dias, que o provedor não conta na cota. Traz feriado de bolsa e abertura tardia. Sem resposta, vale `IsBusinessDay` menos 24 e 31 de dezembro, e nova tentativa em 1 hora.
-- **Horário:** 10:00 às 17:00 enquanto Nova York está no horário de verão e 10:00 às 18:00 fora dele. A troca das 17:00 do estudo visual vale de março a outubro.
+- **Horário:** 10:00 às 17:00 enquanto Nova York está no horário de verão e 10:00 às 18:00 fora dele. A troca das 17:00 do estudo visual vale de março a outubro. São os horários do fim do call de fechamento; o pregão regular acaba 5 minutos antes. Conferido em 01/01/2027 em buscas sobre os avisos da B3 de março e novembro de 2026, porque o site dela recusa leitura automática.
 - `day.date`: o pregão da variação. Nos primeiros minutos, enquanto nenhuma cotação do dia chegou, continua o pregão anterior. Sem cotação nenhuma, `day` vem nulo.
 - `week`: do último fechamento antes da semana de `day.date`. `incomeBrl` soma o que foi pago desde então.
 - `wealth.series`: 30 dias corridos, com o último ponto na cotação atual. `isNewPeak` verdadeiro quando o saldo atual passa do maior patrimônio guardado. O alfinete do widget fica no maior patrimônio da janela, como em `overview_history.dart`.

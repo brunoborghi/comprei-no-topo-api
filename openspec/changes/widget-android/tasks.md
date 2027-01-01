@@ -11,8 +11,8 @@ Aceite comum da API: `dotnet format CompreiNoTopo.sln --verify-no-changes --no-r
 - [x] 1.3 Testes e D2: estado do pregão e janelas dos cartões, incluindo feriado, véspera e fim de semana.
 - [x] 1.4 Testes e D1, D2: caso de uso e rota `GET /api/v1/portfolio/widget`, com `movers`, `income` e `wealth`. Consultas ao brapi: conta em D5, medida real em 1.8.
 - [x] 1.5 D4: `Cache-Control`, `ETag` e `304`.
-- [ ] 1.6 Contrato.
+- [x] 1.6 Contrato.
   - [x] Captura da API com a rota nova, só com acréscimos.
-  - [ ] `openapi.yaml` e captura no app. A captura do app está atrás da `main` da API por causa de `brapi-acompanhamento` (tarefa 0.1 dela); a rota entra depois dessa revisão.
-- [ ] 1.7 Aceite comum da API. Local verde em 31/12/2026; falta o CI, com os emuladores.
+  - [x] `openapi.yaml` e captura no app, no PR 156 dele.
+- [x] 1.7 Aceite comum da API. CI do PR 119 verde em 31/12/2026, com os emuladores.
 - [ ] 1.8 Depois de publicado e com o pedido do titular: conferir saldo e proventos contra a Visão geral no mesmo minuto, e a variação do dia contra a série diária no dia seguinte.
