@@ -94,6 +94,21 @@ public sealed class YearlyIncomeTests : IDisposable
         var paid = Total(Read(stored.Where(e => e.Source != "yahoo")));
         Assert.True(paid.Asset > 0 && paid.Book > 0);
         Assert.Equal(paid, Total(Read(stored)));
+
+        // The monthly returns, the estimated months and the risk come from the same book: not one number changes.
+        var closes = Enumerable.Range(0, 60).Select(i => new DateOnly(2022, 1, 1).AddMonths(i))
+            .ToDictionary(m => m.ToString("yyyy-MM", CultureInfo.InvariantCulture), m => 20d + m.Month % 5);
+        ReturnReport Returns(List<HistoricalDividendEvent> events)
+        {
+            var market = new ConsolidationMarketContext(CorporateDividendsByTicker: new Dictionary<string, List<HistoricalDividendEvent>> { ["ITUB4"] = events },
+                MonthlyClosesByTicker: new Dictionary<string, IReadOnlyDictionary<string, double>> { ["ITUB4"] = closes },
+                IncomeMonths: new Dictionary<string, IReadOnlySet<string>>());
+            var held = new PortfolioAsset("a", "u", "ITUB4", "ITUB4", "Ações BR", "", "BRL", 100, 20, 22, 1, 2200, 2000);
+            return ObservedReturns.Build(ledger, [held], asOf, market, PortfolioProfitabilityEngine.BuildDividendsConsolidatedSummary(ledger, [held], asOf, market));
+        }
+        var returns = Returns(Read(stored.Where(e => e.Source != "yahoo")));
+        Assert.Contains(returns.ManagementScope!.Instruments.Single().EstimatedMonths, m => m.ReturnPct != 0);
+        Assert.Equal(JsonSerializer.Serialize(returns), JsonSerializer.Serialize(Returns(Read(stored))));
     }
 
     private static string Feed(params (DateTime Day, double Amount)[] totals) =>
