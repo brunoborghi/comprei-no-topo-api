@@ -54,6 +54,14 @@ test('banco nomeado exige conta permitida, titular e campos válidos',async()=>{
     await assertSucceeds(updateDoc(user,{theme:'light',updatedAt:serverTimestamp()}));
     await assertFails(updateDoc(user,{ownerId:'B',updatedAt:serverTimestamp()}));
     await assertFails(updateDoc(user,{classTargets:{fii:100},updatedAt:serverTimestamp()}));
+    // A regra confere só o valor: outro tipo nunca é igual a um dos aceitos.
+    for(const change of [...[1,null,true,['dark'],{dark:true},'Dark',''].map(theme=>({theme})),
+      ...[1,null,true,['compacta'],{compacta:true},'media',''].map(density=>({density})),
+      ...['100',null,true,[100],{100:true},101].map(textScale=>({textScale})),
+      ...[1,null,['A'],{A:true}].map(ownerId=>({ownerId}))]) {
+      await assertFails(updateDoc(user,{...change,updatedAt:serverTimestamp()}));
+      await assertFails(setDoc(doc(b,'users/B'),{...profile,ownerId:'B',email:'b@example.test',...change}));
+    }
     await assertFails(deleteDoc(user));
     await env.withSecurityRulesDisabled(async ctx => {
       await updateDoc(doc(ctx.firestore(),'users/A'),{classTargets:{fii:100}});
@@ -119,6 +127,13 @@ const closing = (extra={}) => ({closedAt:serverTimestamp(),balanced:true,maxGapP
 // Meses anteriores à janela, com o conteúdo que o servidor já teria gravado.
 const history = (n,first=4,extra={}) => Object.fromEntries(Array.from({length:n},(_,i)=>
   [monthKey(first+i),closing({closedAt:Timestamp.fromMillis(1700000000000),...extra})]));
+
+// Organização das telas: layout em /users/{uid}. Chaves de superfície com 48 caracteres, o tamanho do limite.
+const surfaceKey = i => 's'.repeat(45)+String(i).padStart(3,'0');
+const surfaces = (n,value={o:['grade'],h:[]}) => Object.fromEntries(Array.from({length:n},(_,i)=>[surfaceKey(i),value]));
+const navItems = n => Array.from({length:n},(_,i)=>'destino-'+String.fromCharCode(97+i));
+const largestLayout = () => ({v:1,phone:surfaces(64),large:surfaces(64),
+  nav:{order:navItems(16).map(item=>item.padEnd(32,'x')),bar:navItems(4).map(item=>item.padEnd(32,'x'))}});
 
 async function journeyEnvironment(project,adjust) {
   const context = await environment('named',project,adjust);
@@ -296,7 +311,7 @@ test('Travessia: degraus, fechamentos e preferências não se alteram entre si',
     const largest = steps(12).map(step=>({...step,id:step.id.padEnd(24,'x'),label:step.label.padEnd(40,'x')}));
     const optional = {textScale:200,highContrast:true,reduceMotion:true,
       cerradoNotes:Object.fromEntries(Array.from({length:500},(_,i)=>['N'+i,1])),
-      watchlistIds:Array(100).fill('A'),compareTickers:Array(8).fill('A')};
+      watchlistIds:Array(100).fill('A'),compareTickers:Array(8).fill('A'),layout:largestLayout()};
     await seed({...optional,journey:{incomeSteps:largest,closings:history(60,4,longest)}});
     const oldest = monthKey(63);
     for(const offset of [3,2,1,0]) {
@@ -319,6 +334,10 @@ test('Travessia: degraus, fechamentos e preferências não se alteram entre si',
       const data = (await getDoc(user)).data();
       for(const [key,value] of Object.entries(change)) assert.deepEqual(data[key],value);
     }
+    assert.deepEqual(await journey(),saved);
+    await assertSucceeds(write('layout.v',1,new FieldPath('layout','large',surfaceKey(63)),{o:[],h:['grade']}));
+    assert.deepEqual((await getDoc(user)).data().layout,
+      {...largestLayout(),large:{...surfaces(64),[surfaceKey(63)]:{o:[],h:['grade']}}});
     assert.deepEqual(await journey(),saved);
 
     // Sem a outra chave, cada uma nasce sozinha.
@@ -573,12 +592,89 @@ test('a lista da plataforma cheia não passa do limite de expressões na maior g
     await server('users/D',{ownerId:'D',email:'d@example.test',displayName:'Teste',initials:'T',theme:'dark',
       density:'compacta',startMasked:true,textScale:200,highContrast:true,reduceMotion:true,
       cerradoNotes:Object.fromEntries(Array.from({length:500},(_,i)=>['N'+i,1])),
-      watchlistIds:Array(100).fill('A'),compareTickers:Array(8).fill('A'),
+      watchlistIds:Array(100).fill('A'),compareTickers:Array(8).fill('A'),layout:largestLayout(),
       journey:{incomeSteps:largest,closings:history(60,4,longest)},...stamp()});
     const user = doc(platform,'users/D');
     await assertSucceeds(updateDoc(user,{'journey.incomeSteps':largest.toReversed(),updatedAt:serverTimestamp()}));
     await assertSucceeds(updateDoc(user,'updatedAt',serverTimestamp(),
       new FieldPath('journey','closings',monthKey(3)),closing(longest),
       new FieldPath('journey','closings',monthKey(63)),deleteField()));
+    await assertSucceeds(updateDoc(user,'updatedAt',serverTimestamp(),'layout.v',1,
+      new FieldPath('layout','large',surfaceKey(63)),{o:[],h:['grade']}));
+  }finally{await env.cleanup();}
+});
+
+test('organização das telas: o titular grava só layout na forma aceita',async()=>{
+  const {env,a,b,guest,outside,unverified,user,profile,seed,write}=await journeyEnvironment('layout');
+  const layout = async()=>(await getDoc(user)).data().layout;
+  const full = {v:1,
+    phone:{'visao-geral--business':{o:['monthly-income'],h:['health']}},
+    large:{'risco.risk':{o:['grade'],h:[],s:{grade:'half'},a:[]}},
+    nav:{order:['visao-geral','proventos'],bar:['visao-geral','ativos','proventos','mercado']}};
+  try {
+    await assertFails(setDoc(user,{...profile,...stamp(),layout:full}));
+    await assertFails(setDoc(user,{...profile,...stamp(),layout:{v:1}}));
+    await seed();
+    await assertSucceeds(getDoc(user));
+    await assertSucceeds(write('theme','light'));
+    assert.equal(await layout(),undefined);
+
+    // Uma superfície por vez, a partir do perfil sem o campo. Os demais campos ficam como estavam.
+    const {updatedAt:_,...before} = (await getDoc(user)).data();
+    await assertSucceeds(write('layout.v',1,new FieldPath('layout','large','risco.risk'),full.large['risco.risk']));
+    const {updatedAt:__,layout:saved,...after} = (await getDoc(user)).data();
+    assert.deepEqual(saved,{v:1,large:full.large});
+    assert.deepEqual(after,before);
+
+    const accepted = [full,{v:1},{v:99},{v:1,phone:{},large:{},nav:{}},{v:1,phone:surfaces(64)},{v:1,large:surfaces(64)},
+      {v:1,nav:{order:[]}},{v:1,nav:{order:navItems(16)}},{v:1,nav:{bar:navItems(4)}},largestLayout()];
+    for(const value of accepted) {
+      await assertSucceeds(write('layout',value));
+      assert.deepEqual(await layout(),value);
+    }
+
+    await assertSucceeds(write('layout',full));
+    const {v,...unversioned} = full;
+    const forms = ['phone','large'].flatMap(form => [
+      surfaces(65),[],['grade'],'texto',null,1,
+      ...['Risco','risco risk','risco/risk','risco_risk','risco,risk','risco\n','ação'].map(key=>({[key]:{o:[]}})),
+      {valida:{},Invalida:{}},Object.fromEntries(Object.entries(surfaces(64)).map(([key,value])=>[key+'x',value]))
+    ].map(value=>({v:1,[form]:value})));
+    const navs = [[],'texto',null,{other:[]},{order:[],other:[]},
+      ...[navItems(17),'texto',null,{0:'ativos'},['ativos',1],[1],[null],['Ativos'],['a b'],['a,b'],['a.b'],
+        ['x'.repeat(529)]].map(order=>({order})),
+      ...[[],navItems(3),navItems(5),[...navItems(3),1],[1,2,3,4],[...navItems(3),null],[...navItems(2),'a,b'],
+        [...navItems(3),'Ativos'],'abcd',null,{0:'a',1:'b',2:'c',3:'d'},[...navItems(3),'x'.repeat(133)]].map(bar=>({bar}))
+    ].map(nav=>({v:1,nav}));
+    const invalid = ['texto',[],null,1,{},unversioned,
+      ...['1',0,100,-1,1.5,null,true].map(version=>({...full,v:version})),
+      {...full,tablet:{}},...forms,...navs];
+    for(const value of invalid) await assertFails(write('layout',value));
+    for(const key of ['Risco','risco risk','risco/risk'])
+      await assertFails(write('layout.v',1,new FieldPath('layout','large',key),{o:[]}));
+    await assertFails(write('layout.v',deleteField()));
+    await assertFails(write('layout',{v:1},'displayName','Outro'));
+    await assertFails(updateDoc(user,{layout:{v:1}}));
+    assert.deepEqual(await layout(),full);
+
+    for(const client of [b,guest,outside,unverified]) {
+      const ref = doc(client,'users/A');
+      await assertFails(getDoc(ref));
+      await assertFails(updateDoc(ref,{layout:{v:1},updatedAt:serverTimestamp()}));
+      await assertFails(updateDoc(ref,{layout:deleteField(),updatedAt:serverTimestamp()}));
+    }
+    assert.deepEqual(await layout(),full);
+
+    // Restaurar tudo.
+    await assertSucceeds(write('layout',deleteField()));
+    assert.equal(await layout(),undefined);
+
+    // O campo só é validado quando muda: um valor antigo inválido não prende o perfil.
+    await seed({layout:{tablet:'texto'}});
+    await assertSucceeds(write('theme','light'));
+    await assertFails(write('layout.v',1));
+    assert.deepEqual(await layout(),{tablet:'texto'});
+    await assertSucceeds(write('layout',{v:1}));
+    assert.ok((await getDoc(doc(a,'users/A'))).exists());
   }finally{await env.cleanup();}
 });
