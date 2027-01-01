@@ -8,11 +8,12 @@ Aceite comum da API: o bloco "Validação" de `design.md`.
 
 Não depende do app. A Onda 1 do app depende da tarefa 1.3.
 
-- [ ] 1.1 Testes em `tools/firestore/rules.test.cjs` e D1: `safety/street`. Dono lê e grava; outro titular não; `docId` diferente de `street` negado; campo a mais negado; `salt` fora do formato negado; `salt` trocado na atualização negado; pedido sem `pendingAt` negado; `pendingAt` diferente da hora do servidor negado; pedido mantido com o mesmo `pendingAt` aceito; `delete` e `list` negados; gravação sem perfil negada.
-- [ ] 1.2 Testes e D1: `trustedNetworks`. Dono cria, lê, lista com limite de até 10, atualiza e apaga; outro titular não; `points` vazio ou com 13 itens negado; `label` vazio ou com 41 caracteres negado; `createdAt` trocado na atualização negado; lista sem limite negada.
+- [x] 1.1 Testes em `tools/firestore/rules.test.cjs` e D1: `safety/street`. Dono lê e grava; outro titular não; `docId` diferente de `street` negado; campo a mais negado; `salt` fora do formato negado; `salt` trocado na atualização negado; pedido sem `pendingAt` negado; `pendingAt` diferente da hora do servidor negado; pedido mantido com o mesmo `pendingAt` aceito; `delete` e `list` negados; gravação sem perfil negada.
+- [x] 1.2 Testes e D1: `trustedNetworks`. Dono cria, lê, lista com limite de até 10, atualiza e apaga; outro titular não; `points` vazio ou com 13 itens negado; `label` vazio ou com 41 caracteres negado; `createdAt` trocado na atualização negado; lista sem limite negada.
 - [ ] 1.3 Regras em `tools/firestore/named.rules`, publicadas no banco nomeado. Conferir que a regra do perfil não foi tocada.
+  - **Regras escritas, publicação pendente.** A publicação é do responsável, depois do merge. A regra do perfil não mudou. Maior gravação do perfil: cerca de 985 de 1000 expressões antes e depois. As coleções novas usam até cerca de 340.
 - [ ] 1.4 Avisar na mudança do app que as regras estão publicadas, com o commit. O contrato do Firestore é atualizado lá (tarefa 1.2 do app), com os campos de D1.
-- [ ] 1.5 Aceite comum da API.
+- [x] 1.5 Aceite comum da API.
 
 ## 2. Onda 2 · Push e widget
 

@@ -23,6 +23,8 @@ Só o documento `street` existe. Qualquer outro `docId` é negado.
 | `updatedAt` | Igual a `request.time` |
 
 - `hasOnly` com esses dez campos; `hasAll` com `ownerId`, `enabled`, `salt`, `updatedAt`.
+- Com `network`, `pendingNameHash`, `pendingPointHash` e `pendingLabel` são obrigatórios. Campo ausente quer dizer sem a chave: `null` é recusado.
+- Gravar `pendingAt` com a hora do servidor é aceito também quando o conteúdo do pedido é o mesmo: é um pedido novo, e a contagem recomeça. As regras não o distinguem de um pedido trocado.
 - `get`: dono. `list`: negado. `create` e `update`: dono, documento válido, e o perfil `/users/{userId}` existe depois da gravação (`existsAfter`, como em `devices`). `delete`: negado, para o sal não se perder.
 
 ### `/users/{userId}/trustedNetworks/{networkId}`
