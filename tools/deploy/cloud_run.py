@@ -15,6 +15,8 @@ KEYS = (
     "FIREBASE_PROJECT_ID", "FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID",
     "ALLOWED_EMAILS", "ADMIN_EMAILS", "Market__OfficialOwners",
     "FIREBASE_WEB_API_KEY", "FIREBASE_APP_ID", "CORS_ALLOWED_ORIGINS",
+    # Empty means the domain in the code.
+    "FIREBASE_AUTH_DOMAIN",
     # Empty means the default in the code. The worker takes them from the serving revision.
     "BRAPI_DAILY_BUDGET", "BRAPI_QUOTE_DAILY_BUDGET", "BRAPI_RECONCILE_BUDGET", "BRAPI_BATCH_SIZE",
     "BRAPI_MAX_CONCURRENCY", "BRAPI_MONTHLY_QUOTA", "MARKET_B3_PRIMARY",
@@ -87,6 +89,9 @@ def settings(container, env):
         require(not any(ch in value for ch in ('"', "'", "\n", "\r")), f"Invalid {key}")
         if key.startswith("BRAPI_"):
             require(re.fullmatch("[0-9]*", value), f"Invalid {key}")
+        if key == "FIREBASE_AUTH_DOMAIN":
+            # A host alone: the page puts the scheme and the path of the sign in.
+            require(re.fullmatch(r"([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)?", value), f"Invalid {key}")
         if key == "MARKET_B3_PRIMARY":
             require(value in ("", "brapi", "yahoo"), f"Invalid {key}")
         if key == "CONFIG_SOURCE":

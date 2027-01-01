@@ -105,6 +105,7 @@ Em **Settings → Secrets and variables → Actions**:
 | **Variable** | `FIREBASE_PROJECT_ID` | `manifest-camera-vlhpf` |
 | **Variable** | `FIREBASE_WEB_API_KEY` | Web API Key pública do projeto Firebase |
 | **Variable** | `FIREBASE_APP_ID` | App ID do projeto Firebase |
+| **Variable** | `FIREBASE_AUTH_DOMAIN` | Opcional. Domínio do login na página OAuth, sem `https://`. Vazio usa `auth.compreinotopo.borghi.dev.br`. Para voltar ao anterior: `manifest-camera-vlhpf.firebaseapp.com` |
 | **Variable** | `CORS_ALLOWED_ORIGINS` | URL HTTPS do Flutter Web no Render (ex.: `https://comprei-no-topo.onrender.com`) |
 
 | **Variable** | `GCP_RUNTIME_SERVICE_ACCOUNT` | Conta de execução da [E02](docs/E02.md), após validação de IAM |
