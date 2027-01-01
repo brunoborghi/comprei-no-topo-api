@@ -52,12 +52,14 @@ Medido com 40 ativos e 60 meses, todos sem cobertura (2.400 meses): o documento 
 
 **Quando completa.** Com 12 meses confirmados ou mais na medida, só eles contam, e nada muda. Com menos, entram também os estimados. O mínimo de 12 vale para a soma. Se nem a soma chega a 12, o valor vem nulo com `reason = insufficient_overlap`, e `n` e `estimatedN` dizem o que há. A conta é feita por medida, porque o CDI ou o Ibovespa pode faltar em um mês.
 
-**O que é mês estimado na amostra.** Vale só para ativo que tem `estimatedMonths`:
+**O que é mês estimado na amostra.** Vale para ativo em carteira que tem `estimatedMonths` ou taxa estimada na série confirmada:
 
 - os meses de `estimatedMonths`;
 - os meses que têm taxa na série confirmada, mas que ela mesma marca como estimados (`quality = estimated`, por exemplo, provento comprovado pelo arquivo oficial), e o mês que abre sobre um deles. A tela já mostra essas taxas. Sem eles, a amostra pularia os meses com a melhor evidência.
 
-Mês a custo não tem taxa publicada e fica fora. Posição encerrada não está em `managementScope.instruments` e fica fora. Título de curva não tem `estimatedMonths` e continua só com meses confirmados.
+Correção de 01/01/2027: a regra exigia `estimatedMonths`. Um FII com todos os proventos comprovados pelo arquivo oficial não tem nenhum, porque a série confirmada já traz a taxa, e ficava com `n = 0` ao lado de uma grade cheia. O cálculo é feito na leitura, então vale também para relatório já gravado.
+
+Mês a custo não tem taxa publicada e fica fora. Posição encerrada não está em `managementScope.instruments` e fica fora. Título avaliado pela curva (`curve`, `asset_curve`, `estimated_ipca`) continua só com meses confirmados.
 
 **Diferença para a carteira.** A carteira também usa os confirmados quando eles bastam. Quando não bastam, ela troca a amostra inteira pela cota diária (`estimate = daily_twr_with_rdb`), que já inclui meses com estimativa e exclui os bloqueados e o provisório. Ela não mistura os dois métodos e não informa `estimatedN`. O ativo não tem cota diária, por isso completa a amostra mês a mês.
 

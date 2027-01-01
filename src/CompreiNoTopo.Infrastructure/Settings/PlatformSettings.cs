@@ -38,6 +38,9 @@ public sealed class PlatformSettings : ISettings
 
     public SettingsView Known => _view;
 
+    /// The read in flight, or the last one. It never fails. For the tests, which move the clock faster than a read ends.
+    internal Task Reading { get { lock (_turn) return _reading; } }
+
     public SettingsView Current
     {
         get

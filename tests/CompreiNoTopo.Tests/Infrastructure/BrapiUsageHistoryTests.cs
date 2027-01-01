@@ -21,7 +21,7 @@ public sealed class BrapiUsageHistoryTests : IDisposable
     private readonly MemorySettingsStore _store = new();
     private readonly ManualClock _clock = new();
     private readonly Dictionary<string, string> _env = [];
-    private readonly ISettings _settings;
+    private readonly PlatformSettings _settings;
     private readonly InMemorySharedMarketRepository _repo = new();
 
     public BrapiUsageHistoryTests() =>
@@ -31,13 +31,10 @@ public sealed class BrapiUsageHistoryTests : IDisposable
 
     private BrapiBudget Budget(ISettings? settings = null) => new(_cache, _repo, settings: settings ?? _settings);
 
-    private async Task Set(params (string Key, int Value)[] values)
+    private Task Set(params (string Key, int Value)[] values) => _settings.ChangeAsync(_clock, () =>
     {
-        await _settings.RefreshAsync(default);
         foreach (var (key, value) in values) _store.Set(key, (decimal)value);
-        _clock.Now += TimeSpan.FromMinutes(1);
-        await _settings.RefreshAsync(default);
-    }
+    });
 
     private static BrapiSpend Fresh(DateOnly day) => BrapiLedger.Open(null, day, 30).Current;
     private static DateTimeOffset At(DateOnly day, int hour, int minute = 0) => new(day.ToDateTime(new(hour, minute)), TimeSpan.Zero);

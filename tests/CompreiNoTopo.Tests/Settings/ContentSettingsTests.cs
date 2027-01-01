@@ -18,7 +18,7 @@ public sealed class ContentSettingsTests : IDisposable
 {
     private readonly MemorySettingsStore _store = new();
     private readonly ManualClock _clock = new();
-    private readonly ISettings _settings;
+    private readonly PlatformSettings _settings;
     private readonly MemoryCache _cache;
     private readonly Net _net = new();
 
@@ -54,12 +54,7 @@ public sealed class ContentSettingsTests : IDisposable
         }
     }
 
-    private async Task Save(string key, object value)
-    {
-        _store.Set(key, value);
-        _clock.Now += TimeSpan.FromSeconds(61);
-        await _settings.RefreshAsync(default);
-    }
+    private Task Save(string key, object value) => _settings.ChangeAsync(_clock, () => _store.Set(key, value));
 
     [Fact]
     public async Task OneNewsQueryMakesOneSearchAlwaysEncoded()
