@@ -50,7 +50,7 @@ class WorkerManifestTests(unittest.TestCase):
 
     def test_worker_keeps_the_disabled_adapters_of_the_api(self):
         source = self.api["containers"][0]["env"]
-        for value in ("investidor10", "", " Flow , StatusInvest,"):
+        for value in ("investidor10", "", " Flow , Investidor10,"):
             with self.subTest(value=value):
                 chosen = {"name": "DISABLED_MARKET_ADAPTERS", "value": value}
                 self.api["containers"][0]["env"] = [*source, chosen]

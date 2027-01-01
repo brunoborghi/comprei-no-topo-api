@@ -13,7 +13,7 @@ public class OfficialSeriesTests
         cents.ToString("D13").CopyTo(0, chars, 108, 13);
         return new string(chars);
     }
-    static string FileContents(int year, int last, bool full)
+    internal static string FileContents(int year, int last, bool full)
     {
         var stamp = $"COTAHIST.{year}BOVESPA {year}1230";
         var lines = new List<string> { ("00" + stamp).PadRight(245) };

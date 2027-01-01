@@ -143,7 +143,7 @@ public sealed class PlatformSettingsTests
         _env["CNT_DISABLE_RISK"] = "1";
         _env["CNT_DISABLE_FIRE"] = "true";
         _env["Market:BdiEnabled"] = "True";
-        _env["DISABLED_MARKET_ADAPTERS"] = " Rates, unknown,treasury,StatusInvest";
+        _env["DISABLED_MARKET_ADAPTERS"] = " Rates, unknown,treasury,Investidor10";
         _env["Portfolio:Maintenance"] = "purge";
         var settings = Settings();
         // A ceiling that cannot be read is the one of the free plan, never the contracted one.
@@ -153,9 +153,30 @@ public sealed class PlatformSettingsTests
         Assert.False(settings.Bool("flags.riskEnabled"));
         Assert.True(settings.Bool("flags.fireEnabled"));
         Assert.True(settings.Bool("flags.bdiEnabled"));
-        Assert.Equal(["rates", "treasury", "statusinvest"], settings.List("market.disabledAdapters"));
+        Assert.Equal(["rates", "treasury", "investidor10"], settings.List("market.disabledAdapters"));
         // That variable chooses what the clean-up job does. It is not a switch.
         Assert.False(settings.Bool("flags.maintenance"));
+    }
+
+    [Theory]
+    [InlineData("platform")]
+    [InlineData("env")]
+    public async Task ASourceThatNoLongerExistsIsToldAndDoesNotTurnTheOthersOn(string origin)
+    {
+        if (origin == "env") _env["DISABLED_MARKET_ADAPTERS"] = "investidor10, retired,";
+        else _store.Set("market.disabledAdapters", new object[] { "investidor10", "retired" });
+        var settings = Settings();
+        for (var i = 0; i < 3; i++)
+        {
+            await settings.RefreshAsync(default);
+            _clock.Now += TimeSpan.FromMinutes(1);
+        }
+        Assert.Equal(["investidor10"], settings.List("market.disabledAdapters"));
+        // Once, with where it is and what is accepted, and never with what was written.
+        var said = Assert.Single(_log.Said);
+        Assert.Contains($"market.disabledAdapters ({origin})", said);
+        Assert.Contains("fundamentus, investidor10", said);
+        Assert.DoesNotContain("retired", said);
     }
 
     [Fact]
