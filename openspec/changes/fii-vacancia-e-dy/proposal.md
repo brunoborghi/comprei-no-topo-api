@@ -18,7 +18,7 @@ A vacância do gestor também só valia no mês exato do último informe da CVM,
 
 ## O que não muda
 
-- O DY da BRAPI, quando existe, não é substituído.
+- O DY da BRAPI de até um dia não é substituído. O vencido dá lugar ao da leitura do fundo.
 - `DISABLED_FUNDAMENTALS` continua valendo para o DY e para as duas vacâncias.
 - `/market/fii/{ticker}` e o DY de `/portfolio/fundamentals`.
 
@@ -27,7 +27,7 @@ A vacância do gestor também só valia no mês exato do último informe da CVM,
 - Especificação: `dados-de-mercado-public-and-dumps`.
 - Contrato HTTP: três campos opcionais e três valores novos em `unavailable`. Sem rota ou status novo. O app publicado continua funcionando.
 - Dados: nenhum documento muda de formato. O relatório já gravado com a vacância do gestor é lido sem ela.
-- Consumo da BRAPI: a leitura do fundo é pedida só quando o DY falta. Os indicadores valem um dia e os informes, uma semana.
+- Consumo da BRAPI: a leitura do fundo é pedida só quando o DY falta ou está vencido. Os indicadores valem um dia e os informes, uma semana.
 - Manutenção: a vacância financeira é digitada à mão. Não há fonte automática.
 - App: mudança de mesmo nome para ler os campos.
 - Reversão: voltar a versão. Não há dado a desfazer.

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace CompreiNoTopo.Application.DTOs;
 
 // The rules of FundamentalsReadingsDtos hold here: percentage points, absent is null, dates in yyyy-MM-dd and instants in ISO 8601.
@@ -60,7 +62,21 @@ public sealed record OptionSeries(string Symbol, string Side, string? Style, dou
 
 /// Fired is how many notices were saved. Failed is how many pushes were not delivered, whose notices stay, and how many alerts could not be
 /// saved, which wait for the next run. A device the service said no longer exists is forgotten and is in neither.
-public sealed record AlertsEvaluation(int Evaluated, int Fired, int Pushed, int Failed);
+/// Considered is how many active alerts there were, and Reason comes only when none of them was evaluated.
+public sealed record AlertsEvaluation(int Evaluated, int Fired, int Pushed, int Failed)
+{
+    public const string NoActiveAlerts = "no_active_alerts", NoSession = "no_session", MarketClosed = "market_closed", IncomesAfterClose = "incomes_after_close";
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Considered { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; init; }
+
+    /// Prices wait for the market to open, and incomes for it to close.
+    public static string Nothing(int considered, bool prices, bool session) =>
+        considered == 0 ? NoActiveAlerts : !session ? NoSession : prices ? MarketClosed : IncomesAfterClose;
+}
 
 /// Only public market data: never a balance, a quantity, a result or a name.
 /// Ticker and NoticeId tell the app where a touch leads.

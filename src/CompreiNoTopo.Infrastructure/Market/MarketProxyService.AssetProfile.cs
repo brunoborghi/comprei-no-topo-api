@@ -139,6 +139,10 @@ public sealed partial class MarketProxyService
     private async Task<List<ServerCorporateEvent>> ProfileEventsAsync(string clean, CancellationToken ct) =>
         Within(Settled(await GetCorporateEventsAsync(clean, "61mo", ct)), "5y");
 
+    /// The last year and what is still to come, in the same way.
+    internal async Task<List<ServerCorporateEvent>> CalendarEventsAsync(string ticker, CancellationToken ct) =>
+        Within(Settled(await GetCorporateEventsAsync(ticker, "13mo", ct)), "1y");
+
     /// The events with each distribution once. The stored history keeps the total of the feed beside the installments of the
     /// other sources, because no single one of them has its amount: whoever adds them up takes out what is already there.
     /// The events shown and the amounts of the year come from this same list, and have to agree.

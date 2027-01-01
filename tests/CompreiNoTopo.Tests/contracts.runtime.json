@@ -3377,6 +3377,21 @@
             "string"
           ],
           "format": "int32"
+        },
+        "considered": {
+          "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "type": [
+            "null",
+            "integer",
+            "string"
+          ],
+          "format": "int32"
+        },
+        "reason": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       }
     },
@@ -7693,6 +7708,12 @@
         "collectedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "stale": {
+          "type": [
+            "null",
+            "boolean"
+          ]
         }
       }
     },

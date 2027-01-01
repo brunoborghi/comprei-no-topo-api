@@ -20,5 +20,5 @@ public sealed class IntegrationFactAttribute : FactAttribute
 
 public sealed class IntegrationTheoryAttribute : TheoryAttribute
 {
-    public IntegrationTheoryAttribute(string variable) => Skip = IntegrationFactAttribute.Missing(variable, "1");
+    public IntegrationTheoryAttribute(string variable, string? required = "1") => Skip = IntegrationFactAttribute.Missing(variable, required);
 }

@@ -6,6 +6,7 @@ using System.Text.Json;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Domain.Services;
+using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
 using Microsoft.Extensions.Caching.Memory;
 using Xunit;
@@ -128,6 +129,46 @@ public sealed class YearlyIncomeTests : IDisposable
         var profile = await ProfileAsync(Feed((day.AddDays(1), 1), (day.AddDays(20), 0.7)), Brapi((day, 0.6, day.AddDays(30), "JCP")));
         Assert.Equal(17, profile.Dy12m);
         Assert.Equal([0.6, 0.4, 0.7], profile.Events.Select(e => e.AmountPerShare!.Value));
+    }
+
+    /// The corporate lines of the calendar: source, ex-date and payment.
+    private async Task<(string Source, string ExDate, string? Payment)[]> CalendarAsync(string feed, string brapi, DateTime from, DateTime to)
+    {
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        _caches.Add(cache);
+        var http = new StubHttpClientFactory(new Net(feed, brapi));
+        var market = new MarketProxyService(http, cache, new InMemorySharedMarketRepository(),
+            brapiToken: () => "test-key", brapiDailyBudget: () => "100", brapiQuoteBudget: () => "50");
+        var page = await new MarketCalendarService(market, new DadosDeMercadoService(http, cache), http, cache).GetCalendarAsync(
+            from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "ITUB4", null, 1, 200, default);
+        return [.. JsonSerializer.SerializeToElement(page, JsonSerializerOptions.Web).GetProperty("items").EnumerateArray()
+            .Where(i => i.TryGetProperty("exDate", out var ex) && ex.ValueKind == JsonValueKind.String)
+            .Select(i => (i.GetProperty("source").GetString()!, i.GetProperty("exDate").GetString()!,
+                i.TryGetProperty("paymentDate", out var pay) ? pay.GetString() : null))];
+    }
+
+    [Fact]
+    public async Task TheCalendarHasTheRecordedInstallmentsAndNotTheTotalsToo()
+    {
+        var (from, to) = (DateTime.UtcNow.Date.AddMonths(-11), DateTime.UtcNow.Date.AddMonths(12));
+        // Both recorded answers end in the same month. Long after it there is nothing of theirs in the window of a year.
+        var lines = await CalendarAsync(Recorded("yahoo/chart-events.ITUB4"), Recorded("brapi/v2/stocks-dividends.ITUB4"), from, to);
+        Assert.DoesNotContain(lines, l => l.Source == "yahoo");
+        if (DateTime.UtcNow < new DateTime(2027, 6, 1)) Assert.NotEmpty(lines);
+    }
+
+    [Fact]
+    public async Task ATotalPaidInInstallmentsIsNotALineOfTheCalendar()
+    {
+        var day = DateTime.UtcNow.Date.AddDays(-20);
+        static string Text(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var feed = Feed((day.AddDays(1), 1));
+        var whole = await CalendarAsync(feed, Brapi((day, 0.6, day.AddDays(30), "JCP"), (day, 0.4, day.AddDays(60), "DIVIDENDO")), day.AddDays(-5), day.AddDays(90));
+        Assert.Equal([("brapi", Text(day), Text(day.AddDays(30))), ("brapi", Text(day), Text(day.AddDays(60)))], whole);
+
+        // What nobody else told about is still a line, without a payment date.
+        var missing = await CalendarAsync(feed, Brapi((day, 0.6, day.AddDays(30), "JCP")), day.AddDays(-5), day.AddDays(90));
+        Assert.Equal([("yahoo", Text(day.AddDays(1)), null), ("brapi", Text(day), Text(day.AddDays(30)))], missing);
     }
 
     [Fact]

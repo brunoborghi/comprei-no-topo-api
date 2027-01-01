@@ -20,6 +20,21 @@ public sealed class OAuthPkceRbacTests
         return new OAuthPkceService(config);
     }
 
+    [Theory]
+    [InlineData("manifest-camera-vlhpf", null, "auth.compreinotopo.borghi.dev.br")]
+    [InlineData("manifest-camera-vlhpf", " ", "auth.compreinotopo.borghi.dev.br")]
+    [InlineData("manifest-camera-vlhpf", "manifest-camera-vlhpf.firebaseapp.com", "manifest-camera-vlhpf.firebaseapp.com")]
+    [InlineData("demo-other", null, "demo-other.firebaseapp.com")]
+    public void TheSignInPageUsesTheChosenDomainOrTheOneOfTheProject(string project, string? chosen, string domain)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Firebase:ProjectId"] = project,
+            ["Firebase:AuthDomain"] = chosen
+        }).Build();
+        Assert.Equal(domain, new OAuthPkceService(config).FirebaseAuthDomain);
+    }
+
     [Fact]
     public void IsAdmin_ReturnsTrueForConfiguredAdminEmail()
     {
