@@ -245,9 +245,30 @@ public class PortfolioRiskTests
         var metric = PortfolioRisk.Build(With(Report(observed), management), [])!.Rows.Single().Volatility;
         // The month and the one that opens on it.
         Assert.Equal((14, 7), (metric.N, metric.EstimatedN));
-        // An instrument without published months, as a contract on its curve, keeps the confirmed months alone.
+        // Nothing published: what the observed series estimates still counts.
         var alone = PortfolioRisk.Build(With(Report(observed), management with { EstimatedMonths = [] }), [])!.Rows.Single().Volatility;
-        Assert.Equal((7, null, null), (alone.N, alone.EstimatedN, alone.Estimate));
+        Assert.Equal((9, 2, "estimated_months"), (alone.N, alone.EstimatedN, alone.Estimate));
+    }
+
+    [Theory]
+    [InlineData("distribution", 36, 36)]
+    [InlineData("equity_income", 36, 36)]
+    [InlineData("curve", 0, null)] // A contract on its curve keeps the confirmed months alone.
+    [InlineData("asset_curve", 0, null)]
+    [InlineData("estimated_ipca", 0, null)]
+    public void DozensOfMonthsTheObservedSeriesEstimatesAreASampleWithoutAnyIndex(string estimate, int n, int? marked)
+    {
+        // Every income of a fund is proven by the official file, so no month is published apart.
+        var held = Series("ZZZZ11", -12, 36);
+        for (int i = 0; i < held.Points.Count; i++)
+            held.Points[i] = held.Points[i] with { Input = held.Points[i].Input with { Estimate = estimate, CdiPct = null } };
+        var management = new ManagementInstrument("ZZZZ11", null, "estimated", null, 36, [], null, null);
+        var row = PortfolioRisk.Build(With(Report(held), management), [])!.Rows.Single();
+        Assert.Equal((n, marked, marked != null), (row.Volatility.N, row.Volatility.EstimatedN, row.Volatility.Value != null));
+        // Without the CDI and the Ibovespa only what compares with them is missing.
+        Assert.Equal((0, 0), (row.Sharpe.N, row.Beta.N));
+        // A closed position stays out.
+        Assert.Equal(0, PortfolioRisk.Build(With(Report(held)), [])!.Rows.Single().Volatility.N);
     }
 
     [Fact]

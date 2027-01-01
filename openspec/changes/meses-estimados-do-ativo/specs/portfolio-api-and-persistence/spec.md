@@ -48,3 +48,9 @@ Quando a amostra de volatilidade, Sharpe ou beta de um ativo tem menos de 12 mes
 #### Scenario: Mês a custo ou posição encerrada
 - **WHEN** um mês do ativo é avaliado a custo ou a posição está encerrada
 - **THEN** o mês não entra na amostra
+
+#### Scenario: Meses estimados pela própria série confirmada
+- **GIVEN** um FII com dezenas de meses com taxa, todos comprovados pelo arquivo oficial, e sem `estimatedMonths`
+- **WHEN** o risco é lido, com ou sem CDI e Ibovespa
+- **THEN** a volatilidade usa esses meses, com `estimate` `estimated_months` e `estimatedN`
+- **AND** só o Sharpe e o beta dependem do CDI e do Ibovespa

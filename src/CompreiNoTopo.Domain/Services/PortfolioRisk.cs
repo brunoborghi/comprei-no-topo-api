@@ -98,14 +98,16 @@ public static class PortfolioRisk
             }
             return new(series.Scope, series.Key, values, cdi);
         }
-        var management = (report.ManagementScope?.Instruments ?? []).Where(i => i.EstimatedMonths.Count > 0)
+        var management = (report.ManagementScope?.Instruments ?? [])
             .ToDictionary(i => i.Key, i => i.EstimatedMonths, StringComparer.OrdinalIgnoreCase);
         // The confirmed months and, in the others, the rate shown for the instrument: the one the observed series calls
-        // estimated or the published estimate. A month at cost and a closed position have none.
+        // estimated or the published estimate. A month at cost and a closed position have none, and a contract valued on its
+        // curve keeps the confirmed ones alone.
         RiskRow InstrumentRow(ReturnSeries series, Sample confirmed)
         {
             var row = Row(confirmed);
-            if (!management.TryGetValue(series.Key, out var months)) return row;
+            if (!management.TryGetValue(series.Key, out var months) || months.Count == 0 && !series.Points.Any(p =>
+                p.ReturnPct != null && p.Input.Estimate is not (null or "curve" or "asset_curve" or "estimated_ipca"))) return row;
             var values = (decimal?[])confirmed.Values.Clone();
             var cdi = (decimal?[])confirmed.Cdi.Clone();
             var rates = months.GroupBy(m => m.Month).ToDictionary(g => g.Key, g => g.Count() == 1 ? g.Single().ReturnPct : (decimal?)null);
