@@ -31,6 +31,15 @@ public sealed class CollectedIncomeTests
                 if (await market.ReadDividendBaseAsync(ticker, ct) is { } stored) events[ticker] = [.. stored.Events];
             return events;
         }
+
+        public override async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>> GetMonthlyClosesBatchAsync(
+            IReadOnlyList<string> tickers, CancellationToken ct)
+        {
+            var closes = new Dictionary<string, IReadOnlyDictionary<string, double>>();
+            foreach (var ticker in tickers)
+                if (await market.GetCachedMonthlyClosesAsync(ticker, TimeSpan.FromDays(7), ct) is { } stored) closes[ticker] = stored;
+            return closes;
+        }
     }
 
     static PortfolioTransaction Buy(string ticker) => new("buy-" + ticker, Uid, "2025-01-10", "Negociação", "Compra", ticker,
@@ -165,6 +174,51 @@ public sealed class CollectedIncomeTests
             Assert.Equal(["2025-03"], Warned());
             await book.Add();
             Assert.Equal(["2025-03"], Warned());
+        }
+        finally { dir.Delete(true); }
+    }
+
+    /// A share bought now and then, with an archive that proves none of its months, and two months without a close.
+    [Fact]
+    public async Task RecordingATradeKeepsTheMonthsOfTheOtherAssets()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new[] { new Disclosure("AAAA3", new(2023, 4, 3), new(2023, 4, 20), 0.4, false,
+                "ri", "old", 1, new string('a', 64)) });
+            var hash = Convert.ToHexString(SHA256.HashData(bytes));
+            await File.WriteAllBytesAsync(Path.Combine(dir.FullName, hash + ".json"), bytes);
+            var book = new Scenario { Releases = new(TestReleaseFiles.Source(new() { ["DIVIDEND_ARCHIVE_DIR"] = dir.FullName, ["DIVIDEND_ARCHIVE_SHA256"] = hash })) };
+            book.Repo.Transactions.AddRange([Buy("AAAA3") with { Id = "a", Date = "2022-09-12" }, Buy("AAAA3") with { Id = "b", Date = "2023-11-06" },
+                Buy("SPLT3") with { Date = "2022-09-12" }, Buy("SPLT3") with { Id = "split", Date = "2024-05-02", Type = "Desdobramento", Quantity = 10, TotalBrl = 0, EventFactor = 2 }]);
+            var months = Enumerable.Range(0, 46).Select(i => new DateOnly(2022, 9, 1).AddMonths(i)).Select(d => d.ToString("yyyy-MM")).ToArray();
+            await book.Market.SaveCachedMonthlyClosesAsync("AAAA3", months.Where(m => m is not ("2024-03" or "2024-04"))
+                .Select((m, i) => (m, p: 10 + i % 5 * 0.3)).ToDictionary(x => x.m, x => x.p), default);
+            // The traded price halves with the split.
+            await book.Market.SaveCachedMonthlyClosesAsync("SPLT3", months.Select((m, i) => (m, p: (10 + i % 4 * 0.2) /
+                (string.CompareOrdinal(m, "2024-05") < 0 ? 1 : 2))).ToDictionary(x => x.m, x => x.p), default);
+            await book.Market.SaveCorporateEventHistoryAsync("AAAA3", [Event("AAAA3", "2024-04-01", "2024-04-20", 1)], new(2016, 6, 10), default);
+            await book.Market.SaveCorporateEventHistoryAsync("SPLT3", [Event("SPLT3", "2023-04-03", "2023-04-20", 0.2),
+                new("s", "SPLT3", "split", "2024-05-02", null, null, 2, 1, "2:1", "BRL", "yahoo", "Desdobramento")], new(2016, 6, 10), default);
+            (string Estimated, string Confirmed, string Linked) Read() => (
+                string.Join(' ', book.Repo.Summary!.Returns!.ManagementScope!.Instruments.Where(i => i.Key != "NEWW3").SelectMany(i => i.EstimatedMonths.Select(m => $"{i.Key} {m.Month} {m.ReturnPct:F6}"))),
+                string.Join(' ', book.Repo.Summary.Returns.Instruments.Where(i => i.Key != "NEWW3").SelectMany(i => i.Points.Select(p => $"{i.Key} {p.Input.Month} {p.ReturnPct:F6} {p.Gap}"))),
+                string.Join(' ', book.Repo.Summary.Returns.ManagementScope.Instruments.Where(i => i.Key != "NEWW3").Select(i => $"{i.Key} {i.LinkedPct:F6} {i.Blocker}")));
+
+            await new ReconcilePortfolioUseCase(book.Repo, book.Repo, book.Repo, liveQuoteProvider: new Feed(book.Market), clock: new Clock(),
+                releases: book.Releases).ExecuteAsync(Uid, default);
+            var before = Read();
+            var estimated = book.Repo.Summary!.Returns!.ManagementScope!.Instruments.Single(i => i.Key == "AAAA3").EstimatedMonths;
+            // 46 months, less the two without a close and the one that opens on them.
+            Assert.Equal(43, estimated.Count);
+            var id = await book.Add();
+            Assert.Equal(before, Read());
+            // The risk of the asset has its sample right after the trade.
+            var risk = CompreiNoTopo.Domain.Services.PortfolioRisk.Build(book.Repo.Summary!.Returns!, [])!.Rows.Single(r => r.Scope == "instrument" && r.Key == "AAAA3");
+            Assert.True(risk.Volatility is { Value: not null, N: >= 12, Estimate: "estimated_months" });
+            await book.Delete(id);
+            Assert.Equal(before, Read());
         }
         finally { dir.Delete(true); }
     }
