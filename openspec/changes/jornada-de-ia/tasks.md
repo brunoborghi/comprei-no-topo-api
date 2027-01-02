@@ -31,6 +31,7 @@ Três ondas, em sequência, cada uma num PR. O desenho está em [design.md](desi
 - [x] 2.8 Casos novos em `PrivateInsightsTests` para as quatro rotas. Teste de que o log de cada rota não contém texto, número nem identificador do titular.
 - [x] 2.9 `access.csv`, captura do contrato e `runtime.sha256`.
 - [ ] 2.10 App, mudança de mesmo nome, tarefa 2.1: copiar o contrato e atualizar `openapi.yaml`.
+- [ ] 2.11 Medição (`medicao-de-produto`, tarefa 2.3): `ai_content_generated` e `ai_content_failed` na carta da semana e no balanço em linguagem simples, que geram conteúdo para a conta. Os dois eventos entram primeiro no catálogo do app (`openspec/contracts/analytics-events.json`), e `tests/CompreiNoTopo.Tests/server-events.json` é copiado de lá. Só o tipo do conteúdo, o resultado e o tipo da falha: nenhum texto gerado, pergunta ou tese sai. Conta com a medição desligada não envia.
 - [x] 2.11 Percentual no padrão brasileiro: instrução ao modelo e `AiTextRules.FormatPercents` nas quatro rotas, com teste de cada variante. Correção achada na conferência do app com dados reais.
 
 ## Onda 3. Aceite

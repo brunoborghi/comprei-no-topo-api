@@ -43,6 +43,15 @@ class WorkerManifestTests(unittest.TestCase):
         env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
         self.assertEqual({v["name"]: v["value"] for v in env if v["name"] in chosen}, chosen)
 
+    def test_worker_sends_product_events_only_when_the_api_does(self):
+        def env():
+            return manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
+        self.assertEqual([v for v in env() if v["name"].startswith("GA_")], [])
+        stream = {"name": "GA_MEASUREMENT_ID", "value": "G-SYNTHETIC1"}
+        key = {"name": "GA_API_SECRET", "valueFrom": {"secretKeyRef": {"name": "GA_API_SECRET", "key": "latest"}}}
+        self.api["containers"][0]["env"].extend([stream, key, {"name": "GA_API_SECRET_COPY", "value": "private"}])
+        self.assertEqual([v for v in env() if v["name"].startswith("GA_")], [stream, key])
+
     def test_worker_knows_the_project_that_sends_the_push(self):
         self.api["containers"][0]["env"].append({"name": "FIREBASE_PROJECT_ID", "value": "demo-push"})
         env = manifest(self.api, "worker@test.invalid")["spec"]["template"]["spec"]["containers"][0]["env"]
