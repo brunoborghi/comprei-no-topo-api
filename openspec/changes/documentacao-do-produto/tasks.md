@@ -48,6 +48,6 @@ Três ondas. O desenho está em `openspec/changes/documentacao-do-produto/design
 
 - **Depende de:** onda 2.
 
-- [ ] 3.1 `docs/index.md` com todas as páginas. Entregar a lista ao fecho do app (tarefa 6.1 de lá), que põe na navegação do site.
+- [ ] 3.1 `docs/index.md` com todas as páginas. Entregar a lista ao fecho do app (tarefa 8.1 de lá), que põe na navegação do site.
 - [ ] 3.2 Conferir no site publicado a seção `desenvolvimento/api/`.
 - [ ] 3.3 `openspec validate --all --strict` e arquivar.
