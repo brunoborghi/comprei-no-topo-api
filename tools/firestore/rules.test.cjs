@@ -669,6 +669,44 @@ test('modo rua: as redes seguras são só do titular, com até 12 pontos',async(
   }finally{await env.cleanup();}
 });
 
+test('modo rua: cada ponto de uma rede segura pode ter um nome',async()=>{
+  const {a,server,env}=await followUpEnvironment('point-labels');
+  try {
+    const old = Timestamp.fromMillis(1700000000000);
+    const points = Array.from({length:12},(_,i)=>hash(i.toString(16)));
+    const names = (list,name='Ponto') => Object.fromEntries(list.map(point=>[point,name]));
+    const network = {ownerId:'A',label:'Rede um',nameHash:hash('a'),points,...stamp()};
+    const path = 'users/A/trustedNetworks/one', ref = doc(a,path);
+    const change = data => updateDoc(ref,{updatedAt:serverTimestamp(),...data});
+    const good = [{},names(points.slice(0,1)),names(points,'x'.repeat(40))];
+    const bad = [names([hash('c')]),names([...points,hash('c')]),names(['x']),
+      ...['Ponto',1,true,null,[],[points[0]]]].map(pointLabels=>({pointLabels}));
+    bad.push({pointLabels:names(points),pointNames:{}});
+
+    // Sem o campo, a rede continua válida na criação e na atualização.
+    await assertSucceeds(setDoc(ref,network));
+    await assertSucceeds(change({label:'Outra'}));
+    await assertSucceeds(deleteDoc(ref));
+    for(const pointLabels of good) {
+      await assertSucceeds(setDoc(ref,{...network,pointLabels}));
+      await assertSucceeds(deleteDoc(ref));
+    }
+    for(const value of bad) await assertFails(setDoc(ref,{...network,...value}));
+
+    await server(path,{...network,createdAt:old});
+    for(const value of bad) await assertFails(change(value));
+    for(const pointLabels of good) await assertSucceeds(change({pointLabels}));
+    // Os doze pontos têm nome: tirar um ponto exige tirar o nome dele na mesma gravação.
+    await assertFails(change({points:points.slice(1)}));
+    await assertSucceeds(change({points:points.slice(1),[`pointLabels.${points[0]}`]:deleteField()}));
+    const saved = (await getDoc(ref)).data();
+    assert.deepEqual(Object.keys(saved.pointLabels).sort(),points.slice(1).sort());
+    assert.ok(saved.createdAt.isEqual(old));
+    await assertFails(change({[`pointLabels.${points[0]}`]:'Ponto'}));
+    await assertSucceeds(change({pointLabels:deleteField()}));
+  }finally{await env.cleanup();}
+});
+
 // Lista de acesso da plataforma: a API grava uma cópia de system/access neste banco.
 const access = (env,data) => env.withSecurityRulesDisabled(ctx => {
   const ref = doc(ctx.firestore(),'system/access');
