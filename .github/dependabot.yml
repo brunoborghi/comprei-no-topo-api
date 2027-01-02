@@ -1,0 +1,57 @@
+# Atualização semanal de dependências (revisao-geral, onda 0).
+# Menores e correções chegam juntas num PR; versões maiores, em outro.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      nuget-menores:
+        update-types: [minor, patch]
+      nuget-maiores:
+        update-types: [major]
+    ignore:
+      # Acompanham a versão do .NET. Sobem junto com o SDK de global.json.
+      - dependency-name: Microsoft.AspNetCore.*
+        update-types: ['version-update:semver-major']
+      - dependency-name: Microsoft.Extensions.*
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: npm
+    directory: /tools/firestore
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      npm-menores:
+        update-types: [minor, patch]
+      npm-maiores:
+        update-types: [major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: ci(deps)
+    groups:
+      actions-menores:
+        update-types: [minor, patch]
+      actions-maiores:
+        update-types: [major]

@@ -34,3 +34,6 @@ appsettings.Development.json
 .DS_Store
 Thumbs.db
 /artifacts/
+
+# Saída bruta das ferramentas de segurança e achados em aberto: nunca versionar
+/.revisao/
