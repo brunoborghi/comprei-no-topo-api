@@ -36,7 +36,7 @@ Três ondas, com os mesmos números das ondas do app. O desenho está em `opensp
 - **Depende de:** onda 2 na `main` há três dias.
 
 - [ ] 3.1 Rodar `node tool/ci/measure.cjs --repo brunoborghi/comprei-no-topo-api` a partir do app e comparar com as metas da seção 1 do desenho. O resultado fica em `docs/esteira.md` do app.
-- [ ] 3.2 `README.md`: a seção de CI/CD cita a verificação na `main`, a CI seletiva e a cobertura diária.
+- [x] 3.2 `README.md`: a seção de CI/CD cita a verificação na `main`, a CI seletiva e a cobertura diária.
 - [ ] 3.3 Aplicar o delta em `openspec/specs/repo-governance-and-cicd/spec.md`, rodar `openspec validate --all --strict` e arquivar.
 
 ## Prova da onda 2
