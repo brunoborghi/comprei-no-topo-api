@@ -223,7 +223,7 @@ O pedido ao modelo não leva nada do titular nem do pedido HTTP além do ticker:
 ## 6. Acesso e contrato
 
 - Onze linhas novas em `access.csv`: `GET /api/v1/ai/budget`, `GET /api/v1/ai/findings/seen`, `PUT /api/v1/ai/findings/seen`, `GET /api/v1/ai/letters`, `POST /api/v1/ai/letters`, `POST /api/v1/ai/explanations`, `GET /api/v1/ai/theses`, `PUT /api/v1/ai/theses/{ticker}`, `DELETE /api/v1/ai/theses/{ticker}`, `POST /api/v1/ai/theses/{ticker}/check`, `POST /api/v1/ai/earnings-notes/{ticker}`. Todas `AllowlistedInvestor,ai:analyze,token`. `AccessTests` compara a matriz com as rotas.
-- A captura `contracts.runtime.json` e `tools/architecture/runtime.sha256` são atualizados nas ondas 1 e 2 e copiados para o app, conforme `docs/E01.md`.
+- A captura `contracts.runtime.json` e `tools/architecture/runtime.sha256` são atualizados nas ondas 1 e 2 e copiados para o app, conforme `docs/referencia/contratos.md`.
 - As rotas novas não existem no apelido `/api/ai`.
 
 ## 7. Isolamento e registros

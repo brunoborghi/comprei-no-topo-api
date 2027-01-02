@@ -6,7 +6,7 @@ Parte da API da mudança `revisao-geral` de `comprei-no-topo-app`, onde estão o
 
 Foram 164 PRs em 14 dias neste repositório, cada um revisto pela própria entrega. A `main` tem 291 arquivos em `src/` e 210 em `tests/`. Ninguém olhou o conjunto.
 
-O que já existe e fica: os testes de fronteira (`DomainBoundaryTests`, `EndpointBoundaryTests`, `ReleaseBoundaryTests`), `tools/architecture/check.cjs`, a matriz de acesso (`access.csv`), o documento de segurança `docs/E02.md` e as integrações com emulador. A revisão confere se continuam dizendo a verdade e olha o que eles não cobrem.
+O que já existe e fica: os testes de fronteira (`DomainBoundaryTests`, `EndpointBoundaryTests`, `ReleaseBoundaryTests`), `tools/architecture/check.cjs`, a matriz de acesso (`access.csv`), o documento de segurança `docs/arquitetura/seguranca.md` e as integrações com emulador. A revisão confere se continuam dizendo a verdade e olha o que eles não cobrem.
 
 O que falta, conferido em 02/01/2027: alertas do Dependabot desligados, sem CodeQL, sem Scorecard; a varredura de segredos do GitHub está ligada, mas só cobre padrões de provedores conhecidos; actions fixadas por tag; o repositório é público e ninguém levantou o que isso expõe.
 

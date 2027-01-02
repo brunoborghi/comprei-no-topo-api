@@ -307,7 +307,7 @@ Testes: cruzamento dispara uma vez; segunda execução não repete; cotação n�
 | Cada disparo | 2 leituras e 2 gravações; provento, mais 1 gravação | 0 |
 | Cada titular com disparo | até 20 leituras de aparelhos e 1 contagem | 0 |
 
-A agenda dá 109 execuções por dia útil. Cada uma deixa um recibo em `jobRuns`, com `expiresAt` sete dias depois. A remoção depende da política de TTL do banco (ver [E02](../../../docs/E02.md)).
+A agenda dá 109 execuções por dia útil. Cada uma deixa um recibo em `jobRuns`, com `expiresAt` sete dias depois. A remoção depende da política de TTL do banco (ver [E02](../../../docs/arquitetura/seguranca.md)).
 
 **Por que nada foi avaliado**
 

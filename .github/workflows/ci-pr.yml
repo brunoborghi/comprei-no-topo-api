@@ -59,6 +59,11 @@ jobs:
       - name: Test the deploy verification gate
         run: node --test tools/ci/reuse-verification.test.cjs tools/ci/main-alert.test.cjs tools/ci/changed.test.cjs
 
+      - name: Check documentation links
+        run: |
+          node --test tools/docs/links_check.test.cjs
+          node tools/docs/links_check.cjs
+
       # RetiredSourceTests lê docs/, openspec/ e .github/. Num PR só de documentação
       # a suíte .NET não roda, então a mesma busca fica aqui.
       - name: Keep the removed source out of the documents

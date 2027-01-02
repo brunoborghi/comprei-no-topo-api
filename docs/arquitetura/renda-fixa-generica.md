@@ -104,7 +104,7 @@ Para `ipca_plus` o IPCA é mensal e o fator diário é pro rata (`ResolveDailyIp
 
 Investigado no histórico (28/12/2026). **Nenhum commit, nota de release ou comentário declara o motivo.** O que o histórico mostra:
 
-- A exclusão nasceu em `ffaaa69` (PR 24, 24/12/2026), junto com a própria série gerencial mensal. A mensagem diz só "sem RDBs"; a nota em `RELEASE-24.md` manda rotular a série como "Integral estimada sem RDB" e traduzir `rdb_deferred` como "RDB adiado".
+- A exclusão nasceu em `ffaaa69` (PR 24, 24/12/2026), junto com a própria série gerencial mensal. A mensagem diz só "sem RDBs"; a nota em `docs/historico/release-24.md` manda rotular a série como "Integral estimada sem RDB" e traduzir `rdb_deferred` como "RDB adiado".
 - No mesmo dia entrou `7956ea6` (PR 26), "prioriza TWR diário com RDB": o RDB passa a render pelo CDI no TWR diário, com saldos de referência privada, e o escopo dessa série é `portfolio_including_rdb`.
 - A série mensal se apoia em fechamento de mercado. Quando não há fechamento, `ManagementBalances.cs:85` carrega renda fixa e previdência **a custo** (`ledger_cost`).
 

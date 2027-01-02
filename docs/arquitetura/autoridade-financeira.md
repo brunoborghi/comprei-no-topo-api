@@ -2,10 +2,10 @@
 
 A revisão é candidata. O ensaio usa o Firestore Emulator e titulares sintéticos. Não confundir o resultado local com a situação dos dados reais. O pré-requisito de [recuperação do fluxo da B3](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/51973501960) foi atendido na versão anterior.
 
-- [Portas, revisões e recibos](E05-portas.md)
-- [Rotinas, reservas, ensaio sem publicação e reversão do executor](E05-rotinas.md)
-- [Regras de acesso e identidade](E02.md)
-- [Ferramenta de conciliação](../tools/authority/firestore_cutover.py) e [critérios de comparação](../tools/authority/authority.py)
+- [Portas, revisões e recibos](portas.md)
+- [Rotinas, reservas, ensaio sem publicação e reversão do executor](rotinas.md)
+- [Regras de acesso e identidade](seguranca.md)
+- [Ferramenta de conciliação](../../tools/authority/firestore_cutover.py) e [critérios de comparação](../../tools/authority/authority.py)
 
 ## Origem por dado
 
@@ -27,7 +27,7 @@ A transação grava o produto, a revisão e o recibo. Uma projeção já íntegr
 
 ## Ensaio reproduzível
 
-Com as dependências e o JAR verificado de [E01](E01.md), executar os verificadores de arquitetura, a compilação Release e a suíte unitária. Executar a integração completa com `tools/verify-integration.ps1`. A opção `-Suite Authority` inicia dois projetos sintéticos na mesma instância local em 127.0.0.1, porta 18589. Usa Python 3.12, sem pacotes adicionais. Testa inclusive uma subcoleção com pai ausente, resposta perdida, retomada, reversão e alteração fora do plano. Os testes de `Rules` tentam ler, listar, criar, alterar e apagar documentos tanto com o titular quanto com outra conta. O perfil com metas remanescentes fica bloqueado, portanto o corte exige a conferência dos perfis.
+Com as dependências e o JAR verificado de [E01](../referencia/contratos.md), executar os verificadores de arquitetura, a compilação Release e a suíte unitária. Executar a integração completa com `tools/verify-integration.ps1`. A opção `-Suite Authority` inicia dois projetos sintéticos na mesma instância local em 127.0.0.1, porta 18589. Usa Python 3.12, sem pacotes adicionais. Testa inclusive uma subcoleção com pai ausente, resposta perdida, retomada, reversão e alteração fora do plano. Os testes de `Rules` tentam ler, listar, criar, alterar e apagar documentos tanto com o titular quanto com outra conta. O perfil com metas remanescentes fica bloqueado, portanto o corte exige a conferência dos perfis.
 
 O ensaio local de `archive-legacy` passou em 14 testes unitários e um cenário no emulador. A tentativa com `updateTime` vencido foi recusada. O teste comparou os carimbos da API e das subcoleções antes e depois de aplicar e reverter a política. Todos permaneceram iguais.
 
@@ -42,7 +42,7 @@ O comando de inventário de produção exige política explícita antes de consu
 ## Procedimento de ativação
 
 1. Confirmar o fluxo B3 no Cloud Run com `synced=true`, contagem positiva, recibo de tarefa e histórico sem retenção. Identificar revisões de API, clientes, regras e agendas. Revisar o inventário preliminar antes de reservar a janela. Manter o acesso por token de identidade e limitar a conta de migração aos dois bancos e à consulta administrativa de identidade necessária.
-2. Preparar a API candidata e o cliente compatível. Fazer a transição de executores segundo o [roteiro de rotinas](E05-rotinas.md), impedindo sobreposição com revisões que desconhecem reservas. Antes do corte de dados, drenar os executores, travar o tráfego autenticado pela configuração `Portfolio__FreezeForMigration=true`, aplicar bloqueio temporário de SDK nos dois bancos e verificar ausência de escritas em curso. A configuração de congelamento mantém a saúde e as negativas anônimas. Pausar apenas compras é insuficiente.
+2. Preparar a API candidata e o cliente compatível. Fazer a transição de executores segundo o [roteiro de rotinas](rotinas.md), impedindo sobreposição com revisões que desconhecem reservas. Antes do corte de dados, drenar os executores, travar o tráfego autenticado pela configuração `Portfolio__FreezeForMigration=true`, aplicar bloqueio temporário de SDK nos dois bancos e verificar ausência de escritas em curso. A configuração de congelamento mantém a saúde e as negativas anônimas. Pausar apenas compras é insuficiente.
 3. Com a origem estável, gerar o inventário final e conservar o arquivo e o resumo em locais privados separados. O arquivo contém informações financeiras completas e é também a imagem para retorno. Não o incluir em Git, logs, capturas públicas ou anexos. Em Windows usar diretório com ACL restrita ao operador. Em POSIX o diretório não pode conceder acesso a grupo ou outros. Proteger com criptografia do disco. A ferramenta não substitui a cópia independente de recuperação.
 4. A leitura inclui a união dos UIDs e a árvore das subcoleções, inclusive pais ausentes e partes de backup. Conferir identidade Firebase ativa e verificada, formato de UID, titularidade dos documentos e ausência de transferência. Em `archive-legacy`, todos os documentos do banco nomeado precisam de `ownerId` igual ao UID do caminho. Uma pendência bloqueia todo o plano. Após qualquer correção gerar **novo** inventário. Divergências econômicas entre os bancos são preservadas no arquivo privado, sem somar nem comparar investimentos para incorporação.
 5. Conferir a simulação do retorno com dados isolados, validar a política e a máscara de cada perfil e proteger o arquivo anterior antes de aplicar. Comparar o estado final exato. Confirmar que não houve escrita na API nem em subcoleções. Se o inventário não encontrar metas no perfil nomeado, a lista de alterações deve estar vazia.

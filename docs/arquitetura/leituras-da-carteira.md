@@ -4,19 +4,19 @@ O primeiro item da E06 preserva o livro integral e a política de acesso da E05.
 
 ## Adoção e reversão por titular
 
-**Aceite integrado local em 27/12/2026.** A API compatível lê e grava no formato indicado por `consolidated/revision` de cada titular. Sem `ledgerLayout`, mantém documentos individuais. Com valor 1, o [adaptador](../src/CompreiNoTopo.Infrastructure/Persistence/Firestore/DailyLedger.cs) agrupa até 16 lançamentos do mesmo dia por documento em `transactions`, com orçamento conservador de 64 KiB. IDs e campos tipados ficam em `rows`. O ID externo é o limite superior do intervalo e pode sobreviver à exclusão da própria linha. As contagens, a revisão financeira, os recibos e o progresso de importação permanecem lógicos. A ativação em produção continua separada. As seções posteriores registram a evolução dos ensaios de 26/12.
+**Aceite integrado local em 27/12/2026.** A API compatível lê e grava no formato indicado por `consolidated/revision` de cada titular. Sem `ledgerLayout`, mantém documentos individuais. Com valor 1, o [adaptador](../../src/CompreiNoTopo.Infrastructure/Persistence/Firestore/DailyLedger.cs) agrupa até 16 lançamentos do mesmo dia por documento em `transactions`, com orçamento conservador de 64 KiB. IDs e campos tipados ficam em `rows`. O ID externo é o limite superior do intervalo e pode sobreviver à exclusão da própria linha. As contagens, a revisão financeira, os recibos e o progresso de importação permanecem lógicos. A ativação em produção continua separada. As seções posteriores registram a evolução dos ensaios de 26/12.
 
 ### Procedimento controlado
 
 1. Antes de qualquer operação remota, conferir autorização, identidade de manutenção com acesso restrito, projeto, banco nomeado, titular, revisão e cópia recuperável. Publicar e conferir o leitor e escritor compatíveis em todas as instâncias e rotinas. Suspender e drenar as mutações. Impedir tráfego de versões antigas. A ferramenta não descobre clientes incompatíveis. Não há rota HTTP de troca.
-2. Compilar a solução em Release. Injetar `CNT_LAYOUT_UID` no processo a partir de fonte protegida, sem registrar seu valor. Definir explicitamente projeto, banco e revisão corrente. No ensaio local usar exclusivamente projeto `demo-*` e `FIRESTORE_EMULATOR_HOST` em loopback. Para o [conversor](../tools/LedgerLayout/LedgerTool.cs), executar somente o plano do sentido pretendido.
+2. Compilar a solução em Release. Injetar `CNT_LAYOUT_UID` no processo a partir de fonte protegida, sem registrar seu valor. Definir explicitamente projeto, banco e revisão corrente. No ensaio local usar exclusivamente projeto `demo-*` e `FIRESTORE_EMULATOR_HOST` em loopback. Para o [conversor](../../tools/LedgerLayout/LedgerTool.cs), executar somente o plano do sentido pretendido.
 
 ```powershell
 dotnet run -c Release --no-build --project tools/LedgerLayout -- $project $database $revision blocks --plan
 ```
 
 3. Conferir revisão, linhas, documentos de origem e destino, lotes e escritas de dados. O plano lê a carteira sem gravar. Exige titular consistente, projeção atual, contagens corretas, histórico válido e ausência de outra transferência. IDs precisam ser ASCII compatíveis, de até 256 caracteres. Datas inválidas, duplicidade ou linha grande demais impedem a adoção. Em janela autorizada, repetir o comando substituindo apenas `--plan` por `--apply`. O processo não registra o livro. Limpar o ambiente ao encerrar.
-4. O [procedimento transacional](../src/CompreiNoTopo.Infrastructure/Persistence/Firestore/FirestorePortfolioLayout.cs) marca `transfer=ledger-layout-v1`. Leituras e comandos do livro ficam indisponíveis durante a troca. Cada lote substitui intervalos inteiros, com até 240 operações de dados e orçamento estimado de 2.000.000 bytes, mais o controle do cursor. Antes de publicar, a API relê o conjunto, confere conteúdo tipado, revisão, titular, quantidades e destino. O novo carimbo de armazenamento invalida bases antigas, prévias, cursores e caches. Conferir abertura, extrato completo sem repetições, totais, fiscal e recibos antes de reabrir o acesso.
+4. O [procedimento transacional](../../src/CompreiNoTopo.Infrastructure/Persistence/Firestore/FirestorePortfolioLayout.cs) marca `transfer=ledger-layout-v1`. Leituras e comandos do livro ficam indisponíveis durante a troca. Cada lote substitui intervalos inteiros, com até 240 operações de dados e orçamento estimado de 2.000.000 bytes, mais o controle do cursor. Antes de publicar, a API relê o conjunto, confere conteúdo tipado, revisão, titular, quantidades e destino. O novo carimbo de armazenamento invalida bases antigas, prévias, cursores e caches. Conferir abertura, extrato completo sem repetições, totais, fiscal e recibos antes de reabrir o acesso.
 5. Em interrupção, manter a janela, conferir o plano e retomar o mesmo destino. Uma adoção incompleta pode ser revertida diretamente. Se a reversão foi interrompida, terminar em `individual` antes de outra adoção. Divergência de conteúdo exige investigação com a cópia protegida. Nunca retirar o marcador manualmente.
 6. Para reverter o formato, repetir as verificações com a **revisão atual** e o comando abaixo. Aplicar apenas após conferir o plano. A operação expande a versão mais recente, inclusive inclusões e exclusões posteriores. Revalidar os mesmos resultados. Manter código compatível enquanto existirem titulares em blocos, operações pendentes ou cópias v2 recuperáveis. O leitor aceita cópias v1 e separa progresso físico e total lógico nas v2.
 
@@ -26,9 +26,9 @@ dotnet run -c Release --no-build --project tools/LedgerLayout -- $project $datab
 
 ### Reproduzir o aceite
 
-Com o emulador verificado, executar [as suítes](../tools/verify-integration.ps1) `Layout`, `Operations`, `Recovery` e `Workload` em pastas distintas. Usar `Distribution` com o histograma autorizado para o perfil agregado. As [provas de conversão](../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioLayoutTests.cs) incluem interrupção, divergência, retomada e reversão do estado atual. Repetir no Flutter as capturas HTTP de extrato e restauração da suíte `Layout` e dos controles individuais.
+Com o emulador verificado, executar [as suítes](../../tools/verify-integration.ps1) `Layout`, `Operations`, `Recovery` e `Workload` em pastas distintas. Usar `Distribution` com o histograma autorizado para o perfil agregado. As [provas de conversão](../../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioLayoutTests.cs) incluem interrupção, divergência, retomada e reversão do estado atual. Repetir no Flutter as capturas HTTP de extrato e restauração da suíte `Layout` e dos controles individuais.
 
-O [verificador](../tools/check-optimized-blocks.cjs) exige a ida e a volta nas novas cargas, separadas das 86 ações. A E01 passou de 158.933 para 2.491 documentos e o perfil agregado de 100.973 para 11.211. Ambos preservaram 36 escritas recorrentes e os resultados fiscais. A reversão devolveu 1.721 e 1.091 documentos individuais após quatro exclusões. A medição local não demonstra queda de latência ou da fatura.
+O [verificador](../../tools/check-optimized-blocks.cjs) exige a ida e a volta nas novas cargas, separadas das 86 ações. A E01 passou de 158.933 para 2.491 documentos e o perfil agregado de 100.973 para 11.211. Ambos preservaram 36 escritas recorrentes e os resultados fiscais. A reversão devolveu 1.721 e 1.091 documentos individuais após quatro exclusões. A medição local não demonstra queda de latência ou da fatura.
 
 ## Contrato
 
@@ -76,7 +76,7 @@ Inclusão, importação, exclusão, avaliação e reconciliação podem reutiliz
 
 ## Extrato paginado no armazenamento
 
-`GET /api/v1/portfolio/ledger` conserva política, parâmetros, moeda e resposta da [E04](E04.md). O titular vem da sessão. A página tem entre 1 e 200 linhas solicitadas, com padrão de 50. O servidor segue ordenando por data decrescente e ID crescente. O aplicativo recebe os totais da consulta completa em todas as páginas.
+`GET /api/v1/portfolio/ledger` conserva política, parâmetros, moeda e resposta da [E04](extrato.md). O titular vem da sessão. A página tem entre 1 e 200 linhas solicitadas, com padrão de 50. O servidor segue ordenando por data decrescente e ID crescente. O aplicativo recebe os totais da consulta completa em todas as páginas.
 
 ### Publicação e leitura
 
@@ -94,7 +94,7 @@ Uma carteira sem a projeção usa o livro integral até a próxima publicação 
 
 ## Ensaio pareado
 
-Após o build Release e a preparação descrita na [E01](E01.md), executar na raiz com o mesmo emulador verificado e Node disponível.
+Após o build Release e a preparação descrita na [E01](../referencia/contratos.md), executar na raiz com o mesmo emulador verificado e Node disponível.
 
 ```powershell
 ./tools/verify-integration.ps1 -EmulatorJar $jar -Suite Operations
@@ -121,7 +121,7 @@ O relatório guarda ordenação, limite, deslocamento, retomada e o tamanho dos 
 
 ## Experimento com blocos diários
 
-**A meta de leitura foi alcançada no emulador. O formato permanece experimental.** O construtor público continua lendo um documento por lançamento. Só o construtor interno recebe o adaptador de [blocos de teste](../tests/CompreiNoTopo.Tests/Infrastructure/DailyBlocks.cs) em projetos `demo-*`. Não há opção de ativação no host, migração ou leitura simultânea dos dois formatos. Descartar o emulador encerra o ensaio.
+**A meta de leitura foi alcançada no emulador. O formato permanece experimental.** O construtor público continua lendo um documento por lançamento. Só o construtor interno recebe o adaptador de [blocos de teste](../../tests/CompreiNoTopo.Tests/Infrastructure/DailyBlocks.cs) em projetos `demo-*`. Não há opção de ativação no host, migração ou leitura simultânea dos dois formatos. Descartar o emulador encerra o ensaio.
 
 | Mesmas 86 ações | Documentos | Consultas | Buscas sem documento | Escritas | Redução sobre a referência |
 |---|---:|---:|---:|---:|---:|
@@ -133,9 +133,9 @@ Na rodada pareada, a versão de comandos leu 10.390.279 bytes, a primeira varian
 
 O ensaio agrupa até 16 movimentos do mesmo dia e titular. O ID físico é o maior ID original do grupo. A exclusão do último membro de um bloco ainda ocupado preserva esse limite superior. O extrato consulta por data e limite superior, descarta os IDs já entregues no bloco retomado e valida a linha sentinela. Nos dois pedidos da carga, cada página leu três documentos de projeção e quatro blocos para entregar 50 linhas. Os limites, a ordenação, os totais e a retomada são testados até 20 mil movimentos. O resumo puro permanece em dois ou três documentos.
 
-A cobertura registra a contagem lógica. O token continua incluindo o caminho e o instante de atualização de cada documento físico. A leitura integral valida o titular por bloco e por movimento, datas, intervalos e IDs duplicados. Em cada gravação, o repositório relê todo o livro dentro da transação. A reconciliação reaproveita os blocos imutáveis após conferir o instante de publicação. Uma exclusão parcial altera o instante dos vizinhos. Na sétima versão isso deixa a nova revisão fria. A oitava versão confere o bloco alterado antes de promover a cópia. Os testes de [operações](../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioBlockTests.cs) cobrem alterações externas com contagem preservada, titular divergente, exclusão no meio de um bloco e repetição de recibo.
+A cobertura registra a contagem lógica. O token continua incluindo o caminho e o instante de atualização de cada documento físico. A leitura integral valida o titular por bloco e por movimento, datas, intervalos e IDs duplicados. Em cada gravação, o repositório relê todo o livro dentro da transação. A reconciliação reaproveita os blocos imutáveis após conferir o instante de publicação. Uma exclusão parcial altera o instante dos vizinhos. Na sétima versão isso deixa a nova revisão fria. A oitava versão confere o bloco alterado antes de promover a cópia. Os testes de [operações](../../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioBlockTests.cs) cobrem alterações externas com contagem preservada, titular divergente, exclusão no meio de um bloco e repetição de recibo.
 
-A sétima variante faz 24 leituras integrais de 108 blocos, incluindo cinco aberturas frias, 11 consultas fiscais e oito publicações. As duas páginas somam mais oito blocos. As outras coleções respondem pelos 315 documentos restantes. As 18.960 linhas fiscais e as 13.788 linhas auditadas nas transações de gravação continuam presentes. O [comparador](../tools/compare-portfolio-reads.cjs) confere as impressões digitais das transações e dos 11 relatórios fiscais contra a referência. Conta também bytes dos documentos recebidos e das mensagens de escrita, sem incluir o transporte.
+A sétima variante faz 24 leituras integrais de 108 blocos, incluindo cinco aberturas frias, 11 consultas fiscais e oito publicações. As duas páginas somam mais oito blocos. As outras coleções respondem pelos 315 documentos restantes. As 18.960 linhas fiscais e as 13.788 linhas auditadas nas transações de gravação continuam presentes. O [comparador](../../tools/compare-portfolio-reads.cjs) confere as impressões digitais das transações e dos 11 relatórios fiscais contra a referência. Conta também bytes dos documentos recebidos e das mensagens de escrita, sem incluir o transporte.
 
 ### Limites para adoção
 
@@ -143,7 +143,7 @@ A referência concentra 1.725 lançamentos em uma data. Fora do denominador, uma
 
 Antes de propor uma migração, medir densidade e bytes em dados representativos, validar escrita incremental, divisão de blocos, importação retroativa, cópia, restauração e reversão com um escritor por titular. O ensaio rejeita inclusão ou importação pelo adaptador experimental. A homologação deve conferir [limites de documento e índices](https://firebase.google.com/docs/firestore/quotas), testar a [isenção de indexação do mapa de membros](https://firebase.google.com/docs/firestore/best-practices) e medir [entradas de índice faturáveis](https://firebase.google.com/docs/firestore/pricing). O resultado local não permite estimar a fatura.
 
-Para reproduzir, faça o build Release e execute `./tools/verify-integration.ps1 -EmulatorJar <arquivo.jar> -Suite Operations` e depois `./tools/verify-integration.ps1 -EmulatorJar <arquivo.jar> -Suite Workload`, conforme a [E01](E01.md). O script valida a versão do emulador, executa o comparador e falha se faltar qualquer uma das oito versões ou se a meta experimental for perdida.
+Para reproduzir, faça o build Release e execute `./tools/verify-integration.ps1 -EmulatorJar <arquivo.jar> -Suite Operations` e depois `./tools/verify-integration.ps1 -EmulatorJar <arquivo.jar> -Suite Workload`, conforme a [E01](../referencia/contratos.md). O script valida a versão do emulador, executa o comparador e falha se faltar qualquer uma das oito versões ou se a meta experimental for perdida.
 
 ## Repetição com distribuição agregada
 
@@ -151,9 +151,9 @@ O teste opcional `Distribution` usa o mesmo roteiro de 86 ações em quatro proj
 
 ### Privacidade e geração da massa
 
-O [medidor local](../tools/authority/density.py) recebe pela entrada padrão a imagem E05 previamente autenticada pelo procedimento do operador. Executar apenas em memória e com o manifesto de corte conferido. O medidor recalcula o plano e o destino, verifica as raízes, a política, o titular único, a revisão e a cobertura. Só a coleção de lançamentos da API contribui para o histograma. Não enviar ao emulador ou versionar o arquivo protegido, a imagem aberta, os valores financeiros, os identificadores ou o histograma pessoal.
+O [medidor local](../../tools/authority/density.py) recebe pela entrada padrão a imagem E05 previamente autenticada pelo procedimento do operador. Executar apenas em memória e com o manifesto de corte conferido. O medidor recalcula o plano e o destino, verifica as raízes, a política, o titular único, a revisão e a cobertura. Só a coleção de lançamentos da API contribui para o histograma. Não enviar ao emulador ou versionar o arquivo protegido, a imagem aberta, os valores financeiros, os identificadores ou o histograma pessoal.
 
-O [gerador](../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioDistributionTests.cs) recebe apenas `rows`, `days`, `blocks`, `daysByCount` e `rowBytes`. O histograma associa quantidade de movimentos por dia ao número de dias com aquela quantidade. O exemplo fictício representa 82 movimentos em 45 dias e 47 blocos de até 16 movimentos por dia.
+O [gerador](../../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioDistributionTests.cs) recebe apenas `rows`, `days`, `blocks`, `daysByCount` e `rowBytes`. O histograma associa quantidade de movimentos por dia ao número de dias com aquela quantidade. O exemplo fictício representa 82 movimentos em 45 dias e 47 blocos de até 16 movimentos por dia.
 
 ```json
 {"rows":82,"days":45,"blocks":47,"daysByCount":{"1":38,"2":5,"17":2},"rowBytes":41003}
@@ -169,7 +169,7 @@ Com o build Release pronto, informe o caminho do emulador verificado e do JSON a
 ./tools/verify-integration.ps1 -EmulatorJar $jar -Suite Distribution -DistributionFile $histograma -Output $pasta
 ```
 
-O [comparador](../tools/compare-portfolio-distribution.cjs) confere a sequência, os totais, os documentos físicos esperados nas leituras integrais, as verificações na gravação e as impressões digitais do fiscal, das linhas e dos meses do extrato. O comparador imprime os valores de `targetMet` antes e depois das otimizações dos blocos. Uma economia inferior a 80% é um resultado válido da investigação. Uma divergência de informação ou uma auditoria omitida invalida a execução.
+O [comparador](../../tools/compare-portfolio-distribution.cjs) confere a sequência, os totais, os documentos físicos esperados nas leituras integrais, as verificações na gravação e as impressões digitais do fiscal, das linhas e dos meses do extrato. O comparador imprime os valores de `targetMet` antes e depois das otimizações dos blocos. Uma economia inferior a 80% é um resultado válido da investigação. Uma divergência de informação ou uma auditoria omitida invalida a execução.
 
 Antes das duas otimizações, em 26/12/2026, duas execuções com o histograma agregado do corte E05 mediram redução de **86,76%** frente à referência pareada. Frente aos comandos otimizados, a redução foi de **40,02%** em documentos, com aumento de **14,30% a 14,59%** nos bytes recebidos. A cada exclusão, a revisão seguinte perdeu a cópia e precisou reler o livro. As duas páginas do extrato exigiram 14 consultas na variante de blocos e duas no formato individual. Nesse ensaio, o experimento permaneceu fora do host. O ensaio não estabelece redução na fatura.
 
@@ -179,7 +179,7 @@ Antes das duas otimizações, em 26/12/2026, duas execuções com o histograma a
 
 ### Cópia após exclusão
 
-O servidor ainda relê o livro inteiro na transação de publicação. O recibo e a alteração financeira já estão confirmados quando a [preparação da próxima abertura](../src/CompreiNoTopo.Infrastructure/Persistence/Firestore/FirestorePortfolioCommandReads.cs) começa. A API usa apenas o resultado da tentativa que concluiu a transação.
+O servidor ainda relê o livro inteiro na transação de publicação. O recibo e a alteração financeira já estão confirmados quando a [preparação da próxima abertura](../../src/CompreiNoTopo.Infrastructure/Persistence/Firestore/FirestorePortfolioCommandReads.cs) começa. A API usa apenas o resultado da tentativa que concluiu a transação.
 
 - Uma chamada `BatchGet` consulta a revisão e a referência física do bloco afetado. Quando o bloco desaparece há uma busca sem documento. A ausência só é válida se o lançamento era o último membro.
 - Se o bloco permanece, a referência deve coincidir, o carimbo deve ser o da publicação e os lançamentos restantes devem coincidir integralmente com os irmãos verificados antes da exclusão. Preservar o ID físico mesmo quando o lançamento excluído tinha o maior ID do bloco.
@@ -188,19 +188,19 @@ O servidor ainda relê o livro inteiro na transação de publicação. O recibo 
 
 ### Consulta de dias completos
 
-O [adaptador experimental](../tests/CompreiNoTopo.Tests/Infrastructure/DailyBlocks.cs) usa o intervalo de datas já calculado pelo extrato. Quando o intervalo alcança o fim do dia, a consulta admite até a quantidade solicitada mais uma sentinela, no máximo 201 documentos. Os limites de data excluem os outros dias. Se a página termina no meio do dia, os lotes continuam pequenos para evitar uma leitura grande sem necessidade. A retomada no meio de um bloco ainda filtra os IDs já entregues. A revisão, o titular, as quantidades, a ordenação, a soma dos dias completos e a sentinela continuam sendo conferidos.
+O [adaptador experimental](../../tests/CompreiNoTopo.Tests/Infrastructure/DailyBlocks.cs) usa o intervalo de datas já calculado pelo extrato. Quando o intervalo alcança o fim do dia, a consulta admite até a quantidade solicitada mais uma sentinela, no máximo 201 documentos. Os limites de data excluem os outros dias. Se a página termina no meio do dia, os lotes continuam pequenos para evitar uma leitura grande sem necessidade. A retomada no meio de um bloco ainda filtra os IDs já entregues. A revisão, o titular, as quantidades, a ordenação, a soma dos dias completos e a sentinela continuam sendo conferidos.
 
-Nos [testes de operações](../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioBlockTests.cs), 67 dias com um lançamento por dia exigiram uma consulta por página. Antes da mudança, a primeira página exigia 13 consultas. A edição externa continuou invalidando a página. Os testes também conferem a remoção do maior ID, o desaparecimento físico do bloco, a identidade do token frente à leitura integral e a falha da leitura depois da confirmação.
+Nos [testes de operações](../../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioBlockTests.cs), 67 dias com um lançamento por dia exigiram uma consulta por página. Antes da mudança, a primeira página exigia 13 consultas. A edição externa continuou invalidando a página. Os testes também conferem a remoção do maior ID, o desaparecimento físico do bloco, a identidade do token frente à leitura integral e a falha da leitura depois da confirmação.
 
 ### Medição isolada
 
-Na distribuição agregada, a abertura após cada exclusão caiu de 546 para quatro documentos. As quatro confirmações consultaram oito documentos extras. O saldo foi de 2.160 documentos a menos nas 86 ações, de 13.371 para 11.211. A segunda mudança reduziu as consultas das duas páginas de 14 para duas com os mesmos 54 documentos, 50 linhas por página e totais idênticos. O [verificador comum](../tools/check-optimized-blocks.cjs) confere por ação o custo da prova após exclusão, a abertura seguinte, os limites das consultas e a equivalência fiscal. Os resultados medem dados sintéticos locais. A [homologação dos índices](#homologação-dos-índices-em-26122026) complementa as contagens locais.
+Na distribuição agregada, a abertura após cada exclusão caiu de 546 para quatro documentos. As quatro confirmações consultaram oito documentos extras. O saldo foi de 2.160 documentos a menos nas 86 ações, de 13.371 para 11.211. A segunda mudança reduziu as consultas das duas páginas de 14 para duas com os mesmos 54 documentos, 50 linhas por página e totais idênticos. O [verificador comum](../../tools/check-optimized-blocks.cjs) confere por ação o custo da prova após exclusão, a abertura seguinte, os limites das consultas e a equivalência fiscal. Os resultados medem dados sintéticos locais. A [homologação dos índices](#homologação-dos-índices-em-26122026) complementa as contagens locais.
 
 Na repetição com a distribuição agregada, a oitava estratégia atingiu **88,90% de redução de leituras** frente à referência pareada de 100.973 documentos. Frente aos comandos no formato individual, foram 49,71% menos documentos e 1,72% menos bytes lidos. Na carga congelada da E01, as quatro aberturas após exclusão pouparam 432 documentos. Descontadas oito leituras de confirmação, a carga passou de 2.915 para **2.491 documentos**. As consultas fiscais e as confirmações continuaram integrais nas duas cargas.
 
 ## Homologação dos índices em 26/12/2026
 
-A coleta com o [teste de captura](../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioIndexAudit.cs) reproduziu os três formatos em dois perfis. A homologação usou um Firestore Standard temporário em `us-west2`, com gravações sintéticas e índices automáticos. O banco foi excluído e o inventário do projeto voltou a conter somente `(default)`. Nenhum índice, dado ou serviço de produção mudou.
+A coleta com o [teste de captura](../../tests/CompreiNoTopo.Tests/Infrastructure/PortfolioIndexAudit.cs) reproduziu os três formatos em dois perfis. A homologação usou um Firestore Standard temporário em `us-west2`, com gravações sintéticas e índices automáticos. O banco foi excluído e o inventário do projeto voltou a conter somente `(default)`. Nenhum índice, dado ou serviço de produção mudou.
 
 | Perfil e formato | Documentos da carga | Consultas vazias | Buscas pontuais ausentes | Operações de leitura estimadas | Entradas de índice faturáveis | Gravações + exclusões |
 |---|---:|---:|---:|---:|---:|---:|
@@ -226,6 +226,6 @@ python -I -B tools/firestore/measure_indexes.py $pasta
 python -I -B tools/firestore/measure_indexes.py $pasta --verify $relatorio
 ```
 
-O [medidor](../tools/firestore/measure_indexes.py) em modo remoto aceita somente um banco dedicado `cnt-e06-<12 hexadecimais>` no projeto de homologação da E06, com UID e região verificados. O projeto também contém o banco de produção. A autorização específica de 26/12 foi consumida. Para uma nova medição, definir o orçamento, criar um banco novo, confirmar identidade e isolamento, usar apenas o traço sintético local e passar `--database`, `--uid`, `--output` e credencial temporária no ambiente do processo (`E06_ACCESS_TOKEN`). Retirar a credencial ao terminar. Conferir nome, UID e etag antes de excluir exclusivamente o banco criado, inclusive após falha. Checar o inventário final. Nunca publicar token, documentos, histogramas pessoais ou traços brutos. A opção `--verify` usa só as métricas salvas e o traço local.
+O [medidor](../../tools/firestore/measure_indexes.py) em modo remoto aceita somente um banco dedicado `cnt-e06-<12 hexadecimais>` no projeto de homologação da E06, com UID e região verificados. O projeto também contém o banco de produção. A autorização específica de 26/12 foi consumida. Para uma nova medição, definir o orçamento, criar um banco novo, confirmar identidade e isolamento, usar apenas o traço sintético local e passar `--database`, `--uid`, `--output` e credencial temporária no ambiente do processo (`E06_ACCESS_TOKEN`). Retirar a credencial ao terminar. Conferir nome, UID e etag antes de excluir exclusivamente o banco criado, inclusive após falha. Checar o inventário final. Nunca publicar token, documentos, histogramas pessoais ou traços brutos. A opção `--verify` usa só as métricas salvas e o traço local.
 
 **Decisão de 26/12.** O formato individual ainda ultrapassa o teto de 31.786 documentos em 3.108. Os blocos atendem à meta nos dois perfis experimentais. Continuam fora do host até validar inclusão, limites por bytes, importação, cópia, recuperação e reversão. O menor número de leituras ainda não demonstra melhoria de p95 nem economia na fatura.
