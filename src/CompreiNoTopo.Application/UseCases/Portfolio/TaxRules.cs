@@ -94,3 +94,5 @@ internal sealed class TaxCollections
             receipt?.Paid, unresolved ? null : outstanding, incompleteCarry || outstanding < 0 || total == null);
     }
 }
+
+// prova da CI seletiva, descartável
