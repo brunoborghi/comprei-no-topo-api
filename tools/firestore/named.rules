@@ -258,14 +258,17 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
-    // Only hashes of the network are kept. Rules have no loops: the app checks the format of each point.
+    // The network is kept only as hashes, with the names given by the owner. Rules have no loops: the app checks the
+    // format of each point and the size of each name in pointLabels.
     function isValidTrustedNetwork(data, userId) {
       return data.keys().hasAll(['ownerId', 'label', 'nameHash', 'points', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'label', 'nameHash', 'points', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'label', 'nameHash', 'points', 'pointLabels', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid && data.ownerId == userId
         && data.label is string && data.label.size() >= 1 && data.label.size() <= 40
         && data.nameHash is string && data.nameHash.matches('^[0-9a-f]{64}$')
         && data.points is list && data.points.size() >= 1 && data.points.size() <= 12
+        && (!('pointLabels' in data) || (data.pointLabels is map && data.pointLabels.size() <= 12
+          && data.pointLabels.keys().hasOnly(data.points)))
         && data.updatedAt == request.time;
     }
 
