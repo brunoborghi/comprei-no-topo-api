@@ -1,0 +1,37 @@
+# Tarefas
+
+Três ondas, com os mesmos números das ondas do app. O desenho está em `openspec/changes/esteira-rapida/design.md` de `comprei-no-topo-app`; as seções citadas são de lá.
+
+**Antes de começar:** `git fetch` e conferir a distância até `origin/main`.
+
+**Toda onda termina com** `node --test tools/ci/*.test.cjs`, `dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore` e a CI do próprio PR verde.
+
+## Onda 1. Liberar o merge (sozinha)
+
+- **Arquivos:** `.github/workflows/deploy-cloudrun.yml`.
+- **Depende de:** tarefa 1.1 do app (o medidor e a linha de base dos dois repositórios).
+
+- [ ] 1.1 Job `alert` em `deploy-cloudrun.yml`, conforme a seção 2 do desenho ("Aviso de `main` quebrada"): `if: always()`, `permissions: issues: write`, abre ou comenta a issue `main-quebrada` quando `verify` falha e fecha quando passa. Criar o rótulo.
+- [ ] 1.2 Provar com `workflow_dispatch` num ramo de teste, nos dois sentidos. O job de deploy não pode rodar nessa prova: conferir a condição `test "$GITHUB_REF" = refs/heads/main`.
+- [ ] 1.3 A troca do ruleset é a tarefa 1.4 do app, feita nos dois repositórios de uma vez, com a autorização do titular.
+
+## Onda 2. CI seletiva e cobertura fora do PR (em paralelo com a onda 2 do app)
+
+- **Arquivos:** `tools/ci/changed.cjs`, `tools/ci/changed.test.cjs`, `.github/workflows/ci-pr.yml`, `.github/workflows/coverage.yml`, `AGENTS.md`.
+- **Depende de:** onda 1; tarefa 2.1 do app (o classificador).
+
+- [ ] 2.1 Copiar `tool/ci/changed.cjs` e o teste do app para `tools/ci/`. Lista de documentação daqui: `docs/**`, `openspec/**`, `*.md` na raiz, `.github/pull_request_template.md`. Sem a saída `android`. Ficam fora da lista: `tools/**`, `.github/workflows/**`, `src/**`, `tests/**`, `Dockerfile`, `global.json`, `*.sln`.
+- [ ] 2.2 `ci-pr.yml`: job `changes`. No job `unit`, os passos até "Test the deploy verification gate" rodam sempre; do "Restore dependencies" em diante, só com `code`. O job `integration` roda só com `code`. Acrescentar `changed.test.cjs` ao passo que roda `reuse-verification.test.cjs`.
+- [ ] 2.3 Job final `ci`: aceitar `skipped` só no que `changes` dispensou. Os passos de coleta, comparação de cenários e publicação do contrato rodam só com `code`. O nome do check não muda.
+- [ ] 2.4 Tirar de `ci-pr.yml` o passo "Collect coverage after the full unit suite" e a linha `artifacts/**/coverage.cobertura.xml` do artefato final. Criar `coverage.yml` (`schedule` diário e `workflow_dispatch`) com restauração, build, a mesma linha de `dotnet test --collect` e o artefato `api-coverage-<sha>`. Manter o comentário sobre os testes de fronteira rodarem em binário sem instrumentação.
+- [ ] 2.5 Conferir se algum documento ou verificador lê a cobertura do artefato do PR (`docs/`, `tools/`, `openspec/specs/`). Se ler, apontar para o artefato novo. `AGENTS.md`: a frase sobre o relatório de cobertura passa a citar o workflow diário.
+- [ ] 2.6 Provar com dois PRs de teste: só `docs/`; `docs/` mais um arquivo de `src/`.
+- [ ] 2.7 Diagnóstico de `Workload 2`: comparar os tempos por cenário nas dez execuções mais recentes (artefato `api-tests-<sha>`, arquivos `workload*.json` e `.trx`). Se a variação vier de um cenário, mover o cenário entre as partes 1 e 2 em `tools/verify-integration.ps1`. Se vier da subida do emulador, registrar e não mexer.
+
+## Onda 3. Fecho
+
+- **Depende de:** onda 2 na `main` há três dias.
+
+- [ ] 3.1 Rodar `node tool/ci/measure.cjs --repo brunoborghi/comprei-no-topo-api` a partir do app e comparar com as metas da seção 1 do desenho. O resultado fica em `docs/esteira.md` do app.
+- [ ] 3.2 `README.md`: a seção de CI/CD cita a verificação na `main`, a CI seletiva e a cobertura diária.
+- [ ] 3.3 Aplicar o delta em `openspec/specs/repo-governance-and-cicd/spec.md`, rodar `openspec validate --all --strict` e arquivar.
