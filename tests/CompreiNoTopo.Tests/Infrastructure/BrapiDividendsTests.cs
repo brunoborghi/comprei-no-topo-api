@@ -592,6 +592,60 @@ public sealed class BrapiDividendsTests : IDisposable
         Assert.False(await Sync(net, repo, market).SyncTickerAsync("PETR4", default));
     }
 
+    /// The provider answered once that there is no income, and then leaves the ticker out of each answer.
+    [Theory]
+    [InlineData("{\"cashDividends\":[],\"stockDividends\":[]}", null, true)] // Of the older route, without the rule.
+    [InlineData("{\"rule\":2,\"cashDividends\":[],\"stockDividends\":[]}", null, true)]
+    [InlineData("{\"rule\":2,\"cashDividends\":[]}", null, true)]
+    [InlineData("{\"cashDividends\":[{\"rate\":0.4,\"lastDatePrior\":\"2026-06-22\"}],\"stockDividends\":[]}", null, false)]
+    [InlineData("{\"cashDividends\":[],\"stockDividends\":[{\"factor\":2,\"label\":\"DESDOBRAMENTO\",\"lastDatePrior\":\"2026-06-22\"}]}", null, false)]
+    [InlineData("{\"cashDividends\":[],\"stockDividends\":[]}", "brapi", false)] // It had income before the empty answer.
+    [InlineData("{\"cashDividends\":[],\"stockDividends\":[]}", "yahoo", false)]
+    [InlineData("not json", null, false)]
+    [InlineData("[]", null, false)]
+    [InlineData(null, null, false)]
+    public async Task LeftOutAfterAnEmptyAnswerIsStillNoIncome(string? kept, string? paidBy, bool empty)
+    {
+        var net = new Net { Coverage = { ["TEST34"] = "\"status\":\"available\",\"subType\":\"bdr\",\"availableData\":{\"stockDividends\":true}" } };
+        net.Shares["FAKE3"] = Data(Cash("2026-06-22", 0.4, "2026-07-07"));
+        var repo = await Listed(("FAKE3", "stock"), ("TEST34", "bdr"));
+        repo.Seed(Document("TEST34", events: paidBy is null ? [] : [Event("TEST34", paidBy, Day(60), 1)]) with
+        {
+            Sources = new Dictionary<string, SourceCollection> { ["brapi"] = new(Instant(5), null) },
+            BrapiDividends = kept
+        });
+        // The second collection is of the same process, and the third of a new one. Each tells the same.
+        var market = Instance(net, repo);
+        foreach (var reader in new[] { market, market, Instance(net, repo) })
+        {
+            var step = await reader.CollectBrapiDividendsAsync(["FAKE3", "TEST34"], default);
+            Assert.Equal((empty ? 0 : 1, 0, empty ? 1 : 0), (step!.Gaps, step.NotCovered, step.Empty));
+            Assert.Equal([empty ? "brapi_dividends_empty" : "brapi_dividends_omitted"], step.Issues);
+            // B3 refuses every one of them.
+            Assert.Equal(empty, await Sync(net, repo, reader).SyncTickerAsync("TEST34", default));
+            Assert.True(await Sync(net, repo, reader).SyncTickerAsync("FAKE3", default));
+        }
+        Assert.Equal(kept, repo.Peek("TEST34")!.BrapiDividends);
+    }
+
+    /// A failure is not an answer without the ticker, whatever was stored.
+    [Fact]
+    public async Task AFailureAfterAnEmptyAnswerIsStillPending()
+    {
+        var net = new Net { Down = u => u.AbsolutePath.EndsWith("/dividends", StringComparison.Ordinal) };
+        var repo = await Listed(("TEST34", "bdr"));
+        repo.Seed(Document("TEST34") with
+        {
+            Sources = new Dictionary<string, SourceCollection> { ["brapi"] = new(Instant(5), null) },
+            BrapiDividends = "{\"cashDividends\":[],\"stockDividends\":[]}"
+        });
+        var market = Instance(net, repo);
+        var step = await market.CollectBrapiDividendsAsync(["TEST34"], default);
+        Assert.Equal((1, 0), (step!.Gaps, step.Empty));
+        Assert.Equal(["brapi_dividends_unavailable"], step.Issues);
+        Assert.False(await Sync(net, repo, market).SyncTickerAsync("TEST34", default));
+    }
+
     private const string B3WithoutPayment = """{"code":"PETR","cashDividends":[{"isinCode":"BRPETRACNPR6","rate":"0,50","lastDatePrior":"22/09/2026"}]}""";
 
     /// What B3 refuses is told with its reason. It is pending only when brapi did not answer either.

@@ -94,7 +94,7 @@ public static class PortfolioRisk
                 seen[i] = true;
                 if (estimated.Contains(i == 0 ? opening : months[i - 1]) || p.Quality != "verified" || p.Gap != null || p.Input.Gap != null || string.IsNullOrWhiteSpace(p.Input.Source)) continue;
                 values[i] = p.ReturnPct;
-                cdi[i] = p.Input.CdiPct;
+                cdi[i] = Published(p.Input);
             }
             return new(series.Scope, series.Key, values, cdi);
         }
@@ -116,7 +116,7 @@ public static class PortfolioRisk
                 if (!index.TryGetValue(group.Key, out var i) || values[i] != null || group.Count() != 1) continue;
                 var point = group.Single();
                 values[i] = point.Gap == null && point.Input.Gap == null ? point.ReturnPct : rates.GetValueOrDefault(group.Key);
-                cdi[i] = point.Input.CdiPct;
+                cdi[i] = Published(point.Input);
             }
             RiskMetric Complete(RiskMetric verified, decimal?[] right, Kind kind)
             {
@@ -176,7 +176,7 @@ public static class PortfolioRisk
             // The CDI is independent of the quality of the Dietz valuation.
             foreach (var group in report.Portfolio.Points.GroupBy(p => p.Input.Month))
                 if (index.TryGetValue(group.Key, out var i) && group.Count() == 1)
-                    cdi[i] = group.Single().Input.CdiPct;
+                    cdi[i] = Published(group.Single().Input);
             var twr = Row(new("portfolio", "BRL", values, cdi));
             static RiskMetric Choose(RiskMetric verified, RiskMetric estimate) =>
                 verified.N >= Minimum || verified.N >= estimate.N ? verified : estimate with { Estimate = "daily_twr_with_rdb" };
@@ -190,6 +190,9 @@ public static class PortfolioRisk
         return new(report.Revision, months[0], months[^1], Minimum, "modified_dietz_monthly/verified/BRL + CDI",
             ibov?.Source, portfolio, rows, pairs, rates, Math.Max(0, open.Count - InstrumentLimit));
     }
+
+    /// A repeated rate is not evidence: the month waits for the published one.
+    private static decimal? Published(ReturnInput input) => input.CdiState == null ? input.CdiPct : null;
 
     private static decimal? Weight(ReturnSeries series) => series.Points[^1].Input.Balance ?? series.Points[^1].Input.Capital;
 

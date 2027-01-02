@@ -39,6 +39,20 @@ internal sealed record BrapiKept(int Rule, IReadOnlyList<BrapiCashDividend>? Cas
             return null;
         }
     }
+
+    /// True when the text is an answer without any event, of whatever route: the older one has no rule, and Read refuses it.
+    public static bool IsEmpty(string? text)
+    {
+        if (text is null) return false;
+        try
+        {
+            return JsonSerializer.Deserialize<BrapiKept>(text, Json) is { CashDividends: null or { Count: 0 }, StockDividends: null or { Count: 0 } };
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 }
 
 /// The step of brapi in the official collection. Gaps counts the tickers it did not answer about today.
@@ -46,7 +60,8 @@ public sealed record BrapiDividendStep(int Tickers, int Gaps, IReadOnlyList<stri
 {
     /// Tickers the provider says it has no dividends of, and never had. They are not in Gaps: asking again brings nothing.
     public int NotCovered { get; init; }
-    /// Tickers the provider left out of an answer that came, and never told anything about. They have no income there, and are not in Gaps.
+    /// Tickers the provider left out of an answer that came, and never told any event of: it said nothing of them so far, or
+    /// its last answer was empty. They have no income there, and are not in Gaps. One with income stored from any source is.
     public int Empty { get; init; }
 }
 
@@ -302,7 +317,7 @@ public sealed partial class MarketProxyService
     /// True when the last answer that came left this ticker out. A failure says nothing about it.
     private bool BrapiOmitted(string clean) => _cache.TryGetValue(OmittedKey(clean), out _);
 
-    /// True when the official collection found that the provider has no dividends of this ticker.
+    /// True when the official collection found that the provider has no dividends of this ticker, or left it out without ever having any.
     internal bool BrapiLacks(string clean) => BrapiRaw && _cache.TryGetValue(UncoveredKey(clean), out _);
 
     /// Of the tickers without an answer, the ones the provider does not cover. One it answered about before is not among them:
@@ -367,8 +382,9 @@ public sealed partial class MarketProxyService
                 uncovered = await UncoveredAsync(missing, known, limit.Token);
                 // Left out of an answer: asking again brings the same.
                 await PrepareBrapiAsync([.. missing.Where(t => !uncovered.Contains(t) && !BrapiOmitted(t))], known, limit.Token, again: true);
-                foreach (var ticker in missing.Where(t => !uncovered.Contains(t) && BrapiOmitted(t) && KnownBrapi(t, known.GetValueOrDefault(t)).State.AnsweredAt is null))
+                foreach (var ticker in missing.Where(t => !uncovered.Contains(t) && BrapiOmitted(t)))
                 {
+                    if (KnownBrapi(ticker, known.GetValueOrDefault(ticker)).State.AnsweredAt is not null && !await BrapiNeverPaidAsync(ticker, limit.Token)) continue;
                     empty.Add(ticker);
                     _cache.Store(UncoveredKey(ticker), true, TimeSpan.FromHours(24));
                 }
@@ -395,6 +411,11 @@ public sealed partial class MarketProxyService
         }
         return Told(stopped: false);
     }
+
+    /// True when the last answer stored about the ticker had no event, and no source has income of it.
+    private async Task<bool> BrapiNeverPaidAsync(string clean, CancellationToken ct) => _sharedMarketRepository is not null &&
+        await _sharedMarketRepository.GetCorporateEventsCacheDocumentAsync(clean, ct) is { } stored && BrapiKept.IsEmpty(stored.BrapiDividends) &&
+        !stored.Events.Any(e => e.AmountPerShare is > 0 || e.Source == BrapiSource);
 
     /// What was found about tickers the provider says nothing of, for who reads the income later in another process.
     /// It only explains a gap: a failure to keep it does not stop the collection.

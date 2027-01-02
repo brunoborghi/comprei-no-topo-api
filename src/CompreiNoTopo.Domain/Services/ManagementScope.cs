@@ -11,6 +11,9 @@ public sealed record ManagementMonth(string Month, decimal? ReturnPct, decimal? 
     [NeutralName] public int DeferredFixedIncome => DeferredRdb;
     // Marks backed by a document: a proof or a bank statement. They never lower the quality.
     public Dictionary<string, int> Evidence { get; init; } = [];
+    /// The one of ReturnInput, for CommonCdiPct.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CdiState { get; init; }
 }
 
 /// The estimated rate of a month the observed series leaves empty. Reason is the gap of that series and
@@ -130,7 +133,8 @@ public sealed record ManagementScope(List<ManagementMonth> Months)
             if (previous?.EstimatedClose == true) b.Estimate("estimated_opening");
             if (month == partialMonth) b.Estimate("month_to_date");
             inputs.Add(new(month, b.Balance, null, b.Flow, b.Weighted, b.Income, total.Input.CdiPct,
-                b.Blockers.Keys.FirstOrDefault(), "management", b.Estimates.Keys.FirstOrDefault()));
+                b.Blockers.Keys.FirstOrDefault(), "management", b.Estimates.Keys.FirstOrDefault())
+            { CdiState = total.Input.CdiState });
             previous = b;
         }
         var aggregate = ObservedReturns.Link("management", "portfolio_ex_rdb", inputs);
@@ -141,7 +145,7 @@ public sealed record ManagementScope(List<ManagementMonth> Months)
             return new ManagementMonth(p.Input.Month, p.ReturnPct, p.LinkedPct, p.Quality,
                 p.Input.Month == partialMonth, b.Included, b.DeferredCount, b.Estimates, b.Blockers,
                 p.CommonPortfolioPct, p.CommonCdiPct, p.LinkedQuality)
-            { Evidence = b.Evidence };
+            { Evidence = b.Evidence, CdiState = p.Input.CdiState };
         }).ToList());
     }
 }
