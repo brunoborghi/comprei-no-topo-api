@@ -14,8 +14,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Só em PR há seleção por caminho. Na main e no deploy, roda tudo.
+  changes:
+    name: Changed Paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      code: ${{ steps.changed.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node tools/ci/changed.cjs
+
+  # Até "Keep the removed source out of the documents" roda sempre.
+  # Daí em diante, só quando o PR mexe em algo além de documentação.
   unit:
     name: Build, Format & Unit Tests
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -40,18 +58,29 @@ jobs:
         run: node tools/architecture/check.cjs
 
       - name: Test the deploy verification gate
-        run: node --test tools/ci/reuse-verification.test.cjs tools/ci/main-alert.test.cjs
+        run: node --test tools/ci/reuse-verification.test.cjs tools/ci/main-alert.test.cjs tools/ci/changed.test.cjs
+
+      # RetiredSourceTests lê docs/, openspec/ e .github/. Num PR só de documentação
+      # a suíte .NET não roda, então a mesma busca fica aqui.
+      - name: Keep the removed source out of the documents
+        run: |
+          if grep -rIilE 'status[ _.-]?invest' docs openspec .github README.md; then exit 1; fi
+          if find docs openspec .github | grep -iE 'status[ _.-]?invest'; then exit 1; fi
 
       - name: Restore dependencies
+        if: needs.changes.outputs.code == 'true'
         run: dotnet restore CompreiNoTopo.sln
 
       - name: Verify formatting
+        if: needs.changes.outputs.code == 'true'
         run: dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore
 
       - name: Build (.NET 10 Release)
+        if: needs.changes.outputs.code == 'true'
         run: dotnet build CompreiNoTopo.sln -c Release --no-restore
 
       - name: Unit tests and HTTP contract
+        if: needs.changes.outputs.code == 'true'
         env:
           CONTRACT_CAPTURE: ${{ runner.temp }}/contracts.runtime.json
           FINANCIAL_FIXTURE: ${{ runner.temp }}/financial.json
@@ -60,13 +89,10 @@ jobs:
           test -s "$CONTRACT_CAPTURE" && test -s "$FINANCIAL_FIXTURE"
           node -e "const fs=require('fs');require('assert/strict').deepEqual(JSON.parse(fs.readFileSync(process.env.CONTRACT_CAPTURE)),require('./tests/CompreiNoTopo.Tests/contracts.runtime.json'))"
 
-      # Coverlet adds file and environment references to the assemblies.
-      # Both IL boundary tests must run above on the unmodified binaries.
-      - name: Collect coverage after the full unit suite
-        run: |
-          dotnet test CompreiNoTopo.sln -c Release --no-build --filter 'Category!=Integration&FullyQualifiedName!~DomainBoundaryTests&FullyQualifiedName!~ReleaseBoundaryTests' --collect 'XPlat Code Coverage' --results-directory artifacts/coverage
-          find artifacts/coverage -name coverage.cobertura.xml -size +0c | grep -q .
+      # A cobertura sai em coverage.yml, uma vez por dia. Os dois testes de fronteira
+      # de IL rodam aqui, em binário sem instrumentação.
       - name: Require completed unit suite
+        if: needs.changes.outputs.code == 'true'
         shell: pwsh
         run: |
           $report = [xml](Get-Content -Raw artifacts/unit/unit.trx)
@@ -74,12 +100,13 @@ jobs:
           if ([int]$counts.passed -lt 1 -or $counts.passed -ne $counts.total) { throw 'Missing or skipped unit tests' }
 
       - name: Keep the contract captures for the final job
+        if: needs.changes.outputs.code == 'true'
         run: |
           mkdir -p artifacts/contract
           cp "$RUNNER_TEMP/contracts.runtime.json" "$RUNNER_TEMP/financial.json" artifacts/contract/
 
       - name: Unit reports
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: part-unit
@@ -89,6 +116,8 @@ jobs:
   # Cada grupo usa um runner e um emulador próprios.
   integration:
     name: Integrations (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -154,17 +183,10 @@ jobs:
   # Check obrigatório no ruleset protect-main. Não renomear.
   ci:
     name: CI (.NET 10 Build & Test)
-    needs: [unit, integration]
+    needs: [changes, unit, integration]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every job
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do test "$result" = success; done
-
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -172,13 +194,22 @@ jobs:
         with:
           node-version: '22'
 
+      # Aceita "skipped" só nas integrações, e só quando o PR é de documentação.
+      - name: Require every job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          CODE: ${{ needs.changes.outputs.code }}
+        run: node tools/ci/changed.cjs gate
+
       - name: Collect unit reports
+        if: needs.changes.outputs.code == 'true'
         uses: actions/download-artifact@v4
         with:
           name: part-unit
           path: artifacts
 
       - name: Collect integration reports
+        if: needs.changes.outputs.code == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: part-integration-*
@@ -186,6 +217,7 @@ jobs:
           merge-multiple: true
 
       - name: Compare every workload scenario
+        if: needs.changes.outputs.code == 'true'
         working-directory: artifacts/integration
         run: >-
           node ../../tools/compare-portfolio-reads.cjs
@@ -193,9 +225,11 @@ jobs:
           workload-commands.json workload-blocks.json workload-blocks-commands.json workload-blocks-optimized.json
 
       - name: Restore the contract captures
+        if: needs.changes.outputs.code == 'true'
         run: mv artifacts/contract/*.json "$RUNNER_TEMP/"
 
       - name: Publish reviewed contract and synthetic samples
+        if: needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: api-contract-${{ github.sha }}
@@ -207,12 +241,12 @@ jobs:
             artifacts/integration/ledger-pages.json
 
       - name: Test reports
+        if: needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: api-tests-${{ github.sha }}
           path: |
             artifacts/**/*.trx
-            artifacts/**/coverage.cobertura.xml
             artifacts/integration/rules.tap
             artifacts/integration/workload.json
             artifacts/integration/workload-inclusion.json

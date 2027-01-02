@@ -26,7 +26,7 @@ Os orquestradores de coleta, manutenção e enriquecimento ficam em `Infrastruct
 
 - Grave no cache global com `Store` ou declare o tamanho na fábrica da entrada. Para novos clientes HTTP, use a política de resiliência comum com limite explícito e teste o tratamento de falha. Não repita uma escrita automaticamente.
 - Preserve a verificação do destino de logos na conexão, a validação do conteúdo e os cabeçalhos defensivos. Preserve a sonda sem leituras do banco, o tratamento seguro de exceções e a confiança explícita em proxies.
-- Execute `dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore` após a restauração. As suítes sem instrumentação e com emuladores são obrigatórias, mesmo com o relatório de cobertura.
+- Execute `dotnet format CompreiNoTopo.sln --verify-no-changes --no-restore` após a restauração. As suítes sem instrumentação e com emuladores são obrigatórias. O relatório de cobertura não roda no PR: sai uma vez por dia da `main` e sob demanda, pelo workflow `coverage.yml` (artefato `api-coverage-<sha>`).
 
 - Classifique **todo método e alias** em `Security/access.csv`. Aplique a política correspondente no endpoint. Exceções públicas exigem classificação explícita e teste. Sempre obtenha o titular do principal validado e confronte o recurso no adaptador. Não aceite UID do corpo como autoridade.
 - Invista em testes de conta alheia, credencial expirada, escopo errado, revogação e indisponibilidade. Identidades de tarefas, deploy, migração e investidores têm finalidades separadas. Nunca versione chaves ou e-mails de acesso. Registre rota, decisão e correlação sem tokens, documentos ou valores financeiros.

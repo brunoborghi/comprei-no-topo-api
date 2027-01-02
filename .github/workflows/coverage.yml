@@ -1,0 +1,48 @@
+name: Coverage
+
+# A cobertura não bloqueia PR. Sai uma vez por dia da main e sob demanda.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: Unit coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+
+      - name: Restore dependencies
+        run: dotnet restore CompreiNoTopo.sln
+
+      - name: Build (.NET 10 Release)
+        run: dotnet build CompreiNoTopo.sln -c Release --no-restore
+
+      # Coverlet adds file and environment references to the assemblies.
+      # Both IL boundary tests run in ci-pr.yml on the unmodified binaries, and are left out here.
+      - name: Collect coverage of the unit suite
+        run: |
+          dotnet test CompreiNoTopo.sln -c Release --no-build --filter 'Category!=Integration&FullyQualifiedName!~DomainBoundaryTests&FullyQualifiedName!~ReleaseBoundaryTests' --collect 'XPlat Code Coverage' --results-directory artifacts/coverage
+          find artifacts/coverage -name coverage.cobertura.xml -size +0c | grep -q .
+
+      - name: Coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-coverage-${{ github.sha }}
+          if-no-files-found: error
+          path: artifacts/**/coverage.cobertura.xml
