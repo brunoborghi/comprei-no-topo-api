@@ -35,6 +35,12 @@ As regras do banco nomeado SHALL permitir que só o titular leia e grave `/users
 - **WHEN** A grava uma rede com um campo `ssid`
 - **THEN** a gravação é negada
 
+#### Scenario: Nome de ponto
+- **GIVEN** uma rede do titular com dois pontos
+- **WHEN** ele grava um nome para um dos pontos, em `pointLabels`
+- **THEN** a gravação é aceita
+- **AND** um nome para um ponto que não está na rede é recusado
+
 ### Requirement: Push sem dado da carteira com o modo rua ligado
 Para um titular com o modo rua ligado, a API SHALL enviar o push com título e corpo genéricos, sem ticker, preço, percentual ou valor, e sem `ticker` nos dados da mensagem. O aviso guardado em `notices` SHALL continuar completo. Se o estado do modo não puder ser lido, a API SHALL enviar o texto genérico.
 
