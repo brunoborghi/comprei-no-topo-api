@@ -10,14 +10,16 @@ public class NeutralNamesTests
 {
     static readonly DateOnly Start = new(2026, 1, 5), Today = new(2026, 4, 30);
 
-    static ReturnReport Report()
+    static ReturnReport Report() => Report(Start);
+
+    static ReturnReport Report(DateOnly first)
     {
         var time = new ConsolidationTime(new DateTimeOffset(2026, 4, 30, 12, 0, 0, TimeSpan.Zero), Today);
-        PortfolioTransaction Row(string ticker, double amount) => new(ticker, "u", "2026-01-05", "Negociação", "Compra", ticker,
+        PortfolioTransaction Row(string ticker, double amount) => new(ticker, "u", first.ToString("yyyy-MM-dd"), "Negociação", "Compra", ticker,
             "Renda Fixa", null, null, amount, 0, "Confirmado", "", YieldCurve: new("pct_cdi", 100));
         PortfolioTransaction[] rows = [Row("RDB-A", 1000), Row("CDB-B", 500)];
         var market = new ConsolidationMarketContext(AsOfDate: Today,
-            HistoricalDailyCdiPct: Enumerable.Range(0, Today.DayNumber - Start.DayNumber + 1).Select(Start.AddDays)
+            HistoricalDailyCdiPct: Enumerable.Range(0, Today.DayNumber - first.DayNumber + 1).Select(first.AddDays)
                 .Where(FixedIncomeYieldEngine.IsBusinessDay).ToDictionary(d => d, _ => 0.05),
             DailyBrlPrices: new Dictionary<(string, DateOnly), decimal> { [("UNRELATED", Today)] = 1 });
         var assets = PortfolioConsolidationEngine.ConsolidatePositions(time, "u", rows, null, market);
@@ -29,7 +31,13 @@ public class NeutralNamesTests
         // The neutral names stay out of the revision. It changed with the content: the evidence map, one
         // rdb_gross_cdi for each month and known_payments_only only where a payment is missing; then one contract_curve for each month.
         // It changed a third time with the list of estimated months of each instrument, empty here.
-        Assert.StartsWith("F2CCE470918AC7BD800F34C09B3DF2CD74A6C52DA", Report().Revision);
+        // And a fourth with the CDI of the month of the first purchase, which is not the first day here.
+        Assert.StartsWith("2FE4F0D575A5476FE98BFBBAE8B20212A62892AAF", Report().Revision);
+
+    /// Every month complete and every rate published: the CDI of the first purchase and its marks change nothing.
+    [Fact]
+    public void ABookOpenedOnTheFirstDayKeepsItsRevision() =>
+        Assert.StartsWith("2EACF5D65EC37B71BAFC7CFC27464BDD4483F9DDA", Report(new(2026, 1, 1)).Revision);
 
     [Fact]
     public void EachOldNameHasANeutralOneWithTheSameContent()

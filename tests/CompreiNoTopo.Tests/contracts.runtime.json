@@ -8984,6 +8984,12 @@
             ],
             "format": "int32"
           }
+        },
+        "cdiState": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       }
     },
@@ -11596,6 +11602,12 @@
           ]
         },
         "fxEvidence": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "cdiState": {
           "type": [
             "null",
             "string"

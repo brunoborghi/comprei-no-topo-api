@@ -319,7 +319,7 @@ public class ObservedReturnsTests
     }
 
     [Fact]
-    public void MissingTradeFxIsNotReplacedWithMonthEndAndPartialStartIsNotCompared()
+    public void MissingTradeFxIsNotReplacedWithMonthEndAndPartialStartIsComparedFromThePurchase()
     {
         var usd = Book[0] with { Currency = "USD", AssetClass = "Stocks EUA" };
         var ctx = Market() with { MonthlyUsdBrl = new Dictionary<string, double> { { "2025-01", 5 } } };
@@ -327,8 +327,8 @@ public class ObservedReturnsTests
         Assert.Null(point.Input.Capital);
         Assert.Null(point.ReturnPct);
         var mid = Build([Book[0] with { Date = "2025-01-20" }], Market()).Returns!.Portfolio;
-        Assert.Null(mid.Points[0].CommonCdiPct);
-        Assert.Equal("2025-02", mid.Windows[0].From);
+        Assert.Equal(0m, mid.Points[0].CommonCdiPct);
+        Assert.Equal("2025-01", mid.Windows[0].From);
     }
 
     [Fact]

@@ -7,7 +7,15 @@ namespace CompreiNoTopo.Domain.Services;
 
 public sealed record ReturnInput(string Month, decimal? Balance, decimal? Capital, decimal? Flow,
     decimal? WeightedFlow, decimal? Income, decimal? CdiPct, string? Gap, string Source,
-    string? Estimate = null, string? FxEvidence = null);
+    string? Estimate = null, string? FxEvidence = null)
+{
+    /// What CdiPct says besides its value. Absent: the rate of every day is published or, without a value, one is missing.
+    /// Carried: the last published rate stands for the days after it. NoBusinessDay: there is no value because no business
+    /// day has passed yet, which is not a missing rate.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CdiState { get; init; }
+    public const string CarriedCdi = "carried_cdi", NoBusinessDay = "no_business_day";
+}
 public sealed record ReturnPoint(ReturnInput Input, decimal? ChangeBrl, decimal? ResultBrl, decimal? ReturnPct,
     decimal? LinkedPct, decimal? CommonPortfolioPct, decimal? CommonCdiPct, string? Gap,
     bool LinkedEstimate = false)
@@ -159,18 +167,29 @@ public static class ObservedReturns
     private static decimal Chain(decimal? before, decimal rate) =>
         ((1 + (before ?? 0) / 100m) * (1 + rate / 100m) - 1) * 100m;
 
-    private static decimal? Cdi(DateOnly start, DateOnly end, ConsolidationMarketContext? context)
+    // The same short publication delay the daily series bridges.
+    private const int CarriedCdiDays = 7;
+
+    private static bool ValidCdi(double value) => double.IsFinite(value) && value > -100;
+
+    /// Only the days after the last published rate repeat it. A day missing before it leaves the period without a value.
+    private static (decimal? Pct, string? State) Cdi(DateOnly start, DateOnly end, IReadOnlyDictionary<DateOnly, double>? rates, DateOnly? published)
     {
         decimal factor = 1;
-        var observed = false;
+        var (observed, carried) = (false, false);
         for (var d = start; d <= end; d = d.AddDays(1))
         {
             if (!FixedIncomeYieldEngine.IsBusinessDay(d)) continue;
-            if (context?.HistoricalDailyCdiPct?.TryGetValue(d, out var value) != true || !double.IsFinite(value) || value <= -100) return null;
+            if (rates?.TryGetValue(d, out var value) != true || !ValidCdi(value))
+            {
+                if (published is not { } latest || d.DayNumber - latest.DayNumber is not (> 0 and <= CarriedCdiDays)) return (null, null);
+                value = rates![latest];
+                carried = true;
+            }
             observed = true;
             factor *= 1 + (decimal)value / 100m;
         }
-        return observed ? (factor - 1) * 100m : null;
+        return observed ? ((factor - 1) * 100m, carried ? ReturnInput.CarriedCdi : null) : (null, ReturnInput.NoBusinessDay);
     }
 
     public static ReturnReport Build(IReadOnlyList<PortfolioTransaction> transactions, IReadOnlyList<PortfolioAsset> assets,
@@ -189,7 +208,11 @@ public static class ObservedReturns
         static string Symbol(PortfolioTransaction t) => t.Ticker?.Trim().ToUpperInvariant() ?? "";
         var positions = assets.ToDictionary(a => a.Ticker, StringComparer.OrdinalIgnoreCase);
         var payments = income.Entries.Where(e => e.Status == "Pago").ToLookup(e => (e.Ticker, e.Date[..7]));
-        var benchmarks = new Dictionary<string, decimal?>();
+        var benchmarks = new Dictionary<string, (decimal? Pct, string? State)>();
+        var rates = context?.HistoricalDailyCdiPct;
+        var published = rates?.Where(r => ValidCdi(r.Value)).Max(r => (DateOnly?)r.Key);
+        // The day each instrument was first bought. The CDI of its first month counts from it.
+        var openings = new Dictionary<string, DateOnly?>();
         var series = new List<ReturnSeries>();
         var classes = new Dictionary<string, string>();
         var anchors = new Dictionary<string, List<TradeAnchor>>(StringComparer.OrdinalIgnoreCase);
@@ -211,6 +234,8 @@ public static class ObservedReturns
             var dated = group.Where(t => DateOnly.TryParseExact(t.Date, "yyyy-MM-dd", out _)).ToLookup(t => t.Date[..7]);
             var start = dated.Select(g => g.Key).Min(StringComparer.Ordinal) ?? through[..7];
             var month = DateOnly.ParseExact(start + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var opened = dated[start].Min(t => (DateOnly?)DateOnly.ParseExact(t.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture));
+            openings[key] = opened;
             var inputs = new List<ReturnInput>();
             decimal quantity = 0;
             decimal? capital = 0;
@@ -281,7 +306,7 @@ public static class ObservedReturns
             {
                 var ym = month.ToString("yyyy-MM", CultureInfo.InvariantCulture);
                 var last = ym == through[..7] ? end : month.AddMonths(1).AddDays(-1);
-                if (!benchmarks.ContainsKey(ym)) benchmarks[ym] = Cdi(month, last, context);
+                if (!benchmarks.ContainsKey(ym)) benchmarks[ym] = Cdi(month, last, rates, published);
                 decimal? flow = 0, weighted = 0;
                 var rows = dated[ym];
                 var opening = quantity;
@@ -464,7 +489,7 @@ public static class ObservedReturns
                     // A traded price needs no factor, only the ledger entry that changes the quantity.
                     : (basis == CloseBasis.Raw ? plan.Missing?.Any(d => d <= last) == true : !plan.Reconciled || basis == CloseBasis.Unknown) && !verifiedClose;
                 if (ambiguousSplit && source is "close" or "close_fx") balance = null;
-                var partialOpening = ym == start && first.Date != start + "-01";
+                var cdi = ym != start ? benchmarks[ym] : opened is { } from ? Cdi(from, last, rates, published) : default;
                 var gap = unmatchedWithdrawal || money && last == end && position?.Pricing?.Reason == "unmatched_withdrawal" ? "unmatched_withdrawal" : invalid ? "unsupported_book" : rows.Any(t => t.Group == "Conversão") ? "conversion_basis" : ambiguousSplit ? "split_basis" : balance == null ? "missing_close" : capital == null ? "missing_cost" :
                     unknownIncome ? "income_coverage" : paid != 0 && listed && !rawBasis && !corroborated ? "unknown_basis" : null;
                 if (opening == 0 && quantity == 0 && !rows.Any() && paid == 0 && !money) continue;
@@ -476,26 +501,32 @@ public static class ObservedReturns
                 var estimate = corroborated ? (cls == "FIIs" ? "distribution" : "equity_income") : fxRows.Count > 0 ? "ptax" : restated ? "split_adjusted" : source == "supplemental_close_fx" ? "market" : estimatedIncome.Contains(ym) ? "tax" :
                     source == "contract_curve" && indexEstimated ? "estimated_ipca" :
                     source == "contract_curve" && assetCurve ? "asset_curve" : source is "contract_curve" or "curve" ? "curve" : null;
-                inputs.Add(new(ym, balance, capital, flow, weighted, unknownIncome ? null : paid, partialOpening ? null : benchmarks[ym], gap, source,
-                    estimate, fxRows.Count == 0 ? null : string.Join(";", fxRows)));
+                inputs.Add(new(ym, balance, capital, flow, weighted, unknownIncome ? null : paid, cdi.Pct, gap, source,
+                    estimate, fxRows.Count == 0 ? null : string.Join(";", fxRows))
+                { CdiState = cdi.State });
             }
             series.Add(Link("instrument", key, inputs, previous?.Instruments.Find(s => s.Key == key)));
             if (trades.Count > 0) anchors[key] = trades;
         }
 
-        ReturnSeries Aggregate(string scope, string name, IEnumerable<ReturnSeries> members, ReturnSeries? old)
+        DateOnly MonthEnd(DateOnly day) => new DateOnly(day.Year, day.Month, 1).AddMonths(1).AddDays(-1) is var last && last < end ? last : end;
+        ReturnSeries Aggregate(string scope, string name, IReadOnlyCollection<ReturnSeries> members, ReturnSeries? old)
         {
             var inputs = new List<ReturnInput>();
+            // The earliest purchase of the members opens the group.
+            var opened = members.Min(s => openings[s.Key]);
             foreach (var g in members.SelectMany(s => s.Points).Select(p => p.Input).GroupBy(i => i.Month).OrderBy(g => g.Key, StringComparer.Ordinal))
             {
                 decimal? Sum(Func<ReturnInput, decimal?> get) => g.Any(i => get(i) == null) ? null : g.Sum(i => get(i));
+                var cdi = inputs.Count > 0 ? benchmarks[g.Key] : opened is { } day ? Cdi(day, MonthEnd(day), rates, published) : default;
                 inputs.Add(new(g.Key, Sum(i => i.Balance), Sum(i => i.Capital), Sum(i => i.Flow), Sum(i => i.WeightedFlow),
-                    Sum(i => i.Income), inputs.Count == 0 && g.All(i => i.CdiPct == null) ? null : benchmarks[g.Key], g.Select(i => i.Gap).FirstOrDefault(r => r != null), "aggregate",
-                    g.Any(i => i.Estimate == "ptax") ? "ptax" : g.Select(i => i.Estimate).FirstOrDefault(x => x != null)));
+                    Sum(i => i.Income), cdi.Pct, g.Select(i => i.Gap).FirstOrDefault(r => r != null), "aggregate",
+                    g.Any(i => i.Estimate == "ptax") ? "ptax" : g.Select(i => i.Estimate).FirstOrDefault(x => x != null))
+                { CdiState = cdi.State });
             }
             return Link(scope, name, inputs, old);
         }
-        var byClass = series.GroupBy(s => classes[s.Key]).Select(g => Aggregate("class", g.Key, g, previous?.Classes.Find(c => c.Key == g.Key))).ToList();
+        var byClass = series.GroupBy(s => classes[s.Key]).Select(g => Aggregate("class", g.Key, [.. g], previous?.Classes.Find(c => c.Key == g.Key))).ToList();
         var portfolio = Aggregate("portfolio", "BRL", series, previous?.Portfolio);
         // Orphan positions must not silently disappear from the scope.
         var orphan = assets.Any(a => !classes.ContainsKey(a.Ticker.ToUpperInvariant()));
