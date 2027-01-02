@@ -13,7 +13,7 @@ Três ondas, com os mesmos números das ondas do app. O desenho está em `opensp
 
 - [x] 1.1 Job `alert` em `deploy-cloudrun.yml`, conforme a seção 2 do desenho ("Aviso de `main` quebrada"): `if: always()`, `permissions: issues: write`, abre ou comenta a issue `main-quebrada` quando `verify` falha e fecha quando passa. Criar o rótulo.
 - [x] 1.2 Provar com `workflow_dispatch` num ramo de teste, nos dois sentidos. O job de deploy não pode rodar nessa prova: conferir a condição `test "$GITHUB_REF" = refs/heads/main`. Feito em 02/01/2027, num ramo descartável sem o job de deploy (issue 170).
-- [ ] 1.3 A troca do ruleset é a tarefa 1.4 do app, feita nos dois repositórios de uma vez, com a autorização do titular.
+- [x] 1.3 (feito em 02/01/2027) A troca do ruleset é a tarefa 1.4 do app, feita nos dois repositórios de uma vez, com a autorização do titular.
 
 ## Onda 2. CI seletiva e cobertura fora do PR (em paralelo com a onda 2 do app)
 
