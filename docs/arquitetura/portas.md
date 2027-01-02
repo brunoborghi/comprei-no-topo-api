@@ -1,4 +1,4 @@
-# E05 · Autoridade da carteira na API
+# Portas: autoridade da carteira na API
 
 O servidor identifica o titular pelo principal autorizado. A composição registra um único adaptador de carteira para todas as portas. Os casos de uso recebem somente as capacidades necessárias. A seleção do banco permanece na configuração do servidor.
 

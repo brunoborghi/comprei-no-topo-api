@@ -1,4 +1,4 @@
-# E04 · Consulta de extrato
+# Consulta de extrato
 
 O contrato de `GET /api/v1/portfolio/ledger` permanece compatível com os clientes anteriores. A política `AllowlistedInvestor` exige a identidade do investidor. O titular vem da sessão. O endpoint traduz filtros inválidos em 400 e a necessidade de reiniciar a consulta em 409 com `ledger_restart_required`. O cliente mantém o extrato privado.
 

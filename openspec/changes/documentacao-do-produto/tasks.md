@@ -28,21 +28,21 @@ Três ondas. O desenho está em `openspec/changes/documentacao-do-produto/design
 
 ### 2A. Arquitetura e decisões (`docs/arquitetura/**`, `docs/decisoes/**`)
 
-- [ ] 2.1 `visao-geral.md`: diagrama C4 de contêineres visto da API (Cloud Run, Firestore, Secret Manager, rotinas do GitHub Actions, fontes de mercado, Gemini, GA4).
-- [ ] 2.2 `camadas.md`: Domain, Application, Infrastructure e Api, o que cada uma pode referenciar e qual teste de fronteira garante (`DomainBoundaryTests`, `EndpointBoundaryTests`, `ReleaseBoundaryTests`, `tools/architecture/check.cjs`).
-- [ ] 2.3 `dados.md`: coleções, quem lê e quem grava, escrita com revisão e recibo. Aponta para `firestore-contract.json` do app e para a matriz de acesso, sem copiar.
-- [ ] 2.4 `fontes-de-mercado.md`: cada fonte, o que vem dela, a ordem de preferência e o que acontece quando falha.
-- [ ] 2.5 ADRs da API: os pares dos ADRs 2, 3, 4 e 6 do app, com o mesmo número, e os próprios: escrita atômica com revisão e recibo; WIF sem chave estática; identidade de execução separada da de deploy; IA com fallback e sem análise falsa. Cada um cita o documento ou a mudança de onde a decisão veio.
+- [x] 2.1 `visao-geral.md`: diagrama C4 de contêineres visto da API (Cloud Run, Firestore, Secret Manager, rotinas do GitHub Actions, fontes de mercado, Gemini, GA4).
+- [x] 2.2 `camadas.md`: Domain, Application, Infrastructure e Api, o que cada uma pode referenciar e qual teste de fronteira garante (`DomainBoundaryTests`, `EndpointBoundaryTests`, `ReleaseBoundaryTests`, `tools/architecture/check.cjs`).
+- [x] 2.3 `dados.md`: coleções, quem lê e quem grava, escrita com revisão e recibo. Aponta para `firestore-contract.json` do app e para a matriz de acesso, sem copiar.
+- [x] 2.4 `fontes-de-mercado.md`: cada fonte, o que vem dela, a ordem de preferência e o que acontece quando falha.
+- [x] 2.5 ADRs da API: os pares dos ADRs 2, 3, 4 e 6 do app, com o mesmo número, e os próprios: escrita atômica com revisão e recibo; WIF sem chave estática; identidade de execução separada da de deploy; IA com fallback e sem análise falsa. Cada um cita o documento ou a mudança de onde a decisão veio.
 
 ### 2B. Começar e guias (`docs/comecar/**`, `docs/guias/**`)
 
-- [ ] 2.6 `comecar/primeiro-dia.md`: do clone ao primeiro PR verde, com emulador. Executar cada passo numa cópia limpa.
-- [ ] 2.7 Guias: `rodar.md`, `testar.md` (unidade e integração com emulador), `entregar.md`, `novo-endpoint.md` (endpoint, caso de uso, porta, adaptador, como em `AGENTS.md`), `nova-fonte-de-dados.md`, `deploy.md` (WIF, segredos, variáveis), `rotinas.md`.
+- [x] 2.6 `comecar/primeiro-dia.md`: do clone ao primeiro PR verde, com emulador. Executar cada passo numa cópia limpa.
+- [x] 2.7 Guias: `rodar.md`, `testar.md` (unidade e integração com emulador), `entregar.md`, `novo-endpoint.md` (endpoint, caso de uso, porta, adaptador, como em `AGENTS.md`), `nova-fonte-de-dados.md`, `deploy.md` (WIF, segredos, variáveis), `rotinas.md`.
 
 ### 2C. Referência (`docs/referencia/**`)
 
-- [ ] 2.8 `variaveis-e-segredos.md` (só os nomes e para que servem), `rotinas-agendadas.md` (uma por workflow), `verificadores.md`, `matriz-de-acesso.md` (aponta para `access.csv`).
-- [ ] 2.9 Conferir contra `.github/workflows/` e `tools/`: nenhuma variável, rotina ou verificador fora das listas.
+- [x] 2.8 `variaveis-e-segredos.md` (só os nomes e para que servem), `rotinas-agendadas.md` (uma por workflow), `verificadores.md`, `matriz-de-acesso.md` (aponta para `access.csv`).
+- [x] 2.9 Conferir contra `.github/workflows/` e `tools/`: nenhuma variável, rotina ou verificador fora das listas.
 
 ## Onda 3. Fecho
 

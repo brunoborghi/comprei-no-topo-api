@@ -1,4 +1,4 @@
-# E06 · Carteira, resumo e extrato paginado
+# Leituras da carteira: resumo e extrato paginado
 
 O primeiro item da E06 preserva o livro integral e a política de acesso da E05. A entrada da consulta é `GET /api/v1/portfolio?includeIncomeEvidence=true`. A opção aceita `returnsRevision` para a série atual ou a anterior disponível. Revisão inexistente mantém o conflito 409. O titular vem do principal validado. O corpo permanece privado, sem armazenamento em cache HTTP.
 

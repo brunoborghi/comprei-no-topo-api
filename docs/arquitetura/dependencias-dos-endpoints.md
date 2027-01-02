@@ -1,4 +1,4 @@
-# E07 · Consolidação e dependências dos endpoints
+# Dependências dos endpoints
 
 **Aceite integrado local em 27/12/2026.** As nove áreas do Flutter e a API foram verificadas com a [adoção reversível da E06](leituras-da-carteira.md#adoção-e-reversão-por-titular). A suíte Layout confere o formato físico por titular. Autorização e contrato HTTP foram preservados. A publicação e a conversão de titulares reais continuam fora deste aceite.
 

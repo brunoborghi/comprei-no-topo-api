@@ -1,4 +1,4 @@
-# E05 · Autoridade financeira e corte dos dois Firestores
+# Autoridade financeira e corte dos dois Firestores
 
 A revisão é candidata. O ensaio usa o Firestore Emulator e titulares sintéticos. Não confundir o resultado local com a situação dos dados reais. O pré-requisito de [recuperação do fluxo da B3](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/51973501960) foi atendido na versão anterior.
 
