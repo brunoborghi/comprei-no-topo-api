@@ -14,8 +14,9 @@ O exemplo cria `GET /api/v1/market/exemplo/{ticker}`, uma consulta fictícia. El
 
 ```mermaid
 flowchart LR
-    E["Endpoint<br/>Api"] --> U["Caso de uso<br/>Application"] --> P["Porta<br/>Application"]
-    A["Adaptador<br/>Infrastructure"] -.->|implementa| P
+    endpoint["Endpoint, em Api"] --> caso["Caso de uso, em Application"]
+    caso --> porta["Porta, em Application"]
+    adaptador["Adaptador, em Infrastructure"] -->|"implementa"| porta
 ```
 
 1. **Escreva o teste de aceitação.** Ele chama a rota e confere status e corpo, com a porta simulada. Inclua os casos negativos: sem sessão, conta de outra pessoa, escopo errado e fonte fora do ar.
