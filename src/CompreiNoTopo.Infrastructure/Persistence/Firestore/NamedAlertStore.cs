@@ -162,6 +162,14 @@ public sealed class NamedAlertStore
         return street.Exists && street.TryGetValue<string>("ownerId", out var of) && of == owner && street.GetValue<bool>("enabled");
     }
 
+    /// On without the profile or without the choice, as in the app. One that says something else than on or off fails.
+    internal async Task<bool> AnalyticsEnabledAsync(string owner, CancellationToken ct)
+    {
+        // Only the field: the profile has the name and the e-mail.
+        var profile = (await Db.GetAllSnapshotsAsync([Db.Collection("users").Document(owner)], new FieldMask("analyticsEnabled"), ct)).Single();
+        return !profile.Exists || !profile.ContainsField("analyticsEnabled") || profile.GetValue<bool>("analyticsEnabled");
+    }
+
     /// Unless the app gave the device another token meanwhile.
     internal async Task ForgetAsync(PushDevice device, CancellationToken ct)
     {

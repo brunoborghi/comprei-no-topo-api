@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Infrastructure.Analytics;
 using Google.Cloud.Firestore;
 using Microsoft.Extensions.Configuration;
 
@@ -10,6 +11,8 @@ namespace CompreiNoTopo.Infrastructure.Persistence.Firestore;
 public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration config)
 {
     public const int MaxAttempts = 3;
+    /// The whole process writes nothing of the domain.
+    internal bool Rehearsal => config["Jobs:Role"] == "rehearsal";
     private static DocumentReference Control(FirestoreDb db) => db.Document("jobControl/schedule");
     private static DocumentReference Slot(FirestoreDb db, string id) => db.Collection("jobSlots").Document(id);
     private static DocumentReference Run(FirestoreDb db, string id) => db.Collection("jobRuns").Document(id);
@@ -126,8 +129,16 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
     public async Task<T> RunAsync<T>(string identity, string version, TimeSpan ttl,
         Func<JobLease, CancellationToken, Task<T>> execute, Func<T, bool> succeeded, CancellationToken ct, TimeSpan? keep = null)
     {
-        var lease = await ReserveAsync(identity, version, ttl, ct, keep);
+        var round = JobRound.Current;
+        JobLease lease;
+        try { lease = await ReserveAsync(identity, version, ttl, ct, keep); }
+        catch (JobUnavailableException)
+        {
+            round?.Incomplete();
+            throw;
+        }
         if (lease.Receipt is { } saved) return JsonSerializer.Deserialize<T>(saved, JsonSerializerOptions.Web)!;
+        round?.Started();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var requests = JobProviderHandler.Begin();
         var remaining = lease.Until - DateTimeOffset.UtcNow;
@@ -146,7 +157,9 @@ public sealed class JobReservations(FirestoreDbFactory factory, IConfiguration c
             catch (Exception) { /* Expiry also releases an abandoned attempt. */ }
             throw;
         }
-        await FinishAsync(lease, succeeded(result), JsonSerializer.Serialize(result, JsonSerializerOptions.Web), ct);
+        var whole = succeeded(result);
+        await FinishAsync(lease, whole, JsonSerializer.Serialize(result, JsonSerializerOptions.Web), ct);
+        round?.Concluded(whole);
         return result;
     }
 }

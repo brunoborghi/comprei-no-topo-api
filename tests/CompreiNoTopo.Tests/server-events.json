@@ -1,0 +1,94 @@
+{
+  "note": "Gerado por tool/analytics/generate.cjs a partir de openspec/contracts/analytics-events.json. Não editar.",
+  "version": "1.0.0",
+  "events": [
+    {
+      "name": "notice_sent",
+      "userId": true,
+      "when": "AlertsWorker grava um aviso e tenta o envio ao aparelho",
+      "params": {
+        "kind": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "price",
+            "income"
+          ]
+        },
+        "ticker": {
+          "type": "ticker",
+          "required": true
+        },
+        "result": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "sent",
+            "no_device",
+            "refused"
+          ]
+        }
+      }
+    },
+    {
+      "name": "server_job_completed",
+      "userId": false,
+      "when": "Uma rotina termina",
+      "params": {
+        "job": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "alerts_evaluate",
+            "sync_official",
+            "sync_fundamentals",
+            "sync_investor_flow",
+            "portfolio_fundamentals",
+            "portfolio_maintenance",
+            "wealth_backfill"
+          ]
+        },
+        "duration_ms": {
+          "type": "int",
+          "required": true
+        },
+        "result": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "ok",
+            "partial"
+          ]
+        }
+      }
+    },
+    {
+      "name": "server_job_failed",
+      "userId": false,
+      "when": "Uma rotina falha",
+      "params": {
+        "job": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "alerts_evaluate",
+            "sync_official",
+            "sync_fundamentals",
+            "sync_investor_flow",
+            "portfolio_fundamentals",
+            "portfolio_maintenance",
+            "wealth_backfill"
+          ]
+        },
+        "failure": {
+          "type": "id",
+          "required": true
+        },
+        "duration_ms": {
+          "type": "int",
+          "required": true
+        }
+      }
+    }
+  ]
+}

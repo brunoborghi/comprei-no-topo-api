@@ -1,8 +1,10 @@
 using System.Globalization;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.Analytics;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Domain.Services;
+using CompreiNoTopo.Infrastructure.Analytics;
 using CompreiNoTopo.Infrastructure.Caching;
 using CompreiNoTopo.Infrastructure.Market;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
@@ -17,26 +19,43 @@ namespace CompreiNoTopo.Infrastructure.Jobs;
 /// repeating is the transaction of the store, and not the reservation.
 public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, ILiveQuoteProvider quotes, ITradingCalendar calendar, IMarketSessions sessions,
     ISharedMarketRepository shared, IConsolidatedMarketReader fundamentals, IListedFundKindReader kinds, IPushSender push, IStreetModeReader street, IMemoryCache cache,
-    TimeProvider clock, ILogger<AlertsWorker> logger) : IAlertsEvaluator
+    TimeProvider clock, ILogger<AlertsWorker> logger, IProductEvents? events = null) : IAlertsEvaluator
 {
     /// Nobody asks again for a window of five minutes that has passed. The receipt stays only to be looked at.
     private static readonly TimeSpan Kept = TimeSpan.FromDays(7);
     private const int WindowSeconds = 300, MaxTickers = 500, RecentDays = 30;
 
     /// The devices and the street mode are read once for each owner.
-    private sealed class Tally(bool rehearsal)
+    private sealed class Tally(bool rehearsal, List<ProductEvent> told)
     {
+        /// One event for each notice that was saved. They go out after the reservation, which a slow service would otherwise outlast.
+        public List<ProductEvent> Told => told;
         public bool Rehearsal => rehearsal;
         public int Fired, Pushed, Failed;
+        /// Whose devices could not be read: that is not an owner without one.
+        public readonly HashSet<string> Unread = new(StringComparer.Ordinal);
         public readonly Dictionary<string, List<PushDevice>> Devices = new(StringComparer.Ordinal);
         public readonly Dictionary<string, bool> Street = new(StringComparer.Ordinal);
     }
 
-    public async Task<SourceReading<AlertsEvaluation>> EvaluateAsync(CancellationToken ct) =>
-        await jobs.RunAsync("alerts", (clock.GetUtcNow().ToUnixTimeSeconds() / WindowSeconds).ToString(CultureInfo.InvariantCulture), TimeSpan.FromSeconds(240),
-            (lease, token) => RunAsync(lease.Rehearsal, token), _ => true, ct, Kept);
+    public async Task<SourceReading<AlertsEvaluation>> EvaluateAsync(CancellationToken ct)
+    {
+        var round = new JobRound(ServerJob.AlertsEvaluate, jobs, events);
+        var told = new List<ProductEvent>();
+        try { return await round.RunAsync(() => ReserveAsync(round, told, ct)); }
+        finally { await round.TellAsync(told); }
+    }
 
-    private async Task<AlertsEvaluation> RunAsync(bool rehearsal, CancellationToken ct)
+    private Task<AlertsEvaluation> ReserveAsync(JobRound round, List<ProductEvent> told, CancellationToken ct) =>
+        jobs.RunAsync("alerts", (clock.GetUtcNow().ToUnixTimeSeconds() / WindowSeconds).ToString(CultureInfo.InvariantCulture), TimeSpan.FromSeconds(240),
+            async (lease, token) =>
+            {
+                var evaluation = await RunAsync(lease.Rehearsal, told, token);
+                if (evaluation.Failed > 0) round.Incomplete();
+                return evaluation;
+            }, _ => true, ct, Kept);
+
+    private async Task<AlertsEvaluation> RunAsync(bool rehearsal, List<ProductEvent> told, CancellationToken ct)
     {
         var today = TradingSessions.DayOf(clock.GetUtcNow());
         // Asked for and waited: the state of the markets may still not know the holidays when the process has just started.
@@ -50,7 +69,7 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
             _ => markets.Crypto.Open
         });
 
-        var tally = new Tally(rehearsal);
+        var tally = new Tally(rehearsal, told);
         var considered = new List<ActiveAlert>();
         foreach (var owner in (await ActiveAsync(ct)).GroupBy(a => a.Owner, StringComparer.Ordinal))
         {
@@ -169,23 +188,31 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
             return;
         }
         var sending = 0;
+        var results = new List<NoticeDelivery>();
         try
         {
             if (!tally.Devices.TryGetValue(alert.Owner, out var devices))
             {
                 tally.Devices[alert.Owner] = [];
+                tally.Unread.Add(alert.Owner);
                 tally.Devices[alert.Owner] = devices = [.. await store.DevicesAsync(alert.Owner, ct)];
+                tally.Unread.Remove(alert.Owner);
             }
             foreach (var notice in notices)
             {
                 string[] tokens = [.. devices.Select(d => d.Token).Distinct(StringComparer.Ordinal)];
-                if (tokens.Length == 0) return;
+                if (tokens.Length == 0)
+                {
+                    if (!tally.Unread.Contains(alert.Owner)) results.AddRange(Enumerable.Repeat(NoticeDelivery.NoDevice, notices.Count - results.Count));
+                    return;
+                }
                 sending = tokens.Length;
                 // In doubt the text is the discreet one.
                 if (!tally.Street.TryGetValue(alert.Owner, out var hidden))
                     tally.Street[alert.Owner] = hidden = await street.IsOnAsync(alert.Owner, ct) ?? true;
                 var (title, body) = hidden ? AlertRules.Discreet(alert.Rule) : (notice.Title, notice.Body);
                 var result = await push.SendAsync(new(title, body, alert.Id, hidden ? null : alert.Ticker, notice.Id), tokens, ct);
+                results.Add(result.Sent > 0 ? NoticeDelivery.Sent : NoticeDelivery.Refused);
                 tally.Pushed += result.Sent;
                 tally.Failed += tokens.Length - result.Sent - result.InvalidTokens.Count;
                 sending = 0;
@@ -201,6 +228,13 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
             // The notice is already saved.
             tally.Failed += Math.Max(1, sending);
             logger.LogWarning("Envio do aviso interrompido. {Kind}", ex.GetType().Name);
+        }
+        finally
+        {
+            // Every notice here is saved. What was interrupted reached no device.
+            var kind = alert.Rule == AlertRules.Income ? NoticeKind.Income : NoticeKind.Price;
+            for (var i = 0; i < notices.Count; i++)
+                if (ProductEvents.NoticeSent(alert.Owner, kind, alert.Ticker, i < results.Count ? results[i] : NoticeDelivery.Refused) is { } sent) tally.Told.Add(sent);
         }
     }
 }
