@@ -6,7 +6,8 @@ Parte da API da mudança `esteira-rapida` de `comprei-no-topo-app`, onde estão 
 
 Medição de 01/01/2027 nas execuções de `ci-pr.yml` deste repositório:
 
-- 200 execuções recentes: 167 aprovadas, 27 canceladas, 6 com falha.
+- 200 execuções recentes: 167 aprovadas, 27 canceladas, 6 com falha. Execução aprovada: 322 s na mediana.
+- Espera por máquina: 6 s na mediana e 19 s no percentil 90 (medidor do app, 120 execuções, 02/01/2027). A fila não é gargalo.
 - Job `Build, Format & Unit Tests`: 363 a 459 s. Dentro dele, a suíte de unidade leva 109 a 139 s e a coleta de cobertura, que roda a suíte de novo, 165 a 217 s.
 - Jobs de integração: 176 a 387 s. `Workload 2` variou de 151 a 322 s no passo dos testes.
 - O ruleset `protect-main` exige o ramo atualizado com a `main`: cada merge faz os outros PRs abertos rodarem tudo de novo.
