@@ -71,7 +71,7 @@ O deploy não define estas variáveis. Ele preserva as que já estão na revisã
 
 | Nome | Para que serve |
 |---|---|
-| `Portfolio__RequireVersionedCommands` | Exige chave e revisão em todo comando |
+| `Portfolio__RequireVersionedCommands` | Exige chave e revisão em todo comando. Ligada em produção em 02/01/2027 |
 | `Portfolio__NamedAlerts` | Inclui os alertas do banco nomeado na carteira e na exportação |
 | `Portfolio__PauseTransactions`, `Portfolio__PauseImports` | Pausam gravações, sem tirar as consultas |
 | `Portfolio__FreezeForMigration` | Congela a API durante um corte de dados |

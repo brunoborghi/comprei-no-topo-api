@@ -2,7 +2,7 @@
 
 Para quem vai criar ou mudar um comando que grava na carteira. Ao fim, você sabe por que todo comando confere uma revisão e deixa um recibo.
 
-- **Estado:** em vigor. A exigência dos cabeçalhos em todos os comandos depende de `Portfolio__RequireVersionedCommands`
+- **Estado:** em vigor. A exigência dos cabeçalhos em todos os comandos depende de `Portfolio__RequireVersionedCommands`, ligada em produção (conferida no Cloud Run em 02/01/2027)
 - **Data:** 2026-12-26
 - **Origem:** [portas, revisões e recibos](../arquitetura/portas.md)
 
