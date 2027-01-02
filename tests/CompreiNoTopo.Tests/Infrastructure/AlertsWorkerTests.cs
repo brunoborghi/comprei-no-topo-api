@@ -105,14 +105,15 @@ public sealed class AlertsWorkerTests
             return reading.Value!;
         }
 
-        public async Task<SourceReading<AlertsEvaluation>> Evaluate(NamedAlertStore store, ILogger<AlertsWorker> logger)
+        public async Task<SourceReading<AlertsEvaluation>> Evaluate(NamedAlertStore store, ILogger<AlertsWorker> logger, NamedAlertStore? street = null)
         {
             // Another instance each time: nothing depends on what a process remembers.
             using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
             await Db.Document("jobControl/schedule").SetAsync(new { source = "worker", generation = 1 });
             var jobs = new JobReservations(new FirestoreDbFactory(Db), new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?> { ["Jobs:Role"] = _role }).Build());
-            return await new AlertsWorker(store, jobs, Quotes, Market, Market, Shared, Market, Market, Push, cache, Clock, logger).EvaluateAsync(default);
+            return await new AlertsWorker(store, jobs, Quotes, Market, Market, Shared, Market, Market, Push,
+                new NamedStreetModeReader(street ?? store, cache, NullLogger<NamedStreetModeReader>.Instance), cache, Clock, logger).EvaluateAsync(default);
         }
 
         public Task<AlertsEvaluation> Next()
@@ -132,6 +133,9 @@ public sealed class AlertsWorkerTests
 
         public Task Device(string id, string platform = "web", string owner = "A") => Db.Document($"users/{owner}/devices/{id}")
             .SetAsync(new { ownerId = owner, token = "token-" + id, platform, updatedAt = Armed.UtcDateTime });
+
+        public Task Street(bool enabled, string owner = "A") => Db.Document($"users/{owner}/safety/street")
+            .SetAsync(new { ownerId = owner, enabled, salt = new string('0', 32), updatedAt = Armed.UtcDateTime });
 
         public async Task<IReadOnlyList<DocumentSnapshot>> Notices(string owner = "A") => (await Db.Collection($"users/{owner}/notices").GetSnapshotAsync()).Documents;
 
@@ -262,6 +266,80 @@ public sealed class AlertsWorkerTests
         await scene.Alert("one", "above_price", 40.1, armed: scene.Clock.Now);
         Assert.Equal(1, (await scene.Next()).Fired);
         Assert.Equal(2, (await scene.Notices()).Count);
+    }
+
+    [IntegrationTheory("FIRESTORE_EMULATOR_HOST", Emulator)]
+    [InlineData(null, false)]
+    [InlineData("off", false)]
+    [InlineData("on", true)]
+    [InlineData("unreadable", true)]
+    public async Task WithTheStreetModeOnThePushIsDiscreetAndTheNoticeIsWhole(string? mode, bool hidden)
+    {
+        var scene = new Scene();
+        if (mode != null) await scene.Street(mode == "on");
+        // The mode of one owner says nothing of another.
+        await scene.Street(!hidden, "B");
+        foreach (var owner in new[] { "A", "B" })
+        {
+            await scene.Alert("price", "above_price", 40, owner: owner);
+            await scene.Alert("income", "dividend_announced", 0, owner: owner);
+            await scene.Device(owner, "android", owner);
+        }
+        scene.Quotes.Prices["TEST3"] = (40.12, 2, true);
+        await scene.Events(Income("a", "2027-03-10", 0.52, new(2027, 1, 5)));
+        var street = mode == "unreadable" ? new NamedAlertStore(new RefusedFirestore().Db) : null;
+        for (var run = 0; run < 2; run++, scene.Clock.Now = Evening)
+        {
+            var result = (await scene.Evaluate(new NamedAlertStore(scene.Db), NullLogger<AlertsWorker>.Instance, street)).Value!;
+            Assert.Equal((2, 2, 0), (result.Fired, result.Pushed, result.Failed));
+        }
+
+        foreach (var (owner, discreet) in new[] { ("A", hidden), ("B", !hidden || mode == "unreadable") })
+        {
+            var notices = (await scene.Notices(owner)).ToDictionary(n => n.GetValue<string>("alertId"));
+            Assert.Equal(("TEST3 acima de R$ 40,00", "R$ 40,12 às 14:35. Cotação com 15 min de atraso.", "TEST3"), Text(notices["price"]));
+            Assert.Equal(("TEST3 anunciou JCP", "TEST3 anunciou JCP de R$ 0,52 por ação, pagamento em 20/03.", "TEST3"), Text(notices["income"]));
+            foreach (var (alert, notice) in notices)
+            {
+                var (title, body, ticker) = Text(notice);
+                var expected = discreet ? new PushMessage(alert == "income" ? "Há provento novo" : "Um alerta seu disparou", "Abra o app para ver.", alert, null, notice.Id)
+                    : new PushMessage(title, body, alert, ticker, notice.Id);
+                // The ids are the same for both owners, and the token tells whose message it is.
+                Assert.Equal(expected, Assert.Single(scene.Push.Sent, s => s.Tokens.Single() == "token-" + owner && s.Message.AlertId == alert).Message);
+            }
+        }
+        Assert.Equal(4, scene.Push.Sent.Count);
+
+        static (string, string, string) Text(DocumentSnapshot n) => (n.GetValue<string>("title"), n.GetValue<string>("body"), n.GetValue<string>("ticker"));
+    }
+
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]
+    public async Task TheStreetModeIsOfItsOwnerAndIsKeptForAWhile()
+    {
+        var scene = new Scene();
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
+        NamedStreetModeReader Reader(IMemoryCache kept) => new(new NamedAlertStore(scene.Db), kept, NullLogger<NamedStreetModeReader>.Instance);
+        async Task<bool?> Fresh()
+        {
+            using var other = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
+            return await Reader(other).IsOnAsync("A", default);
+        }
+        var street = scene.Db.Document("users/A/safety/street");
+
+        Assert.Equal(false, await Fresh());
+        await scene.Street(false);
+        Assert.Equal(false, await Fresh());
+        await scene.Street(true);
+        Assert.Equal(true, await Fresh());
+        Assert.Equal(true, await Reader(cache).IsOnAsync("A", default));
+        Assert.Equal(false, await Reader(cache).IsOnAsync("B", default));
+
+        await street.UpdateAsync("ownerId", "B");
+        Assert.Equal(false, await Fresh());
+        Assert.Equal(true, await Reader(cache).IsOnAsync("A", default));
+        // What is there and says neither on nor off cannot be read.
+        await street.SetAsync(new { ownerId = "A", enabled = "no" });
+        Assert.Null(await Fresh());
     }
 
     [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]

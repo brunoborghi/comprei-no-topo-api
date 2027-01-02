@@ -8,14 +8,18 @@ using CompreiNoTopo.Domain.Services;
 namespace CompreiNoTopo.Application.UseCases.Portfolio;
 
 public sealed class QueryPortfolioWidget(GetPortfolioUseCase portfolio, QueryPortfolioOverview overview,
-    QueryMarketQuotes quotes, ITradingCalendar calendar, TimeProvider clock)
+    QueryMarketQuotes quotes, ITradingCalendar calendar, IStreetModeReader street, TimeProvider clock)
 {
     private const string Dollar = "USDBRL=X";
     private const int SeriesDays = 30;
 
-    public async Task<PortfolioWidgetView> ExecuteAsync(string owner, CancellationToken ct)
+    public async Task<PortfolioWidgetAnswer> ExecuteAsync(string owner, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
+        // Before the portfolio, which is read only with the mode off. In doubt it is an outage and not a lock: the widget keeps a lock
+        // until the app is opened.
+        if (await street.IsOnAsync(owner, ct) is not { } locked) throw new FirestoreUnavailableException("Modo rua temporariamente indisponível.");
+        if (locked) return new PortfolioWidgetLock(true, Instant(now));
         var today = TradingSessions.DayOf(now);
         var sessions = await calendar.ReadAsync(today, ct);
         var latest = sessions.Latest(now);
@@ -47,7 +51,7 @@ public sealed class QueryPortfolioWidget(GetPortfolioUseCase portfolio, QueryPor
         var open = sessions.On(today) is { } hours && now >= hours.Open && now < hours.Close;
         var next = sessions.On(today) is { } own && now < own.Close ? now < own.Open ? own.Open : own.Close : sessions.After(today).Open;
         var asOf = move == null ? null : trades.Where(t => t.Key != Dollar && t.Value <= now).Max(t => (DateTimeOffset?)t.Value);
-        return new(Instant(asOf ?? book.Coverage?.LastProjectionAt ?? now), book.Coverage?.Revision ?? 0,
+        return new PortfolioWidgetView(false, Instant(asOf ?? book.Coverage?.LastProjectionAt ?? now), book.Coverage?.Revision ?? 0,
             new(open ? "open" : sessions.On(today) == null ? "holiday" : "closed", Iso(latest.Date), Instant(next)),
             move == null ? null : new(Iso(move.Date), Pct(move.Pct), (double)move.Brl, Iso(sessions.Before(move.Date).Date), move.Partial),
             week, wealth, movers, income, Cards(sessions, today, session.Date, income, movers, week, wealth));

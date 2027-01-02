@@ -62,6 +62,14 @@ public sealed class AlertRulesTests
         Assert.Equal("MXRF11 anunciou amortização", AlertRules.IncomeTitle("MXRF11", "amortization", true));
     }
 
+    [Theory]
+    [InlineData("above_price", "Um alerta seu disparou")]
+    [InlineData("day_down_pct", "Um alerta seu disparou")]
+    [InlineData("pvp_below", "Um alerta seu disparou")]
+    [InlineData("dividend_announced", "Há provento novo")]
+    public void TheDiscreetTextSaysOnlyThatThereIsSomething(string rule, string title) =>
+        Assert.Equal((title, "Abra o app para ver."), AlertRules.Discreet(rule));
+
     [Fact]
     public void TheSameIncomeIsRecognizedWhenAnotherSourceWritesIt()
     {

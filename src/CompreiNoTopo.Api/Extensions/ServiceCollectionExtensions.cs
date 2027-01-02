@@ -167,6 +167,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IOwnershipReader, BrapiOwnershipReader>();
         services.AddSingleton<IOptionsReader, BrapiOptionsReader>();
         services.AddSingleton<NamedAlertStore>();
+        services.AddSingleton<IStreetModeReader, NamedStreetModeReader>();
         services.AddSingleton<IPushSender, PushSender>();
         services.AddScoped<IAlertsEvaluator, AlertsWorker>();
         services.AddSingleton<ITickerRenameReader>(sp => sp.GetRequiredService<BrapiCatalog>());
