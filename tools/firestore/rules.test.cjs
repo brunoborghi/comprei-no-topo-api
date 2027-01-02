@@ -521,6 +521,154 @@ test('aparelho é gerenciado só pelo titular',async()=>{
   }finally{await env.cleanup();}
 });
 
+// Modo rua: safety/street e trustedNetworks em /users/{uid}. Hashes e apelidos sintéticos.
+const hash = digit => digit.repeat(64);
+const pendingNetwork = (extra={}) => ({pendingKind:'network',pendingNameHash:hash('a'),pendingPointHash:hash('b'),
+  pendingLabel:'Rede nova',pendingAt:serverTimestamp(),...extra});
+const pendingDisable = (extra={}) => ({pendingKind:'disable',pendingAt:serverTimestamp(),...extra});
+const noPending = () => Object.fromEntries(['pendingKind','pendingNameHash','pendingPointHash','pendingLabel',
+  'pendingNetworkId','pendingAt'].map(key=>[key,deleteField()]));
+
+test('modo rua: a configuração é só do titular, com sal fixo e pedido pela hora do servidor',async()=>{
+  const {env,a,b,others,server}=await followUpEnvironment('street');
+  try {
+    const old = Timestamp.fromMillis(1700000000000);
+    const street = {ownerId:'A',enabled:true,salt:'0123456789abcdef'.repeat(2),updatedAt:serverTimestamp()};
+    const path = 'users/A/safety/street', ref = doc(a,path);
+    const change = data => updateDoc(ref,{updatedAt:serverTimestamp(),...data});
+    const without = (data,key) => Object.fromEntries(Object.entries(data).filter(([name])=>name!==key));
+    const badPending = [
+      {pendingKind:'disable'},without(pendingNetwork(),'pendingAt'),{pendingAt:serverTimestamp()},
+      pendingDisable({pendingAt:old}),pendingNetwork({pendingAt:old}),pendingDisable({pendingAt:'agora'}),
+      pendingDisable({pendingAt:null}),pendingDisable({pendingKind:'enable'}),pendingDisable({pendingKind:null}),
+      ...['pendingNameHash','pendingPointHash','pendingLabel'].map(key=>without(pendingNetwork(),key)),
+      ...['pendingNameHash','pendingPointHash'].flatMap(key=>[hash('a').slice(1),hash('a')+'a',hash('A'),hash('g'),
+        hash('a')+'\n','',null,1].map(value=>pendingNetwork({[key]:value}))),
+      ...['','x'.repeat(41),null,1].map(pendingLabel=>pendingNetwork({pendingLabel})),
+      ...['','com espaço','a/b','n'.repeat(129),null,1].map(pendingNetworkId=>pendingNetwork({pendingNetworkId})),
+      ...Object.entries({pendingNameHash:hash('a'),pendingPointHash:hash('b'),pendingLabel:'Rede',pendingNetworkId:'one'})
+        .flatMap(([key,value])=>[{[key]:value},pendingDisable({[key]:value})])];
+
+    await assertSucceeds(getDoc(ref));
+    for(const bad of [{ownerId:'B'},{enabled:'true'},{enabled:null},{updatedAt:old},{ssid:'x'},{createdAt:serverTimestamp()},
+      ...['',street.salt.slice(1),street.salt+'0',street.salt.toUpperCase(),'g'.repeat(32),street.salt+'\n',null,1].map(salt=>({salt})),
+      ...badPending]) await assertFails(setDoc(ref,{...street,...bad}));
+    for(const key of Object.keys(street)) await assertFails(setDoc(ref,without(street,key)));
+    for(const id of ['other','Street','streets']) {
+      await assertFails(setDoc(doc(a,'users/A/safety/'+id),street));
+      await assertFails(getDoc(doc(a,'users/A/safety/'+id)));
+    }
+    for(const client of others) await assertFails(setDoc(doc(client,path),street));
+    // Sem o perfil do titular não há configuração.
+    await assertFails(setDoc(doc(b,'users/B/safety/street'),{...street,ownerId:'B'}));
+
+    // Cada forma aceita também nasce na criação.
+    for(const pending of [{},pendingDisable(),pendingNetwork(),pendingNetwork({pendingNetworkId:'one'}),
+      pendingNetwork({pendingLabel:'x'}),pendingNetwork({pendingLabel:'x'.repeat(40)})]) {
+      await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(),path)));
+      await assertSucceeds(setDoc(ref,{...street,...pending}));
+    }
+    assert.equal((await assertSucceeds(getDoc(ref))).data().enabled,true);
+    await assertFails(getDocs(query(collection(a,'users/A/safety'),where('ownerId','==','A'),limit(1))));
+
+    await server(path,street);
+    for(const bad of [{salt:'f'.repeat(32)},{salt:deleteField()},{ownerId:'B'},{enabled:1},{ssid:'x'},{updatedAt:old},
+      ...badPending]) await assertFails(change(bad));
+    await assertSucceeds(change({enabled:false}));
+    await assertSucceeds(change({enabled:true}));
+
+    // Pedido mantido: a hora fica a mesma. Pedido novo ou trocado: a hora é a do servidor.
+    for(const [pending,swaps] of [
+      [pendingDisable({pendingAt:old}),[{pendingKind:'network',pendingNameHash:hash('a'),pendingPointHash:hash('b'),pendingLabel:'Rede'}]],
+      [pendingNetwork({pendingAt:old}),[{pendingNameHash:hash('c')},{pendingPointHash:hash('c')},{pendingLabel:'Outra'},{pendingNetworkId:'one'}]],
+      [pendingNetwork({pendingAt:old,pendingNetworkId:'one'}),[{pendingNetworkId:'two'},{pendingNetworkId:deleteField()}]]]) {
+      await server(path,{...street,...pending});
+      await assertSucceeds(change({enabled:false}));
+      assert.ok((await getDoc(ref)).data().pendingAt.isEqual(old));
+      await assertFails(change({pendingAt:Timestamp.fromMillis(1700000000001)}));
+      await assertFails(change({pendingAt:deleteField()}));
+      for(const swap of swaps) {
+        await server(path,{...street,...pending});
+        await assertFails(change(swap));
+        await assertSucceeds(change({...swap,pendingAt:serverTimestamp()}));
+      }
+      // Pedir de novo a mesma coisa recomeça a contagem.
+      await server(path,{...street,...pending});
+      await assertSucceeds(change({pendingAt:serverTimestamp()}));
+      await assertSucceeds(change(noPending()));
+      assert.equal((await getDoc(ref)).data().pendingAt,undefined);
+    }
+
+    await server(path,street);
+    for(const client of others) {
+      const other = doc(client,path);
+      await assertFails(getDoc(other));
+      await assertFails(updateDoc(other,{enabled:false,updatedAt:serverTimestamp()}));
+      await assertFails(deleteDoc(other));
+      await assertFails(getDocs(query(collection(client,'users/A/safety'),limit(1))));
+    }
+    await assertFails(deleteDoc(ref));
+
+    await server(path,{...street,ownerId:'B'});
+    await assertFails(getDoc(ref));
+    await assertFails(change({ownerId:'A'}));
+    await server(path,street);
+    await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(),'users/A')));
+    await assertFails(change({enabled:false}));
+  }finally{await env.cleanup();}
+});
+
+test('modo rua: as redes seguras são só do titular, com até 12 pontos',async()=>{
+  const {a,others,server,sealed,env}=await followUpEnvironment('networks');
+  try {
+    const old = Timestamp.fromMillis(1700000000000);
+    const network = {ownerId:'A',label:'Rede um',nameHash:hash('a'),points:[hash('b')],...stamp()};
+    const path = 'users/A/trustedNetworks/one', ref = doc(a,path), networks = collection(a,'users/A/trustedNetworks');
+    const points = n => Array.from({length:n},(_,i)=>hash(i.toString(16)));
+    const bad = [{ownerId:'B'},{ssid:'x'},{updatedAt:old},{createdAt:old},
+      ...['','x'.repeat(41),null,1].map(label=>({label})),
+      ...['',hash('a').slice(1),hash('a')+'a',hash('A'),hash('g'),hash('a')+'\n',null,1].map(nameHash=>({nameHash})),
+      ...[[],points(13),hash('b'),{0:hash('b')},null].map(value=>({points:value}))];
+    for(const value of bad) await assertFails(setDoc(ref,{...network,...value}));
+    for(const key of Object.keys(network)) {
+      const {[key]:_,...partial} = network;
+      await assertFails(setDoc(ref,partial));
+    }
+    await assertFails(setDoc(doc(a,'users/A/trustedNetworks/com espaço'),network));
+    for(const client of others) await assertFails(setDoc(doc(client,path),network));
+    for(const value of [{},{label:'x'},{label:'x'.repeat(40)},{points:points(12)}]) {
+      await assertSucceeds(setDoc(ref,{...network,...value}));
+      await assertSucceeds(deleteDoc(ref));
+    }
+
+    await assertSucceeds(getDoc(ref));
+    await server(path,{...network,createdAt:old});
+    await sealed('trustedNetworks',network,{label:'Outra',updatedAt:serverTimestamp()});
+    assert.equal((await assertSucceeds(getDoc(ref))).data().label,'Rede um');
+    const change = data => updateDoc(ref,{updatedAt:serverTimestamp(),...data});
+    for(const value of [...bad.filter(item=>!('createdAt' in item)),{createdAt:serverTimestamp()},
+      {createdAt:Timestamp.fromMillis(1700000000001)},{createdAt:deleteField()}]) await assertFails(change(value));
+    await assertSucceeds(change({label:'Outra'}));
+    await assertSucceeds(change({points:points(12)}));
+    assert.ok((await getDoc(ref)).data().createdAt.isEqual(old));
+
+    const mine = where('ownerId','==','A');
+    for(const count of [1,10]) {
+      await assertSucceeds(getDocs(query(networks,limit(count))));
+      await assertSucceeds(getDocs(query(networks,mine,limit(count))));
+    }
+    await assertFails(getDocs(query(networks,limit(11))));
+    await assertFails(getDocs(query(networks)));
+    await assertFails(getDocs(query(networks,mine)));
+    await assertSucceeds(deleteDoc(ref));
+
+    await server(path,{...network,ownerId:'B'});
+    await assertFails(getDoc(ref));
+    await assertFails(change({ownerId:'A'}));
+    await assertFails(deleteDoc(ref));
+  }finally{await env.cleanup();}
+});
+
 // Lista de acesso da plataforma: a API grava uma cópia de system/access neste banco.
 const access = (env,data) => env.withSecurityRulesDisabled(ctx => {
   const ref = doc(ctx.firestore(),'system/access');

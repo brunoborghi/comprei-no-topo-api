@@ -61,7 +61,7 @@ Para um titular com o modo rua ligado, a API SHALL enviar o push com título e c
 - **THEN** o texto é o genérico
 
 ### Requirement: Retrato do widget bloqueado com o modo rua ligado
-Para um titular com o modo rua ligado, `GET /api/v1/portfolio/widget` SHALL responder `200` com `locked: true` e `asOf`, sem nenhum campo da carteira e sem ler a carteira. Com o modo desligado, a resposta SHALL trazer `locked: false` e o retrato sem outra alteração.
+Para um titular com o modo rua ligado, `GET /api/v1/portfolio/widget` SHALL responder `200` com `locked: true` e `asOf`, sem nenhum campo da carteira e sem ler a carteira. Com o modo desligado, a resposta SHALL trazer `locked: false` e o retrato sem outra alteração. Se o estado do modo não puder ser lido, a rota SHALL responder `503`, sem ler a carteira, e MUST NOT responder `locked: true`.
 
 #### Scenario: Modo ligado
 - **GIVEN** um titular com o modo rua ligado
@@ -72,6 +72,11 @@ Para um titular com o modo rua ligado, `GET /api/v1/portfolio/widget` SHALL resp
 - **GIVEN** um titular com o modo rua desligado
 - **WHEN** o cliente lê o retrato
 - **THEN** a resposta traz `locked: false` e os mesmos campos de antes
+
+#### Scenario: Estado ilegível na rota
+- **GIVEN** uma falha ao ler `safety/street`
+- **WHEN** o cliente lê o retrato
+- **THEN** a resposta é `503`, sem dado da carteira e sem cache
 
 #### Scenario: Nada mudou
 - **GIVEN** um titular com o modo ligado e um cliente com o `ETag` do estado bloqueado

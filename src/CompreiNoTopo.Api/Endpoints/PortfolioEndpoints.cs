@@ -70,16 +70,20 @@ public static partial class PortfolioEndpoints
         group.MapGet("/widget", async (HttpContext context, QueryPortfolioWidget query, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
-                var view = await query.ExecuteAsync(GetUid(context.User), ct);
+                // Of a failure, until there is an answer.
+                context.Response.Headers.CacheControl = "private, no-store";
+                object answer = await query.ExecuteAsync(GetUid(context.User), ct);
                 // Kept only by the device, and always confirmed: another holder on it never gets this answer.
                 context.Response.Headers.CacheControl = "private, no-cache";
                 context.Response.Headers.Append("Vary", "Authorization");
+                // The hour of a locked answer changes each time and says nothing new.
+                var content = answer is PortfolioWidgetLock ? nameof(PortfolioWidgetLock) : answer;
                 var tag = $"\"{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes((GetUid(context.User), view),
+                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes((GetUid(context.User), content),
                         new System.Text.Json.JsonSerializerOptions { IncludeFields = true })))[..32]}\"";
                 context.Response.Headers.ETag = tag;
                 return context.Request.Headers.IfNoneMatch.Contains(tag)
-                    ? Results.StatusCode(StatusCodes.Status304NotModified) : Results.Ok(view);
+                    ? Results.StatusCode(StatusCodes.Status304NotModified) : Results.Ok(answer);
             })).Produces<PortfolioWidgetView>().Produces(304).Produces(409).Produces(503);
 
         group.MapGet("/", async (HttpContext context, GetPortfolioUseCase useCase, IBenchmarkHistory history,

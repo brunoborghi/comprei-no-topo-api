@@ -155,6 +155,13 @@ public sealed class NamedAlertStore
             .Select(d => new PushDevice(d.GetValue<string>("token"), d.Reference, d.UpdateTime!.Value))];
     }
 
+    /// Off without the document, or when it is not of its owner. One that says something else than on or off fails.
+    internal async Task<bool> StreetModeAsync(string owner, CancellationToken ct)
+    {
+        var street = await Db.Collection("users").Document(owner).Collection("safety").Document("street").GetSnapshotAsync(ct);
+        return street.Exists && street.TryGetValue<string>("ownerId", out var of) && of == owner && street.GetValue<bool>("enabled");
+    }
+
     /// Unless the app gave the device another token meanwhile.
     internal async Task ForgetAsync(PushDevice device, CancellationToken ct)
     {

@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace CompreiNoTopo.Tests.Infrastructure;
@@ -96,12 +97,18 @@ public sealed class PortfolioWidgetTests
         ["BBBB4"] = Quote("BBBB4", 19, 20, second)
     };
 
-    private static Task<PortfolioWidgetView> Read(string now, Dictionary<string, LiveQuoteEntry>? quotes, PortfolioSnapshot? book = null, WealthDailySeries? series = null)
+    private sealed class Street(bool on = false) : IStreetModeReader
+    {
+        public bool On = on;
+        public Task<bool?> IsOnAsync(string owner, CancellationToken ct) => Task.FromResult<bool?>(On);
+    }
+
+    private static async Task<PortfolioWidgetView> Read(string now, Dictionary<string, LiveQuoteEntry>? quotes, PortfolioSnapshot? book = null, WealthDailySeries? series = null)
     {
         var clock = new Clock(now);
         var reader = new Book(owner => book ?? Snapshot(owner), series ?? Series());
-        return new QueryPortfolioWidget(new(reader, null, reader, clock), new(reader), new(new Quotes(quotes), clock),
-            new Calendar(TradingSessions.Fallback), clock).ExecuteAsync(Owner, default);
+        return Assert.IsType<PortfolioWidgetView>(await new QueryPortfolioWidget(new(reader, null, reader, clock), new(reader), new(new Quotes(quotes), clock),
+            new Calendar(TradingSessions.Fallback), new Street(), clock).ExecuteAsync(Owner, default));
     }
 
     private static string? Shown(PortfolioWidgetView view, string at) =>
@@ -227,13 +234,14 @@ public sealed class PortfolioWidgetTests
         Assert.Null((await down.ReadAsync(new(2026, 12, 30), default)).On(new(2026, 12, 31)));
     }
 
-    private static WebApplicationFactory<Program> Host(Book book) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    private static WebApplicationFactory<Program> Host(Book book, IStreetModeReader? street = null) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("OAuth:JwtSecret", AdminDividendHttpTests.JwtSecret);
         builder.UseSetting("Security:AllowedEmails", "user@test.com,admin@test.com");
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IAccountStatus, ActiveAccount>();
+            services.AddSingleton(street ?? new Street());
             services.AddSingleton<IPortfolioOverview>(book);
             services.AddSingleton<IPortfolioReader>(book);
             services.AddSingleton<ITradingCalendar>(new Calendar(TradingSessions.Fallback));
@@ -272,7 +280,8 @@ public sealed class PortfolioWidgetTests
         Assert.True(first.Headers.CacheControl is { Private: true, NoCache: true });
         Assert.Contains("Authorization", first.Headers.Vary);
         var body = JsonDocument.Parse(await first.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal(["asOf", "revision", "session", "day", "week", "wealth", "movers", "income", "cards"], body.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["locked", "asOf", "revision", "session", "day", "week", "wealth", "movers", "income", "cards"], body.EnumerateObject().Select(p => p.Name));
+        Assert.False(body.GetProperty("locked").GetBoolean());
         Assert.Equal(JsonValueKind.Null, body.GetProperty("day").ValueKind);
 
         user.DefaultRequestHeaders.IfNoneMatch.Add(first.Headers.ETag!);
@@ -281,6 +290,73 @@ public sealed class PortfolioWidgetTests
         using var other = Client(host, "admin@test.com");
         other.DefaultRequestHeaders.IfNoneMatch.Add(first.Headers.ETag!);
         Assert.Equal(HttpStatusCode.OK, (await other.GetAsync(Route)).StatusCode);
+    }
+
+    [Fact]
+    public async Task WithTheStreetModeOnOnlyTheLockIsAnsweredAndThePortfolioIsNotRead()
+    {
+        var (book, street) = (new Book(owner => Snapshot(owner), Series()), new Street(true));
+        using var host = Host(book, street);
+        using var user = Client(host, Owner);
+        using var first = await user.GetAsync(Route);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.True(first.Headers.CacheControl is { Private: true, NoCache: true });
+        Assert.Contains("Authorization", first.Headers.Vary);
+        var body = JsonDocument.Parse(await first.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(["locked", "asOf"], body.EnumerateObject().Select(p => p.Name));
+        Assert.True(body.GetProperty("locked").GetBoolean());
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", body.GetProperty("asOf").GetString());
+
+        // A second later it is still the same answer.
+        await Task.Delay(1100);
+        user.DefaultRequestHeaders.IfNoneMatch.Add(first.Headers.ETag!);
+        using var same = await user.GetAsync(Route);
+        Assert.Equal((HttpStatusCode.NotModified, ""), (same.StatusCode, await same.Content.ReadAsStringAsync()));
+        using var other = Client(host, "admin@test.com");
+        other.DefaultRequestHeaders.IfNoneMatch.Add(first.Headers.ETag!);
+        Assert.Equal(HttpStatusCode.OK, (await other.GetAsync(Route)).StatusCode);
+        Assert.Empty(book.Owners);
+
+        // Turned off, the tag of the lock no longer confirms anything.
+        street.On = false;
+        using var back = await user.GetAsync(Route);
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        Assert.NotEqual(first.Headers.ETag, back.Headers.ETag);
+        Assert.NotEmpty(book.Owners);
+    }
+
+    private sealed class Lines : ILogger<NamedStreetModeReader>
+    {
+        public readonly List<string> Text = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> format) => Text.Add(format(state, error));
+    }
+
+    [Fact]
+    public async Task AStreetModeThatCannotBeReadIsAnOutageAndIsAskedAgain()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
+        var (down, log, book) = (new RefusedFirestore(), new Lines(), new Book(owner => Snapshot(owner), Series()));
+        var reader = new NamedStreetModeReader(new NamedAlertStore(down.Db), cache, log);
+        using var host = Host(book, reader);
+        using var user = Client(host, Owner);
+        for (var i = 1; i <= 2; i++)
+        {
+            using var answer = await user.GetAsync(Route);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.StatusCode);
+            Assert.True(answer.Headers.CacheControl is { NoStore: true });
+            Assert.Null(answer.Headers.ETag);
+            Assert.Equal("""{"error":"Modo rua temporariamente indisponível."}""", JsonSerializer.Serialize(
+                JsonDocument.Parse(await answer.Content.ReadAsStringAsync()).RootElement, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            Assert.Equal(i, down.Asked);
+        }
+        Assert.Empty(book.Owners);
+        Assert.Equal(["Modo rua não lido. RpcException", "Modo rua não lido. RpcException"], log.Text);
+
+        using var gone = new CancellationTokenSource();
+        await gone.CancelAsync();
+        await Assert.ThrowsAnyAsync<Exception>(() => reader.IsOnAsync(Owner, gone.Token));
     }
 
     [Fact]

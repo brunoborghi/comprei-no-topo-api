@@ -23,6 +23,8 @@ Só o documento `street` existe. Qualquer outro `docId` é negado.
 | `updatedAt` | Igual a `request.time` |
 
 - `hasOnly` com esses dez campos; `hasAll` com `ownerId`, `enabled`, `salt`, `updatedAt`.
+- Com `network`, `pendingNameHash`, `pendingPointHash` e `pendingLabel` são obrigatórios. Campo ausente quer dizer sem a chave: `null` é recusado.
+- Gravar `pendingAt` com a hora do servidor é aceito também quando o conteúdo do pedido é o mesmo: é um pedido novo, e a contagem recomeça. As regras não o distinguem de um pedido trocado.
 - `get`: dono. `list`: negado. `create` e `update`: dono, documento válido, e o perfil `/users/{userId}` existe depois da gravação (`existsAfter`, como em `devices`). `delete`: negado, para o sal não se perder.
 
 ### `/users/{userId}/trustedNetworks/{networkId}`
@@ -67,7 +69,7 @@ Desenho:
 
 3. No envio, com o modo ligado, a `PushMessage` leva o título e o corpo genéricos e **não leva `ticker`** em `data`. `alertId` e `noticeId` continuam: o app abre o aviso por eles depois do desbloqueio.
 4. O documento em `notices` não muda: título e corpo completos, lidos só com o app aberto.
-5. Falha ao ler `safety/street` conta como modo ligado: na dúvida, texto genérico.
+5. Falha ao ler `safety/street` conta como modo ligado no push: na dúvida, texto genérico. Na rota do widget, não (D3).
 6. Nem o texto nem o estado do modo vão para o log, como já vale para o push.
 
 ## D3. Rota do widget
@@ -84,7 +86,9 @@ Com o modo ligado para o titular, a resposta é `200` com:
 - `ETag` próprio para o estado bloqueado; `Cache-Control` como o da rota.
 - Com o modo desligado, a resposta ganha `"locked": false` e o resto não muda. É acréscimo: o widget de hoje ignora o campo.
 - A leitura do modo usa a mesma consulta de D2, por uma interface em `Application/Abstractions` (`IStreetModeReader`), implementada em `Infrastructure/Persistence/Firestore`.
-- Falha ao ler o modo conta como ligado.
+- Falha ao ler o modo responde `503`, sem ler a carteira, sem `ETag` e com `no-store`. Não responde `locked: true`.
+
+**Decisão do titular em 02/01/2027.** Antes, a falha contava como ligado também aqui. O widget do Android, ao receber `locked: true`, grava o bloqueio e só volta a chamar a rota quando o app é aberto: uma falha passageira travaria o widget de quem nunca ligou o modo. Com o `503`, ele mantém o que tem e tenta de novo. O widget que já está bloqueado no aparelho não consulta a rota e continua bloqueado. `IStreetModeReader` devolve ligado, desligado ou não lido, e cada consumidor decide.
 
 ## Validação
 

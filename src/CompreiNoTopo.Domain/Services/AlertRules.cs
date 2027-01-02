@@ -74,6 +74,10 @@ public static class AlertRules
             : $"{text}, pagamento {(deadline ? "até" : "em")} {day.ToString(day.Year == announced.Year ? "dd'/'MM" : "dd'/'MM'/'yyyy", CultureInfo.InvariantCulture)}.";
     }
 
+    /// <summary>What a locked screen may show when the owner has the street mode on. It names no asset and no value.</summary>
+    public static (string Title, string Body) Discreet(string rule) =>
+        (rule == Income ? "Há provento novo" : "Um alerta seu disparou", "Abra o app para ver.");
+
     private static string IncomeName(string kind, bool fund) => kind switch { "jcp" => "JCP", "amortization" => "amortização", _ => fund ? "rendimento" : "dividendo" };
 
     /// <summary>What is remembered of an event already told.</summary>

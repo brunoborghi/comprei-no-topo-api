@@ -58,6 +58,14 @@ public sealed class PushSenderTests
     }
 
     [Fact]
+    public async Task WithoutATickerTheDataDoesNotNameIt()
+    {
+        var service = new Service(_ => (HttpStatusCode.OK, "{}"));
+        await Sender(service).SendAsync(Message with { Ticker = null }, ["one"], default);
+        Assert.Equal(["alertId", "noticeId"], Assert.Single(service.Requests).Message.GetProperty("data").EnumerateObject().Select(p => p.Name).Order());
+    }
+
+    [Fact]
     public async Task OnlyATokenTheServiceSaysIsGoneIsInvalid()
     {
         var service = new Service(token => token switch

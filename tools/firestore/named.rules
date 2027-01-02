@@ -233,6 +233,42 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    // Modo rua: the switch, the salt and one pending request. The rules do not know where the device is, so they do not
+    // enforce the waiting hour. They only make it start from the server clock.
+    function isValidStreetPending(data) {
+      return !('pendingKind' in data)
+        ? !data.keys().hasAny(['pendingNameHash', 'pendingPointHash', 'pendingLabel', 'pendingNetworkId', 'pendingAt'])
+        : 'pendingAt' in data && (data.pendingKind == 'disable'
+          ? !data.keys().hasAny(['pendingNameHash', 'pendingPointHash', 'pendingLabel', 'pendingNetworkId'])
+          : data.pendingKind == 'network'
+            && data.pendingNameHash is string && data.pendingNameHash.matches('^[0-9a-f]{64}$')
+            && data.pendingPointHash is string && data.pendingPointHash.matches('^[0-9a-f]{64}$')
+            && data.pendingLabel is string && data.pendingLabel.size() >= 1 && data.pendingLabel.size() <= 40
+            && (!('pendingNetworkId' in data) || isValidId(data.pendingNetworkId)));
+    }
+
+    function isValidStreet(data, userId) {
+      return data.keys().hasAll(['ownerId', 'enabled', 'salt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'enabled', 'salt', 'pendingKind', 'pendingNameHash', 'pendingPointHash',
+          'pendingLabel', 'pendingNetworkId', 'pendingAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.enabled is bool
+        && data.salt is string && data.salt.matches('^[0-9a-f]{32}$')
+        && isValidStreetPending(data)
+        && data.updatedAt == request.time;
+    }
+
+    // Only hashes of the network are kept. Rules have no loops: the app checks the format of each point.
+    function isValidTrustedNetwork(data, userId) {
+      return data.keys().hasAll(['ownerId', 'label', 'nameHash', 'points', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'label', 'nameHash', 'points', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 40
+        && data.nameHash is string && data.nameHash.matches('^[0-9a-f]{64}$')
+        && data.points is list && data.points.size() >= 1 && data.points.size() <= 12
+        && data.updatedAt == request.time;
+    }
+
     function isValidMarketSnapshot(data, userId, snapshotId) {
       return data.keys().hasAll([
           'ownerId', 'snapshotKey', 'source', 'summary', 'recordCount', 'createdAt', 'updatedAt'
@@ -334,6 +370,43 @@ service cloud.firestore {
           && existing().ownerId == userId
           && isValidDevice(incoming(), userId);
         allow delete: if isValidId(userId) && isValidId(deviceId) && isOwner(userId) && resource.data.ownerId == userId;
+      }
+
+      // Subcollection: Modo rua settings. Only the document street exists. It is never deleted, so the salt is kept.
+      match /safety/{docId} {
+        allow get: if isValidId(userId) && docId == 'street' && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && docId == 'street' && isOwner(userId)
+          && isValidStreet(incoming(), userId)
+          && (!('pendingAt' in incoming()) || incoming().pendingAt == request.time)
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        // A new request starts now. An untouched one keeps its time.
+        allow update: if isValidId(userId) && docId == 'street' && isOwner(userId)
+          && existing().ownerId == userId
+          && isValidStreet(incoming(), userId)
+          && incoming().salt == existing().salt
+          && (!('pendingAt' in incoming()) || incoming().pendingAt == request.time
+            || !incoming().diff(existing()).affectedKeys().hasAny(['pendingKind', 'pendingNameHash', 'pendingPointHash',
+              'pendingLabel', 'pendingNetworkId', 'pendingAt']))
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow delete: if false;
+      }
+
+      // Subcollection: Wi-Fi networks trusted by the owner. The app keeps the limit of 10: rules do not count documents.
+      match /trustedNetworks/{networkId} {
+        allow get: if isValidId(userId) && isValidId(networkId) && isOwner(userId)
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit != null
+          && request.query.limit <= 10;
+        allow create: if isValidId(userId) && isValidId(networkId) && isOwner(userId)
+          && isValidTrustedNetwork(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(networkId) && isOwner(userId)
+          && existing().ownerId == userId
+          && isValidTrustedNetwork(incoming(), userId)
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(userId) && isValidId(networkId) && isOwner(userId) && resource.data.ownerId == userId;
       }
 
       // Subcollection: Compact Market Intelligence Snapshots (Macro, Tesouro, Fluxo B3, Dump Manifest)

@@ -8,9 +8,15 @@ public interface ITradingCalendar
     Task<TradingSessions> ReadAsync(DateOnly around, CancellationToken ct);
 }
 
-/// <summary>What the home screen widget shows. Session is open, closed or holiday, and a card is agenda, movers, income, week or peak.</summary>
-public sealed record PortfolioWidgetView(string AsOf, long Revision, WidgetSession Session, WidgetDay? Day, WidgetWeek? Week,
-    WidgetWealth? Wealth, WidgetMovers? Movers, WidgetIncome Income, IReadOnlyList<WidgetCard> Cards);
+/// <summary>Either the portfolio or, with the street mode on, only that it is locked.</summary>
+public abstract record PortfolioWidgetAnswer;
+
+/// <summary>AsOf is when it was answered.</summary>
+public sealed record PortfolioWidgetLock(bool Locked, string AsOf) : PortfolioWidgetAnswer;
+
+/// <summary>What the home screen widget shows. Locked is always false here. Session is open, closed or holiday, and a card is agenda, movers, income, week or peak.</summary>
+public sealed record PortfolioWidgetView(bool Locked, string AsOf, long Revision, WidgetSession Session, WidgetDay? Day, WidgetWeek? Week,
+    WidgetWealth? Wealth, WidgetMovers? Movers, WidgetIncome Income, IReadOnlyList<WidgetCard> Cards) : PortfolioWidgetAnswer;
 
 /// <summary>TradingDate is the last session that has started.</summary>
 public sealed record WidgetSession(string State, string TradingDate, string NextChangeAt);
