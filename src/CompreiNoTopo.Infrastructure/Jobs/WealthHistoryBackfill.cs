@@ -14,15 +14,16 @@ internal sealed class WealthHistoryBackfill(IPortfolioMaintenance maintenance, J
     ITreasuryPriceProvider treasury, ILiveQuoteProvider quotes, ILogger<WealthHistoryBackfill> logger, PortfolioReleases releases,
     ISettings settings)
 {
-    public async Task Recover(PortfolioSnapshot book, CancellationToken ct)
+    /// Whether the history is as it should be: there was nothing to recover, or it was recovered.
+    public async Task<bool> Recover(PortfolioSnapshot book, CancellationToken ct)
     {
         if (book.ConsolidatedSummary is not
             { Returns: { DailyTwr: { Months.Count: > 1 } daily } report, DividendsSummary: { } income } summary ||
             daily.Months.Any(m => m.ClosingBalanceBrl.HasValue) ||
-            summary.MonthlyHistory.Count > 1 && summary.MonthlyHistory.Any(p => p.Month == daily.Months[^1].Month)) return;
+            summary.MonthlyHistory.Count > 1 && summary.MonthlyHistory.Any(p => p.Month == daily.Months[^1].Month)) return true;
 
         var version = $"{book.Coverage!.Revision}/{book.Coverage.ReadToken}";
-        await jobs.RunAsync("history/" + book.OwnerId, version, TimeSpan.FromSeconds(75),
+        return await jobs.RunAsync("history/" + book.OwnerId, version, TimeSpan.FromSeconds(75),
             async (lease, token) =>
             {
                 if (lease.Step("history").Completed) return true;

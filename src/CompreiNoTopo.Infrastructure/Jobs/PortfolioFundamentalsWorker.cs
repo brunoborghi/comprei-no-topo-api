@@ -3,6 +3,8 @@ using Microsoft.Extensions.Configuration;
 using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.Analytics;
+using CompreiNoTopo.Infrastructure.Analytics;
 using CompreiNoTopo.Domain.Entities;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
 
@@ -14,9 +16,19 @@ namespace CompreiNoTopo.Infrastructure.Jobs;
 
 internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, MarketEnrichment market,
     IConfiguration config, ISettings settings, ILogger<PortfolioFundamentalsWorker> logger, OfficialMarketCollector official,
-    JobReservations jobs, WealthHistoryBackfill? history = null, PortfolioReleases? releases = null)
+    JobReservations jobs, WealthHistoryBackfill? history = null, PortfolioReleases? releases = null,
+    IProductEvents? events = null)
 {
     public async Task<(int Total, int Missing)?> Sweep(CancellationToken ct)
+    {
+        var round = new JobRound(ServerJob.PortfolioFundamentals, jobs, events);
+        // The history goes by portfolio. It is one round for all of them, and its event names none.
+        var wealth = new JobRound(ServerJob.WealthBackfill, jobs, events);
+        try { return await round.RunAsync(() => SweepAsync(round, wealth, ct)); }
+        finally { await Task.WhenAll(round.TellAsync(), wealth.TellAsync()); }
+    }
+
+    private async Task<(int Total, int Missing)?> SweepAsync(JobRound round, JobRound wealth, CancellationToken ct)
     {
         var ids = (config["Market:OfficialOwners"] ?? "").Split(',',
             StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToArray();
@@ -53,9 +65,10 @@ internal sealed class PortfolioFundamentalsWorker(IPortfolioReader portfolios, M
                     logger.LogWarning("Portfolio sweep failed for {Category}: {Kind}", symbol.Category, ex.GetType().Name);
                 }
             }
-            if (history != null) await history.Recover(book, ct);
+            if (history != null) await wealth.RunAsync(() => history.Recover(book, ct));
         }
         await market.Compare(jobs, pairs, issuers, ct);
+        if (missing > 0) round.Incomplete();
         logger.LogInformation("Fundamentals sweep: positions={Total}, missing={Missing}", positions.Count, missing);
         return (positions.Count, missing);
     }

@@ -1,3 +1,4 @@
+using CompreiNoTopo.Tests.Analytics;
 using CompreiNoTopo.Tests.Settings;
 using System.Collections.Concurrent;
 using System.Net;
@@ -114,6 +115,7 @@ public sealed class BrapiIndicatorJobTests
             ["Fundamentals:ManagerReports:FUND12:Document"] = "https://example.com/report"
         }).Build();
         public readonly Funds Readings = new();
+        public readonly RecordedEvents Events = new();
         private readonly List<MemoryCache> _caches = [];
         public readonly LiveSettings Live = new();
 
@@ -140,7 +142,16 @@ public sealed class BrapiIndicatorJobTests
                 new B3OfficialMarketDataService(Sources, cache), new TreasuryPriceService(Sources, cache, new DadosDeMercadoService(Sources, cache)),
                 new MarketProxyService(Sources, cache), Sources, cache, _config, Live.Settings, NullLogger<OfficialMarketCollector>.Instance, PortfolioReleases.Empty, tables);
             var market = new MarketEnrichment(tables, Factory, Sources, cache, _config, Live.Settings, NullLogger<MarketEnrichment>.Instance, official, Readings);
-            return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, Live.Settings, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs), official);
+            return (tables, market, new(new FirestorePortfolioRepository(Db), market, _config, Live.Settings, NullLogger<PortfolioFundamentalsWorker>.Instance, official, Jobs, events: Events), official);
+        }
+
+        /// The entry point of the route. Only what the fundamentals use is there.
+        public MarketRoutines Routines()
+        {
+            var run = Start();
+            return new(Jobs, _config, null!, null!, null!, null!, null!, null!, null!, Factory, null!,
+                new PortfolioMaintenanceWorker(new FirestorePortfolioRepository(Db), _config, Jobs, NullLogger<PortfolioMaintenanceWorker>.Instance, Events),
+                run.Tables, run.Positions, NullLogger<MarketRoutines>.Instance, PortfolioReleases.Empty, events: Events);
         }
 
         public Task Hold(string ticker, string category, CancellationToken ct) => Db.Document($"users/owner/assets/{ticker}").SetAsync(
@@ -173,6 +184,30 @@ public sealed class BrapiIndicatorJobTests
             foreach (var cache in _caches) cache.Dispose();
             Sources.Dispose();
         }
+    }
+
+    [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", "127.0.0.1:18631")]
+    public async Task EachRoutineOfTheFundamentalsIsOneEventWhateverItReserves()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        using var job = new Job();
+        await job.Hold("TEST12", "Ações BR", ct);
+        await job.Hold("FUND12", "FIIs", ct);
+        Assert.NotNull(await job.Routines().Fundamentals(ct));
+        Assert.True((await job.Db.Collection("jobRuns").GetSnapshotAsync(ct)).Count > 5);
+        Assert.DoesNotContain("owner", job.Events.Everything);
+        Assert.Equal(["server_job_completed portfolio_fundamentals ok", "server_job_completed sync_fundamentals ok"], job.Events.Take());
+
+        // The same window again: every part has its receipt.
+        Assert.NotNull(await job.Routines().Fundamentals(ct));
+        Assert.Empty(job.Events.Sent);
+
+        await job.NextCycle(ct);
+        job.Sources.Refused = "/api/v2/stocks/screener";
+        Assert.Null(await job.Routines().Fundamentals(ct));
+        Assert.Contains("server_job_completed sync_fundamentals partial", job.Events.Take());
     }
 
     [Trait("Category", "Integration"), Trait("Suite", "Fundamentals")]

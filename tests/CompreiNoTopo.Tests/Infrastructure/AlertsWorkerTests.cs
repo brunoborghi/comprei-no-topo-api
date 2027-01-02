@@ -4,6 +4,8 @@ using CompreiNoTopo.Application.UseCases.Market;
 using CompreiNoTopo.Domain.Services;
 using CompreiNoTopo.Infrastructure.Jobs;
 using CompreiNoTopo.Infrastructure.Persistence.Firestore;
+using CompreiNoTopo.Infrastructure.Analytics;
+using CompreiNoTopo.Tests.Analytics;
 using CompreiNoTopo.Tests.Application;
 using Google.Api.Gax.Grpc;
 using Google.Cloud.Firestore;
@@ -66,9 +68,10 @@ public sealed class AlertsWorkerTests
     {
         public readonly List<(PushMessage Message, string[] Tokens)> Sent = [];
         public HashSet<string> Gone = [];
-        public bool Down;
+        public bool Down, Broken;
         public Task<PushResult> SendAsync(PushMessage message, IReadOnlyList<string> tokens, CancellationToken ct)
         {
+            if (Broken) throw new HttpRequestException("synthetic");
             Sent.Add((message, [.. tokens]));
             return Task.FromResult(Down ? new PushResult(0, []) : new PushResult(tokens.Count(t => !Gone.Contains(t)), [.. tokens.Where(Gone.Contains)]));
         }
@@ -82,6 +85,7 @@ public sealed class AlertsWorkerTests
         public readonly Market Market;
         public readonly Push Push = new();
         public readonly FirestoreSharedMarketRepository Shared;
+        public IProductEvents? Measured;
         private readonly string _role;
 
         public Scene(string role = "worker")
@@ -113,7 +117,7 @@ public sealed class AlertsWorkerTests
             var jobs = new JobReservations(new FirestoreDbFactory(Db), new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?> { ["Jobs:Role"] = _role }).Build());
             return await new AlertsWorker(store, jobs, Quotes, Market, Market, Shared, Market, Market, Push,
-                new NamedStreetModeReader(street ?? store, cache, NullLogger<NamedStreetModeReader>.Instance), cache, Clock, logger).EvaluateAsync(default);
+                new NamedStreetModeReader(street ?? store, cache, NullLogger<NamedStreetModeReader>.Instance), cache, Clock, logger, Measured).EvaluateAsync(default);
         }
 
         public Task<AlertsEvaluation> Next()
@@ -511,5 +515,115 @@ public sealed class AlertsWorkerTests
         Assert.Empty(await scene.Notices());
         Assert.Empty(scene.Push.Sent);
         Assert.True((await alert.GetSnapshotAsync()).GetValue<bool>("active"));
+    }
+
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]
+    public async Task EachSavedNoticeIsOneEventWithWhatBecameOfThePush()
+    {
+        var events = new RecordedEvents();
+        var scene = new Scene { Measured = events };
+        scene.Quotes.Prices["TEST3"] = (40.12, 2, true);
+        const string whole = "server_job_completed alerts_evaluate ok", part = "server_job_completed alerts_evaluate partial";
+
+        await scene.Alert("one", "above_price", 40);
+        await scene.Alert("far", "above_price", 50);
+        await scene.Run();
+        Assert.Equal(["notice_sent price TEST3 no_device", whole], events.Take());
+
+        await scene.Device("browser");
+        await scene.Alert("two", "above_price", 40);
+        await scene.Alert("other", "above_price", 40, owner: "B");
+        await scene.Next();
+        Assert.Equal(["A", "B"], events.Sent.Where(e => e.Account != null).Select(e => e.Account).Order());
+        Assert.Equal(["notice_sent price TEST3 no_device", "notice_sent price TEST3 sent", whole], events.Take());
+
+        // Nothing fires, and the routine ran.
+        await scene.Next();
+        Assert.Equal([whole], events.Take());
+
+        scene.Push.Down = true;
+        await scene.Alert("three", "above_price", 40);
+        await scene.Next();
+        Assert.Equal(["notice_sent price TEST3 refused", part], events.Take());
+
+        // The failure of the sender is not of the notice: it is saved and told.
+        (scene.Push.Down, scene.Push.Broken) = (false, true);
+        await scene.Alert("four", "above_price", 40);
+        await scene.Next();
+        Assert.Equal(["notice_sent price TEST3 refused", part], events.Take());
+        Assert.Equal(4, (await scene.Notices()).Count);
+
+        // Two incomes in one write are two notices.
+        scene.Push.Broken = false;
+        scene.Clock.Now = Evening;
+        await scene.Alert("income", AlertRules.Income, 0);
+        await scene.Events(Income("a", "2027-03-10", 0.5271, new(2027, 1, 5)), Income("b", "2027-03-11", 0.6382, new(2027, 1, 5)));
+        Assert.Equal(2, (await scene.Run()).Fired);
+        foreach (var text in new[] { "0.52", "0,52", "anunciou", "R$", "Cota", "\"A\"" })
+            Assert.DoesNotContain(text, string.Join('|', events.Sent.Select(e => System.Text.Json.JsonSerializer.Serialize(e.Parameters))));
+        Assert.Equal(["notice_sent income TEST3 sent", "notice_sent income TEST3 sent", whole], events.Take());
+    }
+
+    [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]
+    public async Task AReceiptARehearsalAndALostWindowTellNothingAndAFailureTellsItsType()
+    {
+        var events = new RecordedEvents();
+        var scene = new Scene { Measured = events };
+        await scene.Run();
+        events.Take();
+        // The receipt of the same window: nothing ran.
+        await scene.Run();
+        Assert.Empty(events.Sent);
+
+        scene.Clock.Now = scene.Clock.Now.AddMinutes(5);
+        foreach (var slot in (await scene.Db.Collection("jobSlots").GetSnapshotAsync()).Documents)
+            await slot.Reference.UpdateAsync("until", DateTime.UtcNow.AddMinutes(4));
+        await Assert.ThrowsAsync<JobUnavailableException>(scene.Run);
+        Assert.Empty(events.Sent);
+
+        var refused = new Scene { Measured = events };
+        await Assert.ThrowsAsync<RpcException>(() => refused.Evaluate(new NamedAlertStore(FirestoreDb.Create("demo-refused", new Refusing("synthetic message"))), new Logs()));
+        Assert.DoesNotContain("synthetic", events.Everything);
+        Assert.Equal(["server_job_failed alerts_evaluate RpcException"], events.Take());
+
+        var rehearsal = new Scene("rehearsal") { Measured = events };
+        rehearsal.Quotes.Prices["TEST3"] = (40.12, 2, true);
+        await rehearsal.Alert("one", "above_price", 40);
+        Assert.Equal(1, (await rehearsal.Run()).Fired);
+        Assert.Empty(events.Sent);
+    }
+
+    [IntegrationTheory("FIRESTORE_EMULATOR_HOST", Emulator)]
+    [InlineData("broken", null)]
+    [InlineData("off", false)]
+    [InlineData("on", true)]
+    public async Task TheMeasurementChangesNeitherTheNoticeNorTheAnswer(string mode, bool? enabled)
+    {
+        var scene = new Scene();
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
+        var google = new Collector();
+        scene.Measured = mode == "broken" ? new RecordedEvents { Broken = true } : new GaMeasurementSender(new StubHttpClientFactory(google),
+            new AnalyticsConsent(new NamedAlertStore(scene.Db), cache, NullLogger<AnalyticsConsent>.Instance), new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["GA_MEASUREMENT_ID"] = "G-SYNTHETIC", ["GA_API_SECRET"] = "synthetic" }).Build(), NullLogger<GaMeasurementSender>.Instance);
+        if (enabled is { } choice) await scene.Db.Document("users/A").SetAsync(new { analyticsEnabled = choice });
+        await scene.Alert("one", "above_price", 40);
+        await scene.Device("browser");
+        scene.Quotes.Prices["TEST3"] = (40.12, 2, true);
+        Assert.Equal(new AlertsEvaluation(1, 1, 1, 0), await scene.Run());
+        Assert.Single(await scene.Notices());
+        Assert.Single(scene.Push.Sent);
+        // The routine belongs to nobody, and is told either way.
+        Assert.Equal(enabled == null ? 0 : 1, google.Bodies.Count(b => b.Contains("server_job_completed")));
+        Assert.Equal(enabled == true ? 1 : 0, google.Bodies.Count(b => b.Contains("notice_sent")));
+    }
+
+    private sealed class Collector : HttpMessageHandler
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Bodies = [];
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Bodies.Enqueue(await request.Content!.ReadAsStringAsync(ct));
+            return new(System.Net.HttpStatusCode.NoContent);
+        }
     }
 }

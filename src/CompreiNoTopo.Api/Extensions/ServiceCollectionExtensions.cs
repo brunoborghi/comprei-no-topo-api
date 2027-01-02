@@ -13,6 +13,7 @@ using CompreiNoTopo.Application.UseCases.Insights;
 using CompreiNoTopo.Application.UseCases.Portfolio;
 using CompreiNoTopo.Application.UseCases.Settings;
 using CompreiNoTopo.Infrastructure.Ai;
+using CompreiNoTopo.Infrastructure.Analytics;
 using CompreiNoTopo.Infrastructure.Auth;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
@@ -29,7 +30,7 @@ namespace CompreiNoTopo.Api.Extensions;
 
 public static class ServiceCollectionExtensions
 {
-    private static void AddUpstreamResilience(this IHttpClientBuilder client, int seconds)
+    private static IHttpClientBuilder AddUpstreamResilience(this IHttpClientBuilder client, int seconds)
     {
         var timeout = TimeSpan.FromSeconds(seconds);
         client.AddStandardResilienceHandler(options =>
@@ -47,7 +48,7 @@ public static class ServiceCollectionExtensions
             options.Retry.UseJitter = true;
         });
         // The standard handler sets an infinite HttpClient timeout. Bound body buffering too.
-        client.ConfigureHttpClient(http => http.Timeout = timeout);
+        return client.ConfigureHttpClient(http => http.Timeout = timeout);
     }
 
     // This provider has a monthly quota. A retry with the key spends it twice, and a retry on 429 waits for
@@ -170,6 +171,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IStreetModeReader, NamedStreetModeReader>();
         services.AddSingleton<IPushSender, PushSender>();
         services.AddScoped<IAlertsEvaluator, AlertsWorker>();
+        services.AddSingleton<AnalyticsConsent>();
+        // Without the stream and the secret nothing is sent.
+        services.AddSingleton<IProductEvents>(sp => GaMeasurementSender.Configured(sp.GetRequiredService<IConfiguration>())
+            ? ActivatorUtilities.CreateInstance<GaMeasurementSender>(sp) : NoProductEvents.Instance);
         services.AddSingleton<ITickerRenameReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton<IListedFundKindReader>(sp => sp.GetRequiredService<BrapiCatalog>());
         services.AddSingleton(RuntimeSwitches.MarketSources);
@@ -279,6 +284,13 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
             client.MaxResponseContentBufferSize = 64_000;
         }).AddUpstreamResilience(10);
+
+        // The address has the secret, so this client logs no request. The policy logs the failures, which pass clean through the last handler.
+        services.AddHttpClient(GaMeasurementSender.Upstream, client =>
+        {
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo/1.0");
+            client.MaxResponseContentBufferSize = 64_000;
+        }).RemoveAllLoggers().AddUpstreamResilience(2).AddHttpMessageHandler(() => new GaMeasurementSender.Discreet());
 
         services.AddHttpClient("B3OfficialUpstream", client =>
         {

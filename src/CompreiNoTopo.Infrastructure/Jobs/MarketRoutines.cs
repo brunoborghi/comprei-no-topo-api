@@ -4,6 +4,8 @@ using CompreiNoTopo.Application.UseCases.Portfolio;
 using System.Net;
 using System.Text.Json;
 using CompreiNoTopo.Application.Abstractions;
+using CompreiNoTopo.Application.Analytics;
+using CompreiNoTopo.Infrastructure.Analytics;
 using CompreiNoTopo.Application.DTOs;
 using CompreiNoTopo.Infrastructure.Intelligence;
 using CompreiNoTopo.Infrastructure.Market;
@@ -16,13 +18,20 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
     MarketProxyService marketProxy, IOfficialDividendCacheSyncService dividendSync, ISharedMarketRepository sharedRepo,
     FirestoreDbFactory firestoreFactory, DadosDeMercadoService ddm, PortfolioMaintenanceWorker maintenance,
     FundamentalsWorker tables, PortfolioFundamentalsWorker positions, ILogger<MarketRoutines> logger,
-    PortfolioReleases releases, TimeProvider? clock = null) : IMarketRoutines
+    PortfolioReleases releases, TimeProvider? clock = null, IProductEvents? events = null) : IMarketRoutines
 {
-
-
     private static long Period => DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 21600;
 
-    public Task<RoutineOutcome> Flow(CancellationToken ct)
+    private async Task<T> Measured<T>(ServerJob job, Func<JobRound, Task<T>> routine)
+    {
+        var round = new JobRound(job, jobs, events);
+        try { return await round.RunAsync(() => routine(round)); }
+        finally { await round.TellAsync(); }
+    }
+
+    public Task<RoutineOutcome> Flow(CancellationToken ct) => Measured(ServerJob.SyncInvestorFlow, _ => FlowAsync(ct));
+
+    private Task<RoutineOutcome> FlowAsync(CancellationToken ct)
     {
         if (config.GetValue<bool>("Market:PauseOfficialPublication"))
             return Task.FromResult(RoutineOutcome.Of(new { synced = false, reason = "publication_paused" }, 503));
@@ -49,13 +58,22 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
         deadline.CancelAfter(TimeSpan.FromSeconds(275));
         var token = deadline.Token;
         await maintenance.Sweep(token);
-        var verified = await tables.Collect(jobs, token);
+        // The maintenance and the portfolios have their own events. This one is of the tables of the market.
+        var verified = await Measured(ServerJob.SyncFundamentals, async round =>
+        {
+            var whole = await tables.Collect(jobs, token);
+            if (!whole) round.Incomplete();
+            return whole;
+        });
         var result = await positions.Sweep(token);
         if (!verified) logger.LogWarning("Tabelas de fundamentos pendentes.");
         return verified && result is { } batch ? new FundamentalsSyncResponse(batch.Total, batch.Missing, tables.DisabledPages) : null;
     }
 
-    public async Task<RoutineOutcome> Official(SyncOfficialMarketDataRequest? body, CancellationToken ct)
+    public Task<RoutineOutcome> Official(SyncOfficialMarketDataRequest? body, CancellationToken ct) =>
+        Measured(ServerJob.SyncOfficial, round => OfficialAsync(body, round, ct));
+
+    private async Task<RoutineOutcome> OfficialAsync(SyncOfficialMarketDataRequest? body, JobRound round, CancellationToken ct)
     {
         var syncPtax = body?.SyncPtax ?? true;
         var syncCotahist = body?.SyncCotahist ?? true;
@@ -91,8 +109,9 @@ internal sealed class MarketRoutines(JobReservations jobs, IConfiguration config
                 var scope = (config["Market:OfficialOwners"] ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 tickerSet.UnionWith(await OfficialSeries.Discover(portfolios, scope, ct, releases));
             }
-            catch when (!ct.IsCancellationRequested)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                round.Failed(ex);
                 return RoutineOutcome.Of(new { synced = false, pending = new[] { "discovery" } }, 503);
             }
         }
