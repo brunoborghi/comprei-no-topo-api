@@ -32,14 +32,13 @@ function gate(needs, { code }) {
   return problems;
 }
 
+// No PR, o checkout é o merge de teste: o primeiro pai é a main. Sem consulta à API,
+// para não pedir permissão além de contents: read (o deploy chama este workflow).
 function changedFiles() {
-  const { GITHUB_EVENT_NAME, GITHUB_REPOSITORY, PR_NUMBER } = process.env;
-  if (GITHUB_EVENT_NAME !== 'pull_request' || !PR_NUMBER) return null;
-  const out = execFileSync('gh', ['api', '--paginate', `repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100`,
-    '--jq', '.[] | .filename, (.previous_filename // empty)'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  const files = out.split(/\r?\n/).filter(Boolean);
-  // A API lista no máximo 3.000 arquivos por PR. Perto do teto, a lista pode estar cortada.
-  return files.length >= 2900 ? null : files;
+  if (process.env.GITHUB_EVENT_NAME !== 'pull_request') return null;
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim();
+  if (git('rev-list', '--parents', '-n', '1', 'HEAD').split(' ').length !== 3) return null;
+  return git('diff', '--name-only', '--no-renames', '-z', 'HEAD^1', 'HEAD').split('\0').filter(Boolean);
 }
 
 module.exports = { classify, gate };
