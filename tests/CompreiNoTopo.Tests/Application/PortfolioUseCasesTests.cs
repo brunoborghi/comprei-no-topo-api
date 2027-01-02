@@ -157,8 +157,8 @@ public sealed class PortfolioUseCasesTests
     public async Task ReconcileAndUpdateAssetValuation_UpdatesPrevidenciaManualBalanceAndMaterializesSummary()
     {
         var repo = new FakePortfolioRepository();
-        repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2020-09-30", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 402.94, 402.94, 0, "Confirmado", ""));
-        repo.Transactions.Add(new PortfolioTransaction("tx2", "uid-1", "2026-12-15", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 2733.68, 2733.68, 0, "Confirmado", ""));
+        repo.Transactions.Add(new PortfolioTransaction("tx1", "uid-1", "2020-09-30", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 400.00, 400.00, 0, "Confirmado", ""));
+        repo.Transactions.Add(new PortfolioTransaction("tx2", "uid-1", "2026-12-15", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 2700.00, 2700.00, 0, "Confirmado", ""));
 
         var reconcile = new ReconcilePortfolioUseCase(repo, repo, repo);
         var recResult = await reconcile.ExecuteAsync("uid-1", CancellationToken.None);
@@ -174,12 +174,12 @@ public sealed class PortfolioUseCasesTests
         var (ok, err, updated, _) = await updateVal.ExecuteAsync(
             "uid-1",
             "PREV-IFM-B3",
-            new UpdateAssetValuationRequest(ManualBalanceBrl: 82058.66),
+            new UpdateAssetValuationRequest(ManualBalanceBrl: 60000.00),
             CancellationToken.None);
 
         Assert.True(ok, err);
-        Assert.Equal(82058.66, updated!.BalanceBrl, precision: 2);
-        Assert.Equal(82058.66, repo.Summary!.TotalBalanceBrl, precision: 2);
+        Assert.Equal(60000.00, updated!.BalanceBrl, precision: 2);
+        Assert.Equal(60000.00, repo.Summary!.TotalBalanceBrl, precision: 2);
 
         // Clearing manual balance with a curve switches back to compound yield accrual
         var (okClear, errClear, cleared, _) = await updateVal.ExecuteAsync(
@@ -194,7 +194,7 @@ public sealed class PortfolioUseCasesTests
         Assert.Null(cleared!.ManualBalanceBrl);
         Assert.Null(cleared.Pricing!.ValueBrl);
         Assert.Equal("missing_rate", cleared.Pricing.Reason);
-        Assert.NotEqual(82058.66, cleared.BalanceBrl);
+        Assert.NotEqual(60000.00, cleared.BalanceBrl);
     }
 
     [Fact]

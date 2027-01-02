@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tickers:
-        description: 'Tickers separados por vírgula (ex: HGRU11,VISC11,PETR4,BBSE3)'
+        description: 'Tickers separados por vírgula (ex: PETR4,VALE3). Vazio = a rotina lê os ativos das carteiras'
         required: false
-        default: 'HGRU11,PMLL11,VISC11,BTLG11,VGIP11,MCCI11,XPLG11,GARE11,PETR4,B3SA3,VALE3,ITSA4,BBSE3,UNIP6,VAMO3,BBAS3,KLBN4,AURE3,KLBN11,ROXO34'
+        default: ''
       years:
         description: 'Anos separados por vírgula (vazio = a rotina decide)'
         required: false
@@ -63,8 +63,12 @@ jobs:
           echo "::add-mask::$token"
           API_URL="${API_BASE_URL:-https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app}"
 
-          TICKERS="${INPUT_TICKERS:-HGRU11,PMLL11,VISC11,BTLG11,VGIP11,MCCI11,XPLG11,GARE11,PETR4,B3SA3,VALE3,ITSA4,BBSE3,UNIP6,VAMO3,BBAS3,KLBN4,AURE3,KLBN11,ROXO34}"
-          TICKERS_JSON=$(printf '%s' "$TICKERS" | awk -F',' '{printf "["; for(i=1;i<=NF;i++){if(i>1)printf ","; printf "\"%s\"", $i} printf "]"}')
+          # Sem lista, a API descobre os ativos das carteiras autorizadas (Market__OfficialOwners).
+          if [ -n "$INPUT_TICKERS" ]; then
+            TICKERS_JSON=$(printf '%s' "$INPUT_TICKERS" | awk -F',' '{printf "["; for(i=1;i<=NF;i++){if(i>1)printf ","; printf "\"%s\"", $i} printf "]"}')
+          else
+            TICKERS_JSON='[]'
+          fi
 
           if [ -n "$INPUT_YEARS" ]; then
             YEARS_JSON=$(printf '%s' "$INPUT_YEARS" | awk -F',' '{printf "["; for(i=1;i<=NF;i++){if(i>1)printf ","; printf "%s", $i} printf "]"}')
