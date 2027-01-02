@@ -10,7 +10,7 @@ public sealed class NamedStreetModeReader(NamedAlertStore store, IMemoryCache ca
 {
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(5), ReadLimit = TimeSpan.FromSeconds(5);
 
-    public async Task<bool> IsOnAsync(string owner, CancellationToken ct)
+    public async Task<bool?> IsOnAsync(string owner, CancellationToken ct)
     {
         var key = "street:" + owner;
         if (cache.TryGetValue(key, out bool kept)) return kept;
@@ -24,7 +24,7 @@ public sealed class NamedStreetModeReader(NamedAlertStore store, IMemoryCache ca
         {
             // Not kept: the next one asks again.
             logger.LogWarning("Modo rua não lido. {Kind}", ex.GetType().Name);
-            return true;
+            return null;
         }
     }
 }

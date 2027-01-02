@@ -319,27 +319,27 @@ public sealed class AlertsWorkerTests
         var scene = new Scene();
         using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
         NamedStreetModeReader Reader(IMemoryCache kept) => new(new NamedAlertStore(scene.Db), kept, NullLogger<NamedStreetModeReader>.Instance);
-        async Task<bool> Fresh()
+        async Task<bool?> Fresh()
         {
             using var other = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
             return await Reader(other).IsOnAsync("A", default);
         }
         var street = scene.Db.Document("users/A/safety/street");
 
-        Assert.False(await Fresh());
+        Assert.Equal(false, await Fresh());
         await scene.Street(false);
-        Assert.False(await Fresh());
+        Assert.Equal(false, await Fresh());
         await scene.Street(true);
-        Assert.True(await Fresh());
-        Assert.True(await Reader(cache).IsOnAsync("A", default));
-        Assert.False(await Reader(cache).IsOnAsync("B", default));
+        Assert.Equal(true, await Fresh());
+        Assert.Equal(true, await Reader(cache).IsOnAsync("A", default));
+        Assert.Equal(false, await Reader(cache).IsOnAsync("B", default));
 
         await street.UpdateAsync("ownerId", "B");
-        Assert.False(await Fresh());
-        Assert.True(await Reader(cache).IsOnAsync("A", default));
+        Assert.Equal(false, await Fresh());
+        Assert.Equal(true, await Reader(cache).IsOnAsync("A", default));
         // What is there and says neither on nor off cannot be read.
         await street.SetAsync(new { ownerId = "A", enabled = "no" });
-        Assert.True(await Fresh());
+        Assert.Null(await Fresh());
     }
 
     [IntegrationFact("FIRESTORE_EMULATOR_HOST", Emulator)]

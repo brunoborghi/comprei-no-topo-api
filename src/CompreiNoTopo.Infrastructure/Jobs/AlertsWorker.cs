@@ -181,8 +181,9 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
                 string[] tokens = [.. devices.Select(d => d.Token).Distinct(StringComparer.Ordinal)];
                 if (tokens.Length == 0) return;
                 sending = tokens.Length;
+                // In doubt the text is the discreet one.
                 if (!tally.Street.TryGetValue(alert.Owner, out var hidden))
-                    tally.Street[alert.Owner] = hidden = await street.IsOnAsync(alert.Owner, ct);
+                    tally.Street[alert.Owner] = hidden = await street.IsOnAsync(alert.Owner, ct) ?? true;
                 var (title, body) = hidden ? AlertRules.Discreet(alert.Rule) : (notice.Title, notice.Body);
                 var result = await push.SendAsync(new(title, body, alert.Id, hidden ? null : alert.Ticker, notice.Id), tokens, ct);
                 tally.Pushed += result.Sent;

@@ -19,7 +19,7 @@ Não depende do app. A Onda 1 do app depende da tarefa 1.3.
 
 Depende da Onda 1. As tarefas 2.1 e 2.3 podem rodar em paralelo depois de 2.0: não têm arquivo em comum além da interface.
 
-- [x] 2.0 D3: `IStreetModeReader` em `Application/Abstractions` e a implementação sobre o Firestore nomeado, com o cache de 5 minutos. Testes: documento ausente, `ownerId` de outro titular, `enabled` verdadeiro e falso, falha de leitura (conta como ligado).
+- [x] 2.0 D3: `IStreetModeReader` em `Application/Abstractions` e a implementação sobre o Firestore nomeado, com o cache de 5 minutos. Testes: documento ausente, `ownerId` de outro titular, `enabled` verdadeiro e falso, falha de leitura (não lido: push genérico, `503` no widget).
 - [x] 2.1 Testes e D2: textos genéricos em `AlertRules`; `AlertsWorker` envia o genérico e sem `ticker` quando o modo está ligado, e o texto completo quando desligado. O documento de `notices` é igual nos dois casos.
 - [x] 2.2 Teste de `PushSender.Payload`: sem `ticker` em `data` quando a mensagem não o traz.
 - [x] 2.3 Testes e D3: `QueryPortfolioWidget` e a rota. Modo ligado devolve só `locked` e `asOf`, sem ler a carteira; modo desligado devolve `locked: false` e o retrato de antes; `ETag` e `304` nos dois estados.

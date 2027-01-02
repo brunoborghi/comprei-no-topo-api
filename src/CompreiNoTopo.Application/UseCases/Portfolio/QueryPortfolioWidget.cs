@@ -16,8 +16,10 @@ public sealed class QueryPortfolioWidget(GetPortfolioUseCase portfolio, QueryPor
     public async Task<PortfolioWidgetAnswer> ExecuteAsync(string owner, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        // Before the portfolio, which is not read then.
-        if (await street.IsOnAsync(owner, ct)) return new PortfolioWidgetLock(true, Instant(now));
+        // Before the portfolio, which is read only with the mode off. In doubt it is an outage and not a lock: the widget keeps a lock
+        // until the app is opened.
+        if (await street.IsOnAsync(owner, ct) is not { } locked) throw new FirestoreUnavailableException("Modo rua temporariamente indisponível.");
+        if (locked) return new PortfolioWidgetLock(true, Instant(now));
         var today = TradingSessions.DayOf(now);
         var sessions = await calendar.ReadAsync(today, ct);
         var latest = sessions.Latest(now);

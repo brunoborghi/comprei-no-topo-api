@@ -70,6 +70,8 @@ public static partial class PortfolioEndpoints
         group.MapGet("/widget", async (HttpContext context, QueryPortfolioWidget query, CancellationToken ct) =>
             await ExecuteSafeAsync(async () =>
             {
+                // Of a failure, until there is an answer.
+                context.Response.Headers.CacheControl = "private, no-store";
                 object answer = await query.ExecuteAsync(GetUid(context.User), ct);
                 // Kept only by the device, and always confirmed: another holder on it never gets this answer.
                 context.Response.Headers.CacheControl = "private, no-cache";

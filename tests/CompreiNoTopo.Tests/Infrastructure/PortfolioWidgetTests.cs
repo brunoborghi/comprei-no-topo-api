@@ -100,7 +100,7 @@ public sealed class PortfolioWidgetTests
     private sealed class Street(bool on = false) : IStreetModeReader
     {
         public bool On = on;
-        public Task<bool> IsOnAsync(string owner, CancellationToken ct) => Task.FromResult(On);
+        public Task<bool?> IsOnAsync(string owner, CancellationToken ct) => Task.FromResult<bool?>(On);
     }
 
     private static async Task<PortfolioWidgetView> Read(string now, Dictionary<string, LiveQuoteEntry>? quotes, PortfolioSnapshot? book = null, WealthDailySeries? series = null)
@@ -334,7 +334,7 @@ public sealed class PortfolioWidgetTests
     }
 
     [Fact]
-    public async Task AStreetModeThatCannotBeReadLocksAndIsAskedAgain()
+    public async Task AStreetModeThatCannotBeReadIsAnOutageAndIsAskedAgain()
     {
         using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 512 });
         var (down, log, book) = (new RefusedFirestore(), new Lines(), new Book(owner => Snapshot(owner), Series()));
@@ -343,8 +343,12 @@ public sealed class PortfolioWidgetTests
         using var user = Client(host, Owner);
         for (var i = 1; i <= 2; i++)
         {
-            var body = JsonDocument.Parse(await user.GetStringAsync(Route)).RootElement;
-            Assert.Equal(["locked", "asOf"], body.EnumerateObject().Select(p => p.Name));
+            using var answer = await user.GetAsync(Route);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.StatusCode);
+            Assert.True(answer.Headers.CacheControl is { NoStore: true });
+            Assert.Null(answer.Headers.ETag);
+            Assert.Equal("""{"error":"Modo rua temporariamente indisponível."}""", JsonSerializer.Serialize(
+                JsonDocument.Parse(await answer.Content.ReadAsStringAsync()).RootElement, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             Assert.Equal(i, down.Asked);
         }
         Assert.Empty(book.Owners);
