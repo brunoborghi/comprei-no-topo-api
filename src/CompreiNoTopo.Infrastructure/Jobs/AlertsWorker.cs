@@ -16,19 +16,20 @@ namespace CompreiNoTopo.Infrastructure.Jobs;
 /// closed. The reservation is in the database of the API and the alerts are in the one of the app, so what keeps a notice from
 /// repeating is the transaction of the store, and not the reservation.
 public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, ILiveQuoteProvider quotes, ITradingCalendar calendar, IMarketSessions sessions,
-    ISharedMarketRepository shared, IConsolidatedMarketReader fundamentals, IListedFundKindReader kinds, IPushSender push, IMemoryCache cache,
+    ISharedMarketRepository shared, IConsolidatedMarketReader fundamentals, IListedFundKindReader kinds, IPushSender push, IStreetModeReader street, IMemoryCache cache,
     TimeProvider clock, ILogger<AlertsWorker> logger) : IAlertsEvaluator
 {
     /// Nobody asks again for a window of five minutes that has passed. The receipt stays only to be looked at.
     private static readonly TimeSpan Kept = TimeSpan.FromDays(7);
     private const int WindowSeconds = 300, MaxTickers = 500, RecentDays = 30;
 
-    /// The devices are read once for each owner.
+    /// The devices and the street mode are read once for each owner.
     private sealed class Tally(bool rehearsal)
     {
         public bool Rehearsal => rehearsal;
         public int Fired, Pushed, Failed;
         public readonly Dictionary<string, List<PushDevice>> Devices = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, bool> Street = new(StringComparer.Ordinal);
     }
 
     public async Task<SourceReading<AlertsEvaluation>> EvaluateAsync(CancellationToken ct) =>
@@ -180,7 +181,10 @@ public sealed class AlertsWorker(NamedAlertStore store, JobReservations jobs, IL
                 string[] tokens = [.. devices.Select(d => d.Token).Distinct(StringComparer.Ordinal)];
                 if (tokens.Length == 0) return;
                 sending = tokens.Length;
-                var result = await push.SendAsync(new(notice.Title, notice.Body, alert.Id, alert.Ticker, notice.Id), tokens, ct);
+                if (!tally.Street.TryGetValue(alert.Owner, out var hidden))
+                    tally.Street[alert.Owner] = hidden = await street.IsOnAsync(alert.Owner, ct);
+                var (title, body) = hidden ? AlertRules.Discreet(alert.Rule) : (notice.Title, notice.Body);
+                var result = await push.SendAsync(new(title, body, alert.Id, hidden ? null : alert.Ticker, notice.Id), tokens, ct);
                 tally.Pushed += result.Sent;
                 tally.Failed += tokens.Length - result.Sent - result.InvalidTokens.Count;
                 sending = 0;

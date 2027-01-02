@@ -11137,6 +11137,7 @@
     },
     "PortfolioWidgetView": {
       "required": [
+        "locked",
         "asOf",
         "revision",
         "session",
@@ -11149,6 +11150,9 @@
       ],
       "type": "object",
       "properties": {
+        "locked": {
+          "type": "boolean"
+        },
         "asOf": {
           "type": "string"
         },
