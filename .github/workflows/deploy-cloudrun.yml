@@ -103,3 +103,22 @@ jobs:
           source_dir=$(mktemp -d "$RUNNER_TEMP/cnt-source.XXXXXXXX")
           git archive "$GITHUB_SHA" Dockerfile global.json CompreiNoTopo.sln src | tar -x -C "$source_dir"
           python3 tools/deploy/cloud_run.py "$source_dir"
+
+  # Abre ou fecha a issue main-quebrada conforme a verificação da main.
+  alert:
+    name: Main status issue
+    needs: [reuse, verify]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          VERIFIED: ${{ needs.reuse.outputs.verified }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node tools/ci/main-alert.cjs
