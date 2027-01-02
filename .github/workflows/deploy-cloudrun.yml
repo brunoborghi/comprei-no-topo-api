@@ -98,6 +98,7 @@ jobs:
           MARKET_B3_PRIMARY: ${{ vars.MARKET_B3_PRIMARY }}
           CONFIG_SOURCE: ${{ vars.CONFIG_SOURCE }}
           DISABLED_MARKET_ADAPTERS: ${{ vars.DISABLED_MARKET_ADAPTERS }}
+          GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID }}
         run: |
           set -euo pipefail
           source_dir=$(mktemp -d "$RUNNER_TEMP/cnt-source.XXXXXXXX")

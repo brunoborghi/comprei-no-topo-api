@@ -15,8 +15,10 @@ PUBLIC_SETTINGS = {
     "TWR_PRIVATE_DIR", "RETURN_EQUITY_SHA256", "RETURN_PRICE_SHA256", "RETURN_MONTH_SHA256", "DAILY_BRL_SHA256",
     "BRAPI_DAILY_BUDGET", "BRAPI_QUOTE_DAILY_BUDGET", "BRAPI_RECONCILE_BUDGET", "BRAPI_BATCH_SIZE",
     "BRAPI_MAX_CONCURRENCY", "BRAPI_MONTHLY_QUOTA", "MARKET_B3_PRIMARY",
-    "CONFIG_SOURCE", "DISABLED_MARKET_ADAPTERS",
+    "CONFIG_SOURCE", "DISABLED_MARKET_ADAPTERS", "GA_MEASUREMENT_ID",
 }
+# Keys the worker reads by reference, when the API has them.
+SECRETS = {"BRAPI_TOKEN", "GA_API_SECRET"}
 
 
 def manifest(spec, runtime, role="rehearsal", *, known_proxies=""):
@@ -27,7 +29,7 @@ def manifest(spec, runtime, role="rehearsal", *, known_proxies=""):
         raise ValueError("Pin the reviewed image by digest")
     config = [v for v in source["env"] if v["name"] in PUBLIC_SETTINGS or
               v["name"].startswith(("Fundamentals__ManagerReports__", "Fundamentals__Cnpj__")) or
-              (v["name"] == "BRAPI_TOKEN" and "valueFrom" in v)]
+              (v["name"] in SECRETS and "valueFrom" in v)]
     if any(not any(v["name"] == key and v.get("value") for v in config)
            for key in ("FIRESTORE_PROJECT_ID", "FIRESTORE_DATABASE_ID")):
         raise ValueError("The API database must be explicit")

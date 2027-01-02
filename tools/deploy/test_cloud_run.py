@@ -64,6 +64,16 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(result, dict(self.env, MANUAL="keep"))
         self.assertNotIn("MARKET_SYNC_SECRET", deploy.secrets(self.env))
 
+    def test_product_events_need_the_stream_before_the_key(self):
+        self.assertNotIn("GA_API_SECRET", deploy.secrets(self.env))
+        on = dict(self.env, GA_MEASUREMENT_ID="G-SYNTHETIC1")
+        self.assertEqual(deploy.secrets(on)["GA_API_SECRET"], "GA_API_SECRET")
+        self.assertEqual(deploy.settings({"env": []}, on)["GA_MEASUREMENT_ID"], "G-SYNTHETIC1")
+        self.assertNotIn("GA_API_SECRET", deploy.settings({"env": []}, on))
+        for value in ("g-lower", "UA-1", "G-1 ", "G-1&api_secret=x"):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "GA_MEASUREMENT_ID"):
+                deploy.settings({"env": []}, dict(self.env, GA_MEASUREMENT_ID=value))
+
     def test_brapi_settings_reach_the_service_and_are_checked(self):
         chosen = {"BRAPI_DAILY_BUDGET": "12000", "BRAPI_QUOTE_DAILY_BUDGET": "6000", "BRAPI_RECONCILE_BUDGET": "200",
                   "BRAPI_BATCH_SIZE": "20", "BRAPI_MAX_CONCURRENCY": "8", "BRAPI_MONTHLY_QUOTA": "500000",

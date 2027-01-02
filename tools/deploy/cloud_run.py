@@ -24,6 +24,8 @@ KEYS = (
     "CONFIG_SOURCE",
     # Empty turns no source off.
     "DISABLED_MARKET_ADAPTERS",
+    # The stream of product events. Empty sends nothing, and the key is not referenced.
+    "GA_MEASUREMENT_ID",
 )
 # The choices of market.disabledAdapters in SettingsCatalog.cs. The service ignores any other name, with a warning.
 ADAPTERS = ("rates", "focus", "curve", "treasury", "flow", "fundamentus", "investidor10")
@@ -98,6 +100,8 @@ def settings(container, env):
             require(value in ("", "platform", "env"), f"Invalid {key}")
         if key == "DISABLED_MARKET_ADAPTERS":
             check_adapters(value)
+        if key == "GA_MEASUREMENT_ID":
+            require(re.fullmatch("(G-[A-Z0-9]+)?", value), f"Invalid {key}")
         values[key] = value
     require(values["ALLOWED_EMAILS"].strip(), "Empty investor list")
     origins = [item.strip() for item in values["CORS_ALLOWED_ORIGINS"].split(",")]
@@ -106,7 +110,11 @@ def settings(container, env):
 
 
 def secrets(env):
-    return {key: key for key in ("OAUTH_JWT_SECRET", "GEMINI_API_KEY", "BRAPI_TOKEN")}
+    names = ["OAUTH_JWT_SECRET", "GEMINI_API_KEY", "BRAPI_TOKEN"]
+    # Without a stream the key is useless, and its permission is not required.
+    if env.get("GA_MEASUREMENT_ID"):
+        names.append("GA_API_SECRET")
+    return {key: key for key in names}
 
 
 def verify_revision(spec, expected, refs, runtime):

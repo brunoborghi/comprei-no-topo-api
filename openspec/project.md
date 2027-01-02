@@ -32,4 +32,6 @@ Esta pasta descreve o que a API .NET 10 (`comprei-no-topo-api`) cumpre. O app te
 
 O repositório é público. Nenhum saldo, quantidade, extrato ou identificador do titular entra em especificação, mudança, teste ou PR. Exemplos usam números e códigos sintéticos.
 
+Mudança que cria rotina ou gera conteúdo para a conta declara o evento de servidor dela. O evento é definido primeiro no catálogo do app (`openspec/contracts/analytics-events.json`), e `tests/CompreiNoTopo.Tests/server-events.json` é a cópia conferida por teste.
+
 Conferência: `openspec validate --all --strict`.
