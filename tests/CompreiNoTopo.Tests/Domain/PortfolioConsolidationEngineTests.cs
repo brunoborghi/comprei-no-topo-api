@@ -142,22 +142,22 @@ public sealed class PortfolioConsolidationEngineTests
     {
         var txs = new List<PortfolioTransaction>
         {
-            new("tx1", "uid-1", "2020-09-30", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 402.94, 402.94, 0, "Confirmado", ""),
-            new("tx2", "uid-1", "2026-12-15", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 2733.68, 2733.68, 0, "Confirmado", "")
+            new("tx1", "uid-1", "2020-09-30", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 400.00, 400.00, 0, "Confirmado", ""),
+            new("tx2", "uid-1", "2026-12-15", "Negociação", "Compra", "PREV-IFM-B3", "Outros", 1, 2700.00, 2700.00, 0, "Confirmado", "")
         };
 
         var withoutManual = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs);
         var prev = Assert.Single(withoutManual);
-        Assert.Equal(3136.62, prev.InvestedBrl, precision: 2);
+        Assert.Equal(3100.00, prev.InvestedBrl, precision: 2);
         Assert.Null(prev.Pricing!.ValueBrl);
         Assert.Equal("missing_curve", prev.Pricing.Reason);
 
         var existingWithManual = new Dictionary<string, PortfolioAsset>(StringComparer.OrdinalIgnoreCase)
         {
-            ["PREV-IFM-B3"] = prev with { ManualBalanceBrl = 82058.66 }
+            ["PREV-IFM-B3"] = prev with { ManualBalanceBrl = 60000.00 }
         };
         var withManual = PortfolioConsolidationEngine.ConsolidatePositions(TestConsolidation.Time, "uid-1", txs, existingWithManual);
-        Assert.Equal(82058.66, Assert.Single(withManual).BalanceBrl, precision: 2);
+        Assert.Equal(60000.00, Assert.Single(withManual).BalanceBrl, precision: 2);
     }
 
     [Fact]
