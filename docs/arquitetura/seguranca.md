@@ -1,4 +1,4 @@
-# E02 · Identidade, sessão e ativação
+# Segurança: identidade, sessão e ativação
 
 Candidato validado localmente em 26/12/2026. A ativação remota está em validação. A revisão inicial da API é `00060-z8n`. Esta página substitui as instruções de IAM e credencial compartilhada anteriores. Para desenvolvimento, consulte [AGENTS.md](../../AGENTS.md) e [como executar os testes](../referencia/contratos.md).
 
@@ -107,6 +107,6 @@ Em `current`, conta revogada, desativada ou com sessão anterior à revogação 
 
 ## Critérios para encerrar
 
-A [matriz](../../src/CompreiNoTopo.Api/Security/access.csv) cobre 115 combinações, com 7 públicas, 87 de investidor, 17 administrativas e 4 de tarefas. OpenAPI é servido separadamente. A coluna `current` exige revalidação do usuário a cada chamada. O teste de identidade local usa assinatura de teste, recibo real no emulador e coleta pausada. Ele comprova autorização e recusa do replay. O resultado real da coleta depende da ativação.
+A [matriz](../../src/CompreiNoTopo.Api/Security/access.csv) classifica todo método e alias em público, de investidor, administrativo ou de tarefa. Como ler está em [Matriz de acesso](../referencia/matriz-de-acesso.md). OpenAPI é servido separadamente. A coluna `current` exige revalidação do usuário a cada chamada. O teste de identidade local usa assinatura de teste, recibo real no emulador e coleta pausada. Ele comprova autorização e recusa do replay. O resultado real da coleta depende da ativação.
 
 Registrar versões servidas, regras, permissões finais, resultados de duas contas e IDs das três execuções sem conteúdo privado. Se uma verificação falhar, interromper a promoção. Conservar ou restaurar a última configuração segura, suspender a operação afetada quando o retorno reabrir acesso indevido e reconciliar recibos antes de repetir uma tarefa. Não reabrir o protótipo, restaurar escrita livre, conceder Editor ou habilitar indiscriminadamente o segredo anterior.

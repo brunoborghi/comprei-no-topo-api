@@ -1,4 +1,4 @@
-# E10 · Aceite e manutenção da API
+# Aceite e manutenção da API
 
 Em 27/12/2026 o aceite integrado da API `d0c5f9a` com o Flutter `1c6a58f` liberou a evolução funcional. O hardening desta revisão é posterior ao aceite. A publicação de produção continua separada da aprovação do PR.
 

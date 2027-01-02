@@ -1,4 +1,4 @@
-# E01 · Referência da API e testes
+# Contratos e testes
 
 Registro histórico da E01. A [E02](../arquitetura/seguranca.md) atualiza as permissões das três coletas, as regras do Firestore e a ativação em produção.
 

@@ -1,6 +1,8 @@
-# E05 · Coletas e manutenção
+# Coletas e manutenção
 
-**Situação local.** A mudança prepara a separação dos executores. Nenhum recurso foi criado, nenhuma agenda foi ativada e nenhuma reserva real foi alterada. O [fluxo B3 de E03 voltou a funcionar](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/51973501960) em 26/12 às 13h13 de Brasília, com 1.077 sessões e sem retenção. O aceite do executor E05 ainda exige publicação e conferência próprias.
+**Situação em 02/01/2027.** O executor separado está em uso: as rotinas agendadas chamam o serviço privado `comprei-no-topo-market-worker`. A agenda dos alertas está desligada.
+
+**Registro de 26/12/2026.** Esta página nasceu como preparação da separação dos executores, antes de existir recurso ou agenda. O roteiro de ensaio e corte abaixo é o daquela data e serve também para publicar uma revisão nova do executor. O [fluxo B3 de E03 voltou a funcionar](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/51973501960) em 26/12 às 13h13 de Brasília, com 1.077 sessões e sem retenção. O aceite do executor E05 ainda exige publicação e conferência próprias.
 
 **Validação local em 26/12/2026.** Passaram 108 testes unitários selecionados em Release, 9 integrações da suíte `Fundamentals` e 10 testes Python da configuração de deploy. O emulador usou apenas `127.0.0.1:18631` e provedores simulados. A suíte inclui disputa simultânea, expiração, reentrega, ensaio com Tesouro sem cache, troca de origem com versão já concluída, limite de tentativas, manutenção paginada e recomposição. O fluxo preserva as sessões e grava apenas `Retained=true` na indisponibilidade com reserva válida. A falha não confirma a etapa. Outra instância lê o aviso e uma nova tentativa pode atualizar a série.
 
@@ -34,9 +36,9 @@ A manutenção passou do laço por réplica para uma página por janela da agend
 
 O Cloud Run do executor exige IAM. A única identidade de invocação é `cnt-market-invoker`, sem chaves ou papéis de projeto. A federação pelo provedor já usado no CI permite somente o sujeito com IDs imutáveis do proprietário e do repositório da API em `refs/heads/main`. Manter esse vínculo restrito ao invocador. A conta de execução `cnt-market-worker` é separada e não é impersonada pelo GitHub.
 
-Os três workflows só pedem o token Google quando `JOBS_BASE_URL` coincide com a URL canônica do executor. A audiência é essa mesma URL. O [cabeçalho X-Serverless-Authorization](https://docs.cloud.google.com/run/docs/authenticating/service-to-service#use) é validado pelo Cloud Run. O cabeçalho Authorization original mantém o token OIDC da tarefa para conferir o repositório, workflow, evento, capacidade, execução e tentativa na aplicação. O modo compatível da API continua aceitando apenas a segunda credencial específica do workflow. Outro destino interrompe o acionamento antes de transmitir as credenciais.
+Os quatro workflows de tarefa só pedem o token Google quando `JOBS_BASE_URL` coincide com a URL canônica do executor. A audiência é essa mesma URL. O [cabeçalho X-Serverless-Authorization](https://docs.cloud.google.com/run/docs/authenticating/service-to-service#use) é validado pelo Cloud Run. O cabeçalho Authorization original mantém o token OIDC da tarefa para conferir o repositório, workflow, evento, capacidade, execução e tentativa na aplicação. O modo compatível da API continua aceitando apenas a segunda credencial específica do workflow. Outro destino interrompe o acionamento antes de transmitir as credenciais.
 
-Sem autenticação, inclusive na saúde, o perímetro privado deve devolver 403. Com somente o token de invocação a aplicação deve recusar o POST. A ativação exige também conferir as três execuções autenticadas, o estado das reservas e as versões dos documentos. Não criar um vínculo de invocação pública. Uma troca de URL exige revisão da audiência e do destino nos três workflows antes de mudar a variável.
+Sem autenticação, inclusive na saúde, o perímetro privado deve devolver 403. Com somente o token de invocação a aplicação deve recusar o POST. A ativação exige também conferir as três execuções autenticadas, o estado das reservas e as versões dos documentos. Não criar um vínculo de invocação pública. Uma troca de URL exige revisão da audiência e do destino nos quatro workflows antes de mudar a variável.
 
 ## Ensaio e corte com uma agenda
 
