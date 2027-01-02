@@ -20,10 +20,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.405'
 
@@ -41,7 +41,7 @@ jobs:
           find artifacts/coverage -name coverage.cobertura.xml -size +0c | grep -q .
 
       - name: Coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: api-coverage-${{ github.sha }}
           if-no-files-found: error
