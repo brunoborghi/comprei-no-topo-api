@@ -27,7 +27,7 @@ Três ondas, com os mesmos números das ondas do app. O desenho está em `opensp
 - [x] 2.4 Tirar de `ci-pr.yml` o passo "Collect coverage after the full unit suite" e a linha `artifacts/**/coverage.cobertura.xml` do artefato final. Criar `coverage.yml` (`schedule` diário e `workflow_dispatch`) com restauração, build, a mesma linha de `dotnet test --collect` e o artefato `api-coverage-<sha>`. Manter o comentário sobre os testes de fronteira rodarem em binário sem instrumentação.
 - [x] 2.5 Conferir se algum documento ou verificador lê a cobertura do artefato do PR (`docs/`, `tools/`, `openspec/specs/`). Se ler, apontar para o artefato novo. `AGENTS.md`: a frase sobre o relatório de cobertura passa a citar o workflow diário.
   - Ninguém lia a cobertura do artefato do PR. Além do `AGENTS.md`, `docs/E10.md` descrevia a coleta como segunda execução da CI e foi atualizado.
-- [ ] 2.6 Provar com dois PRs de teste: só `docs/`; `docs/` mais um arquivo de `src/`. Resultado abaixo, na seção "Prova da onda 2".
+- [x] 2.6 Provar com dois PRs de teste: só `docs/`; `docs/` mais um arquivo de `src/`. Resultado abaixo, na seção "Prova da onda 2".
 - [x] 2.7 Diagnóstico de `Workload 2`: comparar os tempos por cenário nas dez execuções mais recentes (artefato `api-tests-<sha>`, arquivos `workload*.json` e `.trx`). Se a variação vier de um cenário, mover o cenário entre as partes 1 e 2 em `tools/verify-integration.ps1`. Se vier da subida do emulador, registrar e não mexer.
   - Medido em 02/01/2027, em 14 execuções aprovadas: o passo das integrações de `Workload 2` foi de 151 s a 322 s. Nos relatórios `.trx` de oito delas, os três cenários pesados (`ReferencePortfolio`, `VerifiedCommands`, `PagedLedger`) ficam mais lentos juntos, na mesma proporção (de 138 s a 309 s na soma). A subida do emulador custa cerca de 12 s nas duas pontas. Na execução mais lenta, `Workload 1` rodou em tempo normal. A variação vem da máquina sorteada, não de um cenário nem do emulador. Nenhum cenário foi movido.
 
@@ -41,4 +41,12 @@ Três ondas, com os mesmos números das ondas do app. O desenho está em `opensp
 
 ## Prova da onda 2
 
-Em andamento em 02/01/2027. Este PR só altera documentação e é a primeira prova.
+Feita em 02/01/2027, depois do merge do PR 174.
+
+| PR | Altera | Jobs que rodaram | Trabalho | Execução |
+|---|---|---|---|---|
+| 175 | só `openspec/changes/` | classificador 7 s; verificadores 10 s; integrações dispensadas; job final 5 s | 22 s | 164 s |
+| 176 (descartado) | `docs` e um arquivo de `src/` | tudo: build e testes 251 s; integrações de 155 s a 204 s | 1.029 s | 281 s |
+
+- No PR 175, 118 s dos 164 s foram espera por máquina do job final: havia outras execuções da conta ocupando as máquinas. É a primeira medida em que a fila pesa, e conta para a decisão sobre o plano pago (D2 do app).
+- A conferência da onda 1 aconteceu sozinha: o PR 172 foi integrado atrás da `main`, o deploy registrou "o código do merge difere do PR", rodou a verificação inteira e só então publicou.
