@@ -10,10 +10,10 @@ Cinco ondas, com os mesmos números das ondas do app. O desenho está em `opensp
 
 - **Arquivos:** `.gitignore`, `.github/dependabot.yml`, `.github/workflows/codeql.yml`, `.github/workflows/scorecard.yml`, `docs/revisao/2027-01/insumos.md`.
 
-- [ ] 0.1 `.gitignore`: `/.revisao/`.
-- [ ] 0.2 Rodar e gravar os números em `insumos.md`: gitleaks no histórico inteiro; `dotnet list package --vulnerable --include-transitive`; `dotnet list package --outdated`; build com os analisadores do SDK no nível recomendado, sem tratar aviso como erro, contando os avisos por regra; tamanho das exceções de `tools/architecture/`. Saída bruta do gitleaks em `.revisao/`.
-- [ ] 0.3 Se o gitleaks achar segredo: parar, avisar o titular fora do repositório e trocar o segredo antes de qualquer outra coisa.
-- [ ] 0.4 `.github/dependabot.yml` (NuGet, GitHub Actions e o npm de `tools/firestore`; semanal; agrupado), `codeql.yml` (C# e workflows; semanal e à mão) e `scorecard.yml`. Os três fora do PR.
+- [x] 0.1 `.gitignore`: `/.revisao/`.
+- [x] 0.2 Rodar e gravar os números em `insumos.md`: gitleaks no histórico inteiro; `dotnet list package --vulnerable --include-transitive`; `dotnet list package --outdated`; build com os analisadores do SDK no nível recomendado, sem tratar aviso como erro, contando os avisos por regra; tamanho das exceções de `tools/architecture/`. Saída bruta do gitleaks em `.revisao/`.
+- [x] 0.3 Se o gitleaks achar segredo: parar, avisar o titular fora do repositório e trocar o segredo antes de qualquer outra coisa.
+- [x] 0.4 `.github/dependabot.yml` (NuGet, GitHub Actions e o npm de `tools/firestore`; semanal; agrupado), `codeql.yml` (C# e workflows; semanal e à mão) e `scorecard.yml`. Os três fora do PR.
 
 ## Onda 1. Auditoria (três sessões, só de leitura)
 
