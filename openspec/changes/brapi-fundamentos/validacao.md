@@ -7,7 +7,7 @@
 **Data de início: a preencher.** Só existe depois de publicar as duas partes, nesta ordem:
 
 1. A API, pelo deploy da `main`.
-2. O executor de rotinas (`comprei-no-topo-market-worker`), com a mesma imagem da API. O deploy da API não o atualiza. O passo a passo está em `docs/E05-rotinas.md`.
+2. O executor de rotinas (`comprei-no-topo-market-worker`), com a mesma imagem da API. O deploy da API não o atualiza. O passo a passo está em `docs/arquitetura/rotinas.md`.
 
 Depois do primeiro ciclo do executor com a imagem nova, abrir `GET /api/v1/admin/market/fundamentals/compare` como administrador. A data de início é o `since` do indicador `pl`. Escrever aqui essa data e a do fim, 14 dias depois. Se a resposta ainda for `404`, nenhuma coleta foi comparada e a contagem não começou.
 

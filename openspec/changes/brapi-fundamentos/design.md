@@ -320,7 +320,7 @@ Como ficou na entrega (31/12/2026), com os desvios:
 ## Onda 6 · Desligar a raspagem (sozinha, depois do relatório)
 
 - Só depois da Onda 5B publicada, com `identity.page` em zero no relatório.
-- Com o relatório lido pelo titular: desligar por `DISABLED_MARKET_ADAPTERS`, uma raspagem de cada vez (`fundamentus`, `investidor10`), nos dois scripts de deploy. Entre uma e outra, conferir `disabled`, `missing` e `identity` na coleta seguinte. O executor de rotinas é quem raspa. O valor vem da variável de repositório de mesmo nome: o deploy a grava na API e `tools/deploy/render_worker.py` a copia da revisão da API para o executor. Passo a passo em `docs/E05-rotinas.md`.
+- Com o relatório lido pelo titular: desligar por `DISABLED_MARKET_ADAPTERS`, uma raspagem de cada vez (`fundamentus`, `investidor10`), nos dois scripts de deploy. Entre uma e outra, conferir `disabled`, `missing` e `identity` na coleta seguinte. O executor de rotinas é quem raspa. O valor vem da variável de repositório de mesmo nome: o deploy a grava na API e `tools/deploy/render_worker.py` a copia da revisão da API para o executor. Passo a passo em `docs/arquitetura/rotinas.md`.
 - O cliente `MarketPages` também atende o Yahoo em `EdgarDisclosures.cs`: não sai junto com as raspagens sem dar outro cliente a ele.
 - Depois de 7 dias sem uso: sai o código de Fundamentus e Investidor10, os clientes `MarketPages` e `Fundamentus`, e a vacância manual de `appsettings.json`.
 - Indicador com mediana de diferença acima de 5% no relatório não troca de fonte sem decisão escrita do titular em `validacao.md`.

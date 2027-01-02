@@ -95,7 +95,7 @@ Os sete campos são obrigatórios. Um campo ausente ou desconhecido é recusado,
 | 428 | `code: operation_precondition_required` | Falta a chave ou a revisão |
 | 503 | | Banco indisponível ou lançamentos pausados. Resultado incerto: consultar `operations/{id}` |
 
-Na matriz de acesso: `AllowlistedInvestor`, `portfolio:write`, `token`. Pelo critério de [E02](E02.md), altera um registro por vez.
+Na matriz de acesso: `AllowlistedInvestor`, `portfolio:write`, `token`. Pelo critério de [E02](seguranca.md), altera um registro por vez.
 
 O `DELETE` ganhou as recusas 422 das seções 3 e 4. O contrato publicado passou a declarar o corpo e os status que ele já devolvia.
 

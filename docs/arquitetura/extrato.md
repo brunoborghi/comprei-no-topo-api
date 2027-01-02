@@ -2,7 +2,7 @@
 
 O contrato de `GET /api/v1/portfolio/ledger` permanece compatível com os clientes anteriores. A política `AllowlistedInvestor` exige a identidade do investidor. O titular vem da sessão. O endpoint traduz filtros inválidos em 400 e a necessidade de reiniciar a consulta em 409 com `ledger_restart_required`. O cliente mantém o extrato privado.
 
-A [E06](E06.md#extrato-paginado-no-armazenamento) acrescenta paginação no armazenamento para movimentos elegíveis. A descrição abaixo registra a referência da E04, mantida nas consultas integrais.
+A [E06](leituras-da-carteira.md#extrato-paginado-no-armazenamento) acrescenta paginação no armazenamento para movimentos elegíveis. A descrição abaixo registra a referência da E04, mantida nas consultas integrais.
 
 ## Responsabilidades
 
@@ -13,6 +13,6 @@ A [E06](E06.md#extrato-paginado-no-armazenamento) acrescenta paginação no arma
 
 ## Verificação e reversão
 
-Executar [os testes de referência](E01.md#reproduzir) e conferir `LedgerQueryTests`. No Flutter, executar `ledger_bloc_test.dart`, `ledger_scope_test.dart`, `ledger_panel_test.dart` e `stage23_acceptance_test.dart`. Comparar movimentos, renda e direitos, inclusive totais desconhecidos, respostas fora de ordem, 409 e exportação após mudança de sessão.
+Executar [os testes de referência](../referencia/contratos.md#reproduzir) e conferir `LedgerQueryTests`. No Flutter, executar `ledger_bloc_test.dart`, `ledger_scope_test.dart`, `ledger_panel_test.dart` e `stage23_acceptance_test.dart`. Comparar movimentos, renda e direitos, inclusive totais desconhecidos, respostas fora de ordem, 409 e exportação após mudança de sessão.
 
 As entregas E03 e E04 têm commits independentes. Para recuar apenas a E04, usar a árvore da E03, conferir contrato e publicar novamente o componente afetado. Preservar as restrições de sessão e a resposta 410 nas operações manuais. Nenhuma migração ou restauração de dados é exigida para o extrato.

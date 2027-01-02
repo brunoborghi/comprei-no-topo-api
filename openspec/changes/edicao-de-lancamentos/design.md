@@ -1,6 +1,6 @@
 # Design: Edição de lançamentos (API)
 
-O desenho completo está em [docs/edicao-de-lancamentos.md](../../../docs/edicao-de-lancamentos.md). Aqui ficam as escolhas.
+O desenho completo está em [docs/arquitetura/edicao-de-lancamentos.md](../../../docs/arquitetura/edicao-de-lancamentos.md). Aqui ficam as escolhas.
 
 - **`PUT` com todos os campos.** Um corpo parcial não distingue "apagar a quantidade" de "não enviei". Campo ausente ou desconhecido é 400.
 - **Mesmo ID.** Ajustes fiscais e links usam o ID. Excluir e incluir em uma transação quebraria os dois.

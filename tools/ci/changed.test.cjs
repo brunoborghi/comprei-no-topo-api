@@ -7,11 +7,11 @@ const all = { code: true };
 const docs = { code: false };
 
 test('só documentação dispensa a suíte de código', () => {
-  assert.deepEqual(classify(['docs/E10.md', 'openspec/changes/x/tasks.md', 'openspec/specs/a/spec.md',
+  assert.deepEqual(classify(['docs/arquitetura/aceite-e-manutencao.md', 'openspec/changes/x/tasks.md', 'openspec/specs/a/spec.md',
     'openspec/project.md', 'README.md', 'AGENTS.md', '.github/pull_request_template.md']), docs);
 });
 test('documentação com código roda a suíte', () => {
-  assert.deepEqual(classify(['docs/E10.md', 'src/CompreiNoTopo.Api/Program.cs']), all);
+  assert.deepEqual(classify(['docs/arquitetura/aceite-e-manutencao.md', 'src/CompreiNoTopo.Api/Program.cs']), all);
 });
 test('fonte, teste, ferramenta, workflow e arquivo de build contam como código', () => {
   for (const file of ['src/CompreiNoTopo.Domain/A.cs', 'tests/CompreiNoTopo.Tests/ATests.cs', 'tools/ci/changed.cjs',

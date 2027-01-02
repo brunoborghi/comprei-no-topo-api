@@ -6,7 +6,7 @@ Em 27/12/2026 o aceite integrado da API `d0c5f9a` com o Flutter `1c6a58f` libero
 
 - A homologação da E08 manteve o Firestore otimizado. A E09 converteu 1.095 movimentações em 542 blocos. A conferência após o último ciclo confirmou 39 posições, sete exercícios, seis páginas e quatro recibos. O livro e suas projeções coincidiram com a referência. Nenhum identificador de investidor nem cópia dos dados acompanha este documento.
 - O [fluxo da B3](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/52114452100) concluiu sem retenção. Após falha de transporte no Tesouro, a [reexecução de fundamentos](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/52127482864) concluiu as 39 posições. A [coleta oficial](https://github.com/brunoborghi/comprei-no-topo-api/actions/runs/52127742920) verificou 20 ativos no COTAHIST, 20 em proventos, sete na CVM e 108 meses de PTAX, sem partições pendentes.
-- Em incidente, preserve os recibos e a revisão do livro. Para reverter o binário, use uma revisão compatível com blocos. A reversão de dados exige o procedimento de [adoção e reversão por titular](E06.md#adoção-e-reversão-por-titular) com gravações suspensas, cópia recuperável e reconciliação. Ver também [controle das rotinas](E05-rotinas.md).
+- Em incidente, preserve os recibos e a revisão do livro. Para reverter o binário, use uma revisão compatível com blocos. A reversão de dados exige o procedimento de [adoção e reversão por titular](leituras-da-carteira.md#adoção-e-reversão-por-titular) com gravações suspensas, cópia recuperável e reconciliação. Ver também [controle das rotinas](rotinas.md).
 
 ## Controles posteriores ao aceite
 

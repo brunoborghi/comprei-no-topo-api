@@ -1,10 +1,10 @@
 # Comprei no Topo · instruções para a API
 
-Estas regras valem para alterações humanas e automatizadas. O produto ativo é a API .NET 10 com o cliente Flutter para Web, Android e iOS. O protótipo React/Node foi retirado do escopo. Preservar os dados existentes e a compatibilidade dos consumidores suportados. A [E10](docs/E10.md) encerrou o congelamento em 27/12/2026. Preserve os controles de aceite nas próximas entregas.
+Estas regras valem para alterações humanas e automatizadas. O produto ativo é a API .NET 10 com o cliente Flutter para Web, Android e iOS. O protótipo React/Node foi retirado do escopo. Preservar os dados existentes e a compatibilidade dos consumidores suportados. A [E10](docs/arquitetura/aceite-e-manutencao.md) encerrou o congelamento em 27/12/2026. Preserve os controles de aceite nas próximas entregas.
 
 ## Antes de editar
 
-1. Localize o módulo, quem lê e quem grava os dados e qual revisão protege a operação. Consulte [contratos](docs/E01.md), [segurança](docs/E02.md) e a [matriz de acesso](src/CompreiNoTopo.Api/Security/access.csv).
+1. Localize o módulo, quem lê e quem grava os dados e qual revisão protege a operação. Consulte [contratos](docs/referencia/contratos.md), [segurança](docs/arquitetura/seguranca.md) e a [matriz de acesso](src/CompreiNoTopo.Api/Security/access.csv).
 2. Consulte a [especificação da API](openspec/project.md). Um comportamento novo ou alterado abre uma mudança em `openspec/changes/<nome>/` deste repositório. Se o app também muda, ele tem a própria mudança, com o mesmo nome.
 3. Para um novo comportamento, escreva primeiro o teste de aceitação. Para uma correção, reproduza a falha. Liste os cenários que devem continuar funcionando.
 4. Se o contrato mudar, revise método, alias, status, escopo, campos, unidade, moeda, nulabilidade e tratamento de indisponibilidade junto a `openspec/contracts/` do app, onde os contratos ficam. Nunca altere a captura para silenciar um teste.
@@ -36,4 +36,4 @@ Os orquestradores de coleta, manutenção e enriquecimento ficam em `Infrastruct
 
 ## Antes do aceite
 
-Execute `node tools/architecture/check.cjs`, build Release, testes unitários e integrações obrigatórias conforme [E01](docs/E01.md). Para Rules, instale as dependências de teste conforme [E02](docs/E02.md). Verifique o contrato conjunto e a paridade dos cálculos. Inclua na revisão os resultados reais, limitações e como reverter os efeitos em dados. Falha, teste obrigatório ignorado ou alteração de política sem revisão impedem o aceite.
+Execute `node tools/architecture/check.cjs`, build Release, testes unitários e integrações obrigatórias conforme [E01](docs/referencia/contratos.md). Para Rules, instale as dependências de teste conforme [E02](docs/arquitetura/seguranca.md). Verifique o contrato conjunto e a paridade dos cálculos. Inclua na revisão os resultados reais, limitações e como reverter os efeitos em dados. Falha, teste obrigatório ignorado ou alteração de política sem revisão impedem o aceite.

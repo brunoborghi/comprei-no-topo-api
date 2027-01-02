@@ -77,7 +77,7 @@ public partial class PortfolioOperationTests
         Assert.Equal(HttpStatusCode.OK, (await Edit(writer, "buy", Change())).StatusCode);
     }
 
-    // One row at a time follows the token, like adding and removing. See docs/E02.md.
+    // One row at a time follows the token, like adding and removing. See docs/arquitetura/seguranca.md.
     [Fact]
     public async Task EditingFollowsTheTokenLikeTheOtherSingleRowCommands()
     {

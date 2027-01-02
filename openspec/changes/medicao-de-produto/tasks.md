@@ -8,7 +8,7 @@ Aceite comum da API: `dotnet format CompreiNoTopo.sln --verify-no-changes --no-r
 
 ## 0. Regras do perfil (não depende do app)
 
-- [x] 0.1 Com o pedido do titular, depois do PR integrado e **antes** do deploy do app que grava `analyticsEnabled` e `analyticsNoticeSeen`: publicar `tools/firestore/named.rules` no banco nomeado, pelo procedimento de `docs/E02.md`, e conferir que a release ativa é a publicada e que o titular grava os dois campos. Registrar data, hora e o resultado aqui. Sem isso, o banco recusa a gravação do app.
+- [x] 0.1 Com o pedido do titular, depois do PR integrado e **antes** do deploy do app que grava `analyticsEnabled` e `analyticsNoticeSeen`: publicar `tools/firestore/named.rules` no banco nomeado, pelo procedimento de `docs/arquitetura/seguranca.md`, e conferir que a release ativa é a publicada e que o titular grava os dois campos. Registrar data, hora e o resultado aqui. Sem isso, o banco recusa a gravação do app.
   - Publicadas pelo titular em 02/01/2027, a partir do commit `9dd12fde` da main (depois do merge do PR 168), com o modo rua da Onda 1 junto. Confirmação recebida às 06:14, horário de Brasília; a hora exata da publicação não foi informada.
   - A publicação saiu depois do deploy da Web do app (`d6c50d1d`, mesmo dia), e não antes: nesse intervalo, a chave de medição não salvava e o aviso não ficava marcado como visto.
   - Não informado: a conferência da release ativa e a gravação dos dois campos pelo titular. Fica com a tarefa 1.11 do app, no endereço publicado.

@@ -1,6 +1,6 @@
 # E01 · Referência da API e testes
 
-Registro histórico da E01. A [E02](E02.md) atualiza as permissões das três coletas, as regras do Firestore e a ativação em produção.
+Registro histórico da E01. A [E02](../arquitetura/seguranca.md) atualiza as permissões das três coletas, as regras do Firestore e a ativação em produção.
 
 Base de produção observada em 26/12/2026 em Cloud Run, revisão `00060-z8n`. Caminhos e schemas publicados coincidiram com a revisão Git `fb66139`. Os projetos de implementação partem dessa revisão e de `d22897c` no Flutter. A matriz por ator, método, versão, alias e consumidor está em `openspec/changes/archive/2026-12-29-stage-2-01-contracts/contratos.csv` no app.
 
@@ -22,7 +22,7 @@ dotnet test CompreiNoTopo.sln -c Release --no-build --filter 'Category!=Integrat
 ./tools/verify-integration.ps1 -EmulatorJar $jar
 ```
 
-Definir `$jar` com o caminho do emulador. Na CI, `-Skip` e `-Suite Workload -Part 1|2` dividem os mesmos grupos entre jobs. Um cenário novo de Workload sem `Part` entra na segunda metade. As suítes Identity, Recovery, Operations, Layout (sete provas de [adoção e reversão](E06.md#adoção-e-reversão-por-titular)), Fiscal, Fundamentals e Workload produzem TRX separados. O grupo Rules emite TAP. Sem os pré-requisitos, xUnit informa a integração ignorada. O executor obrigatório rejeita ausência e contagem incompleta. Casos de recuperação física que encerram o processo, arquivos externos ou privados e fontes reais ficam fora do PR. O workload usa o repositório real, intercepta mensagens gRPC em memória e registra contagens agregadas em `artifacts/integration/workload.json`. A criação das carteiras e os ensaios dos limites não integram o denominador.
+Definir `$jar` com o caminho do emulador. Na CI, `-Skip` e `-Suite Workload -Part 1|2` dividem os mesmos grupos entre jobs. Um cenário novo de Workload sem `Part` entra na segunda metade. As suítes Identity, Recovery, Operations, Layout (sete provas de [adoção e reversão](../arquitetura/leituras-da-carteira.md#adoção-e-reversão-por-titular)), Fiscal, Fundamentals e Workload produzem TRX separados. O grupo Rules emite TAP. Sem os pré-requisitos, xUnit informa a integração ignorada. O executor obrigatório rejeita ausência e contagem incompleta. Casos de recuperação física que encerram o processo, arquivos externos ou privados e fontes reais ficam fora do PR. O workload usa o repositório real, intercepta mensagens gRPC em memória e registra contagens agregadas em `artifacts/integration/workload.json`. A criação das carteiras e os ensaios dos limites não integram o denominador.
 
 ## Atualizar um contrato
 

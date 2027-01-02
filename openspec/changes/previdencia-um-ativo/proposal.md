@@ -19,4 +19,4 @@ O extrato do plano era gravado com um ativo por perfil. Depois de uma troca de p
 - Dados: nenhum campo, coleção ou índice novo. Um livro já migrado precisa desfazer a migração e migrar de novo, pelas rotas existentes.
 - App: sem alteração obrigatória.
 
-O desenho está em [docs/previdencia-por-cotas.md](../../../docs/previdencia-por-cotas.md), seção 10.
+O desenho está em [docs/arquitetura/previdencia-por-cotas.md](../../../docs/arquitetura/previdencia-por-cotas.md), seção 10.

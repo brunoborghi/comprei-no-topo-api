@@ -19,4 +19,4 @@ A carteira só aceita incluir e excluir um lançamento. Corrigir uma data exige 
 - Dados: nenhum campo, coleção ou índice novo. Sem migração.
 - App: funciona sem alteração. A ação de editar depende da mudança do app.
 
-O desenho completo, as limitações e as decisões pendentes estão em [docs/edicao-de-lancamentos.md](../../../docs/edicao-de-lancamentos.md).
+O desenho completo, as limitações e as decisões pendentes estão em [docs/arquitetura/edicao-de-lancamentos.md](../../../docs/arquitetura/edicao-de-lancamentos.md).

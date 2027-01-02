@@ -2,7 +2,7 @@
 
 Três ondas, em sequência, cada uma num PR. O desenho está em [design.md](design.md). A mudança irmã é `jornada-de-ia` em `comprei-no-topo-app`: a onda 2 do app depende das ondas 1 e 2 daqui, e a onda 10 do app depende do deploy da onda 2.
 
-**Toda onda termina com** os comandos de aceite de `docs/E01.md` verdes (`node tools/architecture/check.cjs`, `dotnet format --verify-no-changes`, `dotnet build -c Release`, `dotnet test --filter 'Category!=Integration'`, `./tools/verify-integration.ps1`) e `openspec validate --all --strict`.
+**Toda onda termina com** os comandos de aceite de `docs/referencia/contratos.md` verdes (`node tools/architecture/check.cjs`, `dotnet format --verify-no-changes`, `dotnet build -c Release`, `dotnet test --filter 'Category!=Integration'`, `./tools/verify-integration.ps1`) e `openspec validate --all --strict`.
 
 **Regra do repositório público:** testes e exemplos só com números e códigos sintéticos.
 

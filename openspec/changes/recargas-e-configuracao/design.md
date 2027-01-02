@@ -321,11 +321,11 @@ Dono: `tools/firestore/named.rules`, `AccessDirectory.cs`, `FirestoreAccessCopy.
 - **D1F.4 Primeira cópia.** Cada instância confere a cópia uma vez por revisão, ao ler a lista. Uma lista que já existia chega lá sem passo manual. Custo: 1 leitura por revisão e por instância, mais 1 gravação quando há diferença.
 - Só a API ligada ao banco padrão de produção tem cópia. Outra base não escreve no banco do app.
 - Se a lista falhar depois de a cópia perder o e-mail, a pessoa continua na lista e fica sem o acesso direto até a próxima gravação. O erro nunca é para o lado de liberar.
-- As regras não são publicadas pelo deploy: seguem o passo manual de `docs/E02.md`, seção 3.
+- As regras não são publicadas pelo deploy: seguem o passo manual de `docs/arquitetura/seguranca.md`, seção 3.
 
 ## Onda 2 · Fecho (sozinha)
 
-- `README.md` e `docs/E05-rotinas.md`: a tabela de variáveis ganha a coluna "editável na plataforma".
+- `README.md` e `docs/arquitetura/rotinas.md`: a tabela de variáveis ganha a coluna "editável na plataforma".
 - `brapi-fonte-principal/design.md` 1A: nota de que os 120 s viraram `market.quote.openSeconds`.
 - Medição em produção por 5 pregões, em `validacao.md`: requisições por classe por dia, de `GET /admin/usage/brapi`, antes e depois. Sem valores do titular.
 
