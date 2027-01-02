@@ -37,8 +37,10 @@ Só o documento `street` existe. Qualquer outro `docId` é negado.
 | `points` | Lista de 1 a 12 itens. As regras não percorrem listas: o tamanho é validado, e o formato de cada item é do app |
 | `createdAt` | Igual a `request.time` na criação; igual ao existente na atualização |
 | `updatedAt` | Igual a `request.time` |
+| `pointLabels` | Onda 3. Opcional. Mapa de até 12 entradas, e toda chave está em `points`. O tamanho de cada nome, de 1 a 40 caracteres, é do app: as regras não percorrem mapas |
 
-- `hasAll` e `hasOnly` com os seis campos.
+- `hasAll` com os seis campos obrigatórios. `hasOnly` com os seis e, desde a Onda 3, `pointLabels`.
+- `pointLabels`, quando presente: `data.pointLabels is map`, `data.pointLabels.size() <= 12` e `data.pointLabels.keys().hasOnly(data.points)`. Documento sem o campo continua válido, para as redes já gravadas.
 - `get`: dono. `list`: dono, com `request.query.limit <= 10`. `create`, `update`, `delete`: dono e documento válido.
 - O limite de 10 redes é do app: as regras não contam documentos.
 
