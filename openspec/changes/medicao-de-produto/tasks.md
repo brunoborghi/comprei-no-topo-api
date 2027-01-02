@@ -6,6 +6,10 @@ Aceite comum da API: `dotnet format CompreiNoTopo.sln --verify-no-changes --no-r
 
 **Depende do app:** onda 1 de `medicao-de-produto` na `main` de `comprei-no-topo-app` (catálogo e `tool/analytics/server-events.json`). A tarefa 2.1 depende da onda 0 de lá (fluxo "Servidor" e chave, feitos pelo titular).
 
+## 0. Regras do perfil (não depende do app)
+
+- [ ] 0.1 Com o pedido do titular, depois do PR integrado e **antes** do deploy do app que grava `analyticsEnabled` e `analyticsNoticeSeen`: publicar `tools/firestore/named.rules` no banco nomeado, pelo procedimento de `docs/E02.md`, e conferir que a release ativa é a publicada e que o titular grava os dois campos. Registrar data, hora e o resultado aqui. Sem isso, o banco recusa a gravação do app.
+
 ## 1. Onda 1 · Envio e eventos
 
 - [ ] 1.1 Listar os pontos de entrada das rotinas (`AlertsWorker`, `FundamentalsWorker`, `MarketRoutines`, `PortfolioFundamentalsWorker`, `PortfolioMaintenanceWorker`, `WealthHistoryBackfill`) e as chaves de reserva que cada um usa. Montar a tabela ponto de entrada → `job` e comparar com a lista de D3. Diferença se resolve no catálogo do app, num PR lá, antes de seguir.

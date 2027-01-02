@@ -58,6 +58,7 @@ test('banco nomeado exige conta permitida, titular e campos válidos',async()=>{
     for(const change of [...[1,null,true,['dark'],{dark:true},'Dark',''].map(theme=>({theme})),
       ...[1,null,true,['compacta'],{compacta:true},'media',''].map(density=>({density})),
       ...['100',null,true,[100],{100:true},101].map(textScale=>({textScale})),
+      ...['true',1,null,[true],{on:true}].flatMap(value=>[{highContrast:value},{reduceMotion:value}]),
       ...[1,null,['A'],{A:true}].map(ownerId=>({ownerId}))]) {
       await assertFails(updateDoc(user,{...change,updatedAt:serverTimestamp()}));
       await assertFails(setDoc(doc(b,'users/B'),{...profile,ownerId:'B',email:'b@example.test',...change}));
@@ -309,7 +310,7 @@ test('Travessia: degraus, fechamentos e preferências não se alteram entre si',
     // Maior documento permitido: também prova o limite de expressões por pedido.
     const longest = {magic:Array(60).fill('A'.repeat(20))};
     const largest = steps(12).map(step=>({...step,id:step.id.padEnd(24,'x'),label:step.label.padEnd(40,'x')}));
-    const optional = {textScale:200,highContrast:true,reduceMotion:true,
+    const optional = {textScale:200,highContrast:true,reduceMotion:true,analyticsEnabled:true,analyticsNoticeSeen:false,
       cerradoNotes:Object.fromEntries(Array.from({length:500},(_,i)=>['N'+i,1])),
       watchlistIds:Array(100).fill('A'),compareTickers:Array(8).fill('A'),layout:largestLayout()};
     await seed({...optional,journey:{incomeSteps:largest,closings:history(60,4,longest)}});
@@ -329,7 +330,8 @@ test('Travessia: degraus, fechamentos e preferências não se alteram entre si',
     assert.deepEqual((await journey()).closings,before.closings);
     const saved = await journey();
     for(const change of [{theme:'light'},{density:'confortavel'},{startMasked:false},{textScale:115},
-      {highContrast:false},{reduceMotion:false},{cerradoNotes:{TEST3:7}}]) {
+      {highContrast:false},{reduceMotion:false},{analyticsEnabled:false},{analyticsNoticeSeen:true},
+      {cerradoNotes:{TEST3:7}}]) {
       await assertSucceeds(updateDoc(user,{...change,updatedAt:serverTimestamp()}));
       const data = (await getDoc(user)).data();
       for(const [key,value] of Object.entries(change)) assert.deepEqual(data[key],value);
@@ -739,6 +741,7 @@ test('a lista da plataforma cheia não passa do limite de expressões na maior g
     const longest = {magic:Array(60).fill('A'.repeat(20))};
     await server('users/D',{ownerId:'D',email:'d@example.test',displayName:'Teste',initials:'T',theme:'dark',
       density:'compacta',startMasked:true,textScale:200,highContrast:true,reduceMotion:true,
+      analyticsEnabled:false,analyticsNoticeSeen:true,
       cerradoNotes:Object.fromEntries(Array.from({length:500},(_,i)=>['N'+i,1])),
       watchlistIds:Array(100).fill('A'),compareTickers:Array(8).fill('A'),layout:largestLayout(),
       journey:{incomeSteps:largest,closings:history(60,4,longest)},...stamp()});
@@ -824,5 +827,73 @@ test('organização das telas: o titular grava só layout na forma aceita',async
     assert.deepEqual(await layout(),{tablet:'texto'});
     await assertSucceeds(write('layout',{v:1}));
     assert.ok((await getDoc(doc(a,'users/A'))).exists());
+  }finally{await env.cleanup();}
+});
+
+test('perfil: ownerId é sempre o da conta que grava e o do caminho',async()=>{
+  const {env,b,user,profile,seed}=await journeyEnvironment('owner');
+  const mine = {ownerId:'B',email:'b@example.test'};
+  try {
+    // Criação: só o ownerId muda em relação ao perfil aceito no fim do teste.
+    for(const ownerId of ['B','a',''])
+      await assertFails(setDoc(user,{...profile,...stamp(),ownerId}));
+    // No caminho de outra conta, nem com os próprios dados nem com os dela.
+    for(const change of [mine,{ownerId:'B'},{email:mine.email},{}])
+      await assertFails(setDoc(doc(b,'users/A'),{...profile,...stamp(),...change}));
+    await assertSucceeds(setDoc(user,{...profile,...stamp()}));
+
+    for(const ownerId of ['B','a',''])
+      await assertFails(updateDoc(user,{ownerId,updatedAt:serverTimestamp()}));
+    for(const change of [mine,{ownerId:'B'},{theme:'light'}])
+      await assertFails(updateDoc(doc(b,'users/A'),{...change,updatedAt:serverTimestamp()}));
+
+    // ownerId já divergente no banco e mantido na gravação: nenhum dos dois titulares atualiza.
+    await seed(mine);
+    await assertFails(updateDoc(doc(b,'users/A'),{theme:'light',updatedAt:serverTimestamp()}));
+    await seed({ownerId:'B'});
+    await assertFails(updateDoc(user,{theme:'light',updatedAt:serverTimestamp()}));
+    await seed();
+    await assertSucceeds(updateDoc(user,{theme:'light',updatedAt:serverTimestamp()}));
+    await assertSucceeds(setDoc(doc(b,'users/B'),{...profile,...mine,...stamp()}));
+  }finally{await env.cleanup();}
+});
+
+test('medição de produto: o titular grava analyticsEnabled e analyticsNoticeSeen só como booleano',async()=>{
+  const {env,b,guest,outside,unverified,user,profile,seed,write}=await journeyEnvironment('analytics');
+  const fields = ['analyticsEnabled','analyticsNoticeSeen'];
+  try {
+    // Perfil sem os campos: criação, leitura e atualização seguem aceitas, e nada é preenchido.
+    await assertSucceeds(setDoc(user,{...profile,...stamp()}));
+    await assertSucceeds(write('theme','light'));
+    const {updatedAt:_,...before} = (await getDoc(user)).data();
+    for(const field of fields) assert.equal(before[field],undefined);
+
+    for(const field of fields) {
+      for(const value of [true,false]) {
+        await assertSucceeds(write(field,value));
+        const {updatedAt:__,...after} = (await getDoc(user)).data();
+        assert.deepEqual(after,{...before,[field]:value});
+      }
+      for(const value of ['true','',0,1,1.5,null,[],[true],{},{on:true},Timestamp.now()]) {
+        await assertFails(write(field,value));
+        await assertFails(setDoc(doc(b,'users/B'),{...profile,ownerId:'B',email:'b@example.test',...stamp(),[field]:value}));
+      }
+      await assertFails(write(field,true,'displayName','Outro'));
+      await assertFails(updateDoc(user,{[field]:true}));
+      for(const client of [b,guest,outside,unverified])
+        await assertFails(updateDoc(doc(client,'users/A'),{[field]:true,updatedAt:serverTimestamp()}));
+      assert.equal((await getDoc(user)).data()[field],false);
+      await assertSucceeds(write(field,deleteField()));
+      assert.equal((await getDoc(user)).data()[field],undefined);
+    }
+
+    await assertSucceeds(write('analyticsEnabled',false,'analyticsNoticeSeen',true));
+    await assertSucceeds(write('theme','dark'));
+    await assertFails(write('analyticsOther',true));
+    await assertSucceeds(setDoc(doc(b,'users/B'),{...profile,ownerId:'B',email:'b@example.test',...stamp(),
+      analyticsEnabled:true,analyticsNoticeSeen:false}));
+    await seed({analyticsEnabled:false});
+    await assertSucceeds(write('analyticsNoticeSeen',true));
+    assert.equal((await getDoc(user)).data().analyticsEnabled,false);
   }finally{await env.cleanup();}
 });
